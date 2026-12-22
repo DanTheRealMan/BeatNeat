@@ -355,9 +355,12 @@ read-only. The desktop never cancels a drain on its own: after a drain not finis
 stopped wait, its "Still read-only" notice offers **Let the server continue (cancel the drain)**,
 which repeats the same identity checks (`busy` only) and then sends `POST /v1/system/drain/cancel`
 (`system.drain.cancel`, as `automation drain --cancel` does) and shows the answer: `cancelled:
-true`, `cancelled: false` (not draining), or HTTP 400 "already exiting" (the server keeps exiting;
-the desktop's next change takes the lease). The MCP server and another desktop window are never
-drained from the desktop.
+true`, `cancelled: false` (not draining), or a refusal. Once the server starts exiting, both
+the dedicated and generic HTTP routes return 400 with `X-BeatNeat-Error: writer_exiting` and the
+usual `detail` text. Only when the header is absent does the desktop recognize an older
+server’s “The server is already exiting” response. The desktop stays read-only until
+the next change can take the lease after exit. Other refusals show a warning. The desktop
+never drains the MCP server or another desktop window.
 
 Once drained the server stays stopped while the desktop writes. When the window that drained it
 closes it starts the server again (`automation/server_restart.py`): the connection file's `restart`

@@ -269,6 +269,11 @@ _REAL_MIGRATION_MODULES = frozenset(
         "test_file_comparisons_migration.py",
         "test_m3u_previews_migration.py",
         "test_lyric_export_migration.py",
+        "test_rename_batches_migration.py",
+        "test_move_journal_migration.py",
+        "test_rename_move_receipts_migration.py",
+        "test_navidrome_album_moves_migration.py",
+        "test_decode_generation_migration.py",
     }
 )
 

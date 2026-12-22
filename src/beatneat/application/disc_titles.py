@@ -130,6 +130,7 @@ def _named_medium(
     album: str,
     title_source: AlbumTitleSource,
     plain_punctuation: bool,
+    check_single_disc: bool = False,
 ) -> DiscTitlePlan:
     # Research may use a fallback edition or a title match for track numbers.
     # Neither can identify a disc for a tag. Require one explicit release position.
@@ -146,7 +147,7 @@ def _named_medium(
     if group and isinstance(raw_group, dict) and raw_group.get("id") != group:
         return mismatch
     media = raw["media"]
-    if len(media) < 2:
+    if len(media) < 2 and not check_single_disc:
         return DiscTitlePlan("single_disc")
     if disc_total is not None and disc_total != len(media):
         return mismatch
@@ -206,6 +207,92 @@ def _named_medium(
     if not isinstance(named, str) or not valid_disc_title(named):
         return DiscTitlePlan("untitled")
     return DiscTitlePlan("ready", named, release)
+
+
+def confirmed_position(
+    session: Session,
+    candidate: IdentificationCandidateModel,
+    decision_id: str,
+    settings: UserSettings,
+    *,
+    require_single_disc: bool = False,
+) -> bool:
+    """Match the song's pre-Apply position to one recording, even on an untitled disc."""
+    from beatneat.application.conductor_position import edition_year, original_position
+
+    release = musicbrainz_id(candidate.provider_release_id)
+    recording = musicbrainz_id(candidate.provider_recording_id)
+    if not release or not recording:
+        return False
+    # The finished file can confirm that nothing changed after Apply, but its new tags
+    # cannot prove that Full Auto chose the right performance in the first place.
+    group = musicbrainz_id(candidate.release_group_id)
+    source = original_position(session, candidate.id, decision_id)
+    if (
+        source is None
+        or not source.agrees_with(release, group, recording)
+        or _album(source.album) != _album(candidate.album)
+        or source.track != candidate.release_track_number
+        or (
+            source.disc_total is not None
+            and candidate.release_disc_total not in (None, source.disc_total)
+        )
+        or (
+            source.track_total is not None
+            and candidate.release_track_total not in (None, source.track_total)
+        )
+    ):
+        return False
+    # A missing disc means disc one only when the complete edition proves there is just one.
+    single = require_single_disc or source.disc is None or candidate.release_disc_number is None
+    if single:
+        if (
+            source.disc not in (None, 1)
+            or candidate.release_disc_number not in (None, 1)
+            or source.disc_total not in (None, 1)
+            or candidate.release_disc_total not in (None, 1)
+        ):
+            return False
+    elif source.disc != candidate.release_disc_number:
+        return False
+    disc = source.disc or 1
+    checked = False
+    for raw in _saved_editions(session, release, group, settings.musicbrainz_mirror_url):
+        plan = _named_medium(
+            raw,
+            release=release,
+            group=group,
+            recording=recording,
+            disc_total=1 if single else source.disc_total or candidate.release_disc_total,
+            track_total=source.track_total or candidate.release_track_total,
+            disc=disc,
+            track=source.track,
+            album=source.album,
+            title_source=settings.album_title_source,
+            plain_punctuation=settings.research_punctuation == "plain",
+            check_single_disc=True,
+        )
+        if plan.status == "mismatch":
+            return False
+        if plan.status not in ("ready", "untitled"):
+            continue
+        complete = True
+        if not source.album_id:
+            # An original-release date from the group could identify a different performance.
+            dates = [date for date in (candidate.release_date, raw.get("date")) if date]
+            if not source.year or any(edition_year(date) != source.year for date in dates):
+                return False
+            complete = bool(dates)
+        if source.track_id:
+            # A shortened edition page omits track IDs. Require a full page with this
+            # slot's ID and reject contradictory evidence from any other saved page.
+            item = raw["media"][disc - 1]["tracks"][source.track - 1]
+            if "id" not in item:
+                continue
+            if musicbrainz_id(item.get("id")) != source.track_id:
+                return False
+        checked |= complete
+    return checked
 
 
 def _disc_slot(source: Path) -> DiscTitlePlan | str | None:

@@ -349,6 +349,9 @@ For **Use the present files from now on**, preview the same folder with
 `use_count` and confirm it once. Only after agreement, pass `use_present` as `accept` in a run.
 BeatNeat checks the approved versions in portions. Pause and Continue work as for a comparison.
 After an interruption, Continue counts the files already accepted by that run.
+Pass the agreement back unchanged. A check repeated after the preview has a new generation
+even when the displayed time is identical. If a whole-filter approval predates 0.9.6, preview
+again and confirm the new count before starting or continuing the work.
 A stale or unreadable version cannot replace a reference. A changed sound is a finding even
 when the date also changed. A whole-filter agreement always excludes findings.
 The count `selection_changed` covers versions that no longer match the filter, for example
@@ -480,10 +483,10 @@ This reference is generated from the code by `scripts/operation_reference.py` (a
 | [System operations](automation/reference/system-operations.md) | 26 |
 | [Run operations](automation/reference/run-operations.md) | 7 |
 | [Library and inventory operations](automation/reference/library-and-inventory-operations.md) | 61 |
-| [Processing and research operations](automation/reference/processing-and-research-operations.md) | 72 |
+| [Processing and research operations](automation/reference/processing-and-research-operations.md) | 73 |
 | [Full Auto and tranche operations](automation/reference/full-auto-and-tranche-operations.md) | 15 |
-| [Review and Apply operations](automation/reference/review-and-apply-operations.md) | 75 |
-| [History operations](automation/reference/history-operations.md) | 13 |
+| [Review and Apply operations](automation/reference/review-and-apply-operations.md) | 78 |
+| [History operations](automation/reference/history-operations.md) | 15 |
 | [Artwork operations](automation/reference/artwork-operations.md) | 32 |
 | [Duplicate operations](automation/reference/duplicate-operations.md) | 31 |
 | [Tag and name operations](automation/reference/tag-and-name-operations.md) | 58 |
@@ -632,6 +635,11 @@ The matching typed MCP tools are `library_rename_preview`, `library_rename_execu
 preview uses the same explicit mutation boundaries as metadata Apply: available saved scan roots
 plus the available configured Plex Windows library root. A temporarily narrower scan scope therefore
 cannot make a valid Plex-mapped Library track ineligible for its saved naming convention.
+
+To [rename the whole library](automation/review-and-apply.md#rename-the-whole-library),
+start with `uv run beatneat automation call library.rename.batch.preview`. This uses
+all saved folders. Read the finished run and its pages before choosing whether to
+keep a copy of every moving song. The page ID cannot start a Rename.
 
 ### Passing JSON input
 

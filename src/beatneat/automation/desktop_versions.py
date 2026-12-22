@@ -37,6 +37,7 @@ COMPATIBLE_READS: Final = frozenset(
         "library.convert_formats.runs",
         "library.convert_lossless.history",
         "library.tags.inspect",
+        "library.rename.batch.items",
         "library.tags.batch.items",
         "library.mood.help",
         "library.tempo_key.batch.results",

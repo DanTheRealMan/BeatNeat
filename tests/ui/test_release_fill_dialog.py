@@ -99,7 +99,8 @@ def test_settings_and_no_selection_leave_no_implicit_action(qtbot, finished):
     service, _, _, _ = finished
     dialog = _dialog(qtbot, service, [], pytest.fail, enabled=False)
     assert dialog.scope.currentData() == "whole_library"
-    assert "Settings" in dialog.intro.text()
+    assert "Settings" in dialog.intro.text() and "Fill missing conductor" in dialog.intro.text()
+    assert not dialog.only_manual.isEnabled()
     assert not dialog.preview.isEnabled()
     assert not dialog.write.isEnabled()
 
@@ -108,16 +109,27 @@ def test_library_offers_fill_even_when_the_tag_editor_is_off(qtbot, finished, mo
     from beatneat.ui.main_window import MainWindow
     from beatneat.ui.navigation_map import Workspace
 
-    service, _, _, _ = finished
+    service, _, flags, _ = finished
+    flags.update(
+        fill_missing_disc_titles=False, fill_missing_sort_names=False, fill_missing_conductor=True
+    )
     window = MainWindow(service.session_factory)
     qtbot.addWidget(window)
     window.navigation.setCurrentRow(Workspace.LIBRARY)
     calls = []
     monkeypatch.setattr(window.library_actions_controller, "inventory_selection_count", lambda: 0)
-    monkeypatch.setattr(
-        ReleaseFillDialog, "exec", lambda self: calls.append(self.scope.currentData())
-    )
+
+    def inspect(dialog):
+        calls.append(dialog.scope.currentData())
+        assert dialog.preview.isEnabled() and dialog.only_manual.isEnabled()
+        assert not dialog.only_manual.isChecked()
+        assert dialog.only_manual.text() == "Only songs I approved myself"
+        assert "Conductor" in dialog.intro.text()
+        assert dialog.windowTitle() == button.text()
+
+    monkeypatch.setattr(ReleaseFillDialog, "exec", inspect)
     button = window.library_workspace.release_fill_button
+    assert button.text() == "Fill missing disc titles, sort names, artist lists and conductors"
     assert button in dict(window.library_workspace.selection_actions.groups)["Tags and names"]
     assert (
         button.isEnabled()

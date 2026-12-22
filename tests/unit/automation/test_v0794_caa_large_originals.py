@@ -49,16 +49,20 @@ from beatneat.automation.reviewed_cover_evidence import FailedRenditions
 from beatneat.automation.service import AutomationService, _artwork_perceptual_hash
 from beatneat.config import UserSettings
 from beatneat.providers.artwork import ArtworkUnsafeDimensionsError, validate_artwork_bytes
-from beatneat.providers.http import ProviderResponseError
+from beatneat.providers.http import ProviderResponseError, ProviderResponseSizeError
 from beatneat.providers.reviewer_artwork import ReviewerImageChoice
 
 
-def _too_large() -> ProviderResponseError:
-    return ProviderResponseError("Artwork image was empty or exceeded the configured limit.")
+def _too_large() -> ProviderResponseSizeError:
+    return ProviderResponseSizeError("Original too large.")
 
 
 def _unsafe() -> ArtworkUnsafeDimensionsError:
-    return ArtworkUnsafeDimensionsError("Artwork decoded dimensions exceeded the safe limit.")
+    return ArtworkUnsafeDimensionsError("Too many pixels.")
+
+
+def _invalid() -> ProviderResponseError:
+    return ProviderResponseError("Image was not valid. No limit was exceeded.")
 
 
 def _original_candidate(
@@ -117,6 +121,20 @@ def test_a_too_large_original_falls_back_to_the_pinned_rendition_every_time(
     assert fetched.url == _ORIGINAL and fetched.final_url == _PINNED_1200
     assert report[0]["verified_by"] == "sha256"
     assert report[0]["failure"] == "larger than the image size limit"
+
+
+def test_image_errors_cannot_enable_size_fallback_by_mentioning_a_limit() -> None:
+    client = _Images({_ORIGINAL: _invalid})
+    service, discovery, candidate = _original_candidate(client, preview=_CAA_500)
+
+    with pytest.raises(ProviderResponseError, match="not valid"):
+        service.fetch_full_resolution(
+            discovery,
+            candidate,
+            expected_sha256=_CAA_1200_SHA,
+            rendition_fallback=False,
+        )
+    assert client.requests == [_ORIGINAL]
 
 
 def test_a_usable_original_is_still_asked_for_first() -> None:
@@ -189,11 +207,19 @@ class _Renditions:
         return self.client.fetch(url, maximum_bytes=1)
 
 
-@pytest.mark.parametrize("setting", ["pinned_rendition", "drop"])
+@pytest.mark.parametrize(
+    ("setting", "failure", "remember"),
+    [
+        ("pinned_rendition", _too_large, True),
+        ("drop", _too_large, False),
+        ("pinned_rendition", _unsafe, True),
+        ("pinned_rendition", _invalid, False),
+    ],
+)
 def test_the_larger_rendition_step_does_not_download_a_remembered_too_large_original(
-    setting: str,
+    setting: str, failure: Callable[[], Exception], remember: bool
 ) -> None:
-    client = _Images({_ORIGINAL: _too_large})
+    client = _Images({_ORIGINAL: failure})
     automation = AutomationService.__new__(AutomationService)
     automation._failed_renditions = FailedRenditions()
     settings = UserSettings(reviewed_cover_caa_large_original=setting)
@@ -210,7 +236,7 @@ def test_the_larger_rendition_step_does_not_download_a_remembered_too_large_orig
     for _row in range(3):
         assert covers.larger_rendition(lambda: _Renditions(client), candidate, payload) is None
 
-    if setting == "pinned_rendition":
+    if remember:
         # Downloaded (and refused) once, then remembered for every later row.
         assert client.requests == [_ORIGINAL]
         assert automation._failed_renditions.current() == {

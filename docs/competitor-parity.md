@@ -668,6 +668,15 @@ This section follows the [roadmap in project status](project-status.md#the-roadm
 as of 21 December 2026. The comparison above keeps its dates and scores. What shipped from 0.8.65 to
 0.9.0 is under [What changed since 6 December](#what-changed-since-6-december).
 
+**Changes in 0.9.6**
+
+[Rename whole library…](user-guide/review-and-apply.md#renaming-files-and-the-naming-patterns)
+shows every saved folder in one preview. Confirm once and undo by album. If you move
+files without copies, Undo needs the unchanged files at their new names.
+[Fill missing conductor](user-guide/review-and-apply.md#fill-missing-conductor)
+can add one conductor from the approved recording’s saved MusicBrainz credits.
+The setting starts off. Full Auto leaves the conductor alone.
+
 **Changes in 0.9.5**
 
 [Save each song artist separately](user-guide/review-and-apply.md#save-each-song-artist-separately)
@@ -707,7 +716,7 @@ These changes complete [step one](project-status.md#step-one-file-check-and-tags
 Project status has the [whole list in five steps](project-status.md#what-comes-next). These items
 touch features compared on this page:
 
-1. **Classical music** includes credits for the conductor, orchestra and soloists.
+1. Check how players find **conductors** and add **orchestra and soloist credits**.
 2. **Jellyfin, then Emby:** playlists and plays that follow moves. Today a preview warns before such a
    loss, and Full Auto leaves those songs for Review (0.8.69).
 3. **Albums in one file:** split them into songs by their cue sheet.
@@ -719,8 +728,8 @@ touch features compared on this page:
 - **Browser Review from another device at home,** off by default.
 - **Your own address for the lyrics service.**
 - **Patterns in the tag editor's Replace** (regular expressions), with the same exact preview.
-- **Languages:** German, French and Spanish come first. Each comes out after native speakers have
-  checked the program's texts and the important part of the Help.
+- The **German, French and Spanish** drafts still await approval. Each comes out
+  after native speakers have checked the program's texts and the important part of the Help.
 - **Code signing:** a request for a free code-signing certificate, as the draft
   [code signing policy](code-signing-policy.md) describes, and a check of the signed Windows
   installer on a clean computer without Python.
@@ -767,7 +776,7 @@ Read from each tool's own site or release notes. **Checked** gives the date of t
 
 | Tool | Version (date) | Checked | Note |
 |---|---|---|---|
-| BeatNeat | 0.9.5 (2026-12-21) | – | Windows desktop tested by hand; automated checks only on Linux and macOS |
+| BeatNeat | 0.9.6 (2026-12-21) | – | Windows desktop tested by hand. Linux and macOS have automated checks only. |
 | MusicBrainz Picard | 3.0.6 (2026-12-01) | 16 December | A maintenance release; 31 plugins in the registry; no 3.1 pre-release |
 | beets | 2.15.0 (2026-12-06) | 16 December | A custom LRCLIB address and a `subsonicupdate` command; no new media-server plugin |
 | Mp3tag | Windows 3.37.1 (2026-12-14); Mac 1.15.2 (2026-12-06) | 16 December | The 3.37.1 beta became the release: fixes only |

@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +14,43 @@ from beatneat.application.database_maintenance import (
 )
 from beatneat.db import sqlite_library
 from beatneat.db.engine import create_database
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "damaged"),
+    [
+        (sqlite3.DatabaseError("Unexpected page"), sqlite3.SQLITE_CORRUPT, True),
+        (sqlite3.DatabaseError("Unexpected index"), sqlite3.SQLITE_CORRUPT_INDEX, True),
+        (sqlite3.DatabaseError("Unknown file"), sqlite3.SQLITE_NOTADB, True),
+        (sqlite3.OperationalError("malformed path"), sqlite3.SQLITE_BUSY, False),
+        (sqlite3.DatabaseError("not a database"), None, False),
+        (OSError("malformed path"), None, False),
+    ],
+)
+def test_restore_reports_damage_only_for_sqlite_damage_codes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    code: int | None,
+    damaged: bool,
+) -> None:
+    database = tmp_path / "inventory.sqlite3"
+    files = (database, *maintenance._sidecars(database))
+    for path in files:
+        path.write_bytes(b"preserve")
+    if code is not None:
+        assert isinstance(error, sqlite3.DatabaseError)
+        error.sqlite_errorcode = code
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(sqlite_library, "connect", fail)
+    expected = "current database is damaged" if damaged else "cannot be written"
+    with pytest.raises(DatabaseMaintenanceError, match=expected) as raised:
+        maintenance._merge_write_ahead_log(database)
+    assert raised.value.__cause__ is error
+    assert all(path.read_bytes() == b"preserve" for path in files)
 
 
 def test_backup_schedule_and_restart_restore_preserve_rescue_state(tmp_path: Path) -> None:

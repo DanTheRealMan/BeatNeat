@@ -162,10 +162,10 @@ Then:
 | Package version | `0.9.0` | `pyproject.toml`, `src/beatneat/__init__.py` |
 | Python | `>=3.12`; CI and releases use 3.12.10 | `pyproject.toml`, `.github/workflows/ci.yml` |
 | Package manager | uv 0.12.1 with the committed `uv.lock` | `.github/workflows/ci.yml` |
-| Schema head | `0192_lyric_exports` (160 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
-| Settings-profile schema | `mp3-cleaner-settings-profile-v112` | `application/settings_profile.PROFILE_SCHEMA` |
+| Schema head | `0197_decode_generation` (165 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
+| Settings-profile schema | `mp3-cleaner-settings-profile-v113` | `application/settings_profile.PROFILE_SCHEMA` |
 | Deep Research resolver | `42-identification-fixes` | `application/deep_research_service.DEEP_RESEARCH_RESOLVER_VERSION` |
-| Automation operations | 603 catalog entries | `automation/service._CAPABILITIES` |
+| Automation operations | 609 catalog entries | `automation/service._CAPABILITIES` |
 | Minimum SQLite | 3.37.2 | `db/sqlite_library.MINIMUM_SQLITE_VERSION` |
 
 Query Git and GitHub for the current commit, tree, CI runs, tags, releases and issues; do not infer
@@ -240,8 +240,9 @@ explicit scope -> discovery -> tag and audio inspection -> Chromaprint fingerpri
 - Every media write goes through a transaction service: metadata and path Apply (single file or
   bounded bulk), artwork embedding, filename-only renames, conversions, repairs and recoverable
   removals. Each needs current Review context or a bound preview, exact source identity, explicit
-  confirmation, durable intent, a verified backup and staging copy, no-replacement promotion,
-  append-only events, projection, and an independently validated Undo.
+  confirmation, durable intent, no-replacement promotion, append-only events, projection,
+  and an independently validated Undo. Content changes require a verified backup and staging
+  copy. A whole-library Rename can move eligible songs without copying them.
 - Uncertainty is a valid outcome. A missing `fpcalc`, credential, network or piece of evidence is
   shown as blocked, retryable, failed, no-match or unresolved, never as success.
 - Full Auto's pre-research Plex lane is narrower than its post-research lane: a readable source
@@ -395,6 +396,14 @@ opened file and path identity again before reporting a digest. A stall pauses th
 checking the writer lease, inventory identity and previous record. Revision `0191_file_comparisons`
 holds one latest result and its comparison evidence per inventory row. A resumed run starts after
 the last checkpoint and reads any unfinished file from the beginning.
+
+Revision `0197_decode_generation` gives each committed comparison batch a generation.
+An update must match the generation read before checking the file. A first save requires
+an absent row. Rename and Undo advance the generation when they carry a comparison.
+An individual agreement covers one generation. A filter records the current generation before
+reading the eligible rows and excludes replacement results even after Pause. Older time-based
+filter agreements require another preview. Untouched rows start at generation zero.
+
 The comparison and its retry page commit together. The checkpoint records the current page
 and last retried id. A successor copies pending pages to its own run id after interruption.
 Completing or cancelling a run removes its retry rows and those of its interrupted
@@ -484,6 +493,12 @@ IDs. It never splits display text to infer artists. The optional `managed_values
 records the proposed names or the reason for skipping the list. For a replacement or
 removal it also binds the previous names, IDs and approval. Fill needs the matching IDs
 already in the file. Full Auto only acts alongside another tag write.
+
+**Conductor.** With `fill_missing_conductor` on,
+[the conductor planner](developer-reference/the-write-path.md#recording-conductor)
+checks the approved recording’s saved performance credits and spelling. Manual Apply
+and Fill bind `managed_values.conductor` to the confirmation. Full Auto never adds a
+conductor. A later Fill needs recording proof for songs Full Auto approved.
 
 **Changing credits or discs.** With the corresponding option on, Apply compares each
 artist role with the source tag and its MusicBrainz ID. An unchanged ID needs evidence
@@ -756,6 +771,76 @@ Never hand-edit a generated block.
 `POST /v1/analytics/genres/played-by-year` is an authenticated retirement notice for 0.8.64
 callers. It returns 410 and names its replacement, `analytics.genres.owned_played` with
 `basis` set to `played`. Terminal and MCP calls report the same replacement.
+
+### Whole-library Rename
+
+The [three operations](automation/review-and-apply.md#rename-the-whole-library) share
+the strict request models in `domain/rename_batch_requests.py`. Preview and execution
+use the run manager. Paging reads the stored plan. The planner groups the saved
+inventory by album. Confirming either copy choice consumes the entire preview.
+Keep the paging ID separate from both confirmation IDs. In particular, reject
+extra fields before the MCP SDK can discard a caller's selection.
+
+Preview groups the inventory once. A stopped preview starts over with a fresh
+inventory. Call `target_name_problems` across the planned destinations in each
+saved root before deciding which transaction to use. Hold all albums that spell
+the same new folder differently. Keep each album inside its own root.
+
+For a shared cover, plan the final departure against the songs that will remain.
+Require earlier departures to succeed before rechecking the last album. A playlist
+shared by moving albums stays on hold. Group its warning rows by `shared_playlist`
+across pages and keep each album's key. Only a selection of at most 256 songs can
+edit that playlist as one Rename.
+
+For an eligible move, `capture_member_quick` binds the volume or share, file ID,
+link count, size and modification time. An attribute change alone cannot refuse
+a moving file. Its change time can save a read during recovery. Keep the change
+time for a song that determines the album folder and stays in place. It gets
+neither a held read nor a backup. Name that song if it changes before execution.
+
+The approved document has an empty song hash.
+The writer checks the identity again while it holds each file, reads it once and
+records the hash in the move intent. A fresh open verifies the moved object. The
+copy route rechecks the quick observations before it builds a full Rename plan.
+Selected-song Rename still requires its usual full plan and backups.
+
+Use the copy transaction for an album with tracked lyric exports, a folder
+case change or more than 1,024 move members. This limit counts companions.
+The 256-song limit applies to both routes. Undo preview uses `check_undo`.
+Execution verifies the files under protection before returning them.
+
+Home and Activity show pending moves and moves needing attention. The committed
+move or Undo is the source of both folder paths for Navidrome. Its existing
+follower can combine scan requests. Revision `0196_navidrome_album_moves`
+starts both scan positions for the new journal at zero, including on disabled
+servers, so an earlier scan cannot cover an unverified move.
+
+For an album in `RECOVERY_REQUIRED`, `album_move_recovery` calls `locate` without
+reading song bytes. The latest preview replaces the single-use confirmation for
+that operation in `app_settings`. Bind it to the plan, last event, issue time and
+every location. Claim it under the writer lease, then check the locations again.
+The guard passed to `keep` rechecks the lease and the ten-minute limit in the
+transaction that appends `KEPT`. This final decision changes no files.
+
+Each album has its own transaction. The intent callback inserts its receipt in the
+same database transaction. On the copy route, store the reviewed and full plan
+IDs on the receipt. Revision `0193_rename_batches` matches them to the approved
+page and the open filename intent, including each song's source and destination.
+Keep the filename intent identical to selected Rename so recovery can rebuild it
+and playlist Undo can prove its parent.
+
+Revision `0195_rename_move_receipts` checks the exact
+move plan, digest and open intent. Continue runs recovery before reading the
+journal outcomes and attempting unfinished albums. Never infer authority to move
+an album from a progress count. A different choice requires a new preview.
+
+Store a local Cancel for the exact run segment before acknowledging it. Recovery
+finishes a stored cancellation and keeps any partial receipts and Undo evidence.
+Exclude those runs from the interrupted count and from Continue.
+
+Time left uses the size of changing songs and elapsed time on newly completed
+albums in this segment. This effective rate includes verification and transaction
+overhead. Earlier segments count toward completion, never toward the new rate.
 
 ### Add an automation operation
 
@@ -1590,8 +1675,8 @@ original XML, and accepting the confirmation submits the same single-use preview
 
 ### Migrations
 
-The schema has 160 additive Alembic revisions, `0001_phase_1_foundation` to
-`0192_lyric_exports`. Gaps in the numbering include 0123 to 0126, 0128, 0138, 0139,
+The schema has 165 additive Alembic revisions, `0001_phase_1_foundation` to
+`0197_decode_generation`. Gaps in the numbering include 0123 to 0126, 0128, 0138, 0139,
 0141 to 0149, 0151 to 0159, 0162 to 0164 and 0166 to 0169. The revisions
 reserved as 0123 to 0126 shipped as 0130 to 0133 in 0.8.60. The plugins kept their number
 0140 after 0.8.62's 0136 and 0137. The 0.8.63 media server
@@ -1747,6 +1832,11 @@ of the journals, guards and indexes.
 | `0190_m3u_previews` | Stores the latest M3U preview for one hour. A downgrade discards previews and preserves playlist change receipts. |
 | `0191_file_comparisons` | One remembered whole file or audio signature and the latest comparison per track. Downgrade requires an empty table. |
 | `0192_lyric_exports` | The exact copy of each local lyrics export, its stage, path through Rename, recovery decision and Undo. Downgrade requires an empty journal. |
+| `0193_rename_batches` | Sealed whole-library Rename albums, the single copy choice and per-album receipts. Downgrade requires no confirmed runs. |
+| `0194_move_journal` | Albums that move to new names without a copy: one immutable plan per move or Undo and its append-only steps. Downgrade requires an empty journal. |
+| `0195_rename_move_receipts` | A move receipt requires the approved plan and its open journal intent. Downgrade drops only this guard. |
+| `0196_navidrome_album_moves` | Adds an independent album move position to both saved Navidrome scan documents. Downgrade removes that position. |
+| `0197_decode_generation` | Adds a generation to full decode results and file comparisons with a counter for each in `data_generations`. Downgrade removes the two columns and their counters while preserving the evidence. |
 
 JRiver treats a journal head at an entry backup or an entry outcome as an interrupted send.
 Continue reconciles the saved key, mapped file and values with the original backup and intended
@@ -1884,6 +1974,7 @@ Versions 52 to 82 can still carry the old worker count. Import keeps this machin
 | v110 | `V0920_PROFILE_FIELDS` (1) | `move_folder_rest`: an album's other files move along. `naming_template` may hold parts that 0.9.1 does not know, such as `{year}`, so 0.9.1 refuses the profile. A v109 profile lacks the setting. |
 | v111 | `V0940_PROFILE_FIELDS` (4) | `fill_missing_disc_titles` and `fill_missing_sort_names` control release fields. `review_garbled_letters` enables letter repairs in Review. `local_lyrics_enabled` allows offline lyric copies. Profiles through v110 preserve all four local choices. |
 | v112 | `V0950_PROFILE_FIELDS` (1) | `fill_missing_song_artists` controls separate song credits. Profiles through v111 preserve the local choice. |
+| v113 | `V0960_PROFILE_FIELDS` (1) | `fill_missing_conductor` controls the optional conductor field. Profiles through v112 preserve the local choice. |
 | v109 | `V0910_PROFILE_FIELDS`, the union of `V0910_AUDIO_TRIM_PROFILE_FIELDS` (3) | What Trim song starts and ends looks for: `audio_trim_silence_seconds`, `audio_trim_keep_seconds` and `audio_trim_silence_level_db`. A v108 or older profile imports without them and the receiving computer keeps its own values. |
 | v108 | `V0865_PLEX_FOLLOWUP_PROFILE_FIELDS` (1) | `plex_nightly_followup` controls the overnight Plex check. A v107 profile preserves the receiving computer's setting. |
 | v107 | `V0864_PROFILE_FIELDS`, the union of `V0864_OVERNIGHT_MEASURE_PROFILE_FIELDS` (5), `V0864_PLAYLIST_CHECK_PROFILE_FIELDS` (1) `V0864_JRIVER_PROFILE_FIELDS` (3) and `V0864_PLEX_PLAYS_PROFILE_FIELDS` (1); `V0864_PLEX_PLAYS_MACHINE_LOCAL_FIELDS` (1, machine-local) | Measuring mood, tempo and key overnight: `overnight_measure`, `overnight_measure_start`, `overnight_measure_end`, `overnight_measure_tempo_key` and `overnight_measure_mood`; when the playlist index checks the whole library: `playlist_index_check_mode`; what JRiver gets when Duplicates removes a copy: `jriver_history_to_carry`, `jriver_own_fields` and `jriver_old_entries`; how often Plex's whole play history is read again on its own: `plex_plays_read_all_again`. Whose Plex plays count (`genres_over_time_plays_account`) stays on this computer. A v106 or older profile imports without the 0.8.64 fields and the receiving computer keeps its own values. |

@@ -49,7 +49,17 @@ OTHER_TABLES: Final[dict[str, str]] = {
 }
 # Read for the rows too, and changed only together with a journal (its triggers keep it), or asked
 # about by ``still_waiting``.
-FOLLOWING_TABLES: Final = frozenset({"pending_file_recovery", "inventory_records"})
+FOLLOWING_TABLES: Final = frozenset(
+    {
+        "pending_file_recovery",
+        "inventory_records",
+        # The journal's sequence tracks the original intent, recovery notices and commits.
+        # The immutable plan, receipt and claimed album are fixed with the original intent.
+        "album_move_plans",
+        "rename_batch_receipts",
+        "rename_batch_albums",
+    }
+)
 _PATHS_AT_ONCE: Final = 500
 
 

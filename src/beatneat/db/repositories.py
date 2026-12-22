@@ -2458,6 +2458,27 @@ class ProviderCacheRepository:
             return None
         return _provider_cache_record(model)
 
+    def get_many(
+        self, *, provider: str, keys: Sequence[str], now: datetime | None = None
+    ) -> dict[str, ProviderCacheRecord]:
+        """Read a bounded page of cache entries. A damaged answer is a miss for its key."""
+        timestamp = _utc_now(now)
+        rows = self._session.scalars(
+            select(ProviderCacheEntryModel).where(
+                ProviderCacheEntryModel.provider == provider,
+                ProviderCacheEntryModel.cache_key.in_(keys),
+                or_(
+                    ProviderCacheEntryModel.expires_at.is_(None),
+                    ProviderCacheEntryModel.expires_at > timestamp,
+                ),
+            )
+        )
+        records = {}
+        for model in rows:
+            with suppress(ValueError, RecursionError):
+                records[model.cache_key] = _provider_cache_record(model)
+        return records
+
     def upsert(
         self,
         *,

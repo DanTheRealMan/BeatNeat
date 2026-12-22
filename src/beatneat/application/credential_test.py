@@ -54,6 +54,7 @@ from beatneat.providers.credentials import (
 from beatneat.providers.http import (
     HttpTransport,
     LocalMirrorOrigin,
+    ProviderDeadlineError,
     ProviderHttpError,
     UrllibTransport,
 )
@@ -359,7 +360,7 @@ def test_stored_credential(
         if (
             isinstance(cause, TimeoutError)
             or (isinstance(cause, URLError) and isinstance(cause.reason, TimeoutError))
-            or str(error) == "Provider request exceeded its time limit."
+            or isinstance(error, ProviderDeadlineError)
         ):
             return result("timeout")
         return result("unreachable")

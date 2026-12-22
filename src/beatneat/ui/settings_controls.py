@@ -1502,7 +1502,11 @@ class SettingsControls(WindowController):
         self.path_naming_settings: PathNamingSettingsGroup | DeferredSettingsGroup = (
             self._add_settings_group(
                 form,
-                lambda settings: PathNamingSettingsGroup(settings, parent=self),
+                lambda settings: PathNamingSettingsGroup(
+                    settings,
+                    parent=self,
+                    rename=lambda: self._window.library_page.open_whole_rename(),
+                ),
                 "path_update_mode",
                 "naming_template",
                 "copy_shared_album_images",

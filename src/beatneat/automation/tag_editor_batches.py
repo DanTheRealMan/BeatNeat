@@ -209,6 +209,7 @@ class _ChunkSummary:
     fields: Counter[str]
     needs_research: int
     largest: int
+    conductor: Counter[str]
 
 
 def _digest(payload: Mapping[str, Any]) -> str:
@@ -313,12 +314,18 @@ class TagEditorBatches:
         file_pattern = controls.arguments.get("file_pattern")
         overwrite: bool | None = None
         edit: Sequence[TagAction] | TagNamePattern
+        only_manual = False
         if release:
             if not self.service.derived_writes_allowed():
                 raise ValueError("The Library writer is needed to preview missing release fields.")
             settings = self.service._settings()
             if controls.arguments.get("_release_options") != release_fill.options(settings):
                 raise ValueError("The release fields or backup choice changed. Preview again.")
+            if settings.fill_missing_conductor:
+                value = controls.arguments.get("conductor_only_manual")
+                if not isinstance(value, bool):
+                    raise ValueError(_STALE)
+                only_manual = value
         else:
             settings = self.editor._settings(
                 "names" if file_pattern is not None else "editor", count
@@ -375,7 +382,9 @@ class TagEditorBatches:
                 if release:
                     from beatneat.automation.release_fill import plan_chunk
 
-                    payload = plan_chunk(self.sessions, tracks, settings, room)
+                    payload = plan_chunk(
+                        self.sessions, tracks, settings, room, only_manual=only_manual
+                    )
                 else:
                     payload = self._plan_chunk(tracks, edit, settings)
                 self._store(f"plan:{plan}:{index}", payload, datetime.now(UTC) + retention)
@@ -402,6 +411,7 @@ class TagEditorBatches:
             self._unread_edits(plan, paths, [summary.digest for summary in summaries], controls),
             controls.arguments.get("navidrome_write_now", False),
             release=release,
+            only_manual=only_manual,
             deferred=deferred,
         )
         document.update(move_warnings.preview_tags(servers, edited))
@@ -492,6 +502,7 @@ class TagEditorBatches:
         write_now: bool,
         *,
         release: bool = False,
+        only_manual: bool = False,
         deferred: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         writes = sum(item.writes for item in summaries)
@@ -564,6 +575,29 @@ class TagEditorBatches:
                 header.update(deferred)
                 document.update(deferred)
             document["needs_research_count"] = sum(item.needs_research for item in summaries)
+            if choice.get("conductor"):
+                header["conductor_only_manual"] = only_manual
+                document["conductor_only_manual"] = only_manual
+                counts: Counter[str] = Counter()
+                for item in summaries:
+                    counts.update(item.conductor)
+                document["conductor_counts"] = {
+                    key: counts[key]
+                    for key in (
+                        "ready",
+                        "without_work",
+                        "needs_research",
+                        "retired",
+                        "unknown",
+                        "present",
+                        "conflict",
+                        "unsupported",
+                        "excluded",
+                        "manual",
+                        "full_auto",
+                        "unproven",
+                    )
+                }
             document["backup_retained"] = choice["retained"]
             if writes and backup is not None:
                 document["backup_bytes"] = planned_bytes
@@ -1113,8 +1147,13 @@ class TagEditorBatches:
         if not any(chunk["writes"] for chunk in header["chunks"]):
             raise ValueError("There are no changes to apply from this preview.")
         _require_name_overwrite(header.get("names_overwrite"), settings)
-        if "release_fill" in header and header["release_fill"] != release_fill.options(settings):
-            raise ValueError("The release fields or backup choice changed. Preview again.")
+        if "release_fill" in header:
+            if header["release_fill"] != release_fill.options(settings):
+                raise ValueError("The release fields or backup choice changed. Preview again.")
+            if settings.fill_missing_conductor and not isinstance(
+                header.get("conductor_only_manual"), bool
+            ):
+                raise ValueError(_STALE)
 
     def _claim(self, confirmation: str, controls: BatchControls) -> dict[str, Any]:
         """Bind the confirmation to one apply once: its first run, and the runs that continue
@@ -1154,6 +1193,20 @@ def _summary(payload: Mapping[str, Any]) -> _ChunkSummary:
     fields: Counter[str] = Counter(
         str(change["field"]) for item in writes for change in item.get("changes", ())
     )
+    needs_research = 0
+    conductor: Counter[str] = Counter()
+    for group in ("writes", "left_out", "unchanged"):
+        for row in payload.get(group, ()):
+            needs_research += bool(row.get("needs_research"))
+            if plan := row.get("conductor"):
+                # Unproven is a separate Full Auto outcome. Its internal conflict status
+                # keeps the field unwritable without counting the same refusal twice.
+                if plan.get("approval") != "unproven":
+                    conductor[plan["status"]] += 1
+                if plan.get("approval"):
+                    conductor[plan["approval"]] += 1
+                if plan["status"] == "ready" and not plan["has_work"]:
+                    conductor["without_work"] += 1
     return _ChunkSummary(
         writes=len(writes),
         left_out=len(payload.get("left_out") or []),
@@ -1162,11 +1215,8 @@ def _summary(payload: Mapping[str, Any]) -> _ChunkSummary:
         largest=max((int(item.get("size_bytes") or 0) for item in writes), default=0),
         digest=_digest(payload),
         fields=fields,
-        needs_research=sum(
-            bool(row.get("needs_research"))
-            for group in ("writes", "left_out", "unchanged")
-            for row in payload.get(group, ())
-        ),
+        needs_research=needs_research,
+        conductor=conductor,
     )
 
 
@@ -1184,6 +1234,7 @@ def _public(group: str, rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any
         "sources",
         "notes",
         "song_artists",
+        "conductor",
         "needs_research",
     )
     return [{key: row[key] for key in visible if key in row} for row in rows]

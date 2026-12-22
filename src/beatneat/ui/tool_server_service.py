@@ -145,6 +145,7 @@ _INVOKE: Final = frozenset(
         "library.tags.apply",
         "review.letters.preview",
         "review.letters.execute",
+        "library.conductor_research.run",
         "library.tags.release.preview",
         "library.tags.batch.preview",
         "library.tags.batch.items",
@@ -212,6 +213,7 @@ _SUBMIT_RUNS: Final = frozenset(
         "library.tempo_key.batch.measure",
         "library.tempo_key.batch.execute",
         "library.mood.batch.measure",
+        "library.conductor_research.run",
         "library.tags.release.preview",
         "library.tags.batch.preview",
         "library.tags.batch.apply",
@@ -248,7 +250,7 @@ class ToolServerService:
     ) -> dict[str, Any]:
         if operation not in _INVOKE:
             raise DesktopServerUnavailable(server_read_only_reason("run this action"))
-        if operation == "review.letters.preview":
+        if operation in {"review.letters.preview", "library.conductor_research.run"}:
             return self._server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
         if operation == "review.letters.execute":
             receipt = self._server.run_operation(

@@ -4,9 +4,9 @@ BeatNeat hilft Ihnen, Ihre Musiksammlung zu ordnen. Bitte vergleichen Sie die de
 
 Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor den Varianten zeigen, welche Form bei welcher Anzahl erscheint.
 
-## 1. Warnungen und Bestätigungen (1845)
+## 1. Warnungen und Bestätigungen (1915)
 
-### Zuerst prüfen · mögliche Datenverluste (447)
+### Zuerst prüfen · mögliche Datenverluste (455)
 
 #### Start
 
@@ -79,6 +79,14 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 2029 | Remove the exported lyrics file | Exportierte Liedtextdatei entfernen |
 | 2030 | Restore the original song | Ursprünglichen Titel wiederherstellen |
 | 2031 | BeatNeat checks the file and its backup first. A file that changed stays in place. | BeatNeat prüft zuerst die Datei und ihre Sicherung. Eine geänderte Datei bleibt erhalten. |
+| 2214 | Preview the saved pattern in every library folder. Selections and filters have no effect. | Das gespeicherte Muster in allen Bibliotheksordnern prüfen. Auswahl und Filter haben keinen Einfluss. |
+| 2215 | Also keep a copy of every song | Auch eine Kopie jedes Titels behalten |
+| 2216 | Undo can move an unchanged song back. Without a copy, it cannot recover a lost or damaged song. | Rückgängig kann einen unveränderten Titel zurückverschieben. Ohne Kopie kann ein verlorener oder beschädigter Titel nicht wiederhergestellt werden. |
+| 2217 | BeatNeat keeps verified copies for Undo. Audio and tags stay the same. | BeatNeat behält geprüfte Kopien zum Rückgängigmachen. Ton und Tags bleiben gleich. |
+| 2220 | Rename {songs} in {albums}? | {songs} in {albums} umbenennen? |
+| 2224 | Undo this album | Umbenennen dieses Albums rückgängig machen |
+| 2225 | Move this album back to its earlier paths. | Dieses Album an seine früheren Pfade zurückverschieben. |
+| 2226 | This album moved without a copy. Undo requires the same unchanged files. | Dieses Album wurde ohne Kopie verschoben. Rückgängig erfordert dieselben unveränderten Dateien. |
 
 #### Duplikate
 
@@ -500,7 +508,7 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 397 | If the sound differs or cannot be compared after an outside edit, listen to the song and approve it again if the proposal fits. | Wenn der Titel nach einer externen Änderung anders klingt oder sich der Ton nicht vergleichen lässt, hören Sie ihn an. Geben Sie ihn erneut frei, wenn der Vorschlag passt. |
 | 2102 | This library was last used by a newer BeatNeat. Open it with that version, or go back with the backup from before the update. | Diese Bibliothek wurde zuletzt mit einer neueren Version von BeatNeat verwendet. Öffnen Sie die Bibliothek mit dieser Version oder nutzen Sie für die Rückkehr die Sicherung, die Sie vor dem Update erstellt haben. |
 
-### Weitere Warnungen und Bestätigungen (1398)
+### Weitere Warnungen und Bestätigungen (1460)
 
 #### Start
 
@@ -528,10 +536,10 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 2111 | Tag edit undone | Tag-Änderung rückgängig gemacht |
 | 2112 | Repairing garbled letters | Fehlerhafte Zeichen werden korrigiert |
 | 2113 | Garbled letters repaired | Fehlerhafte Zeichen korrigiert |
-| 2114 | Checking disc titles, sort names and artist lists | CD-Titel, Sortiernamen und Interpretenlisten werden geprüft |
-| 2115 | Disc titles, sort names and artist lists preview | Vorschau für CD-Titel, Sortiernamen und Interpretenlisten |
-| 2116 | Filling disc titles, sort names and artist lists | CD-Titel, Sortiernamen und Interpretenlisten werden ergänzt |
-| 2117 | Disc titles, sort names and artist lists filled | CD-Titel, Sortiernamen und Interpretenlisten ergänzt |
+| 2114 | Checking disc titles, sort names, artist lists and conductors | CD-Titel, Sortiernamen, Interpretenlisten und Dirigenten werden geprüft |
+| 2115 | Disc titles, sort names, artist lists and conductors preview | Vorschau für CD-Titel, Sortiernamen, Interpretenlisten und Dirigenten |
+| 2116 | Filling disc titles, sort names, artist lists and conductors | CD-Titel, Sortiernamen, Interpretenlisten und Dirigenten werden ergänzt |
+| 2117 | Disc titles, sort names, artist lists and conductors filled | CD-Titel, Sortiernamen, Interpretenlisten und Dirigenten ergänzt |
 | 2118 | Songs | Titel |
 
 #### Prüfen
@@ -827,6 +835,33 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 2147 | MusicBrainz has no ID for one of the artists. | Für einen der Interpreten fehlt die MusicBrainz-ID. |
 | 2148 | Another tag in the file also holds the artist. | Ein weiterer Tag in der Datei enthält ebenfalls den Interpreten. |
 | 2149 | The old list was removed. This file's tag version can't hold a new one. | Die alte Liste wurde entfernt. Die Tag-Version dieser Datei kann keine neue Liste speichern. |
+| 2160 | Conductor | Dirigent |
+| 2161 | One conductor on the approved MusicBrainz recording. | MusicBrainz nennt für die freigegebene Aufnahme genau einen Dirigenten. |
+| 2162 | Needs research first. No current performance credits for this recording. | Zuerst ist eine Recherche nötig. Für diese Aufnahme fehlen aktuelle Angaben zu den Mitwirkenden. |
+| 2163 | MusicBrainz lists no conductor for this recording. | MusicBrainz nennt für diese Aufnahme keinen Dirigenten. |
+| 2164 | The file already has a conductor. | Die Datei enthält bereits eine Angabe zum Dirigenten. |
+| 2165 | Check the recording and conductor credits in Review. | Kontrollieren Sie in der Überprüfung die Aufnahme und die Angaben zum Dirigenten. |
+| 2166 | This file does not support a conductor tag. | Diese Datei unterstützt kein Tag für den Dirigenten. |
+| 2167 | Left out by Only songs I approved myself. | Durch „Nur Titel, die ich selbst freigegeben habe“ ausgeschlossen. |
+| 2168 | Full Auto found the work, but not exactly this recording. | Full Auto hat das Werk gefunden, konnte aber die genaue Aufnahme nicht bestätigen. |
+| 2169 | The audio fingerprint confirms the recording chosen by Full Auto. | Der Audiofingerabdruck bestätigt die von Full Auto gewählte Aufnahme. |
+| 2170 | The position on the release confirms the recording chosen by Full Auto. | Die Position auf der Veröffentlichung bestätigt die von Full Auto gewählte Aufnahme. |
+| 2171 | No linked work. | Kein Werk verknüpft. |
+| 2172 | MusicBrainz recording | MusicBrainz-Aufnahme |
+| 2173 | Conductor · Added {changed} · Left as they are {kept} | Dirigent · Ergänzt {changed} · Unverändert {kept} |
+| 2180 | At least two conductors are credited on this recording. Check it in Review. | Für diese Aufnahme sind mindestens zwei Dirigenten angegeben. Kontrollieren Sie die Aufnahme in der Überprüfung. |
+| 2181 | The file already has a conductor in another field ({field}). | Die Datei enthält bereits eine Angabe zum Dirigenten in einem anderen Feld ({field}). |
+| 2182 | This recording is a medley. Check the conductor in Review. | Diese Aufnahme ist ein Medley. Kontrollieren Sie den Dirigenten in der Überprüfung. |
+| 2183 | The credit may cover only part of the recording. Check it in Review. | Die Angabe gilt möglicherweise nur für einen Teil der Aufnahme. Kontrollieren Sie sie in der Überprüfung. |
+| 2184 | The conductor has a special role, such as guest or assistant. Check it in Review. | Der Dirigent hat eine besondere Rolle, etwa als Gast oder Assistent. Kontrollieren Sie die Angabe in der Überprüfung. |
+| 2185 | At least two spellings in your library match this conductor. Choose one in Artist name spellings. | In Ihrer Bibliothek gibt es mindestens zwei Schreibweisen für diesen Dirigenten. Wählen Sie unter „Schreibweisen von Interpreten“ eine davon aus. |
+| 2186 | This recording has at least two linked works. Check the conductor in Review. | Mit dieser Aufnahme sind mindestens zwei Werke verknüpft. Kontrollieren Sie den Dirigenten in der Überprüfung. |
+| 2200 | After this Undo, {songs} will stay in {folder} without {picture}. | Nach dem Rückgängigmachen ist der Ordner {folder} ohne {picture}. Das betrifft {songs}. |
+| 2201 | The picture is still in {folder}. | Das Bild ist noch in {folder}. |
+| 2202 | MusicBrainz no longer has this recording. Check the song's identification in Review. | MusicBrainz führt diese Aufnahme nicht mehr. Prüfen Sie die Zuordnung des Titels in der Überprüfung. |
+| 2203 | Songs whose recording is no longer at MusicBrainz: {n} | Titel, deren Aufnahme bei MusicBrainz fehlt: {n} |
+| 2210 | MusicBrainz credits the same conductor more than once. Check the recording in Review. | MusicBrainz nennt denselben Dirigenten mehrmals. Kontrollieren Sie die Aufnahme in der Überprüfung. |
+| 2211 | This approval specifies exact tag values. It cannot supply a conductor. | Diese Freigabe legt genaue Tag-Werte fest. Der Dirigent lässt sich daraus nicht ableiten. |
 
 #### Bibliothek
 
@@ -908,8 +943,8 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 672 | Wait for the conflicting active task to finish. | Warten Sie, bis die laufende Aufgabe abgeschlossen ist. |
 | 673 | 1 · A cover chosen in Review could not be fetched when {n} track was written, so it keeps the previous cover.<br>2 · A cover chosen in Review could not be fetched when {n} tracks were written, so they keep the previous cover. | 1 · Beim Schreiben von {n} Titel konnte das unter „Prüfen“ gewählte Cover nicht abgerufen werden. Der Titel behält sein bisheriges Cover.<br>2 · Beim Schreiben von {n} Titeln konnte das unter „Prüfen“ gewählte Cover nicht abgerufen werden. Die Titel behalten ihr bisheriges Cover. |
 | 674 | Review and write front covers for selected tracks without a Review candidate: an image file, an image URL with its SHA-256, a reviewed-cover store pin or a discovered image. Preview, confirm, write; Undo is available. | Frontcover für Titel ohne Vorschlag in der Prüfung prüfen und schreiben. Wählen Sie eine Bilddatei, eine Bildadresse mit SHA-256, ein vorgemerktes geprüftes Cover oder ein gefundenes Bild. Vorschau, Bestätigung und Schreiben. Rückgängig verfügbar. |
-| 1900 | Fill missing disc titles, sort names and artist lists | Fehlende CD-Titel, Sortiernamen und Interpretenlisten ergänzen |
-| 1902 | In Settings, turn on Fill missing disc titles, Fill missing sort names or Save each song artist separately first. | Aktivieren Sie in den Einstellungen zuerst „CD-Titel“, „Fehlende Sortiernamen ergänzen“ oder „Jeden Interpreten eines Titels einzeln speichern“. |
+| 1900 | Fill missing disc titles, sort names, artist lists and conductors | Fehlende CD-Titel, Sortiernamen, Interpretenlisten und Dirigenten ergänzen |
+| 1902 | In Settings, turn on Fill missing disc titles, Fill missing sort names, Save each song artist separately or Fill missing conductor first. | Aktivieren Sie in den Einstellungen zuerst „CD-Titel“, „Fehlende Sortiernamen ergänzen“, „Jeden Interpreten eines Titels einzeln speichern“ oder „Fehlenden Dirigenten ergänzen“. |
 | 1903 | Selected songs ({n}) | Ausgewählte Titel ({n}) |
 | 1904 | Whole library | Gesamte Mediathek |
 | 1905 | Songs to check | Zu prüfende Titel |
@@ -966,6 +1001,39 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 2038 | Lyrics of {title} | Liedtext von {title} |
 | 2039 | Earlier lyrics file: {path} | Frühere Liedtextdatei: {path} |
 | 2040 | Turn this on to save the lyrics in a song as an .lrc or .txt file, or to fill an empty lyrics tag from such a file. | Aktivieren Sie diese Option, um den Liedtext eines Titels als .lrc- oder .txt-Datei zu speichern oder ein leeres Liedtextfeld aus einer solchen Datei zu füllen. |
+| 2174 | Only songs I approved myself | Nur Titel, die ich selbst freigegeben habe |
+| 2175 | This choice affects conductors only. | Diese Auswahl gilt nur für Dirigenten. |
+| 2176 | Conductors to add {ready} · Need research {research} · No known conductor {unknown} · Already present {present} · Check in Review {conflict} · Unsupported {unsupported} · Filtered out {excluded} | Dirigenten ergänzen {ready} · Recherche nötig {research} · Kein Dirigent bekannt {unknown} · Schon vorhanden {present} · Zu prüfen {conflict} · Nicht unterstützt {unsupported} · Herausgefiltert {excluded} |
+| 2177 | Approved by you {manual} · Full Auto with proof {automatic} · Full Auto without proof {unproven} | Von Ihnen freigegeben {manual} · Full Auto mit Nachweis {automatic} · Full Auto ohne Nachweis {unproven} |
+| 2178 | No linked work {n} of {ready}. Some may be songs with an orchestra. | Bei {n} von {ready} Titeln ist kein Werk verknüpft. Darunter können Lieder mit Orchester sein. |
+| 2187 | Research conductors | Dirigenten recherchieren |
+| 2188 | No approved recordings need new performance credits. | Keine genehmigten Aufnahmen brauchen neue Angaben zur Aufführung. |
+| 2189 | Look up these recordings at MusicBrainz now? Only recording IDs are sent. | Diese Aufnahmen jetzt bei MusicBrainz nachschlagen? Nur die Aufnahme-IDs werden gesendet. |
+| 2190 | Researching conductors… | Dirigenten werden recherchiert… |
+| 2191 | Your setting keeps automatic lookups to saved answers. This lookup leaves it unchanged. | Automatische Abfragen nutzen nur gespeicherte Antworten. Diese Einstellung bleibt unverändert. |
+| 2192 | Recordings needing research: {n} | Aufnahmen mit Recherchebedarf: {n} |
+| 2193 | 1 · Refreshed {n} recording.<br>2 · Refreshed {n} recordings. | 1 · {n} Aufnahme aktualisiert.<br>2 · {n} Aufnahmen aktualisiert. |
+| 2194 | The public service may answer if the mirror is unavailable. | Ist der Spiegelserver nicht erreichbar, kann der öffentliche Dienst antworten. |
+| 2195 | BeatNeat tries your MusicBrainz mirror first. | BeatNeat fragt zuerst Ihren MusicBrainz-Spiegelserver ab. |
+| 2196 | Turn on online lookups and MusicBrainz in Settings, then count again. | Aktivieren Sie Online-Abfragen und MusicBrainz in den Einstellungen und zählen Sie erneut. |
+| 2197 | Choose Research conductors again to count the remaining recordings. | Wählen Sie erneut Dirigenten recherchieren, um die übrigen Aufnahmen zu zählen. |
+| 2198 | The lookup stopped because the service is unavailable. | Die Abfrage wurde gestoppt, weil der Dienst nicht erreichbar ist. |
+| 2199 | Turn on MusicBrainz work lookups in Settings, then count again. | Aktivieren Sie die Werksuche bei MusicBrainz in den Einstellungen und zählen Sie erneut. |
+| 2204 | {n} recordings are no longer at MusicBrainz. | {n} Aufnahmen sind nicht mehr bei MusicBrainz verzeichnet. |
+| 2205 | One recording is no longer at MusicBrainz. | Eine Aufnahme ist nicht mehr bei MusicBrainz verzeichnet. |
+| 2212 | 1 · {n} still needs research.<br>2 · {n} still need research. | 1 · {n} Aufnahme muss noch recherchiert werden.<br>2 · {n} Aufnahmen müssen noch recherchiert werden. |
+| 2213 | Choose Preview to check the songs. | Prüfen Sie die Titel mit Vorschau. |
+| 2218 | Albums that require copies anyway: {n} | Alben, die immer Kopien benötigen: {n} |
+| 2219 | Recovery folder · Files: {files} · {size} | Wiederherstellungsordner · Dateien: {files} · {size} |
+| 2221 | This preview is incomplete. Preview again before renaming. | Diese Vorschau ist unvollständig. Vor dem Umbenennen erneut prüfen. |
+| 2222 | Wait for the active task to finish. | Warten Sie, bis der laufende Vorgang beendet ist. |
+| 2223 | Rename stopped. Check Activity for completed albums and Undo. | Umbenennen angehalten. Fertige Alben und Rückgängig finden Sie in Aktivität. |
+| 2227 | Verify the files and refuse any occupied return path. | Dateien prüfen und belegte Rückwege ablehnen. |
+| 2228 | Activity keeps the record of this Undo. | Diese Rücknahme bleibt in Aktivität verzeichnet. |
+| 2229 | 1 · {n} approved song goes back to Review.<br>2 · {n} approved songs go back to Review. | 1 · {n} freigegebener Titel geht zurück in die Prüfung.<br>2 · {n} freigegebene Titel gehen zurück in die Prüfung. |
+| 2230 | Preview skips full song reads. During Rename, one full read of the songs to move covers {size}. The first albums give the read speed for estimating time left. | Die Vorschau liest keine Titel vollständig. Beim Umbenennen umfasst ein vollständiger Lesedurchgang {size}. Aus dem Lesetempo der ersten Alben ergibt sich die geschätzte Restzeit. |
+| 2231 | At the last measured speed, that read takes {duration}. | Bei der zuletzt gemessenen Geschwindigkeit dauert dieser Durchgang {duration}. |
+| 2232 | Keeping copies of every song is unavailable in this preview. | In dieser Vorschau ist es nicht möglich, Kopien aller Titel zu behalten. |
 
 #### Duplikate
 
@@ -1920,6 +1988,8 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 1968 | Garbled letters | Zeichenfehler |
 | 2120 | Save each song artist separately | Jeden Interpreten eines Titels einzeln speichern |
 | 2121 | Navidrome, Kodi, Music Assistant and Emby read this list. Jellyfin reads it when its library option Prefer non-standard artists tag is on. | Navidrome, Kodi, Music Assistant und Emby lesen diese Liste. Jellyfin liest sie, wenn in der Bibliothek die Option „Prefer non-standard artists tag“ aktiviert ist. |
+| 2140 | Fill missing conductor | Fehlenden Dirigenten ergänzen |
+| 2141 | Use one confirmed conductor from the approved recording in manual Apply and Fill. | Beim manuellen Anwenden und Ergänzen eine bestätigte Dirigentin oder einen bestätigten Dirigenten der freigegebenen Aufnahme übernehmen. |
 
 #### Einrichtung
 
@@ -1945,15 +2015,15 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 1701 | Close | Schließen |
 | 1702 | Show all {count} notes | Alle {count} Hinweise anzeigen |
 
-## 2. Übrige Texte nach Seite (8834)
+## 2. Übrige Texte nach Seite (8871)
 
 | Seite | Anzahl |
 | --- | ---: |
 | [Start](../de.po) | 657 |
 | [Prüfen](../de.po) | 1069 |
-| [Bibliothek](../de.po) | 911 |
+| [Bibliothek](../de.po) | 936 |
 | [Duplikate](../de.po) | 851 |
-| [Aktivität](../de.po) | 684 |
+| [Aktivität](../de.po) | 696 |
 | [Werkzeuge](../de.po) | 2755 |
 | [Analysen](../de.po) | 1246 |
 | [Einstellungen](../de.po) | 180 |

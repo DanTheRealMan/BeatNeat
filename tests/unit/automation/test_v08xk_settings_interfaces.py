@@ -44,7 +44,7 @@ LOCAL = {"cache_space_warning_percent": 20, "cache_space_danger_percent": 8}
 
 
 def test_the_fields_and_their_defaults() -> None:
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v112"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v113"
     assert set(V08XK_PROFILE_FIELDS) == set(PORTABLE)
     assert set(V08XK_MACHINE_LOCAL_FIELDS) == set(LOCAL)
     assert set(LOCAL) <= settings_profile._MACHINE_LOCAL_FIELDS
@@ -135,6 +135,7 @@ def test_profiles_carry_the_rules_and_keep_the_thresholds(tmp_path: Path) -> Non
         | settings_profile.V0920_PROFILE_FIELDS
         | settings_profile.V0940_PROFILE_FIELDS
         | settings_profile.V0950_PROFILE_FIELDS
+        | settings_profile.V0960_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["settings"]["duplicate_copies_analysis_workers"] = 3

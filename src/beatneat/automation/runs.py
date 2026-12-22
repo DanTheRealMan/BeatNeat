@@ -434,6 +434,12 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
     ),
     # 0.8.58: a large tag edit plans and writes chunks of 256 tracks; it stops between chunks
     # and Continue plans or writes only the chunks not done yet (one confirmation, one Undo).
+    "library.rename.batch.preview": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
+    ),
+    "library.rename.batch.execute": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
+    ),
     "library.tags.batch.preview": RunSpec(
         hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
     ),
@@ -1039,6 +1045,8 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
         resume="all_new_confirmation",
         preview="library.recovery.restore.preview",
     ),
+    # A fresh count and consent cover only the remaining recording IDs after Stop.
+    "library.conductor_research.run": RunSpec(hooks="items", items=None, stop="between_items"),
     # 0.8.37 part AI: the AI research report and the cover reading stop between tracks (each
     # answer is stored as it arrives); Continue runs them again with the same arguments and the
     # answered tracks are skipped without sending anything.
@@ -2251,7 +2259,11 @@ class _RunState:
             eta = self.scope.eta_seconds()
             eta_seconds = None if eta is None else round(eta)
         running = self.status == "running"
-        if running and self.operation == "library.changed_files.run" and position:
+        if (
+            running
+            and self.operation in {"library.changed_files.run", "library.rename.batch.execute"}
+            and position
+        ):
             eta_seconds = position.get("eta_seconds")
         unit_name = run_kind(
             self.operation, release_fill=self.arguments.get("_release_fill") is True
@@ -2867,11 +2879,27 @@ class OperationRunManager:
         return removed
 
     def recover_interrupted(self) -> list[str]:
-        """Startup recovery: runs another process left queued or running become interrupted."""
+        """End abandoned runs at startup, honouring stored Cancels in the same transaction."""
 
-        return list(
-            self._write(lambda repository: repository.mark_interrupted(keep_owner=self.owner))
-        )
+        def recover(repository: OperationRunRepository) -> list[str]:
+            cancelled = repository.claim_abandoned_cancellations(keep_owner=self.owner)
+            for run_id, operation in cancelled.items():
+                if (discard := self._discard_hooks.get(operation)) is not None:
+                    # Keep the receipt and Undo for any entries sent before the crash.
+                    row = repository.get(run_id)
+                    if row is None:
+                        raise LookupError(f"Unknown operation run: {run_id}")
+                    receipt = discard(
+                        repository.connection, row.arguments, public_result(operation, row.result)
+                    )
+                    repository.update(run_id, result=receipt)
+            interrupted = repository.mark_interrupted(keep_owner=self.owner)
+            for run_id, operation in cancelled.items():
+                if operation == "library.changed_files.run":
+                    discard_comparison_progress(repository.connection, run_id)
+            return interrupted
+
+        return list(self._write(recover))
 
     # ---- resume after a restart (0.7.92) ---------------------------------------------------------
     def request_restart_resume(self) -> None:
@@ -3399,11 +3427,15 @@ class OperationRunManager:
                     now=state.submitted_at,
                     continues=resumed_from,
                 ):
-                    # 0.8.61: another Continue (or a Cancel) claimed the interrupted run first.
+                    # The parent could have disappeared before the claim. Only report a
+                    # competing Continue or Cancel for the exact run of this operation.
                     previous = repository.get(str(resumed_from))
-                    raise _AlreadyContinued(
-                        None if previous is None else repository.continuation_of(previous)
-                    )
+                    if previous is None or previous.operation != operation:
+                        raise ValueError(
+                            f"Operation run {resumed_from} changed while it was being continued. "
+                            "Try again."
+                        )
+                    raise _AlreadyContinued(repository.continuation_of(previous))
                 if browser_apply is not None:
                     consents = repository.browser_apply_consents
                     consents.record(run_id, browser_apply.consent)
@@ -4240,6 +4272,8 @@ class OperationRunManager:
                 )
             )
         ):
+            if row.control == "cancel":
+                return "cancelled", "cancelled"
             return "interrupted", "process_ended"
         return row.status, None
 
@@ -4334,6 +4368,11 @@ class OperationRunManager:
                     state.progress_dirty = True
                     state.changed.notify_all()
         if state is not None:
+            if outcome == "cancel_requested":
+                # Keep the local signal immediate, including for a before-write boundary.
+                # Never wait for SQLite holding the worker's lock. Acknowledge only after
+                # the request or its terminal outcome is durable for this exact segment.
+                outcome = self._store_live_cancel(run_id, state.segment)
             self._activity.notify_change()  # wake a queued run's wait
             return _answer(self.document(run_id), outcome)
         if running_segment is not None:
@@ -4403,6 +4442,23 @@ class OperationRunManager:
                 # The same request (or a drain's pause) is stored already.
                 return _answer(self.document(run_id), f"{control}_requested")
         raise ValueError(f"Operation run {run_id} changed while it was being {verb}. Try again.")
+
+    def _store_live_cancel(self, run_id: str, segment: int) -> str:
+        if self._request_control(run_id, "cancel", segment):
+            return "cancel_requested"
+        # Another client stored Cancel first, or the worker reached a boundary while
+        # the request was being saved. Never carry that request into a new segment.
+        row = self._require_row(run_id)
+        if row.segment == segment:
+            if row.control == "cancel" or row.status == "cancelled":
+                return "cancel_requested"
+            if row.status == "completed":
+                return "cancel_already_completed"
+            if row.status == "failed":
+                return "cancel_already_finished"
+            if row.status == "paused" and self._cancel_paused(row):
+                return "cancelled"
+        raise ValueError(f"Operation run {run_id} changed while it was being cancelled. Try again.")
 
     def _take_pause(self, row: RunRow) -> bool:
         """T1013d: the user's Pause of a run its schedule paused: the paused segment's stop
@@ -4860,6 +4916,11 @@ class OperationRunManager:
             raise ValueError("Continue uses the original saved view and CSV destination.")
         if row.operation == "library.decode_verify.audit" and extra:
             raise ValueError("Continue uses the original Full decode check scope and options.")
+        if (
+            row.operation in {"library.rename.batch.preview", "library.rename.batch.execute"}
+            and extra
+        ):
+            raise ValueError("Continue uses the original Rename scope and copy choice.")
         if row.operation == "library.tempo_key.batch.execute" and extra:
             raise ValueError("Continue uses the original BPM and key confirmation and tracks.")
         if (
@@ -5347,7 +5408,7 @@ class OperationRunManager:
                 if status == "interrupted" and _keeps_users_pause(row)
                 else pause_origin_of(row.control, row.pause_origin)
             ),
-            "stop_reason": row.stop_reason,
+            "stop_reason": reason if status == "cancelled" and reason else row.stop_reason,
             "paused_at": _paused_at(status, row.segments),
             "segment": row.segment,
             "arguments": row.arguments,

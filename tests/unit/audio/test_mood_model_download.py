@@ -13,7 +13,7 @@ from beatneat.providers.http import (
     HttpRequest,
     HttpResponse,
     ProviderHttpError,
-    ProviderResponseError,
+    ProviderResponseSizeError,
     UrllibTransport,
 )
 
@@ -143,9 +143,11 @@ def test_pinned_transport_streams_success_within_exact_limit(monkeypatch) -> Non
     monkeypatch.setattr(
         transport._opener, "open", lambda *args, **kwargs: Response(b"unbounded bytes")
     )
-    with pytest.raises(ProviderResponseError, match="download exceeded"):
+    with pytest.raises(ProviderResponseSizeError, match="download exceeded"):
         transport.download(request, oversized.write)
     assert oversized.getvalue() == b""
+    with pytest.raises(ProviderResponseSizeError, match="response exceeded"):
+        transport.send(request)
 
 
 def test_mood_setup_can_resume_after_interruption(tmp_path: Path, monkeypatch) -> None:

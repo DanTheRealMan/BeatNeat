@@ -873,6 +873,7 @@ class TagEditorOperations:
         *,
         proofs: tuple[tuple[_Write, LetterRepair], ...] = (),
         release_approval: str | None = None,
+        conductor_only_manual: bool = False,
         lyric_file: _LyricFile | None = None,
     ) -> None:
         if proofs and release_approval is not None:
@@ -918,17 +919,27 @@ class TagEditorOperations:
                     current = decisions(session, records).get(write.inventory_id)
                     if len(writes) != 1 or not current or current.id != release_approval:
                         raise ValueError("The approved release changed. Preview again.")
-                    if "song_artists" in dict(patch.fields):
+                    additions = dict(patch.fields)
+                    if "song_artists" in additions or "conductor" in additions:
                         from beatneat.application.release_fill import plan as plan_fill
 
-                        checked = plan_fill(session, settings, record, current)
-                        if (
+                        checked = plan_fill(
+                            session, settings, record, current, only_manual=conductor_only_manual
+                        )
+                        if "song_artists" in additions and (
                             not settings.fill_missing_song_artists
                             or checked.patch != patch
                             or not checked.song_artists
                             or checked.song_artists != manifest.managed_values.song_artists
                         ):
                             raise ValueError("The approved artist credit changed. Preview again.")
+                        if "conductor" in additions and (
+                            not settings.fill_missing_conductor
+                            or checked.patch != patch
+                            or checked.conductor_write is None
+                            or checked.conductor_write != manifest.managed_values.conductor
+                        ):
+                            raise ValueError("The conductor credit changed. Preview again.")
                 elif release_approval is not None:
                     raise ValueError(_STALE)
                 if lyric_file is not None:

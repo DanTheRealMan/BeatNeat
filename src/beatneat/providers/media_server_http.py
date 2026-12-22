@@ -15,6 +15,7 @@ from beatneat.providers.http import (
     HttpRequest,
     HttpResponse,
     HttpTransport,
+    ProviderDeadlineError,
     ProviderHttpError,
     ProviderResponseError,
     UrllibTransport,
@@ -279,7 +280,7 @@ def _provider_failure_reason(error: ProviderHttpError) -> str:
     if error.failure_kind == "policy":
         return "address"
     if error.status is None and error.failure_kind == "network":
-        if str(error) == "Provider request exceeded its time limit.":
+        if isinstance(error, ProviderDeadlineError):
             return "slow"
         return _connection_failure_reason(error.__cause__)
     return "failed"

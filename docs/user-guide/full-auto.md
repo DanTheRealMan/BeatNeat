@@ -103,6 +103,9 @@ With [Save each song artist separately](review-and-apply.md#save-each-song-artis
 on, Full Auto can update a collaboration’s artist list when it writes other tags. Check
 Activity for the names. A personal list stays in place and the song can still go ahead.
 
+Full Auto leaves the conductor field alone. Afterwards you can [preview missing conductors](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)
+for songs where the fingerprint or the position on the release confirms the exact recording.
+
 ### How Full Auto chooses an album folder
 
 If your folder pattern includes a year, edition or release type, Full Auto checks

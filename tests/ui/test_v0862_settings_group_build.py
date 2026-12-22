@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QThread
 from PySide6.QtWidgets import QApplication, QFormLayout, QWidget
+from tests.ui.progress_wait import wait_for_progress
 
 from beatneat.config import UserSettings
 from beatneat.db.engine import create_database, create_session_factory
@@ -49,7 +50,9 @@ def workspace(qtbot: Any, tmp_path: Path) -> Iterator[SettingsWorkspace]:
     workspace = window.settings_workspace
     current = workspace.group_stack.currentIndex()
     try:
-        qtbot.waitUntil(lambda: workspace._groups[current].attached, timeout=30_000)
+        wait_for_progress(
+            qtbot, lambda: workspace._groups[current].attached, lambda: len(workspace._form_editors)
+        )
         yield workspace
     finally:
         window.close()
@@ -96,7 +99,7 @@ def test_first_category_open_shows_its_heading_before_building_rows(
             finished = len(rows)
 
         workspace._group_build_timer.timeout.connect(count_turn)
-        qtbot.waitUntil(lambda: group.attached, timeout=30_000)
+        wait_for_progress(qtbot, lambda: group.attached, lambda: len(rows))
         assert len(rows) > 30 and sum(turns) == len(rows)
         assert 0 < max(turns) <= 20
         assert sum(count > 0 for count in turns) >= 3
@@ -132,7 +135,9 @@ def test_switch_suspends_the_build_and_open_setting_finishes_the_target(
     assert not group.attached
 
     workspace.group_index.setCurrentRow(covers)
-    qtbot.waitUntil(lambda: workspace._groups[covers].attached, timeout=30_000)
+    wait_for_progress(
+        qtbot, lambda: workspace._groups[covers].attached, lambda: len(workspace._form_editors)
+    )
     assert not group.attached and not group.page.isVisible()
 
     name = SETTINGS_BY_FIELD["album_choice_same_day_duet_albums"].control

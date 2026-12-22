@@ -13,6 +13,7 @@ import json
 import os
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -1321,6 +1322,17 @@ def test_a_named_check_saves_and_reports_under_the_sensitivity_chosen_when_it_sa
     assert (row.rules, row.status) == ("strict", "damaged")
 
 
+def _save_original_decode(store: DecodeVerifyStore, path: Path) -> None:
+    """Give the first decode a distinct time without sleeping between saves."""
+    from unittest.mock import patch
+
+    from beatneat.db import decode_verify_repository
+
+    with patch.object(decode_verify_repository, "datetime", wraps=datetime) as clock:
+        clock.now.return_value = datetime(2001, 1, 1, tzinfo=UTC)
+        store.put_many([_earlier(path, decode_errors=1)])
+
+
 def test_a_full_save_while_judging_again_is_saved_under_the_chosen_sensitivity(
     library: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1334,7 +1346,7 @@ def test_a_full_save_while_judging_again_is_saved_under_the_chosen_sensitivity(
     service, _music, files, _decoder = library
     path = files[0]
     store = _store(service)
-    store.put_many([_earlier(path, decode_errors=1)])
+    _save_original_decode(store, path)
     service.update_settings({"decode_verify_sensitivity": "strict"})
     saved_at = _row(service, path).verified_at
     refreshed = _earlier(path, decode_errors=1)  # a full check judged under Standard
@@ -2011,7 +2023,7 @@ def test_a_full_save_while_judging_again_converges_on_the_next_verify(
     service, _music, files, _decoder = library
     path = files[0]
     store = _store(service)
-    store.put_many([_earlier(path, decode_errors=1)])
+    _save_original_decode(store, path)
     _choose(service, "strict")
     saved_at = _row(service, path).verified_at
     if identity_changes:

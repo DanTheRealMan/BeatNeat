@@ -1,5 +1,6 @@
 """A tempo and key run freezes eligible tracks and returns read-only evidence."""
 
+import os
 import socket
 import sys
 from contextlib import closing
@@ -325,7 +326,7 @@ def test_continue_keeps_the_counted_scope_and_measurement_checkpoint(
         batch = TempoKeyBatchOperations(service)
         scope = TempoKeyScope(folder=first.parent)
         controls = _Controls("3" * 32, batch.arguments_for_measurement(scope), stop_after=1)
-        _record_run(service, controls, owner_pid=42 if state == "dead_owner" else None)
+        _record_run(service, controls, owner_pid=os.getpid() + 1 if state == "dead_owner" else None)
         paused = batch.measure(scope, controls)
         assert paused["stopped"] is True
         assert paused["completed_count"] == 1

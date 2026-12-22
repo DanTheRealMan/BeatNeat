@@ -9,9 +9,12 @@ them to tell the song's composer from its performer. One lookup per recording
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -20,20 +23,25 @@ from beatneat.domain.classical_tags import ClassicalTags
 from beatneat.providers.cache import ProviderCache
 from beatneat.providers.http import HttpRequest, JsonHttpClient, ProviderResponseError
 
+if TYPE_CHECKING:
+    from beatneat.db.repositories import ProviderCacheRecord
+
 _MUSICBRAINZ_BASE = "https://musicbrainz.org/ws/2"
 _USER_AGENT = f"BeatNeat/{__version__} (https://github.com/DanTheRealMan/beatneat)"
 _CACHE_PREFIX = "recording-work-credits:v1:"
 _COMPOSER_TYPES = frozenset({"composer", "lyricist", "writer", "librettist"})
-_PERFORMER_TYPES = frozenset(
-    {
-        "vocal",
-        "instrument",
-        "performer",
-        "conductor",
-        "performing orchestra",
-        "chorus master",
-    }
-)
+# https://musicbrainz.org/relationships/artist-recording
+_PERFORMANCE_TYPES = {
+    "vocal": "0fdbe3c6-7700-4a31-ae54-b53f06ae1cfa",
+    "instrument": "59054b12-01ac-43ee-a618-285fd397e461",
+    "performer": "628a9658-f54c-4142-b0c0-95f031b544da",
+    "conductor": "234670ce-5f22-4fd0-921b-ef1662695c5d",
+    "performing orchestra": "3b6616c5-88ba-4341-b4ee-81ce1e6d7ebb",
+    "chorus master": "45115945-597e-4cb9-852f-4e6ba583fcc8",
+    "performance": "a3005666-a872-32c3-ad06-98af558e99b0",
+}
+_PERFORMER_TYPES = frozenset(_PERFORMANCE_TYPES) - {"performance"}
+_ROLES_FIELD = "performance_roles_v1"
 _MAX_RELATIONS = 128
 _PARTS_RELATIONSHIP = "ca8d3642-ce5f-49f8-91f2-125d72524e6a"
 _INCOMPLETE_PERFORMANCES = frozenset({"medley", "partial"})
@@ -67,6 +75,57 @@ class RecordingWorkCredits:
     retrieved_at: datetime
     from_cache: bool
     classical_movement: ClassicalMovement | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ConductorEvidence:
+    """Recording evidence only. The caller checks the approval and any library spelling."""
+
+    status: Literal["needs_research", "unknown", "conflict", "ready"]
+    evidence_digest: str | None = None
+    has_work: bool = False
+    name: str | None = None
+    artist_id: str | None = None
+    credited_name: str | None = None
+    conflict: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _PerformanceRelation:
+    """One recording-to-work or recording-to-artist relationship, in provider order."""
+
+    kind: str
+    target_id: str
+    attributes: tuple[str, ...]
+    begin: str | None
+    end: str | None
+    name: str | None = None
+    artist_type: str | None = None
+    credited_name: str = ""
+
+    def document(self) -> dict[str, object]:
+        work = self.kind == "performance"
+        relation: dict[str, object] = {
+            "type": self.kind,
+            "type-id": _PERFORMANCE_TYPES[self.kind],
+            "direction": "forward" if work else "backward",
+            "target-type": "work" if work else "artist",
+            "attributes": list(self.attributes),
+        }
+        if self.begin is not None:
+            relation["begin"] = self.begin
+        if self.end is not None:
+            relation["end"] = self.end
+        if work:
+            relation["work"] = {"id": self.target_id}
+        else:
+            relation["artist"] = {
+                "id": self.target_id,
+                "name": self.name,
+                "type": self.artist_type,
+            }
+            relation["target-credit"] = self.credited_name
+        return relation
 
 
 class MusicBrainzWorkCreditsGateway:
@@ -105,15 +164,22 @@ class MusicBrainzWorkCreditsGateway:
         recording_id: str,
         *,
         fetch: bool = False,
+        require_performance: bool = False,
         is_cancelled: Callable[[], bool] | None = None,
     ) -> RecordingWorkCredits | None:
-        """The recording's work credits; None when not cached and ``fetch`` is False."""
+        """Only a confirmed Research refresh asks to replace a still-current v1-only answer."""
 
         identity = _canonical_mbid(recording_id)
         timestamp = _as_utc(self._now())
-        cached = _cached_work_credits(self._cache, identity, timestamp)
-        if cached is not None:
-            return cached
+        # Test the typed answer first during Research. Older or unreadable payloads
+        # cannot answer the role question and need no second read before replacement.
+        if (
+            not require_performance
+            or cached_conductor(self._cache, identity, now=timestamp).status != "needs_research"
+        ):
+            cached = _cached_work_credits(self._cache, identity, timestamp)
+            if cached is not None:
+                return cached
         if not fetch:
             return None
         query = urlencode({"inc": "work-rels+work-level-rels+artist-rels", "fmt": "json"})
@@ -128,6 +194,10 @@ class MusicBrainzWorkCreditsGateway:
             )
         )
         credits = parse_work_credits(identity, payload, timestamp)
+        expires_at = timestamp + timedelta(days=self._cache_days)
+        # A single upsert binds the two projections to the same response and expiry. Even a
+        # malformed refresh must retire the previous performance evidence.
+        roles = _performance_relations(payload)
         self._cache.upsert(
             provider="musicbrainz",
             key=_CACHE_PREFIX + identity,
@@ -135,6 +205,11 @@ class MusicBrainzWorkCreditsGateway:
                 "works": list(credits.works),
                 "composers": list(credits.composers),
                 "performers": list(credits.performers),
+                _ROLES_FIELD: (
+                    _performance_document(identity, roles, timestamp, expires_at)
+                    if roles is not None
+                    else None
+                ),
                 "classical_movement": (
                     credits.classical_movement.document()
                     if credits.classical_movement is not None
@@ -142,9 +217,220 @@ class MusicBrainzWorkCreditsGateway:
                 ),
             },
             retrieved_at=timestamp,
-            expires_at=timestamp + timedelta(days=self._cache_days),
+            expires_at=expires_at,
         )
         return credits
+
+
+def _role_text(value: object, *, limit: int = 300) -> str:
+    if (
+        not isinstance(value, str)
+        or not 1 <= len(value) <= limit
+        or value.strip() != value
+        or not value.isprintable()
+    ):
+        raise ValueError("Expected a bounded MusicBrainz relationship value.")
+    return value
+
+
+def _role_id(value: object) -> str:
+    identity = _role_text(value, limit=36)
+    parsed = UUID(identity)
+    if not parsed.int or identity != str(parsed):
+        raise ValueError("Expected a canonical MusicBrainz identifier.")
+    return identity
+
+
+def _performance_relation(item: object) -> _PerformanceRelation | None:
+    if not isinstance(item, Mapping):
+        raise ValueError("Expected a recording relationship.")
+    kind = _role_text(item.get("type"), limit=100)
+    relationship_id = _role_id(item.get("type-id"))
+    target = _role_text(item.get("target-type"), limit=40)
+    if (
+        kind.casefold() not in _PERFORMANCE_TYPES
+        and relationship_id not in _PERFORMANCE_TYPES.values()
+    ):
+        return None
+    work = kind == "performance"
+    entity = item.get(target)
+    attributes = item.get("attributes")
+    if (
+        _PERFORMANCE_TYPES.get(kind) != relationship_id
+        or target != ("work" if work else "artist")
+        or item.get("direction") != ("forward" if work else "backward")
+        or not isinstance(entity, Mapping)
+        or not isinstance(attributes, list)
+        or len(attributes) > 32
+    ):
+        raise ValueError("Inconsistent performance relationship.")
+    labels = tuple(_role_text(value, limit=100) for value in attributes)
+    for field in ("attribute-ids", "attribute-values", "attribute-credits"):
+        details = item.get(field, {})
+        if (
+            not isinstance(details, Mapping)
+            or len(details) > len(labels)
+            or any(key not in labels for key in details)
+        ):
+            raise ValueError("Relationship attributes are incomplete.")
+    begin, end = item.get("begin"), item.get("end")
+    artist_type = None if work else entity.get("type")
+    credit = "" if work else item.get("target-credit", "")
+    return _PerformanceRelation(
+        kind=kind,
+        target_id=_role_id(entity.get("id")),
+        attributes=labels,
+        begin=None if begin is None else _role_text(begin, limit=32),
+        end=None if end is None else _role_text(end, limit=32),
+        name=None if work else _role_text(entity.get("name")),
+        artist_type=None if artist_type is None else _role_text(artist_type, limit=40),
+        credited_name="" if credit == "" else _role_text(credit),
+    )
+
+
+def _performance_relations(
+    payload: Mapping[str, object],
+) -> tuple[_PerformanceRelation, ...] | None:
+    """Reject the whole projection on invalid input. A skipped row could hide a conductor."""
+
+    relations = payload.get("relations")
+    if not isinstance(relations, list) or len(relations) > _MAX_RELATIONS:
+        return None
+    for prefix in ("relation", "relations"):
+        count = payload.get(f"{prefix}-count", len(relations))
+        offset = payload.get(f"{prefix}-offset", 0)
+        if type(count) is not int or count != len(relations) or type(offset) is not int or offset:
+            return None
+    try:
+        return tuple(
+            role for item in relations if (role := _performance_relation(item)) is not None
+        )
+    except ValueError:
+        return None
+
+
+def _performance_document(
+    identity: str, roles: tuple[_PerformanceRelation, ...], retrieved: datetime, expires: datetime
+) -> dict[str, object]:
+    document: dict[str, object] = {
+        "recording_id": identity,
+        "relations": [role.document() for role in roles],
+    }
+    evidence = [_ROLES_FIELD, retrieved.isoformat(), expires.isoformat(), document]
+    encoded = json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode()
+    document["evidence_digest"] = hashlib.sha256(encoded).hexdigest()
+    return document
+
+
+def _partial_span(conductor: _PerformanceRelation, work: _PerformanceRelation | None) -> bool:
+    """Session dates alone are normal. A time range or narrower credit is ambiguous."""
+
+    def calendar(value: str | None) -> str:
+        if value is None:
+            return ""
+        # MusicBrainz dates can omit the day or both month and day.
+        padded = value + {4: "-01-01", 7: "-01", 10: ""}[len(value)]
+        if date.fromisoformat(padded).isoformat() != padded:
+            raise ValueError("Expected a calendar date.")
+        return value
+
+    try:
+        start, end = calendar(conductor.begin), calendar(conductor.end)
+        first = calendar(work.begin) if work is not None else ""
+        last = calendar(work.end) if work is not None else ""
+    except (KeyError, ValueError):
+        return True
+
+    def later(a: str, b: str) -> bool:
+        precision = min(len(a), len(b))
+        return a[:precision] > b[:precision]
+
+    return (
+        later(start, end)
+        or later(first, last)
+        or any(later(start, bound) or later(bound, end) for bound in (first, last))
+    )
+
+
+def recording_work_cache_key(recording_id: str) -> str:
+    """The work and typed performance answers share one key per recording."""
+    return _CACHE_PREFIX + recording_id
+
+
+def cached_conductor(
+    cache: ProviderCache, recording_id: str, *, now: datetime
+) -> ConductorEvidence:
+    """Read fresh, intact evidence from one exact recording, without a provider request."""
+
+    try:
+        identity = _role_id(recording_id)
+        record = cache.get(
+            provider="musicbrainz", key=recording_work_cache_key(identity), now=_as_utc(now)
+        )
+    except ValueError:
+        return ConductorEvidence("needs_research")
+    return stored_conductor(record, identity, now=now)
+
+
+def stored_conductor(
+    record: ProviderCacheRecord | None, recording_id: str, *, now: datetime
+) -> ConductorEvidence:
+    """Validate single and batched answers against the same recording and time bounds."""
+    missing = ConductorEvidence("needs_research")
+    timestamp = _as_utc(now)
+    try:
+        identity = _role_id(recording_id)
+    except ValueError:
+        return missing
+    if (
+        record is None
+        or record.provider != "musicbrainz"
+        or record.key != recording_work_cache_key(identity)
+        or record.expires_at is None
+    ):
+        return missing
+    retrieved, expires = _as_utc(record.retrieved_at), _as_utc(record.expires_at)
+    if not retrieved <= timestamp < expires:
+        return missing
+    saved = record.payload.get(_ROLES_FIELD)
+    if not isinstance(saved, Mapping) or saved.get("recording_id") != identity:
+        return missing
+    roles = _performance_relations(saved)
+    if roles is None or saved != _performance_document(identity, roles, retrieved, expires):
+        return missing
+    digest = str(saved["evidence_digest"])
+    conductors = [role for role in roles if role.kind == "conductor"]
+    works = [role for role in roles if role.kind == "performance"]
+    if not conductors:
+        return ConductorEvidence("unknown", digest, bool(works))
+    conductor = conductors[0]
+    work = works[0] if works else None
+    attributes = {a.casefold() for link in (*works, conductor) for a in link.attributes}
+    if len({credit.target_id for credit in conductors}) > 1:
+        conflict = "conductors"
+    elif len(conductors) > 1:
+        conflict = "duplicate_conductor"
+    elif "medley" in attributes:
+        conflict = "medley"
+    elif len({link.target_id for link in works}) > 1:
+        conflict = "works"
+    elif "partial" in attributes or _partial_span(conductor, work):
+        conflict = "partial"
+    elif conductor.attributes:
+        conflict = "qualified"
+    elif len(works) > 1:
+        # Repeated links to one work do not prove that there is a second work.
+        return ConductorEvidence("conflict", digest, bool(works))
+    else:
+        return ConductorEvidence(
+            "ready",
+            digest,
+            bool(works),
+            name=conductor.name,
+            artist_id=conductor.target_id,
+            credited_name=conductor.credited_name or None,
+        )
+    return ConductorEvidence("conflict", digest, bool(works), conflict=conflict)
 
 
 def cached_classical_movement(

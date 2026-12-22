@@ -905,8 +905,10 @@ reports **Changed while this check ran** and keeps the earlier record. Removed s
 
 For one trusted save, choose **Remember this save…**. To use all ordinary saves in the filter,
 choose **Use the present files from now on…** and confirm the number. This includes all pages.
-Pause and Continue work during this check too. Each file is read again. A version already
-checked again during the pause can drop out of the selection. A changed or unreadable sound,
+Pause and Continue work during this check too. Each file is read again. If another check
+saves a new result while you pause, BeatNeat skips that song even when the two checks show
+the same time. If you approved a filter before updating to 0.9.6, preview it again and confirm
+the count. Songs already accepted stay accepted. A changed or unreadable sound,
 a smaller file whose sound cannot be checked separately and any other finding need a separate
 decision.
 

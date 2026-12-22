@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -75,6 +76,7 @@ from beatneat.db.recovery_resolution_fields import MARKED_RESOLVED, is_closed
 
 if TYPE_CHECKING:
     from beatneat.application.filename_recovery import _Move
+    from beatneat.db.engine import SessionFactory
 
 RecoveryCategory = Literal["file", "artwork", "batch", "filename"]
 RecoverySeverity = Literal["attention", "failure"]
@@ -115,6 +117,11 @@ class RecoveryAttention:
     superseded_by_operation_id: str | None = None
     interrupted_stage_path: str | None = None
 
+    @property
+    def album_move(self) -> bool:
+        """The album journal owns recovery. File checks cannot settle it."""
+        return self.transaction_kind in {"album_move", "album_move_undo"}
+
 
 @dataclass(frozen=True, slots=True)
 class RecoveryAttentionReport:
@@ -134,7 +141,7 @@ class RecoveryAttentionReport:
 
     @property
     def projection_blocked(self) -> int:
-        return sum(item.severity == "attention" for item in self.items)
+        return sum(item.severity == "attention" and not item.album_move for item in self.items)
 
     @property
     def recovery_required(self) -> int:
@@ -201,6 +208,76 @@ def _waiting_rename(event: FilenameRenameEvent) -> RecoveryAttention:
             "Choose Try again now on Home."
         ),
     )
+
+
+def album_move_notices(factory: SessionFactory, *, limit: int) -> list[RecoveryAttention]:
+    """Name interrupted albums without opening the music drive or loading all their members."""
+    from beatneat.application.move_without_copy import MoveWithoutCopy
+    from beatneat.db.move_journal import OPEN_PHASES
+
+    with factory() as session:
+        # Activity can also read an older, read-only library before its next upgrade.
+        db = session.connection()
+        if not db.exec_driver_sql(
+            "SELECT 1 FROM sqlite_master WHERE name='album_move_events'"
+        ).first():
+            return []
+    moves = MoveWithoutCopy(factory)
+    ids = set(moves.pending()) | set(moves.needing_attention())
+    ids = {op for op in ids if not availability.is_running(op)}
+    if not ids:
+        return []
+    # Recheck the head: the writer can finish a move between these reads. An interrupted
+    # Undo has its own plan and no batch receipt, so it must not depend on that receipt.
+    with factory() as session:
+        rows = (
+            session.connection()
+            .exec_driver_sql(
+                """
+            SELECT p.operation_id, p.kind, e.phase, e.occurred_at,
+                   json_extract(p.plan_document, '$.plan.members[0].source'),
+                   json_extract(p.plan_document, '$.plan.members[0].target'),
+                   json_extract(e.details, '$.reason')
+            FROM album_move_plans p JOIN album_move_events e USING(operation_id)
+            WHERE p.operation_id IN (SELECT value FROM json_each(?))
+              AND e.event_index=(SELECT max(head.event_index) FROM album_move_events head
+                                 WHERE head.operation_id=p.operation_id)
+            ORDER BY e.sequence DESC LIMIT ?
+            """,
+                (json.dumps(sorted(ids)), limit),
+            )
+            .all()
+        )
+    items = []
+    for op, kind, phase, stamp, source, target, reason in rows:
+        stopped = phase == "RECOVERY_REQUIRED"
+        if (not stopped and phase not in OPEN_PHASES) or availability.is_running(op):
+            continue
+        action = "Undo of an album move" if kind == "undo" else "Album move"
+        path = source if isinstance(source, str) else ""
+        names = f"{path} → {target}" if path and isinstance(target, str) else path or op
+        if stopped:
+            why = reason if isinstance(reason, str) and reason else "Check the files at both paths."
+            detail = f"{action} needs attention. {names}. {why}"
+        else:
+            detail = (
+                f"{action} is waiting. {names}. Reconnect the drive or close the program using "
+                "the files. BeatNeat tries again at the next start."
+            )
+        items.append(
+            RecoveryAttention(
+                category="filename",
+                operation_id=op,
+                transaction_kind="album_move_undo" if kind == "undo" else "album_move",
+                event_type=phase,
+                stage="Recovery required" if stopped else WAITING_STAGE,
+                severity="failure" if stopped else "attention",
+                occurred_at=datetime.fromtimestamp(stamp / 1e9, UTC),
+                path=path,
+                detail=detail,
+            )
+        )
+    return items
 
 
 _FILES_NAMED = 5
@@ -332,6 +409,8 @@ class RecoveryAttentionService:
             raise ValueError("Recovery attention limit must be between 1 and 1000.")
         items: list[RecoveryAttention] = []
         resolved = self._given_up()
+        if self._factory is not None:
+            items.extend(album_move_notices(self._factory, limit=limit))
         if self._renames is not None:
             items.extend(
                 _waiting_rename(event)
@@ -585,6 +664,16 @@ class RecoveryAttentionService:
                             "A file of this batch still needs recovery, so the batch stays "
                             "open. Reconcile that file first; no media write was attempted."
                         ),
+                    )
+                )
+                continue
+            if attention.album_move:
+                results.append(
+                    RecoveryReconciliationItem(
+                        operation_id=operation_id,
+                        category=attention.category,
+                        outcome="blocked",
+                        detail=attention.detail,
                     )
                 )
                 continue

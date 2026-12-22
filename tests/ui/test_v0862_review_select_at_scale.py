@@ -168,10 +168,10 @@ def _shown(qtbot: Any, window: MainWindow) -> None:
 @pytest.fixture
 def scaled(qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MainWindow:
     items = _queue(tmp_path / "lib", _ROWS)
-    _Reads(items).install(monkeypatch)
+    reads = _Reads(items).install(monkeypatch)
     window = _window(qtbot, tmp_path)
     window.resize(1600, 1000)
-    qtbot.waitUntil(lambda: _settled(window, _ROWS), timeout=300_000)
+    reads.wait_for(qtbot, lambda: _settled(window, _ROWS))
     return window
 
 

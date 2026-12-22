@@ -87,6 +87,7 @@ from beatneat.application.bulk_metadata_mutation import (
 )
 from beatneat.application.classical_work_tags import plan_classical_work_tags
 from beatneat.application.companion_creation import CompanionCreationService
+from beatneat.application.conductor import manual_conductor, recheck_manual_conductor
 from beatneat.application.disc_titles import apply_disc_title_plan
 from beatneat.application.field_policies import manifest_refusal
 from beatneat.application.file_projection import FileProjectionService
@@ -225,6 +226,7 @@ from beatneat.db.review_repository import (
     ReviewDecisionTarget,
     ReviewDecisionValues,
 )
+from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.domain.album_frames import plan_album_frames
 from beatneat.domain.folder_art import album_artist_key, album_title_key
 from beatneat.domain.identification import (
@@ -254,6 +256,7 @@ from beatneat.ui.background_workers import (
     FileMutationWorker,
     ScanCancellationToken,
 )
+from beatneat.ui.conductor import conductor_details, conductor_summary
 from beatneat.ui.desktop_writer import WriteRefused, refusing_lease, review_status_words
 from beatneat.ui.disc_titles import changes_disc_title, disc_title_details, disc_title_summary
 from beatneat.ui.home_workspace import plural
@@ -1135,6 +1138,30 @@ class ReviewApplyController(JobController):
 
         return recheck
 
+    def _recheck_conductors(
+        self, members: Iterable[tuple[MutationManifest, str]], *, after_repair: bool = False
+    ) -> None:
+        """Check every retained preview on the worker, including after a repair.
+
+        The rebuilt plan uses the window's settings, which may differ from what was
+        saved while repairs were running. Refuse inside the repair's rollback boundary.
+        """
+        with self._window._session_factory() as session:
+            enabled = UserSettingsRepository(session).read().fill_missing_conductor
+            for manifest, candidate_id in members:
+                if enabled or manifest.managed_values.conductor is not None:
+                    try:
+                        recheck_manual_conductor(session, manifest, candidate_id, enabled=enabled)
+                    except ValueError as exc:
+                        if after_repair:
+                            raise RepairRefused(
+                                f"{member_name(manifest)}: {exc}", paths=(manifest.source.path,)
+                            ) from exc
+                        self._failed_apply_paths = (manifest.source.path,)
+                        raise MetadataMutationError(
+                            f"Nothing was written. {member_name(manifest)}: {exc}"
+                        ) from exc
+
     def _converted_reassessment(
         self, reservation: ApplyReservation | None
     ) -> Callable[[Path, int, int, tuple[Path, ...]], None] | None:
@@ -1629,6 +1656,16 @@ class ReviewApplyController(JobController):
                 if self._window._user_settings.classical_work_tags
                 else None
             )
+            conductor = (
+                manual_conductor(
+                    session,
+                    inventory,
+                    approved_decision,
+                    enabled=self._window._user_settings.fill_missing_conductor,
+                )
+                if inventory is not None and approved_decision is not None
+                else None
+            )
         if approved_decision is None:
             raise MetadataMutationError(
                 "Approve this exact Review proposal before applying file changes."
@@ -1860,6 +1897,7 @@ class ReviewApplyController(JobController):
                     album_locked=album_locked,
                 ),
                 classical_tags=classical_tags,
+                conductor=conductor,
                 sort_names=sort_names,
                 song_artists=song_artists,
                 album_frames=album_frames,
@@ -2114,6 +2152,7 @@ class ReviewApplyController(JobController):
                 and self._window._user_settings.apply_changes_immediately
                 and not self._window._user_settings.fill_missing_disc_titles
                 and not self._window._user_settings.classical_work_tags
+                and not self._window._user_settings.fill_missing_conductor
                 and not self._window._user_settings.fill_missing_sort_names
                 and not self._window._user_settings.fill_missing_song_artists
                 and len(selected) == 1
@@ -2454,7 +2493,8 @@ class ReviewApplyController(JobController):
             def rebuild() -> tuple[MutationManifest, tuple[PlaylistProblem, ...]]:
                 # 0.8.63: the write on the repaired bytes, with the playlist problems this
                 # confirmation acknowledged found again (a new one changes no manifest).
-                fresh, _target, _skipped, _hold, problems = build()
+                fresh, rebuilt_target, _skipped, _hold, problems = build()
+                self._recheck_conductors(((fresh, rebuilt_target.candidate_id),), after_repair=True)
                 # 0.8.64: only the problems that ask are compared; a library folder that changed
                 # is noted in the Apply's History line (and a confirmed playlist in a folder out
                 # of reach now is left out, see ``repair_and_rebuild``).
@@ -2650,6 +2690,7 @@ class ReviewApplyController(JobController):
                         manifest.managed_values.disc_title is not None
                         or manifest.managed_values.sort_names is not None
                         or manifest.managed_values.song_artists is not None
+                        or manifest.managed_values.conductor is not None
                     ),
                 ),
                 *warning_lines(history),
@@ -2706,6 +2747,7 @@ class ReviewApplyController(JobController):
             or manifest.managed_values.classical_tags is not None
             or manifest.managed_values.changes_sorts
             or manifest.managed_values.song_artists is not None
+            or manifest.managed_values.conductor is not None
             or repairs is not None
             or bool(preflight.unread_moves)
             or preflight.reduced_group
@@ -2732,12 +2774,14 @@ class ReviewApplyController(JobController):
                         manifest.managed_values.disc_title is not None
                         or manifest.managed_values.sort_names is not None
                         or manifest.managed_values.song_artists is not None
+                        or manifest.managed_values.conductor is not None
                     ),
                     cover_paths=(manifest.source.path,) if cover_detail is not None else (),
                 )
                 + disc_title_summary((manifest,))
                 + sort_name_summary((manifest,))
                 + song_artist_summary((manifest,))
+                + conductor_summary((manifest,))
                 + repair_sentence((repairs,)),
                 scope=str(manifest.source.path),
                 rows=rows,
@@ -2754,6 +2798,7 @@ class ReviewApplyController(JobController):
                 steps=(
                     *repair_steps((repairs,)),
                     *song_artist_details((manifest,)),
+                    *conductor_details((manifest,)),
                     *apply_steps(
                         manifest.backup_path.parent.parent,
                         retain_backup=retain_backup,
@@ -3016,6 +3061,7 @@ class ReviewApplyController(JobController):
             except _RecordingRefused as refusal:
                 return refusal.blocked
             try:
+                self._recheck_conductors(((manifest, target.candidate_id),))
                 receipt = write()
             except BaseException:
                 if reservation is not None:
@@ -3502,6 +3548,10 @@ class ReviewApplyController(JobController):
             # tag or path write (0.8.64: only those that ask; a library folder that changed is
             # noted in the Apply's History line).
             self.add_playlist_note(require_same_playlist_problems(confirmed_problems, problems))
+            self._recheck_conductors(
+                ((member.manifest, member.review_candidate_id) for member in members),
+                after_repair=True,
+            )
             return BulkMutationPlan.build(members), tuple(problems)
 
         # 0.8.63 (T1005 finding 8): this Apply's recovery reservation, one owner.
@@ -3724,6 +3774,7 @@ class ReviewApplyController(JobController):
                     m.managed_values.disc_title is not None
                     or m.managed_values.sort_names is not None
                     or m.managed_values.song_artists is not None
+                    or m.managed_values.conductor is not None
                     for m in manifests
                 ),
             ),
@@ -3773,6 +3824,7 @@ class ReviewApplyController(JobController):
                 changes_disc_title(member.manifest)
                 or member.manifest.managed_values.classical_tags is not None
                 or member.manifest.managed_values.song_artists is not None
+                or member.manifest.managed_values.conductor is not None
                 for member in plan.members
             )
             or any(member.manifest.managed_values.changes_sorts for member in plan.members)
@@ -3802,6 +3854,7 @@ class ReviewApplyController(JobController):
                         m.managed_values.disc_title is not None
                         or m.managed_values.sort_names is not None
                         or m.managed_values.song_artists is not None
+                        or m.managed_values.conductor is not None
                         for m in manifests
                     ),
                     cover_paths=cover_details,
@@ -3809,6 +3862,7 @@ class ReviewApplyController(JobController):
                 + disc_title_summary(manifests)
                 + sort_name_summary(manifests)
                 + song_artist_summary(manifests)
+                + conductor_summary(manifests)
                 + repair_sentence(repair_plans),
                 rows=rows,
                 other_files=other_files_text(
@@ -3839,6 +3893,7 @@ class ReviewApplyController(JobController):
                     *repair_steps(repair_plans),
                     *sort_name_details(manifests),
                     *song_artist_details(manifests),
+                    *conductor_details(manifests),
                     *apply_steps(
                         plan.members[0].manifest.backup_path.parent.parent,
                         retain_backup=kept == count,
@@ -4098,6 +4153,9 @@ class ReviewApplyController(JobController):
             except _RecordingRefused as refusal:
                 return refusal.blocked
             try:
+                self._recheck_conductors(
+                    (member.manifest, member.review_candidate_id) for member in plan.members
+                )
                 receipt = write(progress)
             except BaseException:
                 if reservation is not None:

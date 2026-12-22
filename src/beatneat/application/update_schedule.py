@@ -12,11 +12,11 @@ failures are kept per release channel (``update_check_releases``) in one small J
 application's data folder (``update-check-state.json``), written atomically (a temporary file in
 the same folder, then ``os.replace``). Every process of the user shares it, so a check the
 desktop completed is not repeated by the API server (or after a restart), and no database
-write (and so no writer lease) is needed. A missing, oversized or unreadable file means "never
-checked" and is replaced by the next write; a result whose links are not the project's exact
-release-page and installer forms is dropped on load (never trusted from disk). A process
-keeps what it recorded in memory as well, so a failed write can never make it check again at
-once.
+write (and so no writer lease) is needed. Writers lock the file's stable sibling while merging
+and publishing, so an earlier check time cannot undo a later save. A missing, oversized or
+malformed file counts as "never checked". An I/O error leaves the file alone. A process keeps
+a failed save in memory until another process replaces the file. Results whose links differ
+from the project's exact release-page and installer forms are dropped on load.
 
 **When.** :func:`plan_next_check` gives the next due time: the last completed check plus the
 interval; never checked, at start; ``startup``, at this start unless a check completed since.
@@ -40,8 +40,6 @@ next scheduled decision checks at once (``token_changed``).
 from __future__ import annotations
 
 import contextlib
-import json
-import os
 import re
 import threading
 import time
@@ -50,7 +48,6 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final, Literal, Protocol, cast
-from uuid import uuid4
 
 from beatneat import __version__
 from beatneat.application.update_check import (
@@ -65,6 +62,7 @@ from beatneat.application.update_check import (
     UpdateReleaseChannel,
     parse_release_version,
 )
+from beatneat.application.update_state import UpdateStateFile
 from beatneat.db.saved_settings import read_saved_settings_document
 from beatneat.providers.http import (
     ProviderHttpError,
@@ -174,25 +172,25 @@ class ChannelRecord:
 @dataclass(frozen=True, slots=True)
 class UpdateCheckState:
     channels: Mapping[str, ChannelRecord] = field(default_factory=dict)
-    # "missing" (no file yet), "unreadable" (replaced at the next write) or None.
+    # "missing" (no file yet), "unreadable" or None.
     problem: str | None = None
 
     def record(self, channel: str) -> ChannelRecord:
         return self.channels.get(channel, ChannelRecord())
 
 
-class UpdateCheckStateStore:
-    """The shared state file; ``path`` None keeps the state in memory only (tests, no folder)."""
+class UpdateCheckStateStore(UpdateStateFile[UpdateCheckState]):
+    """The shared state file. A path of None keeps the state in memory only."""
 
     def __init__(self, path: Path | None) -> None:
-        self.path = path
-        self._lock = threading.Lock()
-        self._memory: dict[str, ChannelRecord] = {}
-        self.last_write_error: str | None = None
-
-    def load(self) -> UpdateCheckState:
-        with self._lock:
-            return self._load_locked()
+        super().__init__(
+            path,
+            missing=UpdateCheckState(problem="missing"),
+            unreadable=UpdateCheckState(problem="unreadable"),
+            parse=_parse_state,
+            document=lambda state: _state_document(state.channels),
+            maximum_bytes=MAXIMUM_STATE_BYTES,
+        )
 
     def record_success(
         self,
@@ -228,56 +226,11 @@ class UpdateCheckStateStore:
     def _store(
         self, channel: str, update: Callable[[ChannelRecord], ChannelRecord]
     ) -> UpdateCheckState:
-        with self._lock:
-            state = self._load_locked()
+        def changed(state: UpdateCheckState) -> UpdateCheckState:
             record = update(state.record(channel))
-            channels = {**state.channels, channel: record}
-            self._memory[channel] = record
-            if self.path is not None:
-                try:
-                    _atomic_write(self.path, _state_document(channels))
-                except OSError as exc:
-                    self.last_write_error = type(exc).__name__
-                else:
-                    self.last_write_error = None
-            return UpdateCheckState(channels=channels)
+            return UpdateCheckState(channels={**state.channels, channel: record})
 
-    def _load_locked(self) -> UpdateCheckState:
-        stored, problem = ({}, "missing") if self.path is None else _read_state(self.path)
-        channels = dict(stored)
-        for channel, record in self._memory.items():
-            channels[channel] = _newer(channels.get(channel), record)
-        if self.path is None:
-            problem = None if channels else "missing"
-        return UpdateCheckState(channels=channels, problem=problem)
-
-
-def _newer(stored: ChannelRecord | None, remembered: ChannelRecord) -> ChannelRecord:
-    """The later of two records of one channel (another process may have written since)."""
-
-    if stored is None:
-        return remembered
-    stored_at = stored.attempted_at or datetime.min.replace(tzinfo=UTC)
-    remembered_at = remembered.attempted_at or datetime.min.replace(tzinfo=UTC)
-    return stored if stored_at >= remembered_at else remembered
-
-
-def _atomic_write(path: Path, document: dict[str, object]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(document, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
-    encoded = payload.encode("utf-8")
-    if len(encoded) > MAXIMUM_STATE_BYTES:
-        raise OSError("The update check state exceeded its size limit.")
-    temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
-    try:
-        with temporary.open("xb") as handle:
-            handle.write(encoded)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-    finally:
-        with contextlib.suppress(OSError):
-            temporary.unlink(missing_ok=True)
+        return self._change(changed)
 
 
 def _state_document(channels: Mapping[str, ChannelRecord]) -> dict[str, object]:
@@ -322,26 +275,12 @@ def _iso(value: datetime | None) -> str | None:
     return None if value is None else value.astimezone(UTC).isoformat()
 
 
-def _read_state(path: Path) -> tuple[dict[str, ChannelRecord], str | None]:
-    try:
-        if path.is_symlink():
-            return {}, "unreadable"
-        size = path.stat().st_size
-    except FileNotFoundError:
-        return {}, "missing"
-    except OSError:
-        return {}, "unreadable"
-    if not 1 <= size <= MAXIMUM_STATE_BYTES:
-        return {}, "unreadable"
-    try:
-        document = json.loads(path.read_bytes().decode("utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
-        return {}, "unreadable"
+def _parse_state(document: object) -> UpdateCheckState:
     if not isinstance(document, dict) or document.get("format") != STATE_FORMAT:
-        return {}, "unreadable"
+        return UpdateCheckState(problem="unreadable")
     channels = document.get("channels")
     if not isinstance(channels, dict):
-        return {}, "unreadable"
+        return UpdateCheckState(problem="unreadable")
     records: dict[str, ChannelRecord] = {}
     problem: str | None = None
     for channel, value in channels.items():
@@ -352,7 +291,7 @@ def _read_state(path: Path) -> tuple[dict[str, ChannelRecord], str | None]:
         records[channel] = record
         if not valid:
             problem = "unreadable"
-    return records, problem
+    return UpdateCheckState(channels=records, problem=problem)
 
 
 def _parse_record(value: Mapping[str, object]) -> tuple[ChannelRecord, bool]:

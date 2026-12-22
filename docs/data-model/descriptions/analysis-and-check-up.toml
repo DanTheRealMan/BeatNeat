@@ -83,6 +83,7 @@ header_wrong = "True when the integrity audit found the file's header gives a wr
 measurement_document = "What the decode measured, as a JSON object (at most 16 KB)."
 findings_document = "The findings behind the verdict, as a JSON list of `code`, `severity` (`damage` or `attention`) and `text` in plain words."
 verified_at = "When the file was verified (UTC, ISO 8601 text)."
+generation = "Number of the full decode save. A sensitivity change can update only the generation it read. Stream checks and run credits keep that number. Existing rows start at zero."
 verify_seconds = "How long the decode took, in seconds."
 
 [tables.decode_verifications.documents.measurement_document]
@@ -495,6 +496,7 @@ audio_version = "Which audio reader made the earlier digest. MP3 and MP2 compari
 audio_at_ns = "Time of the sound record in nanoseconds since the Unix epoch."
 outcome = "Latest comparison or the reason the file could not be checked."
 checked_at_ns = "Time of the latest result in nanoseconds since the Unix epoch."
+generation = "Number of the save or verified path change. A filter approval excludes later generations, including on Continue. Existing rows start at zero."
 last_problem = "Why the last read failed when an earlier finding still stands."
 observed_size = "Size of a different file version waiting for agreement."
 observed_mtime_ns = "Modification time of that save in nanoseconds."

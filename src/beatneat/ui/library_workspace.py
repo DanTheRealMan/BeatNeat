@@ -1382,6 +1382,7 @@ class LibraryWorkspace(QWidget):
     library_view_changed = Signal(str)
     library_view_chosen = Signal(str)
     track_view_requested = Signal()
+    whole_rename_requested = Signal()
     # 0.8.34: the selection bar's Clear was pressed (it also stops a Select all being read).
     selection_cleared = Signal()
 
@@ -1605,6 +1606,10 @@ class LibraryWorkspace(QWidget):
         folders.setObjectName("libraryFolderListAction")
         folders.setToolTip(words.LIBRARY_FOLDERS_WHAT())
         folders.triggered.connect(self.scope_toggle_button.click)
+        rename = menu.addAction(words.WHOLE_OPEN())
+        rename.setObjectName("libraryRenameWholeAction")
+        rename.setToolTip(words.WHOLE_TIP())
+        rename.triggered.connect(self.whole_rename_requested.emit)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         table = getattr(self, "inventory_table", None)

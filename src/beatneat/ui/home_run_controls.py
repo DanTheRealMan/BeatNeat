@@ -142,6 +142,11 @@ class HomeRunControls(QObject):
     def continue_(self, card: RunCard) -> bool:
         """Continue a paused or interrupted run and follow it (see the module)."""
 
+        # The preview's result is the only chance to inspect its paths and choose copies.
+        # Give the dialog the original run instead of dropping its result on completion.
+        if card.operation in {"library.rename.batch.preview", "library.rename.batch.execute"}:
+            return bool(card.can_continue and self._window.library_page.show_whole_rename(card))
+
         follower = self._followers.get(card.run_id)
         if follower is None:
             from beatneat.ui.operation_run_job import OperationRunJob

@@ -197,7 +197,9 @@ def test_a_missing_file_is_never_checked_and_the_first_write_creates_it(tmp_path
     assert document["format"] == "mp3-cleaner-update-check-state-v1"
     assert document["channels"]["prerelease"]["result"]["status"] == "prerelease_available"
     assert document["channels"]["prerelease"]["trigger"] == "scheduled"
-    assert sorted(item.name for item in path.parent.iterdir()) == [STATE_FILE_NAME]
+    lock = path.with_suffix(".lock")
+    assert lock.read_bytes() == b""
+    assert set(path.parent.iterdir()) == {path, lock}
     # Another process (a new store) reads the same state.
     record = UpdateCheckStateStore(path).load().record("prerelease")
     assert record.checked_at == T0

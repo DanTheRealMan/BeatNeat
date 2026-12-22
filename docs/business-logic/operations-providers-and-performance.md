@@ -770,8 +770,9 @@ announces what it finds. You can also check by hand: Settings > Updates and diag
 - One record per release channel holds the last attempt, the last completed check (scheduled or
   explicit, from any interface) and its result, and the consecutive failures, in
   `update-check-state.json` in the application's data folder. It is written atomically and shared
-  by every process of the user. A missing or unreadable file means "never checked"; a stored result
-  whose links are not the project's exact forms is dropped.
+  by every process of the user. Each writer reads the current file under a short lock before
+  updating its channel. A missing or unreadable file with no local history means "never checked".
+  BeatNeat drops a stored result whose links do not match the project's exact forms.
 - A failed check is retried after 15 minutes, doubling per consecutive failure to at most 6 hours,
   never before its regular time. One process never starts two scheduled checks within a minute.
 

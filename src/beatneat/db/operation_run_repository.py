@@ -426,8 +426,9 @@ class OperationRunRepository:
         0.8.61: ``continues`` names the interrupted run this one continues (or cancels): the
         run is stored only while no other run continues it yet, decided by one statement
         that holds SQLite's write lock (two Continues, or a Continue and a Cancel, never both
-        claim the same interrupted run). False when another run came first; nothing is stored
-        then. The new run's ``progress`` names ``resumed_from``, which the next claim reads.
+        claim the same interrupted run). False if another claim came first, the parent no
+        longer exists for this operation or a Cancel was stored in the meantime. The new
+        run's ``progress`` names ``resumed_from``, which the next claim reads.
         """
 
         if status not in FIRST_STATUSES:
@@ -460,13 +461,18 @@ class OperationRunRepository:
                 values,
             )
         else:
+            # Continue and Cancel share one claim. Seek directly past the parent by rowid
+            # even if the clock moved back between submissions. The operation index is
+            # ordered by submission time and cannot serve this insertion-order range.
             stored = self._connection.execute(
                 text(
                     f"INSERT INTO operation_runs ({_INSERT_COLUMNS}) SELECT {row_values} "  # nosec B608 # fixed columns
-                    "WHERE NOT EXISTS (SELECT 1 FROM operation_runs WHERE operation = :operation "
-                    "AND submitted_at >= COALESCE((SELECT submitted_at FROM operation_runs "
-                    "WHERE run_id = :continues), '') AND run_id != :continues "
-                    "AND json_extract(progress_document, '$.resumed_from') = :continues)"
+                    "FROM operation_runs AS parent "
+                    "WHERE parent.run_id = :continues AND parent.operation = :operation "
+                    "AND parent.status != 'cancelled' AND parent.control IS NOT 'cancel' "
+                    "AND NOT EXISTS (SELECT 1 FROM operation_runs AS child NOT INDEXED "
+                    "WHERE child.rowid > parent.rowid AND child.operation = :operation "
+                    "AND json_extract(child.progress_document, '$.resumed_from') = :continues)"
                 ),
                 {**values, "continues": continues},
             ).rowcount
@@ -651,19 +657,26 @@ class OperationRunRepository:
         """0.8.61: the run that continued ``row`` and whether it is the record of its Cancel
         (``cancelled_from``); None when no run continued it."""
 
+        return self._continuation(row.operation, row.run_id)
+
+    def _continuation(self, operation: str, run_id: str) -> tuple[str, bool] | None:
+        """Find the first claim by insertion order, using the same identity as insert."""
+
         found = self._connection.execute(
             text(
                 "SELECT run_id, json_extract(progress_document, '$.cancelled_from') "
-                "FROM operation_runs WHERE operation = :operation "
-                "AND submitted_at >= :submitted AND run_id != :run_id "
+                "FROM operation_runs NOT INDEXED "
+                "WHERE rowid > (SELECT rowid FROM operation_runs "
+                "WHERE run_id = :run_id AND operation = :operation) "
+                "AND operation = :operation "
                 "AND json_extract(progress_document, '$.resumed_from') = :run_id "
-                "ORDER BY submitted_at LIMIT 1"
+                "ORDER BY rowid LIMIT 1"
             ),
-            {"operation": row.operation, "submitted": row.submitted_at, "run_id": row.run_id},
+            {"operation": operation, "run_id": run_id},
         ).first()
         if found is None:
             return None
-        return str(found[0]), found[1] == row.run_id
+        return str(found[0]), found[1] == run_id
 
     def request_control(
         self,
@@ -830,12 +843,19 @@ class OperationRunRepository:
             )
 
     def persist_interrupted_checkpoint(self, row: RunRow) -> bool:
-        """Record a proven interruption if the checkpoint-only run is still unchanged."""
+        """End an unchanged checkpoint-only run, honouring a stored Cancel.
+
+        Match the observed control too. A Cancel can arrive on the same clock tick
+        as an observation used to start a Continue.
+        """
 
         stamp = utc_now()
         changed = self._connection.execute(
             text(
-                "UPDATE operation_runs SET status = 'interrupted', stop_reason = 'process_ended', "
+                "UPDATE operation_runs SET "
+                "status = CASE WHEN control = 'cancel' THEN 'cancelled' ELSE 'interrupted' END, "
+                "stop_reason = CASE WHEN control = 'cancel' THEN 'cancelled' "
+                "ELSE 'process_ended' END, "
                 "finished_at = :now, updated_at = :now, control = NULL, "
                 # T1013d: a Pause of the user's it never reached is kept (the schedule leaves
                 # the run for their Continue).
@@ -843,7 +863,7 @@ class OperationRunRepository:
                 "AND coalesce(pause_origin, 'user') = 'user' THEN 'user' ELSE NULL END "
                 "WHERE run_id = :run_id AND status = :status AND status IN ('queued', 'running') "
                 "AND owner IS :owner AND owner_process_id IS :pid AND segment = :segment "
-                "AND updated_at = :observed_at AND item_count = 0"
+                "AND updated_at = :observed_at AND control IS :control AND item_count = 0"
             ),
             {
                 "run_id": row.run_id,
@@ -852,6 +872,7 @@ class OperationRunRepository:
                 "pid": row.owner_process_id,
                 "segment": row.segment,
                 "observed_at": row.updated_at,
+                "control": row.control,
                 "now": stamp,
             },
         ).rowcount
@@ -865,6 +886,7 @@ class OperationRunRepository:
         reason: str,
         user_pause: bool = False,
         cancel: bool = False,
+        now: str | None = None,
     ) -> str | None:
         """0.8.64 review (T1013g, T1013h): end this segment of a queued or running run
         ``interrupted`` (its running items skipped), as :meth:`mark_interrupted` does for an
@@ -873,7 +895,7 @@ class OperationRunRepository:
         asked in memory), is kept (``pause_origin`` ``user``) by an interrupted end. The status
         written, or None when the run is no longer on that segment or active."""
 
-        stamp = utc_now()
+        stamp = now or utc_now()
         values = {
             "run_id": run_id,
             "segment": segment,
@@ -899,6 +921,10 @@ class OperationRunRepository:
                 "ELSE 'interrupted' END, "
                 "stop_reason = CASE WHEN :cancel OR control = 'cancel' THEN 'cancelled' "
                 "ELSE :reason END, "
+                "result_document = CASE WHEN (:cancel OR control = 'cancel') "
+                "AND json_type(result_document, '$.checkpoint') IS NOT NULL THEN "
+                "nullif(json_remove(result_document, '$.checkpoint'), '{}') "
+                "ELSE result_document END, "
                 "finished_at = :now, updated_at = :now, "
                 "pause_origin = CASE WHEN :cancel OR control = 'cancel' THEN NULL "
                 "WHEN :user_pause OR (control = 'pause' "
@@ -911,40 +937,41 @@ class OperationRunRepository:
         ).first()
         return None if written is None else str(written[0])
 
+    def claim_abandoned_cancellations(self, *, keep_owner: str) -> dict[str, str]:
+        """Claim abandoned Cancels before preparing receipts in the recovery transaction.
+
+        Take SQLite's write lock even with no matches. No new Cancel can then land
+        between this lookup and mark_interrupted without its operation's cleanup.
+        """
+
+        rows = self._connection.execute(
+            text(
+                "UPDATE operation_runs SET updated_at = :now "
+                "WHERE status IN ('queued','running') AND control = 'cancel' "
+                "AND owner IS NOT :keep RETURNING run_id, operation"
+            ),
+            {"keep": keep_owner, "now": utc_now()},
+        )
+        return {str(run_id): str(operation) for run_id, operation in rows}
+
     def mark_interrupted(
         self, *, keep_owner: str | None, reason: str = "process_ended", now: str | None = None
     ) -> list[str]:
-        """Every queued or running run another process owned becomes ``interrupted``. T1013d:
-        one that held a Pause of the user's keeps ``pause_origin`` ``user``."""
+        """End abandoned runs, reporting only interruptions, not stored cancellations."""
 
         stamp = now or utc_now()
         rows = self._connection.execute(
             text(
-                "SELECT run_id FROM operation_runs WHERE status IN ('queued','running') "
+                "SELECT run_id, segment FROM operation_runs WHERE status IN ('queued','running') "
                 "AND (:keep IS NULL OR owner IS NULL OR owner != :keep)"
             ),
             {"keep": keep_owner},
         ).all()
-        run_ids = [str(row[0]) for row in rows]
-        for run_id in run_ids:
-            self._connection.execute(
-                text(
-                    "UPDATE operation_run_items SET state = 'skipped', updated_at = :now "
-                    "WHERE run_id = :run_id AND state = 'running'"
-                ),
-                {"run_id": run_id, "now": stamp},
-            )
-            self._connection.execute(
-                text(
-                    "UPDATE operation_runs SET status = 'interrupted', stop_reason = :reason, "
-                    "finished_at = :now, updated_at = :now, control = NULL, "
-                    # T1013d: a Pause of the user's it never reached is kept.
-                    "pause_origin = CASE WHEN control = 'pause' "
-                    "AND coalesce(pause_origin, 'user') = 'user' THEN 'user' ELSE NULL END "
-                    "WHERE run_id = :run_id AND status IN ('queued','running')"
-                ),
-                {"run_id": run_id, "now": stamp, "reason": reason},
-            )
+        run_ids: list[str] = []
+        for run_id, segment in rows:
+            status = self.interrupt_segment(run_id, segment=segment, reason=reason, now=stamp)
+            if status == "interrupted":
+                run_ids.append(run_id)
         return run_ids
 
     def prune_finished(self, *, finished_before: str, limit: int = 500) -> int:
@@ -1089,7 +1116,7 @@ class OperationRunRepository:
             params["since"] = interrupted_since
         sql = (
             "SELECT run_id, operation, status, progress_document, updated_at, transport, "
-            "control, stop_reason, owner, owner_process_id, submitted_at, pause_origin "
+            "control, stop_reason, owner, owner_process_id, pause_origin "
             "FROM operation_runs WHERE status IN ('running', 'queued', 'paused')"
             f"{interrupted} ORDER BY updated_at DESC, run_id LIMIT 24"  # nosec B608 # fixed clause
         )
@@ -1106,7 +1133,6 @@ class OperationRunRepository:
             stop_reason,
             owner,
             owner_process_id,
-            submitted_at,
             stored_origin,
         ) in rows:
             shown = str(status)
@@ -1122,10 +1148,12 @@ class OperationRunRepository:
                     and not process_exists(owner_process_id)
                 )
                 if ended:
+                    if control == "cancel":
+                        continue
                     shown = "interrupted"
                 elif transport not in SERVER_TRANSPORTS:
                     continue
-            if shown == "interrupted" and self._continued(operation, run_id, submitted_at):
+            if shown == "interrupted" and self._continuation(operation, run_id) is not None:
                 continue
             cards.append(
                 _card(
@@ -1184,20 +1212,6 @@ class OperationRunRepository:
                 )
             )
         return tuple(cards)
-
-    def _continued(self, operation: str, run_id: str, submitted_at: str) -> bool:
-        """Whether a later run of ``operation`` was resumed from ``run_id`` (read through the
-        operation's index, over the runs submitted since)."""
-
-        row = self._connection.execute(
-            text(
-                "SELECT 1 FROM operation_runs WHERE operation = :operation "
-                "AND submitted_at >= :submitted AND run_id != :run_id "
-                "AND json_extract(progress_document, '$.resumed_from') = :run_id LIMIT 1"
-            ),
-            {"operation": operation, "submitted": submitted_at, "run_id": run_id},
-        ).first()
-        return row is not None
 
     def home_release_fills(self, visible: Sequence[RunCard]) -> frozenset[str]:
         """Only the display flag of visible tag writes. No paths or arguments leave SQLite."""
@@ -1275,20 +1289,18 @@ class OperationRunRepository:
     ) -> tuple[str, str] | None:
         """The latest start by this schedule after its recorded run, including finished runs.
 
-        Look through the operation index, using insertion order to break timestamp ties.
+        Seek backwards from the last insert. Submission time only identifies the window.
         Checking the status only after selecting the latest avoids reviving an older pause.
         Manual jobs can share a transport with the schedule. Only its argument identifies it.
         """
         row = self._connection.execute(
             text(
-                "SELECT run_id, status, stop_reason, submitted_at FROM operation_runs "
-                "WHERE operation = :operation "
-                "AND submitted_at >= coalesce((SELECT submitted_at FROM operation_runs "
-                "WHERE run_id = :tracked), '') "
-                "AND rowid > coalesce((SELECT rowid FROM operation_runs "
+                "SELECT run_id, status, stop_reason, submitted_at FROM operation_runs NOT INDEXED "
+                "WHERE rowid > coalesce((SELECT rowid FROM operation_runs "
                 "WHERE run_id = :tracked), 0) "
+                "AND operation = :operation "
                 "AND json_extract(arguments_document, '$._scheduled_by') = :schedule "
-                "ORDER BY submitted_at DESC, rowid DESC LIMIT 1"
+                "ORDER BY rowid DESC LIMIT 1"
             ),
             {"operation": operation, "schedule": schedule, "tracked": tracked},
         ).one_or_none()

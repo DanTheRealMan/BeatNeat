@@ -27,6 +27,7 @@ from beatneat.application.plex_artist_audit import (
 from beatneat.application.plex_integration import (
     PlexClient,
     PlexIntegrationError,
+    PlexNotFoundError,
     PlexTrackMembership,
 )
 from beatneat.automation.service import _plex_album_artist_value
@@ -53,7 +54,7 @@ class Transport:
             ids = parsed.path.split("/")[3].split(",")
             found = [self.metadata[key] for key in ids if key in self.metadata]
             if not found:
-                raise PlexIntegrationError("Plex rejected the request with HTTP 404.")
+                raise PlexNotFoundError("Plex rejected the request with HTTP 404.")
             return json.dumps({"MediaContainer": {"Metadata": found}}).encode()
         index = int(headers.get("X-Plex-Container-Start", "0")) // max(
             1, int(headers.get("X-Plex-Container-Size", "1"))

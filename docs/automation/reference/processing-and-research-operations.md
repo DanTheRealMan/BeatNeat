@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Library and inventory operations](library-and-inventory-operations.md) · Next: [Full Auto and tranche operations](full-auto-and-tranche-operations.md)
 
-The 72 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 73 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -51,6 +51,7 @@ The 72 operations of this area, generated from the code like the rest of the [op
 | [`library.identify`](#op-library-identify) | writes database | yes | — | Identify the selected files from their fingerprints (AcoustID and MusicBrainz) and store the proposals. |
 | [`library.deep_research`](#op-library-deep_research) | writes database | yes | — | Research the selected files exhaustively for their original album, its release date and credits, within bounded provider budgets. |
 | [`library.deep_research.deferred`](#op-library-deep_research-deferred) | read-only |  | — | List the Library rows Deep Research left deferred for a transient reason, for a later pass. |
+| [`library.conductor_research.run`](#op-library-conductor_research-run) | writes database | yes | `preview_id` | Count distinct approved recordings without current performance credits. |
 | [`library.ai_research_report.run`](#op-library-ai_research_report-run) | writes database | yes | — | Ask the provider chosen in `ai_research_report_provider` (Claude, OpenAI or Grok with web search, or uncited hints through Ollama, LM Studio or a custom endpoint) for a research report on each hard track still unresolved, or on the named `paths`: candidate recordings and releases, each with the sources its searches returned. |
 | [`library.ai_research_report.list`](#op-library-ai_research_report-list) | read-only |  | — | The stored AI research reports of the named tracks, newest first: provider, model, status (`answered`, `unreadable`, `refused`, `failed`), when, the cost, the web searches, the exact text that was sent (`sent`) and the report (summary, candidates with their verified sources, the searches run). |
 | [`library.ai_evidence.spend`](#op-library-ai_evidence-spend) | read-only |  | — | This calendar month's (UTC) use of the AI evidence per feature (`research_report`, `cover_reading`): the provider and model chosen, requests, input and output tokens, web searches, the cost in US dollars, and the caps with what is left this month. |
@@ -905,6 +906,27 @@ without a fingerprint (`missing_fingerprint`). Rows a reviewer approved and gone
 - **Effect:** read-only.
 - **Interfaces:** MCP `library_deep_research_deferred` · HTTP `POST
   /v1/library/deep-research/deferred` · terminal `automation call library.deep_research.deferred`.
+
+</details>
+
+<a id="op-library-conductor_research-run"></a>
+<details>
+<summary><code>library.conductor_research.run</code>: Count distinct approved recordings without current performance credits.</summary>
+
+- **Arguments:** *`conductor_only_manual`*, *`confirmation_id`*, *`tracks`*, *`whole_library`*.
+  choose `whole_library` or exact `tracks` (Library inventory_id and path). `conductor_only_manual`
+  excludes automatic approvals.
+- **Result:** a database-only count returns `missing`, `cached`, `retired`, `message` and a possible
+  `confirmation_id`. Show the message, then repeat with the same scope and ID only after consent.
+  Only the newest count for this scope can be confirmed, once within one hour.
+- **Safety:** one lookup per missing recording uses the configured MusicBrainz service. Explicit
+  consent permits this request in cached-only mode. Disabled lookups stay off. The count saves local
+  confirmation digests. MusicBrainz 404 and 410 answers stay out of research while cached. No audio,
+  paths or person lookups are sent. For a long refresh use an operation run. After stopping, count
+  and confirm the remaining recordings again, then preview Fill separately.
+- **Effect:** writes database; uses the network; an execute echoes its preview's `preview_id`.
+- **Interfaces:** MCP `library_conductor_research_run` · HTTP `POST
+  /v1/library/conductor-research/run` · terminal `automation call library.conductor_research.run`.
 
 </details>
 

@@ -21,6 +21,14 @@ Folgen die letzten Titel einer Kopie ihres Covers, prüfen „Umbenennen“, „
 nur ein Bild für diesen Zweck und sind die Dateien bytegleich, können die Titel umziehen.
 Beide Bilder und der alte Ordner bleiben erhalten. Ein anderes Bild hält den Umzug weiter auf.
 
+Wenn Sie eine Umbenennung rückgängig machen, bei der ein Cover kopiert wurde,
+verschiebt BeatNeat die Kopie in die Wiederherstellung. Die Vorschau nennt bis zu
+drei Titel des Albums, die ohne Cover im Ordner bleiben würden. Stimmt das Original
+noch mit der Kopie überein, sehen Sie auch, wo es liegt. Haben Sie die letzten Titel
+später mit „Umbenennen“ in diesen Ordner verschoben, machen Sie zuerst diesen Schritt
+rückgängig. So bleibt das Cover bei den Titeln. Auch die Vollautomatik kann Sie
+auffordern, zuerst die spätere Umbenennung rückgängig zu machen.
+
 **Wenn zwei Alben denselben Ordner brauchen.** Angenommen, die Titel von *Coastlines*
 liegen im Ordner *Piers*. „Umbenennen“ und „Stapel anwenden“ können sie mit ihrem
 Cover verschieben und die Titel von *Piers* in den frei gewordenen Ordner legen.

@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from beatneat.application.album_name_parts import RENAME_LIMIT, AlbumYear, KeptAlbumFolder
+from beatneat.application.folder_image_owners import RecoveredCover
 from beatneat.application.folder_rest_plan import StayingFiles
 from beatneat.messages import viewing_draft
 from beatneat.ui import review_messages as words
@@ -94,6 +95,15 @@ def full_auto_album_notes(document: object) -> tuple[str, ...]:
         for warning in (warnings if isinstance(warnings, list) else ())
         if isinstance(warning, str)
     )
+
+
+def recovered_cover_note(value: RecoveredCover) -> str:
+    if not viewing_draft():
+        return value.message
+    note = words.JOINALBUM_COPY(songs=value.songs, folder=value.folder, picture=value.picture)
+    if value.original_folder:
+        note += " " + words.JOINALBUM_COPY_ORIGINAL(folder=value.original_folder)
+    return note
 
 
 def kept_folder_note(value: KeptAlbumFolder) -> str:

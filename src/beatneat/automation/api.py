@@ -53,6 +53,11 @@ from beatneat.domain.local_lyrics import (
 )
 from beatneat.domain.mood_review import MoodReviewConfirmation, MoodReviewList, MoodReviewTrack
 from beatneat.domain.plex_playlist_recipe import PlaylistRecipeInput
+from beatneat.domain.rename_batch_requests import (
+    RenameBatchExecuteRequest,
+    RenameBatchItemsRequest,
+    RenameBatchPreviewRequest,
+)
 from beatneat.domain.representative_cover import RepresentativeKind
 from beatneat.installation_guard import (
     InstallationChangedError,
@@ -64,6 +69,7 @@ from .activity import ActivityRegistry
 from .approval_batch import ApprovalBatchPreview, ApprovalBatchRecord
 from .audio_leveling_operations import LevelingRequest
 from .browser_review.broker import native_request_refusal
+from .conductor_research import ConductorResearchRequest
 from .desktop_server import DESKTOP_WRITER_HEADER, PREVIOUS_WRITER_HEADER, held_server_binding
 from .desktop_versions import COMPATIBLE_READS, DESKTOP_VERSION_HEADER, version_refusal
 from .format_conversion_operations import MAX_EXPLICIT_SCOPE_TRACKS, FormatConversionRequest
@@ -117,6 +123,7 @@ from .transaction_refusals import (
     media_write_error_detail,
     transaction_refusal_detail,
 )
+from .writer_readiness import WriterExitingError
 
 
 class DrainRequest(BaseModel):
@@ -725,6 +732,16 @@ class OperationRequest(BaseModel):
 class RecoveryReconcileRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operation_ids: list[str] = Field(min_length=1, max_length=256)
+
+
+class KeepAlbumMovePreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class KeepAlbumMoveRequest(KeepAlbumMovePreviewRequest):
+    confirmation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    note: str = Field(default="", max_length=500)
 
 
 class RecoveryResolveRequest(BaseModel):
@@ -3540,6 +3557,14 @@ def _worker_threads() -> dict[str, int] | None:
     return {"busy": int(limiter.borrowed_tokens), "capacity": int(limiter.total_tokens)}
 
 
+def _bad_request(exc: ValueError) -> HTTPException:
+    # Keep the string detail for existing clients of both drain cancellation routes.
+    headers = (
+        {"X-BeatNeat-Error": "writer_exiting"} if isinstance(exc, WriterExitingError) else None
+    )
+    return HTTPException(status_code=400, detail=str(exc), headers=headers)
+
+
 def _refusals_as_400[T](call: Callable[[], T]) -> T:
     """A refusal (``ValueError``) of a dedicated route is a 400, as on the generic route."""
 
@@ -3548,7 +3573,7 @@ def _refusals_as_400[T](call: Callable[[], T]) -> T:
     except LetterRepairChanged as exc:
         raise HTTPException(status_code=409, detail=exc.document()) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise _bad_request(exc) from exc
 
 
 # Routes a probe answers without registering itself as work (0.7.54). 0.7.78: reading a run
@@ -4223,7 +4248,7 @@ def create_api_app(
             # 0.8.x (unreleased; part H): a refused backup cleanup plan is a structured 400.
             raise HTTPException(status_code=400, detail=exc.document()) from exc
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise _bad_request(exc) from exc
 
     @app.get("/v1/library/roots", tags=["library"], dependencies=[secured])
     def list_roots() -> dict[str, Any]:
@@ -4591,11 +4616,13 @@ def create_api_app(
 
     @app.post("/v1/library/tags/release/preview", tags=["library"], dependencies=[secured])
     def library_tags_release_preview(request: ReleasePreviewRequest) -> dict[str, Any]:
-        """Preview missing disc titles, sort names and artist lists on finished songs.
+        """Preview missing disc titles, sort names, artist lists and conductors on finished songs.
 
         Separate artists need the approved credit and matching IDs already in the file.
         MP3 and MP2 lists use TXXX:ARTISTS in ID3v2.4. In ID3v2.3 Fill skips collaborations.
         Solo credits need no list and count as unchanged.
+        Set conductor_only_manual to limit conductor additions to personal approvals.
+        Check conductor_counts and each recording credit before confirming.
         """
         return _refusals_as_400(
             lambda: service.invoke(RELEASE_FILL_PREVIEW, request.model_dump(mode="json"))
@@ -4967,6 +4994,13 @@ def create_api_app(
 
         return _refusals_as_400(
             lambda: service.invoke("library.deep_research.deferred", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/conductor-research/run", tags=["library"], dependencies=[secured])
+    def conductor_research_run(request: ConductorResearchRequest) -> dict[str, Any]:
+        """Count missing and retired recordings or confirm the latest count once within an hour."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.conductor_research.run", _operation_arguments(request))
         )
 
     # 0.8.37 part AI: the AI research report and cover image reading (evidence only).
@@ -5713,6 +5747,27 @@ def create_api_app(
     def execute_full_auto_album_undo(request: FullAutoAlbumUndoRequest) -> dict[str, Any]:
         """Restore the confirmed tracks and companions in reverse move order."""
         return service.execute_full_auto_album_undo(request.group_id, request.confirmation_id)
+
+    @app.post("/v1/library/rename/batch/preview", tags=["library"], dependencies=[secured])
+    def library_rename_batch_preview(request: RenameBatchPreviewRequest) -> dict[str, Any]:
+        """Start a preview of the saved naming pattern across all Library folders."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.rename.batch.preview", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/rename/batch/items", tags=["library"], dependencies=[secured])
+    def library_rename_batch_items(request: RenameBatchItemsRequest) -> dict[str, Any]:
+        """Read one page of songs, playlists or warnings from a whole-library preview."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.rename.batch.items", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/rename/batch/execute", tags=["library"], dependencies=[secured])
+    def library_rename_batch_execute(request: RenameBatchExecuteRequest) -> dict[str, Any]:
+        """Start one confirmed Rename with the matching copy choice, one album at a time."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.rename.batch.execute", _operation_arguments(request))
+        )
 
     @app.post("/v1/library/rename/preview", tags=["library"], dependencies=[secured])
     def preview_filename_rename(request: FilenameRenamePreviewRequest) -> dict[str, Any]:
@@ -7019,6 +7074,34 @@ def create_api_app(
     def history_sidecar_settlement_undo(request: SidecarSettlementRequest) -> dict[str, Any]:
         return _refusals_as_400(
             lambda: service.invoke("history.sidecar_settlement.undo", _operation_arguments(request))
+        )
+
+    @app.post(
+        "/v1/history/recovery-attention/keep-album-move/preview",
+        tags=["history"],
+        dependencies=[secured],
+    )
+    def history_recovery_attention_keep_album_move_preview(
+        request: KeepAlbumMovePreviewRequest,
+    ) -> dict[str, Any]:
+        return _refusals_as_400(
+            lambda: service.invoke(
+                "history.recovery_attention.keep_album_move.preview", _operation_arguments(request)
+            )
+        )
+
+    @app.post(
+        "/v1/history/recovery-attention/keep-album-move",
+        tags=["history"],
+        dependencies=[secured],
+    )
+    def history_recovery_attention_keep_album_move(
+        request: KeepAlbumMoveRequest,
+    ) -> dict[str, Any]:
+        return _refusals_as_400(
+            lambda: service.invoke(
+                "history.recovery_attention.keep_album_move", _operation_arguments(request)
+            )
         )
 
     @app.get("/v1/history/recovery-attention/check", tags=["history"], dependencies=[secured])

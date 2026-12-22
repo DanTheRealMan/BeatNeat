@@ -32,8 +32,8 @@ Choose one with **Startup screen** in **Settings > Appearance > Appearance**. Th
 appears before the library's database opens, so it follows a copy of that choice (with the
 theme and the Text size) kept beside the database:
 
-- Every change to the setting updates the copy: in the desktop, the browser, the automation
-  server or a settings import.
+- Saves from the desktop, browser, automation server and settings imports update the copy.
+  The last save wins even when two saves happen at the same time or the clock moves back.
 - Once the database is open, the saved setting decides. If it differs from the copy (after a
   restore, say), the screen appears or goes at that moment, and the copy is updated.
 - Without a copy, the screen uses the default. That happens on the first start, and once
@@ -334,7 +334,7 @@ workspaces show the button in their title row (see [Needs you and notices](#need
   - Each job shows its name, where it runs, "Changes files" when it writes, a bar, the
     percentage, the count in its own unit, the time left and the local finish time. A paged run
     gets a tick per page. The current file shows in a small monospace line.
-  - When you fill missing disc titles, sort names and artist lists, Home shows the check
+  - When you fill missing disc titles, sort names, artist lists and conductors, Home shows the check
     and the write separately. Both count songs. Home also names a tag edit you undo and a repair of
     garbled letters. **Done today** lists completed runs.
   - Each job has its own **Pause**, **Continue** and **Cancel…**. Pause and Cancel wait for the

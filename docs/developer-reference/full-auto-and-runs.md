@@ -693,6 +693,10 @@ Tests: `tests/unit/automation/test_v0794_*.py`.
   guard triggers); `db/operation_run_repository.py` (`TRANSITIONS`, `retry_when_busy`,
   `mark_interrupted`, `prune_finished`). Startup recovery (`cli._run_startup_recovery`) marks
   the queued and running runs of other processes interrupted.
+- Continue and Cancel claim an interrupted run with a single conditional insert. A matching
+  operation and `resumed_from` ID identify a prior claim even if the system clock went back.
+  The overnight measurement schedule recovers a missed start by insertion order within its
+  own operation and schedule. The submission time still determines which window it belongs to.
 - Interfaces: `operations.runs.*` (group `operations`); `interface_map.ROUTE_OPERATIONS` (five
   routes); `GET /v1/operations/runs[/{run_id}]`; MCP `operations_runs_get` /
   `operations_runs_list`; `system.drain` `stop_runs`; CLI `automation runs`

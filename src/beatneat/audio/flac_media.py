@@ -26,7 +26,7 @@ from typing import Any, BinaryIO, cast
 from mutagen import MutagenError
 from mutagen.flac import FLAC
 
-from beatneat.audio import disc_titles, song_artists, tag_preservation
+from beatneat.audio import conductor, disc_titles, song_artists, tag_preservation
 from beatneat.audio import vorbis_comments as vc
 from beatneat.audio.formats import MediaBackend, StructureAudit, StructureFinding
 from beatneat.audio.id3_reader import (
@@ -170,6 +170,7 @@ def stage_flac_metadata_copy(source: Path, destination: Path, values: ManagedID3
     try:
         before = flac_audio_payload_digest(source)
         artist_check = song_artists.prepare_song_artists(source, values)
+        conductor_check = conductor.prepare_planned_conductor(source, values.conductor)
         # 0.7.54: every block and comment this write does not manage must come back exactly.
         preservation = tag_preservation.PreservationCheck.start(
             source,
@@ -185,6 +186,8 @@ def stage_flac_metadata_copy(source: Path, destination: Path, values: ManagedID3
         )
         vc.apply_managed_values(audio.tags, values)
         song_artists.apply_song_artists(audio.tags, values, kind="vorbis")
+        if values.tag_patch is None and values.conductor and values.conductor.value:
+            conductor.apply_conductor(audio.tags, values.conductor.value, kind="vorbis")
         audio.save(deleteid3=False)
         if flac_audio_payload_digest(destination) != before:
             raise ID3WriteError("The staged FLAC copy changed the audio frames.")
@@ -199,6 +202,7 @@ def stage_flac_metadata_copy(source: Path, destination: Path, values: ManagedID3
             require_managed_values(inspected.metadata, values, _LABEL)
         saved_tags = _load(destination).tags
         song_artists.verify_song_artists(artist_check, destination, suffix=".flac")
+        conductor.verify_conductor(conductor_check, destination, suffix=".flac")
         require_musicbrainz_values(saved_tags, values, _LABEL)
         disc_titles.verify_planned_title(saved_tags, values.disc_title, kind="vorbis")
         if values.classical_tags is not None and not vc.classical_values_written(

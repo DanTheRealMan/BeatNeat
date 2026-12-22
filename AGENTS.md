@@ -27,10 +27,10 @@ without finding it in this tree.
 
 | Item | Value | Check it in |
 |---|---|---|
-| Version | `0.9.5` | `pyproject.toml` |
+| Version | `0.9.6` | `pyproject.toml` |
 | Platform | Windows desktop; Python 3.12 or newer (CI uses 3.12.10) | `pyproject.toml`, `ci.yml` |
 | Tooling | `uv` 0.12.1 with the committed `uv.lock` | `ci.yml` |
-| Schema head | `0192_lyric_exports` (160 revisions) | `src/beatneat/db/migrations/versions/` |
+| Schema head | `0197_decode_generation` (165 revisions) | `src/beatneat/db/migrations/versions/` |
 | Interfaces | PySide6 desktop, CLI, HTTP API and MCP server over one `AutomationService` | `src/beatneat/automation/` |
 | External tools | Chromaprint `fpcalc` (fingerprints), `ffmpeg` (conversions and audio checks) | Settings > Identification and research > Fingerprints; Settings > Audio and formats > Formats and conversion |
 

@@ -372,7 +372,8 @@ def test_the_copy_decides_at_once_and_the_saved_choice_reconciles(
 ) -> None:
     database, release = launch_sandbox
     _save_settings(database, startup_screen=saved)
-    save_screen_hint(tmp_path, cached, "light", "medium")
+    # Deliberately install a copy that disagrees with the database.
+    save_screen_hint(tmp_path, cached, "light", "medium", force=True)
     early = startup_launch.begin_desktop_start([], installation_seconds=0.01)
     assert early is not None
     presenter = early.presenter

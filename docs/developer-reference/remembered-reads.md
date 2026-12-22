@@ -37,7 +37,9 @@
   update and delete. **Read them before the data** they key: a commit in between leaves newer
   data under older counters (one extra read later), never the reverse. A rolled-back write never
   shows its bumps to another connection; reads inside a rehearsal (whose writes are rolled back)
-  are never remembered.
+  are never remembered. Migration 0197 also stores two writer counters in this table.
+  `next_generation` advances `decode_full_saves` or `comparison_saves` within the transaction
+  that saves that batch. Neither counter participates in the view cache keys.
 - **The album cache** (`application/album_index.AlbumReadCache`, `ALBUM_CACHE`): keyed by the
   engine (weakly, one database at a time) and `CACHE_GENERATIONS` (`inventory`, `cover_journal`,
   `cover_facts`). Keeps the Library's index and up to 8 text searches' indexes

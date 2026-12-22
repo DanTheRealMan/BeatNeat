@@ -771,6 +771,10 @@ def run_deep_checkup(
                     )
                     item = {**item, **kept_changing, "summary": f"{said} {note}".strip()}
             else:
+                # A tool run in another window may finish while this audit counts.
+                # Snapshot just this tool and compare its save revision under the writer lock.
+                with service.session_factory() as session:
+                    expected = ToolAuditRepository(session).load_all().get(key)
                 audit_started = datetime.now(UTC)
                 count, words = (
                     _run_paged_audit(service, key, cancelled, stage_progress, pages)
@@ -785,8 +789,7 @@ def run_deep_checkup(
                     session.connection().exec_driver_sql("BEGIN IMMEDIATE")
                     if service.derived_writes_allowed():
                         repository = ToolAuditRepository(session)
-                        old = repository.load_all().get(key)
-                        if old is None or old.at <= audit_started:
+                        if repository.load_all().get(key) == expected:
                             repository.save(key, ToolAuditRecord(audit_started, count, words))
                 item = {
                     "tool": key,

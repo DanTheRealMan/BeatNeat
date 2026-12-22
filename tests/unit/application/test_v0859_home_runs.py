@@ -9,6 +9,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
+from beatneat.application import home_status
 from beatneat.application.home_status import read_home_runtime
 from beatneat.application.run_names import RUN_KINDS, UNKNOWN_RUN, run_kind
 from beatneat.automation.runs import RUN_SPECS
@@ -109,7 +112,7 @@ def test_home_names_a_confirmed_fill_and_keeps_ordinary_tag_edits_separate(tmp_p
             arguments={"_release_fill": hint, "confirmation_id": "private"},
         )
         expected[run] = (
-            "Filling disc titles, sort names and artist lists"
+            "Filling disc titles, sort names, artist lists and conductors"
             if hint is True
             else "Writing a tag edit"
         )
@@ -123,15 +126,18 @@ def test_home_names_a_confirmed_fill_and_keeps_ordinary_tag_edits_separate(tmp_p
     runtime = read_home_runtime(factory, UserSettings(), database)  # type: ignore[arg-type]
     assert {card.run_id: card.name for card in runtime.runs} == expected
     (card,) = runtime.done_today
-    assert (
-        card.run_id == completed and card.name == "Disc titles, sort names and artist lists filled"
-    )
+    assert card.run_id == completed
+    assert card.name == "Disc titles, sort names, artist lists and conductors filled"
     assert card.unit == "songs" and card.writes
 
 
-def test_home_lists_paused_runs_of_any_kind_and_recent_interrupted_ones(tmp_path: Path) -> None:
+def test_home_lists_paused_runs_of_any_kind_and_recent_interrupted_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     database, session_factory = _database(tmp_path)
     host = socket.gethostname()
+    ended_pid = os.getpid() + 1
+    monkeypatch.setattr(home_status, "_process_exists", lambda pid: pid == os.getpid())
     server = _insert(
         session_factory,
         "library.duplicates.reaudit.execute",
@@ -156,8 +162,8 @@ def test_home_lists_paused_runs_of_any_kind_and_recent_interrupted_ones(tmp_path
         session_factory,
         "library.checkup.run",
         transport="desktop",
-        owner=f"{host}:999999:x",
-        pid=999_999,
+        owner=f"{host}:{ended_pid}:x",
+        pid=ended_pid,
         progress={"done": 2, "total": 9},
     )
     stale = (datetime.now(UTC) - timedelta(days=30)).isoformat()

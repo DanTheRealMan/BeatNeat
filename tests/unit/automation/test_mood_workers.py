@@ -873,6 +873,7 @@ def test_a_measurement_holds_its_lanes_by_its_runs_segment() -> None:
 def test_a_run_whose_process_ended_does_not_hold_back_the_other_measurement(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import os
     import socket
 
     from sqlalchemy.orm import sessionmaker
@@ -880,10 +881,12 @@ def test_a_run_whose_process_ended_does_not_hold_back_the_other_measurement(
     from beatneat.db.engine import create_database
     from beatneat.db.operation_run_repository import OperationRunRepository
 
+    ended_pid = os.getpid() + 1
+    other_pid = ended_pid + 1
     engine = create_database(tmp_path / "runs.sqlite3")
     try:
         with engine.begin() as connection:
-            for run_id, pid in (("a" * 32, 4242), ("c" * 32, 4343)):
+            for run_id, pid in (("a" * 32, ended_pid), ("c" * 32, other_pid)):
                 OperationRunRepository(connection).insert(
                     run_id=run_id,
                     operation="library.tempo_key.batch.measure",
@@ -898,16 +901,17 @@ def test_a_run_whose_process_ended_does_not_hold_back_the_other_measurement(
                     progress={"writer": f"{socket.gethostname()}:{pid}:lease"},
                 )
         sessions = sessionmaker(bind=engine)
-        alive = {4242: False, 4343: False}
+        alive = {ended_pid: False, other_pid: False}
         monkeypatch.setattr(tempo_key_batch, "_process_exists", lambda pid: alive[pid])
         assert not tempo_key_batch.measurement_running(sessions, "library.tempo_key.batch.measure")
-        alive[4343] = True
+        alive[other_pid] = True
         # T1013d: a live process counts while it holds the writer lease (it writes the run's
         # checkpoints); another process with that number does not.
         assert not tempo_key_batch.measurement_running(sessions, "library.tempo_key.batch.measure")
-        _hold_lease(engine, f"{socket.gethostname()}:4343:lease", 4343)
+        holder = f"{socket.gethostname()}:{other_pid}:lease"
+        _hold_lease(engine, holder, other_pid)
         assert tempo_key_batch.measurement_running(sessions, "library.tempo_key.batch.measure")
-        _hold_lease(engine, f"{socket.gethostname()}:4343:lease", 4343, stale=True)
+        _hold_lease(engine, holder, other_pid, stale=True)
         assert not tempo_key_batch.measurement_running(sessions, "library.tempo_key.batch.measure")
     finally:
         engine.dispose()

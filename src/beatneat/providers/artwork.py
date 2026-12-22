@@ -17,6 +17,7 @@ from beatneat.providers.http import (
     HttpTransport,
     ProviderHttpError,
     ProviderResponseError,
+    ProviderResponseSizeError,
     RateLimiter,
     RedirectPolicy,
 )
@@ -30,7 +31,7 @@ _MAXIMUM_DECODED_DIMENSION = 16_384
 _MAXIMUM_DECODED_PIXELS = 40_000_000
 
 
-class ArtworkUnsafeDimensionsError(ProviderResponseError):
+class ArtworkUnsafeDimensionsError(ProviderResponseSizeError):
     """Raised when valid image bytes exceed the bounded decode envelope."""
 
 
@@ -178,7 +179,9 @@ class ArtworkImageClient:
         if content_type not in _ALLOWED_IMAGE_TYPES:
             raise ProviderResponseError("Artwork provider returned an unsupported media type.")
         if not response.body or len(response.body) > maximum_bytes:
-            raise ProviderResponseError("Artwork image was empty or exceeded the configured limit.")
+            raise ProviderResponseSizeError(
+                "Artwork image was empty or exceeded the configured limit."
+            )
         image = validate_artwork_bytes(
             url=url,
             content_type=content_type,
@@ -203,7 +206,7 @@ def validate_artwork_bytes(
     if normalized_type not in _ALLOWED_IMAGE_TYPES:
         raise ProviderResponseError("Artwork source returned an unsupported media type.")
     if not data or len(data) > 25_000_000:
-        raise ProviderResponseError("Artwork image was empty or exceeded the configured limit.")
+        raise ProviderResponseSizeError("Artwork image was empty or exceeded the configured limit.")
     if _image_type_from_signature(data) != normalized_type:
         raise ProviderResponseError("Artwork media type did not match its byte signature.")
     width, height = _decode_image_dimensions(data, expected_content_type=normalized_type)

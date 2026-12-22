@@ -25,7 +25,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -35,6 +35,8 @@ from typing import Any
 import pytest
 from PySide6.QtCore import QItemSelectionModel, QPersistentModelIndex, Qt, QTimer
 from PySide6.QtGui import QStandardItem, QStandardItemModel
+from PySide6.QtTest import QSignalSpy
+from tests.ui.progress_wait import wait_for_progress
 
 import beatneat.application.genre_policy as genre_policy_module
 import beatneat.ui.review_queue_controller as queue_module
@@ -172,12 +174,19 @@ class _Reads:
         self.queue_threads: list[threading.Thread] = []
         self.selection_threads: list[threading.Thread] = []
         self.selection_paths: list[str] = []
+        self.queue_steps = 0
         self.gate = threading.Event()
         self.gate.set()
         self.fail = False
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> _Reads:
         reads = self
+        pause = queue_module.pause_for_gui
+
+        def between_rows() -> None:
+            # The queue worker yields between rows of the index, redraw and sort.
+            reads.queue_steps += 1
+            pause()
 
         def list_full_queue(_repository: object, **_filters: object) -> list[ReviewQueueItem]:
             reads.queue_threads.append(threading.current_thread())
@@ -194,9 +203,17 @@ class _Reads:
             item = next(value for value in reads.items if value.path == path)
             return _load(generation, item)
 
+        monkeypatch.setattr(queue_module, "pause_for_gui", between_rows)
         monkeypatch.setattr(IdentificationReviewRepository, "list_full_queue", list_full_queue)
         monkeypatch.setattr(selection_module, "read_review_selection", read_review_selection)
         return self
+
+    def wait_for(self, qtbot: Any, done: Callable[[], bool]) -> None:
+        wait_for_progress(
+            qtbot,
+            done,
+            lambda: (len(self.queue_threads), self.queue_steps, len(self.selection_threads)),
+        )
 
 
 def _window(qtbot: Any, tmp_path: Path, *, defer: bool = True) -> MainWindow:
@@ -563,7 +580,7 @@ def test_a_large_queue_arrives_filters_and_reloads_without_stalling(
     monkeypatch.setattr(queue_module, "_ASYNC_SORT_ROWS", rows)
 
     window = _window(qtbot, tmp_path)
-    qtbot.waitUntil(lambda: _settled(window, rows), timeout=_WAIT_MS)
+    reads.wait_for(qtbot, lambda: _settled(window, rows))
     controller = window.review_queue_controller
     page = window.review_page
     model = page.review_model
@@ -582,10 +599,11 @@ def test_a_large_queue_arrives_filters_and_reloads_without_stalling(
     assert (len(reads.queue_threads), len(index_threads)) == before_typing
 
     # Returning to Review checks the database on a worker and retains the unchanged index.
-    with qtbot.waitSignal(controller._review_queue_runner.succeeded, timeout=_WAIT_MS):
-        window.navigation.setCurrentRow(Workspace.LIBRARY)
-        window.navigation.setCurrentRow(Workspace.REVIEW)
-    qtbot.waitUntil(lambda: _settled(window, rows), timeout=_WAIT_MS)
+    reloaded = QSignalSpy(controller._review_queue_runner.succeeded)
+    window.navigation.setCurrentRow(Workspace.LIBRARY)
+    window.navigation.setCurrentRow(Workspace.REVIEW)
+    reads.wait_for(qtbot, lambda: reloaded.count() > 0)
+    reads.wait_for(qtbot, lambda: _settled(window, rows))
     assert (len(reads.queue_threads), len(index_threads)) == before_typing
     assert threading.main_thread() not in [*reads.queue_threads, *index_threads]
 
@@ -594,8 +612,9 @@ def test_a_large_queue_arrives_filters_and_reloads_without_stalling(
         (6, Qt.SortOrder.DescendingOrder),
         (1, Qt.SortOrder.AscendingOrder),
     ):
-        with qtbot.waitSignal(controller._review_sort_runner.succeeded, timeout=_WAIT_MS):
-            page.review_table.sortByColumn(column, order)
+        sorted_rows = QSignalSpy(controller._review_sort_runner.succeeded)
+        page.review_table.sortByColumn(column, order)
+        reads.wait_for(qtbot, lambda spy=sorted_rows: spy.count() > 0)
         assert model.sorted_by == (column, order)
         displayed = [str(model.data(model.index(row, column))) for row in range(rows)]
         assert displayed == sorted(displayed, reverse=order == Qt.SortOrder.DescendingOrder)

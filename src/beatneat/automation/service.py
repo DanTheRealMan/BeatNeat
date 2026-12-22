@@ -154,6 +154,11 @@ from beatneat.application.companion_removal import (
     recycle_orphan,
     restore_companion_backup,
 )
+from beatneat.application.conductor import (
+    conductor_previews,
+    manual_conductor,
+    recheck_manual_conductor,
+)
 from beatneat.application.content_classes import personal_recording_reasons
 from beatneat.application.cover_companions import (
     CoverCompanion,
@@ -771,7 +776,12 @@ from beatneat.audio.media import (
     read_media_compilation_flag,
     read_media_embedded_front_cover,
 )
-from beatneat.automation import ai_app_limits, convert_first_capacity, release_fill
+from beatneat.automation import (
+    ai_app_limits,
+    conductor_research,
+    convert_first_capacity,
+    release_fill,
+)
 from beatneat.automation.acoustid_link_contract import (
     ACOUSTID_LINK_OPERATIONS,
     ACOUSTID_LINK_POLL,
@@ -1135,6 +1145,11 @@ from beatneat.domain.pipeline import ReviewState as _ReviewState
 from beatneat.domain.plugin_provider import PLUGIN_NEEDS_REVIEW, is_plugin_provider
 from beatneat.domain.release_identity import ReleaseIdentityPlan
 from beatneat.domain.release_match import release_dates_agree, same_release_title
+from beatneat.domain.rename_batch_requests import (
+    RenameBatchExecuteRequest,
+    RenameBatchItemsRequest,
+    RenameBatchPreviewRequest,
+)
 from beatneat.domain.representative_cover import SHOW_POSTER_KIND, representative_kind_of
 from beatneat.domain.representative_cover import cover_marker as build_cover_marker
 from beatneat.domain.representative_cover import (
@@ -1209,6 +1224,8 @@ from beatneat.providers.reviewer_artwork import (
 
 from .album_cover_group_operations import AlbumCoverGroupOperations
 from .album_cover_operations import AlbumCoverOperations
+from .album_move_recovery import keep as keep_album_move
+from .album_move_recovery import preview as preview_keep_album_move
 from .artist_image_operations import ArtistImageOperations
 from .platform_capabilities import platform_capabilities
 from .playback_operations import link_arguments, play_arguments
@@ -1276,6 +1293,7 @@ if TYPE_CHECKING:
         RepresentativeCoverOperations,
     )
     from beatneat.automation.reviewer_decision_operations import ReviewerDecisionOperations
+    from beatneat.automation.whole_rename import WholeRename
     from beatneat.domain.genre_policy import GenrePolicy
 
 ConfirmationKind = Literal[
@@ -1284,6 +1302,7 @@ ConfirmationKind = Literal[
     "bulk_plan_id",
     "artwork_plan_id",
     "preview_id",
+    "confirmation_id",
     "operation_id",
 ]
 
@@ -4215,14 +4234,19 @@ _CAPABILITIES = (
     AutomationCapability(
         release_fill.PREVIEW,
         "library",
-        "Fill missing disc titles, sort names and artist lists. Preview in portions for songs "
+        "Fill missing disc titles, sort names, artist lists and conductors. Preview songs "
         "from saved research and the last applied approval on the same album. Arguments: "
         "`tracks` with exact `inventory_id` and `path`, or `whole_library` true. "
         "Result: a run with progress, Pause and Continue. Read `needs_research_count`, "
         "`backup_note` and the planned changes before confirming. Page with "
         "`library.tags.batch.items`. Safety: no new lookup or file write. Only empty fields "
-        "enabled by `fill_missing_disc_titles`, `fill_missing_sort_names` or "
-        "`fill_missing_song_artists` are eligible. A collaboration needs the matching "
+        "enabled by `fill_missing_disc_titles`, `fill_missing_sort_names`, "
+        "`fill_missing_song_artists` or `fill_missing_conductor` are eligible. "
+        "For conductors, set `conductor_only_manual` to limit additions to songs you approved "
+        "yourself. Otherwise a Full Auto choice needs a matching fingerprint or exact release "
+        "position on the original edition. Check `conductor_counts`, including `without_work`, "
+        "`retired` and `unproven`, and each song's "
+        "`conductor` credit or reason. A collaboration needs the matching "
         "MusicBrainz artist IDs already on the song in credit order. See `song_artists` "
         "on each page for the names, IDs and reason. Fill never edits the IDs. "
         "For MP3 and MP2, Fill writes `TXXX:ARTISTS` in ID3v2.4. It leaves ID3v2.3 lists and "
@@ -4885,6 +4909,25 @@ _CAPABILITIES = (
         "`run_id`, `finished_at`, `status`, `disposition`, `resolver_version` and `summary`; "
         "`count`, `counts` per reason, `truncated`, `cancelled`, and `next_step` naming "
         "`library.deep_research` with the page's paths (at most 256). Safety: read-only.",
+    ),
+    AutomationCapability(
+        "library.conductor_research.run",
+        "library",
+        "Count distinct approved recordings without current performance credits. Arguments: choose "
+        "`whole_library` or exact `tracks` (Library inventory_id and path). "
+        "`conductor_only_manual` excludes automatic approvals. Result: a database-only count "
+        "returns `missing`, `cached`, `retired`, `message` and a possible `confirmation_id`. "
+        "Show the message, then repeat with the same scope and ID only after consent. Only "
+        "the newest count for this scope can be confirmed, once within one hour. "
+        "Safety: one lookup per missing recording uses the configured MusicBrainz service. "
+        "Explicit consent permits this request in cached-only mode. Disabled lookups stay off. "
+        "The count saves local confirmation digests. MusicBrainz 404 and 410 answers stay out "
+        "of research while cached. No audio, paths or person lookups are sent. "
+        "For a long refresh use an operation run. After stopping, count and confirm the remaining "
+        "recordings again, then preview Fill separately.",
+        mutates_database=True,
+        uses_network=True,
+        confirmation="preview_id",
     ),
     # 0.8.37 part AI: the AI research report and cover image reading (evidence only).
     AutomationCapability(
@@ -6389,6 +6432,46 @@ _CAPABILITIES = (
         confirmation="preview_id",
     ),
     AutomationCapability(
+        "library.rename.batch.preview",
+        "library",
+        "Preview the saved naming pattern across all saved Library folders. "
+        "Result: a run whose result counts songs and albums that would move, "
+        "already match, are held or are unavailable. Check `playlist_count`, `recovery` and "
+        "`copy_recovery`. Use `preview_id` to page through `library.rename.batch.items`. "
+        "`confirmation_id` covers the previewed moves and required copies. "
+        "`copy_confirmation_id` covers keeping a copy of every moving song. A missing ID "
+        "means that choice cannot run. Safety: stores a plan and changes no music. "
+        "To rename selected songs only, use `library.rename.preview`. "
+        "Limits: albums sharing a playlist edit need a separate preview. Unused confirmations "
+        "expire after `operation_run_retention_days`.",
+        mutates_database=True,
+    ),
+    AutomationCapability(
+        "library.rename.batch.items",
+        "library",
+        "Read one page of a whole-library Rename preview. Arguments: `preview_id` from "
+        "`library.rename.batch.preview`, `kind` (`all` by default, `move`, `unchanged`, "
+        "`held`, `unavailable`, `playlists` or `warnings`), zero-based `offset` (default 0) "
+        "and `limit` (1 to 500, default 100). Result: `total` and the page of `items`. "
+        "Group warning rows with the same `shared_playlist` path to list the albums it holds. "
+        "Safety: read-only. Filters never narrow the scope of the confirmation.",
+    ),
+    AutomationCapability(
+        "library.rename.batch.execute",
+        "library",
+        "Rename the confirmed library one album at a time. Arguments: `confirmation_id` "
+        "from the finished preview and `keep_copies` (default false). To keep a copy of every "
+        "moving song, set `keep_copies` to true and pass the preview's `copy_confirmation_id` "
+        "as `confirmation_id`. Result: a run with Pause, Continue and Cancel. "
+        "Safety: either choice uses up the preview. No replacement paths are accepted. "
+        "Undo each completed album separately. Without a copy, Undo needs the unchanged song "
+        "at its new path. Connected music servers may follow the moves.",
+        mutates_media=True,
+        mutates_database=True,
+        uses_network=True,
+        confirmation="confirmation_id",
+    ),
+    AutomationCapability(
         "library.rename.preview",
         "library",
         "Preview filename-only updates of the given files from the saved naming settings. Flat "
@@ -6468,7 +6551,8 @@ _CAPABILITIES = (
         "Show the earlier song names, returning companions and any lyrics that stay where they "
         "are. Arguments: operation_id from a committed Rename. Result: restored_paths, "
         "restored_companion_paths and lyrics_notes. Optional `folder_image_notes` warns of "
-        "other songs or a cover in another format beside a returning cover. "
+        "other songs or a cover in another format beside a returning cover. It also names "
+        "songs that would lose their folder cover when Undo recovers a copy. "
         "Safety: read only. Undo checks again.",
     ),
     AutomationCapability(
@@ -6478,7 +6562,8 @@ _CAPABILITIES = (
         "Arguments: `operation_id`. Result: restored paths, `restored_companion_paths`, "
         "`recovered_companion_copy_paths`, `restored_playlist_paths`, "
         "`folder_image_notes` when a cover goes back beside songs of another album or "
-        "a cover in another format, "
+        "a cover in another format, or when songs lose their folder cover as Undo recovers "
+        "a copy, "
         "and `playlist_carry` when "
         "applicable. Safety: writes media (names) and database.",
         mutates_media=True,
@@ -7403,6 +7488,9 @@ _CAPABILITIES = (
         "With Classical work tags on, an eligible manual approval includes the work, movement "
         "name and movement number of its cached MusicBrainz recording in "
         "`managed_values.classical_tags`. "
+        "With `fill_missing_conductor` on, `conductors` shows the recording, spelling and "
+        "credit or skip reason. `conductor_counts.retired` counts songs whose recording is gone. "
+        "Only a manual approval can add `managed_values.conductor`. "
         "With `fill_missing_sort_names` on, `managed_values.sort_names` binds each empty "
         "artist or album artist sort field to a matching artist ID and main name on the "
         "approved release. `sort_names` lists changes and skip reasons. When an artist "
@@ -7453,8 +7541,8 @@ _CAPABILITIES = (
         "BeatNeat may keep a matching measurement in its records when it holds the writing "
         "role. Otherwise Apply checks the recording again. "
         "Settings: `rehearse_tag_writes`, `path_length_limit`, "
-        "`over_long_paths`, `classical_work_tags`, `fill_missing_disc_titles`, "
-        "`fill_missing_sort_names`, `fill_missing_song_artists`, "
+        "`over_long_paths`, `classical_work_tags`, `fill_missing_conductor`, "
+        "`fill_missing_disc_titles`, `fill_missing_sort_names`, `fill_missing_song_artists`, "
         "`playlist_files_follow_changes` (the "
         "playlists are found with `playlist_index_enabled`, `playlist_index_full_listing_days` "
         "and `nas_read_lanes`). "
@@ -7490,6 +7578,8 @@ _CAPABILITIES = (
         "review",
         "Write a confirmed Apply manifest through a verified staged copy, backup and journal. "
         "When enabled, `song_artists` reports the separate names before and after Apply. "
+        "Read `conductors` for the confirmed recording credit or skip reason and "
+        "`conductor_counts.retired` for songs whose recording is gone. "
         "Rechecks the approved recording as in preview. A change to the confirmed bytes "
         "requires a fresh preview even when the recording matches. The "
         "source and the staged bytes must hold the audio their extension names (an `.mp3` verified "
@@ -7570,6 +7660,7 @@ _CAPABILITIES = (
         "`sort_names` with changes or reasons and `backup_note` when `fill_missing_sort_names` "
         "is on, "
         "ordered `song_artists` and skip reasons when `fill_missing_song_artists` is on, "
+        "`conductors` and recording credits when `fill_missing_conductor` is on, "
         "`skipped_occupied_destinations` and `filename_collisions` for renames skipped because "
         "another file holds the name, `renamed_to_fit` with `renamed_to_fit_count` (files "
         "renamed because their path is too long to keep, `over_long_paths` `shorten`), "
@@ -7623,7 +7714,8 @@ _CAPABILITIES = (
         "Show an exact, all-or-restored Apply plan for the approved album proposals, including "
         "backup space, any path changes and companions. With `fill_missing_sort_names` on, "
         "`sort_names` shows each role's changes or skip reason. With `fill_missing_song_artists` "
-        "on, check `song_artists` for each song's names and IDs. Arguments: `path` and the "
+        "on, check `song_artists` for each song's names and IDs. With `fill_missing_conductor` "
+        "on, check `conductors` for the recording and reason. Arguments: `path` and the "
         "approved `review_id`. Result: the plan and a `confirmation_id`, plus a separate "
         "confirmation when files move. Any `playlist_problems` have a separate "
         "`playlist_exception_confirmation_id` (none for a library folder the search could not "
@@ -7642,7 +7734,8 @@ _CAPABILITIES = (
         "review.album.apply.execute",
         "review",
         "Apply the confirmed album changes together. When enabled, `song_artists` lists "
-        "each member's separate credits. Arguments: `path`, `review_id`, "
+        "each member's separate credits. See `conductors` for the confirmed recording credits. "
+        "Arguments: `path`, `review_id`, "
         "`confirmation_id` and `source_removal_confirmation_id` when files move. Pass the "
         "`playlist_exception_confirmation_id` after choosing Leave these playlists unchanged. "
         "Result: one "
@@ -7661,6 +7754,7 @@ _CAPABILITIES = (
         "review",
         "Execute a confirmed bulk plan of 2-256 files with the source and staged-copy guard of "
         "`review.apply.execute`. When enabled, `song_artists` shows each song's list. "
+        "See `conductors` for the confirmed recording credits. "
         "Rechecks the recordings and requires a fresh preview if the "
         "confirmed selection changes. A stopped batch keeps completed writes with individual "
         "Undo when safe. Writes that need a shared Undo are put back. "
@@ -8407,6 +8501,28 @@ _CAPABILITIES = (
         "changes a file; refused for an entry that is not marked as resolved.",
         mutates_database=True,
         confirmation="operation_id",
+    ),
+    AutomationCapability(
+        "history.recovery_attention.keep_album_move.preview",
+        "history",
+        "Check where each file is for one album move or Undo that needs attention. "
+        "Arguments: `operation_id` from `history.recovery_attention`. Result: `locations` lists "
+        "the original and planned names and where each file was found. Show all of them before "
+        "asking the person to leave the files where they are. Safety: the writer replaces the "
+        "previous `confirmation_id` for this album operation. No files change.",
+        mutates_database=True,
+    ),
+    AutomationCapability(
+        "history.recovery_attention.keep_album_move",
+        "history",
+        "Record the person's decision to leave the checked files where they are. Arguments: one "
+        "`operation_id` and its single-use `confirmation_id` from "
+        "`history.recovery_attention.keep_album_move.preview` within ten minutes. An optional "
+        "`note` can add up to 500 characters. Result: `outcome` is `kept` and `media_changed` "
+        "is false. Safety: the writer checks the locations again and refuses a change. The "
+        "decision closes that recovery entry permanently. No files move.",
+        mutates_database=True,
+        confirmation="confirmation_id",
     ),
     AutomationCapability(
         "history.recovery_attention.reconcile",
@@ -14250,6 +14366,18 @@ class AutomationService(ReviewAlbumArtistRules):
                 offset=int(values.get("offset", 0)),
                 **_run_hooks(controls, "items"),
             ),
+            "library.conductor_research.run": lambda: conductor_research.research(
+                self.session_factory,
+                self._settings,
+                {
+                    **values,
+                    "tracks": values.get("tracks"),
+                    "whole_library": values.get("whole_library", False),
+                    "conductor_only_manual": values.get("conductor_only_manual", False),
+                    "confirmation_id": values.get("confirmation_id"),
+                },
+                **_run_hooks(controls, "items"),
+            ),
             # 0.8.37 part AI: the AI research report and cover image reading.
             "library.ai_research_report.run": lambda: self.ai_research_report_run(
                 paths=paths("paths") if values.get("paths") is not None else None,
@@ -14627,6 +14755,15 @@ class AutomationService(ReviewAlbumArtistRules):
                 _required_string(values, "group_id"),
                 _required_string(values, "confirmation_id"),
                 **_run_hooks(controls, "album_undo"),
+            ),
+            "library.rename.batch.preview": lambda: self._whole_rename().preview(
+                RenameBatchPreviewRequest.model_validate(values), controls
+            ),
+            "library.rename.batch.items": lambda: self._whole_rename().items(
+                RenameBatchItemsRequest.model_validate(values)
+            ),
+            "library.rename.batch.execute": lambda: self._whole_rename().execute(
+                RenameBatchExecuteRequest.model_validate(values), controls
             ),
             "library.rename.preview": lambda: self.preview_filename_rename(
                 paths("paths"),
@@ -15281,6 +15418,7 @@ class AutomationService(ReviewAlbumArtistRules):
                         **values,
                         "tracks": values.get("tracks"),
                         "whole_library": values.get("whole_library", False),
+                        "conductor_only_manual": values.get("conductor_only_manual", False),
                         "navidrome_write_now": values.get("navidrome_write_now", False),
                     },
                 )
@@ -15617,6 +15755,10 @@ class AutomationService(ReviewAlbumArtistRules):
             "history.recovery_attention.resolve.undo": lambda: (
                 self.undo_recovery_attention_resolution(_required_string(values, "operation_id"))
             ),
+            "history.recovery_attention.keep_album_move.preview": lambda: preview_keep_album_move(
+                self, values
+            ),
+            "history.recovery_attention.keep_album_move": lambda: keep_album_move(self, values),
             "settings.get": self.get_settings,
             "settings.acoustid.link.start": self.start_acoustid_link,
             "settings.acoustid.link.poll": lambda: self.poll_acoustid_link(
@@ -31489,6 +31631,11 @@ class AutomationService(ReviewAlbumArtistRules):
         with self.session_factory() as session:
             return IdentificationReviewRepository(session).get_queue_item(absolute)
 
+    def _whole_rename(self) -> WholeRename:
+        from beatneat.automation.whole_rename import WholeRename
+
+        return WholeRename(self)
+
     def preview_filename_rename(
         self,
         paths: list[Path],
@@ -31736,6 +31883,17 @@ class AutomationService(ReviewAlbumArtistRules):
             former_paths=tuple(s for s, target in moves if s.parent != target.parent),
         )
 
+    @after_media_write
+    def _rename_album(
+        self,
+        preview: FilenameRenamePreview,
+        move: dict[str, Any] | None,
+        on_intent: Callable[[Session, str], None],
+    ) -> dict[str, Any]:
+        from beatneat.automation.rename_route import transact
+
+        return transact(self, preview, move, on_intent)
+
     def _rename_previewed(
         self,
         preview: FilenameRenamePreview,
@@ -31745,6 +31903,7 @@ class AutomationService(ReviewAlbumArtistRules):
         applied: Sequence[str] = (),
         synchronize_plex: bool = True,
         before_intent: Callable[[], None] | None = None,
+        on_intent: Callable[[Session, str], None] | None = None,
     ) -> dict[str, Any]:
         settings = self._settings()
         backup_root = Path(str(settings.backup_directory)).expanduser().resolve(strict=False)
@@ -31765,11 +31924,15 @@ class AutomationService(ReviewAlbumArtistRules):
             [member.source.path for member in preview.plan.members],
             operation_kind="library.rename",
         ) as playlist_carry:
+            batch: dict[str, Any] = {}
+            if on_intent is not None:
+                batch.update(on_intent=on_intent)
             receipt = FilenameRenameService(self.session_factory).execute(
                 preview.plan,
                 confirmation_id=confirmation_id,
                 applied=applied,
                 before_intent=before_intent,
+                **batch,
             )
             for member in receipt.plan.members:
                 playlist_carry.moved(member.source.path, member.target_path)
@@ -31839,6 +32002,10 @@ class AutomationService(ReviewAlbumArtistRules):
 
     def preview_filename_undo(self, operation_id: str) -> dict[str, Any]:
         """Show the current scope without starting a change."""
+        from beatneat.automation.rename_route import undo_move
+
+        if (album := undo_move(self, operation_id, preview=True)) is not None:
+            return album
         receipt = FilenameRenameService(self.session_factory).preview_undo(operation_id)
         return {
             "operation_id": operation_id,
@@ -31868,6 +32035,17 @@ class AutomationService(ReviewAlbumArtistRules):
         Rename. ``synchronize_plex`` is off for an Undo that goes on with the songs' tags.
         """
 
+        from beatneat.automation.rename_route import undo_move
+
+        album = undo_move(
+            self,
+            operation_id,
+            preview=False,
+            before_undo=before_undo,
+            synchronize_plex=synchronize_plex,
+        )
+        if album is not None:
+            return album
         rename_service = FilenameRenameService(self.session_factory)
         committed = rename_service.committed_receipt(operation_id)
         self.let_navidrome_read_tags([member.target_path for member in committed.plan.members])
@@ -36096,6 +36274,7 @@ class AutomationService(ReviewAlbumArtistRules):
             **disc_title_previews([manifest]),
             **sort_name_previews([manifest]),
             **song_artist_previews([manifest]),
+            **conductor_previews([manifest]),
             "companions": [move.document() for move in manifest.companions],
             "moving_along": [folder.document() for folder in resolved.moving_along],
             "staying_files": [folder.document() for folder in resolved.staying_files],
@@ -36165,6 +36344,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 if settings.fill_missing_disc_titles
                 or settings.fill_missing_sort_names
                 or settings.fill_missing_song_artists
+                or manifest.managed_values.conductor is not None
                 else {}
             ),
             "lookalike_punctuation_repaired": self._lookalike_punctuation_repaired(manifest),
@@ -36689,6 +36869,8 @@ class AutomationService(ReviewAlbumArtistRules):
         )
         try:
             with self.session_factory.begin() as session:
+                if include_classical_tags:
+                    recheck_manual_conductor(session, manifest, candidate_id)
                 ReviewExecutionSnapshotRepository(session).bind(manifest, authorization)
                 # 0.8.65 verification: Keep this cover at the click is recorded in the Apply's
                 # own authorization, before the tags: the cover never becomes owed. 0.8.65
@@ -36745,6 +36927,7 @@ class AutomationService(ReviewAlbumArtistRules):
         result["backup_retained"] = retained
         result.update(sort_name_previews([manifest]))
         result.update(song_artist_previews([manifest]))
+        result.update(document(conductor_previews([manifest])))
         if kept:
             result["backup_notices"] = [kept]
         result["companions"] = jsonable([move.document() for move in manifest.companions])
@@ -38211,6 +38394,7 @@ class AutomationService(ReviewAlbumArtistRules):
             **disc_title_previews(member.manifest for member in plan.members),
             **sort_name_previews([member.manifest for member in plan.members]),
             **song_artist_previews(member.manifest for member in plan.members),
+            **conductor_previews(member.manifest for member in plan.members),
             "bulk_plan_id": plan.plan_id,
             "confirmation_id": apply_confirmation,
             "source_removal_confirmation_id": (
@@ -38272,6 +38456,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 if settings.fill_missing_disc_titles
                 or settings.fill_missing_sort_names
                 or settings.fill_missing_song_artists
+                or settings.fill_missing_conductor
                 else {}
             ),
             "lookalike_punctuation_repaired": sum(
@@ -38900,7 +39085,11 @@ class AutomationService(ReviewAlbumArtistRules):
                         "The confirmed album members changed. Preview the album again."
                     )
             repository = ReviewExecutionSnapshotRepository(session)
+            conductor_enabled = UserSettingsRepository(session).read().fill_missing_conductor
             for member in plan.members:
+                recheck_manual_conductor(
+                    session, member.manifest, member.review_candidate_id, enabled=conductor_enabled
+                )
                 repository.bind(
                     member.manifest,
                     MutationAuthorization(
@@ -38978,6 +39167,7 @@ class AutomationService(ReviewAlbumArtistRules):
         result["backup_retained"] = retained
         result.update(sort_name_previews([member.manifest for member in plan.members]))
         result.update(song_artist_previews(member.manifest for member in plan.members))
+        result.update(document(conductor_previews(member.manifest for member in plan.members)))
         if notices:
             result["backup_notices"] = notices
         result["companions"] = jsonable([move.document() for move in plan.companions])
@@ -41129,6 +41319,10 @@ class AutomationService(ReviewAlbumArtistRules):
                     album_kept=album_locked,
                     artist_kept=lock_artist or settings.field_policy_artist == "never_change",
                 )
+        conductor = None
+        if include_classical_tags and settings.fill_missing_conductor:
+            with self.session_factory() as session:
+                conductor = manual_conductor(session, inventory, decision, enabled=True)
         collision_safe = build_collision_safe_mutation_manifest(
             decision_id=decision.id,
             source=identity,
@@ -41158,6 +41352,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     album_locked=album_locked,
                 ),
                 classical_tags=classical_tags,
+                conductor=conductor,
                 sort_names=sort_names,
                 song_artists=song_artists,
                 keep_artist_list_version=keep_artist_list_version(source, settings),
@@ -46222,6 +46417,8 @@ class AutomationService(ReviewAlbumArtistRules):
             arguments = release_fill.arguments_for_submit(
                 self.session_factory, self._settings(), arguments or {}
             )
+        if operation in {"library.rename.batch.preview", "library.rename.batch.execute"}:
+            arguments = self._whole_rename().submission(operation, arguments or {})
         if operation == TAG_BATCH_PREVIEW:
             arguments = TagEditorBatches(self).arguments_for_submit(arguments or {})
         if operation == TAG_BATCH_APPLY:

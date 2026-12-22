@@ -26,7 +26,7 @@ from mutagen import MutagenError
 from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 
-from beatneat.audio import disc_titles, song_artists, tag_preservation
+from beatneat.audio import conductor, disc_titles, song_artists, tag_preservation
 from beatneat.audio import vorbis_comments as vc
 from beatneat.audio.formats import MediaBackend, StructureAudit, StructureFinding
 from beatneat.audio.id3_reader import (
@@ -187,6 +187,7 @@ def stage_ogg_metadata_copy(
     try:
         before = ogg_audio_payload_digest(source, codec=codec)
         artist_check = song_artists.prepare_song_artists(source, values)
+        conductor_check = conductor.prepare_planned_conductor(source, values.conductor)
         # 0.7.54: every comment this write does not manage must come back exactly.
         preservation = tag_preservation.PreservationCheck.start(
             source,
@@ -200,6 +201,8 @@ def stage_ogg_metadata_copy(
         )
         vc.apply_managed_values(audio.tags, values)
         song_artists.apply_song_artists(audio.tags, values, kind="vorbis")
+        if values.tag_patch is None and values.conductor and values.conductor.value:
+            conductor.apply_conductor(audio.tags, values.conductor.value, kind="vorbis")
         audio.save()
         if ogg_audio_payload_digest(destination, codec=codec) != before:
             raise ID3WriteError(f"The staged {codec.label} copy changed the audio packets.")
@@ -214,6 +217,7 @@ def stage_ogg_metadata_copy(
             require_managed_values(inspected.metadata, values, codec.label)
         saved_tags = _load(destination, codec).tags
         song_artists.verify_song_artists(artist_check, destination, suffix=codec.suffix)
+        conductor.verify_conductor(conductor_check, destination, suffix=codec.suffix)
         require_musicbrainz_values(saved_tags, values, codec.label)
         disc_titles.verify_planned_title(saved_tags, values.disc_title, kind="vorbis")
         if values.classical_tags is not None and not vc.classical_values_written(

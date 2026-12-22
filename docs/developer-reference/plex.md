@@ -177,7 +177,8 @@ nearest surviving neighbour, at the top, or appended). `PlexClient` provides `li
 - `apply` (one process-wide lock) resolves each successor by exact path, never takes the moved
   file's own old item, skips carries whose source still exists, reads each playlist, plans,
   adds/moves/removes through `_run_plex_mutation`, re-reads to verify and journals `CARRIED` or
-  `FAILED`.
+  `FAILED`. A playlist read that raises `PlexNotFoundError` (HTTP 404) ends that carry as
+  `ABANDONED`. Other read errors remain retryable.
 - `apply_after_sync` runs it from `execute_plex_sync` with the verified rating keys.
 - `memberships(paths)` reports the playlists of files (used by the duplicate-copies plan).
 
@@ -538,8 +539,10 @@ their previous title; `audit_catalog(stale_sorts=)` and the preview plan them).
 - `application/plex_poster_state.py`: `fetch_poster(client, artwork_path)` (a `PosterFetch`),
   `smaller_poster`, `upload_copy`, `majority_cover(votes, choice=)`. `_plex_poster_fetch` fetches
   one poster for the cover comparison (its dHash and size, or `missing` when Plex answers HTTP
-  404/410 or no bytes, reason `http_404`); any other failure raises and the comparison says
-  nothing.
+  404/410 or no bytes). `PlexNotFoundError` and `PlexGoneError` identify those statuses even
+  when the message changes. Both map to `http_404` for compatibility. On other failures the
+  comparison says nothing. Only `PlexNotFoundError` splits a batch of artist or album keys for
+  individual reads.
 - `AutomationService._plex_artwork_equivalence` returns, as its third value, the files whose poster
   is not their cover for a reason the picture comparison cannot see: `missing`, `none` (Plex
   lists no poster while the file embeds a cover), `smaller`. `_plex_missing_posters` and

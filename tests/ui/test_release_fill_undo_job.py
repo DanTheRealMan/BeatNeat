@@ -14,6 +14,7 @@ def test_fill_undo_warns_about_later_approvals_only_for_fill(finished):
     apply(service, preview(service, tracks=tracks[:2]))
     feed = activity.read_activity(service.session_factory, activity_filter="tools")
     (entry,) = [row for row in feed.entries if row.undo_operation == "library.tags.undo"]
+    assert "Fill missing disc titles, sort names, artist lists and conductors" in entry.detail
     summary = activity.tool_undo_spec(entry).summary
     assert "approvals" in summary and "after Fill" in summary
     regular = replace(entry, description=replace(entry.description, release_fill=False))

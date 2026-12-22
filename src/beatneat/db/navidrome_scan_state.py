@@ -49,6 +49,7 @@ _FILE_ENDS: Final = ("COMMITTED", "RECOVERED_COMMITTED", "ROLLED_BACK", "RECOVER
 _JOURNALS: Final = (
     _Journal("file_transaction_events", _FILE_ENDS, has_kind=True),
     _Journal("filename_rename_events", ("COMMITTED",), has_kind=True),
+    _Journal("album_move_events", ("COMMITTED",), phase="phase"),
     _Journal("artwork_transaction_events", _FILE_ENDS, has_kind=True),
     _Journal("artist_image_events", ("COMMITTED", "UNDONE"), phase="phase"),
     _Journal("playlist_file_events", ("COMMITTED", "UNDONE"), phase="phase"),

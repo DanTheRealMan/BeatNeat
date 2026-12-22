@@ -261,8 +261,8 @@ combined shard evidence.
 
 ## Database and migrations
 
-The schema has 160 Alembic revisions in one linear chain under
-`src/beatneat/db/migrations/versions/`. The head is `0192_lyric_exports`.
+The schema has 165 Alembic revisions in one linear chain under
+`src/beatneat/db/migrations/versions/`. The head is `0197_decode_generation`.
 
 - Add each migration test filename to `_REAL_MIGRATION_MODULES` in `tests/conftest.py` so
   pytest runs the packaged Alembic chain. Run `tests/unit/test_database_template_policy.py`.

@@ -302,6 +302,16 @@ class TagPatch:
             if not isinstance(values, tuple) or any(not isinstance(value, str) for value in values):
                 raise ValueError("Each tag patch field needs an ordered tuple of text values.")
             if self.release_fill:
+                if name == "conductor":
+                    from beatneat.domain.song_artists import valid_artist_text
+
+                    if (
+                        len(values) != 1
+                        or not valid_artist_text(values[0])
+                        or "\ufffd" in values[0]
+                    ):
+                        raise ValueError("A conductor fill needs one valid artist name.")
+                    continue
                 if name == "song_artists":
                     from beatneat.domain.song_artists import valid_names
 

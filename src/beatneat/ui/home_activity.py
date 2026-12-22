@@ -73,7 +73,16 @@ KID_ROWS: Final = 3
 NARROW_ROW: Final = 440
 # The journals whose rows read their changes when opened (Activity's detail read).
 DETAIL_JOURNALS: Final = frozenset(
-    {"file", "bulk", "artwork", "filename", "recovery", "plex_nfo", "album_cover_file"}
+    {
+        "file",
+        "bulk",
+        "artwork",
+        "filename",
+        "recovery",
+        "plex_nfo",
+        "album_cover_file",
+        "album_move_recovery",
+    }
 )
 _FILE_JOURNALS: Final = frozenset({"file", "bulk", "artwork", "filename"})
 _REMOVALS: Final = frozenset({"duplicate_removal", "library_removal", "folder_art"})
@@ -188,9 +197,14 @@ def chip_counts(entries: Sequence[ActivityEntry]) -> dict[str, int]:
 
 
 def expandable(entry: ActivityEntry) -> bool:
-    """A row that opens in place: a run or batch of several changes."""
+    """Open a group or an interrupted album in place to see its members."""
 
-    return entry.count > 1 or bool(entry.folded_file_operations) or len(entry.tracks) > 1
+    return (
+        entry.journal == "album_move_recovery"
+        or entry.count > 1
+        or bool(entry.folded_file_operations)
+        or len(entry.tracks) > 1
+    )
 
 
 def needs_detail(entry: ActivityEntry) -> bool:

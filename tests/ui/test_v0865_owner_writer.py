@@ -1763,11 +1763,13 @@ def test_apply_confirmation_to_first_file_write(
             def started_writing(
                 wanted: Path = path, prior: int = previous, original_mtime: int = modified_before
             ) -> bool:
-                return (
-                    len(confirmed_at) > prior
-                    and wanted.exists()
-                    and wanted.stat().st_mtime_ns != original_mtime
-                )
+                if len(confirmed_at) <= prior:
+                    return False
+                try:
+                    return wanted.stat().st_mtime_ns != original_mtime
+                except OSError:
+                    # The writer may still be replacing the song on Windows.
+                    return False
 
             window.review_apply_controller.apply_selected_file_changes()
             library.qtbot.waitUntil(started_writing, timeout=35_000)

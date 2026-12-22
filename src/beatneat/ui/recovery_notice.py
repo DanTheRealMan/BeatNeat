@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 
 MAX_NAMED: Final = 3
 _KINDS: Final = {
+    "album_move": msg.ACTIVITY_RECOVERY_FILENAME_APPLY,
+    "album_move_undo": msg.ACTIVITY_RECOVERY_FILENAME_UNDO,
     "filename_apply": msg.ACTIVITY_RECOVERY_FILENAME_APPLY,
     "filename_undo": msg.ACTIVITY_RECOVERY_FILENAME_UNDO,
     "file_apply": msg.ACTIVITY_RECOVERY_FILE_APPLY,
@@ -74,6 +76,10 @@ def notice_text(report: RecoveryAttentionReport) -> str:
     if count <= 0:
         return msg.ACTIVITY_RECOVERY_NONE()
     lead = msg.ACTIVITY_RECOVERY_CHECK(n=count, names=named_entries(report.items))
+    # An album may still be between its old and new paths. Do not call it written or
+    # direct the user to the file journals' Check and resolve.
+    if album := next((item for item in report.items if item.album_move), None):
+        return f"{lead} {album.detail}"
     known = []
     required = report.recovery_required
     if required:

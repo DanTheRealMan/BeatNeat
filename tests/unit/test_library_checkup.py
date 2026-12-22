@@ -11,12 +11,118 @@ from sqlalchemy import event, text
 from beatneat.application import library_checkup
 from beatneat.application.library_checkup import CheckupSummary, read_checkup_summary
 from beatneat.application.tool_states import read_tool_states
+from beatneat.automation import checkup_operations
 from beatneat.automation.service import AutomationService
 from beatneat.config import AppPaths, UserSettings
 from beatneat.db.engine import create_database, create_session_factory
+from beatneat.db.library_checkup_repository import CheckupRecord, CheckupRepository
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.ui_state_repository import ToolAuditRecord, ToolAuditRepository
 from beatneat.domain.audit_currency import AUDIT_VERSION
+
+
+@pytest.mark.parametrize("intervening", ["insert", "refresh", "another_tool"])
+def test_late_deep_checkup_cannot_replace_another_save_in_the_same_tick(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, intervening: str
+) -> None:
+    # A refresh saves the same time, count and summary as the initial record.
+    # A save for a different tool updates the shared document without invalidating ours.
+    tick = datetime(2026, 11, 25, tzinfo=UTC)
+    database = tmp_path / "deep.sqlite3"
+    engine = create_database(database)
+    factory = create_session_factory(engine)
+    service = AutomationService(
+        paths=AppPaths(tmp_path, tmp_path / "cache", tmp_path / "logs", database),
+        engine=engine,
+        session_factory=factory,
+    )
+    fresh = ToolAuditRecord(tick, 4, "Newer result")
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return tick
+
+    def count(*_args: object, **_kwargs: object) -> tuple[int, str]:
+        with factory.begin() as session:
+            key = "credits" if intervening == "another_tool" else "artist_names"
+            ToolAuditRepository(session).save(key, fresh)
+        return 1, "Late result"
+
+    try:
+        if intervening != "insert":
+            with factory.begin() as session:
+                ToolAuditRepository(session).save("artist_names", fresh)
+        monkeypatch.setattr(checkup_operations, "datetime", Frozen)
+        monkeypatch.setattr(checkup_operations, "_run_explicit_audit", count)
+        result = checkup_operations.run_deep_checkup(
+            service, UserSettings(), checks=["artist_names"]
+        )
+        assert result["items"][0]["found"] == 1
+        with factory() as session:
+            saved = ToolAuditRepository(session).load_all()["artist_names"]
+        assert saved.at == tick
+        if intervening == "another_tool":
+            assert (saved.found, saved.summary) == (1, "Late result")
+        else:
+            assert (saved.found, saved.summary) == (4, "Newer result")
+    finally:
+        service.close()
+
+
+@pytest.mark.parametrize("intervening", ["insert", "refresh", "another_tool"])
+def test_late_projection_cannot_replace_another_save_in_the_same_tick(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, intervening: str
+) -> None:
+    tick = datetime(2026, 11, 25, tzinfo=UTC)
+    factory = create_session_factory(create_database(tmp_path / "checkup.sqlite3"))
+    with factory.begin() as session:
+        repository = CheckupRepository(session)
+        fresh = CheckupRecord(repository.file_clock().generation, ToolAuditRecord(tick, 4, "Newer"))
+        if intervening != "insert":
+            repository.save("research", fresh)
+
+    def count(*_args: object) -> ToolAuditRecord:
+        with factory.begin() as session:
+            key = "lossless" if intervening == "another_tool" else "research"
+            CheckupRepository(session).save(key, fresh)
+        return ToolAuditRecord(tick, 1, "Late")
+
+    monkeypatch.setattr(library_checkup, "read_projected_audit", count)
+    result = library_checkup.run_checkup(factory, checks=["research"])
+    assert result["items"][0]["found"] == 1
+    with factory() as session:
+        saved = CheckupRepository(session).load(("research",))["research"]
+    assert saved.audit.at == tick
+    if intervening == "another_tool":
+        assert (saved.audit.found, saved.audit.summary) == (1, "Late")
+    else:
+        assert (saved.audit.found, saved.audit.summary) == (4, "Newer")
+
+
+def test_a_new_exact_audit_takes_priority_over_a_projection_in_the_same_tick(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tick = datetime(2026, 11, 25, tzinfo=UTC)
+    factory = create_session_factory(create_database(tmp_path / "checkup.sqlite3"))
+    key = "content_mismatch"
+    with factory.begin() as session:
+        repository = CheckupRepository(session)
+        before = CheckupRecord(
+            repository.file_clock().generation, ToolAuditRecord(tick, 2, "Prior")
+        )
+        repository.save(key, before)
+
+    def count(*_args: object) -> ToolAuditRecord:
+        with factory.begin() as session:
+            ToolAuditRepository(session).save(key, ToolAuditRecord(tick, 4, "Exact"))
+        return ToolAuditRecord(tick, 1, "Late")
+
+    monkeypatch.setattr(library_checkup, "read_projected_audit", count)
+    library_checkup.run_checkup(factory, checks=[key])
+    with factory() as session:
+        assert CheckupRepository(session).load((key,))[key].audit.summary == "Prior"
+        assert library_checkup.read_checkup_audits(session)[key].summary == "Exact"
 
 
 def test_checkup_summary_distinguishes_unchecked_clear_and_found(tmp_path: Path) -> None:
@@ -534,8 +640,6 @@ def test_deep_backup_pause_preserves_an_isolated_cursor_for_the_same_listing(
 def test_desktop_deep_due_click_claims_only_a_durably_accepted_slot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from beatneat.automation import checkup_operations
-
     database = tmp_path / "desktop.sqlite3"
     engine = create_database(database)
     service = AutomationService(

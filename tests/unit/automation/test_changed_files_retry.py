@@ -108,6 +108,32 @@ def test_cancelling_an_interrupted_run_cleans_only_its_retry_pages(library):
     assert _queued(library, f"{2:032x}") == 1
 
 
+def test_restart_discards_only_the_cancelled_comparisons_retry_pages(library):
+    from beatneat.db import file_comparisons as db
+    from beatneat.db.operation_run_repository import OperationRunRepository
+
+    cancelled, interrupted = "a" * 32, "b" * 32
+    with library.session_factory.begin() as session:
+        repository = OperationRunRepository(session.connection())
+        for run in (cancelled, interrupted):
+            repository.insert(
+                run_id=run,
+                operation="library.changed_files.run",
+                lane=None,
+                status="running",
+                transport="http",
+                arguments={},
+                items=[],
+                owner="earlier",
+                owner_process_id=123,
+            )
+            db.save_retries(session, run, 0, {1: "missing"})
+        assert repository.request_control(cancelled, "cancel", segment=1)
+    library.operation_runs.recover_interrupted()
+    assert _queued(library, cancelled) == 0
+    assert _queued(library, interrupted) == 1
+
+
 def test_an_interrupted_runs_successor_keeps_the_pending_pages(library, monkeypatch):
     from types import SimpleNamespace
 

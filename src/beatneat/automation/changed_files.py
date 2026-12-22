@@ -126,6 +126,13 @@ def check_options(values: Mapping[str, Any]) -> None:
     accept = values.get("accept")
     if accept is not None and (not isinstance(accept, str) or not accept or values.get("remember")):
         raise ValueError("Choose a reviewed save or Remember these files.")
+    if accept and accept.startswith("filter-"):
+        parts = accept.split("-")
+        if len(parts) == 5 and parts[2].isdecimal():
+            raise ValueError(
+                "This approval was prepared by an earlier version of BeatNeat. "
+                "Preview again to approve these songs."
+            )
     if type(give_up) is not bool or (selected is not None) != give_up:
         raise ValueError(GIVE_UP)
     if selected is not None and (
@@ -196,7 +203,11 @@ class ChangedFiles:
             whole += int(bool(record.whole))
             audio += int(bool(record.audio))
         return dict(
-            **(self._review(scope, use_filter, time.time_ns()) if use_filter is not None else {}),
+            **(
+                self._review(scope, use_filter, db.current_generation(self.factory))
+                if use_filter is not None
+                else {}
+            ),
             folders=scope.folders,
             counts=dict(counts),
             groups={key: sum(counts[k] for k in values) for key, values in GROUPS.items()},
@@ -235,7 +246,7 @@ class ChangedFiles:
             use_count=count,
             use_bytes=size,
             use_last=last,
-            use_present=f"filter-{use_filter}-{cutoff}-{count}-{digest.hexdigest()}"
+            use_present=f"filter-{use_filter}-g{cutoff}-{count}-{digest.hexdigest()}"
             if count
             else None,
             confirmation="Use the present files from now on",
@@ -534,9 +545,11 @@ class ChangedFiles:
             selection = db.Selection(ids=tuple(choices))
         elif accept and accept.startswith("filter-"):
             try:
-                _, kind, stamp, _, _ = accept.split("-")
-                cutoff = int(stamp)
-                if not 0 < cutoff <= time.time_ns():
+                _, kind, version, _, _ = accept.split("-")
+                if not version.startswith("g") or not version[1:].isdecimal() or len(version) > 20:
+                    raise ValueError
+                cutoff = int(version[1:])
+                if cutoff > db.current_generation(self.factory):
                     raise ValueError
             except (ValueError, OverflowError):
                 raise ValueError("Preview the saved files again.") from None
@@ -893,7 +906,7 @@ class ChangedFiles:
                 if done < total:
                     # A frozen filter can also lose rows because another check
                     # replaced the version that was agreed to during a pause.
-                    changed = selection and selection.cutoff
+                    changed = selection is not None and not selection.ids
                     counts["selection_changed" if changed else "gone"] += total - done
                     changed_during += total - done
                     done = total

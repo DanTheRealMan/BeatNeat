@@ -1912,6 +1912,7 @@ class UserSettings(BaseModel):
     credit_model_work_lookups: Literal["cached_only", "fetch", "off"] = "cached_only"
     fill_missing_disc_titles: bool = False
     classical_work_tags: bool = False
+    fill_missing_conductor: bool = False
     # The fingerprint recording's length must be within this many seconds of the file's.
     credit_model_length_tolerance_seconds: int = Field(default=3, ge=1, le=15)
     # Extra composer names (comma-separated) read like the built-in classical composers.

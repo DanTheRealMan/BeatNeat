@@ -152,7 +152,8 @@ def test_library_scope_and_changed_results_from_tools(qtbot, tmp_path, monkeypat
         target = tmp_path / "changed.csv"
         monkeypatch.setattr(form, "_save_path", lambda: target)
         form.export.click()
-        qtbot.waitUntil(target.exists)
+        # The CSV can exist before the worker has handed control back to Compare.
+        qtbot.waitUntil(lambda: target.exists() and form.compare.isEnabled(), timeout=15000)
         assert str(a) in target.read_text(encoding="utf-8-sig")
         assert form.accept.isVisible() and "selected files" in form.accept.text()
         # A normal tag save can be accepted only after the original finding
@@ -208,17 +209,28 @@ def test_library_scope_and_changed_results_from_tools(qtbot, tmp_path, monkeypat
 def test_controls_are_named_and_opening_a_paused_run_only_follows_it(
     qtbot, tmp_path, monkeypatch, language
 ):
+    from types import SimpleNamespace
+
+    from beatneat.automation import changed_files
     from beatneat.ui.changed_files_page import ChangedFilesPage
     from beatneat.ui.tool_form_page import ToolFormPage
 
     with closing(AutomationService.open(AppPaths.from_base(tmp_path))) as service:
         service.paths.data_dir.joinpath("Music").mkdir()
         song(service)
-        service.desktop_writes_running = lambda: True
-        run = service.submit_operation_run(
-            "library.changed_files.run", {"hours": 0.00004, "remember": True}
+        # Expire only the initial session. Continue gets its full hour even on a busy PC.
+        ticks = iter([0.0])
+        clock = SimpleNamespace(
+            monotonic=lambda: next(ticks, 3601.0), time_ns=changed_files.time.time_ns
         )
-        service.operation_runs.wait(run["run_id"], 5)
+        with monkeypatch.context() as patch:
+            patch.setattr(changed_files, "time", clock)
+            run = service.submit_operation_run(
+                "library.changed_files.run", {"hours": 1, "remember": True}
+            )
+            service.operation_runs.wait(run["run_id"], 10)
+            paused = service.get_operation_run(run["run_id"])
+            assert paused["status"] == "paused" and paused["stop_reason"] == "session_limit"
         seen = Event()
         original = comparison_reader.read_file
 

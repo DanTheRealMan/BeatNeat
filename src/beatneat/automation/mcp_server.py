@@ -36,6 +36,15 @@ from beatneat.domain.credential_test import (
 from beatneat.domain.garbled_letters import LetterPreviewRequest
 from beatneat.domain.mood_measurements import EnergyChoice, ValenceChoice
 from beatneat.domain.plex_playlist_recipe import PlaylistRecipeInput
+from beatneat.domain.rename_batch_requests import (
+    RenameBatchExecuteRequest,
+    RenameBatchID,
+    RenameBatchItemsRequest,
+    RenameBatchKind,
+    RenameBatchLimit,
+    RenameBatchOffset,
+    RenameBatchPreviewRequest,
+)
 from beatneat.domain.representative_cover import RepresentativeKind
 from beatneat.domain.tag_editor import TagAction
 from beatneat.domain.tag_names import DEFAULT_FILE_PATTERN
@@ -172,6 +181,11 @@ def _typed_tool_refusals(server: MCPServer) -> None:
 
     manager: Any = server._tool_manager
     original = manager.call_tool
+    rename_fields = {
+        "library.rename.batch.preview": RenameBatchPreviewRequest.model_fields.keys(),
+        "library.rename.batch.items": RenameBatchItemsRequest.model_fields.keys(),
+        "library.rename.batch.execute": RenameBatchExecuteRequest.model_fields.keys(),
+    }
 
     async def typed(name: str, arguments: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
         from beatneat.automation.genre_history_catalog import (
@@ -195,6 +209,24 @@ def _typed_tool_refusals(server: MCPServer) -> None:
         operation = (
             arguments.get("operation") if name == "operation_call" else name.replace("_", ".")
         )
+        if isinstance(operation, str) and operation in rename_fields:
+            # The SDK drops extra tool arguments. Silently dropping paths here could
+            # turn a request about selected songs into a Rename of the entire library.
+            allowed = (
+                {"operation", "arguments"} if name == "operation_call" else rename_fields[operation]
+            )
+            if arguments.keys() - allowed:
+                raise ToolError(
+                    "Unexpected argument. Use library_rename_preview for selected songs."
+                )
+        if name in {
+            "history_recovery_attention_keep_album_move_preview",
+            "history_recovery_attention_keep_album_move",
+        }:
+            # The SDK drops unknown fields. Never silently discard a condition on this decision.
+            fields = manager.get_tool(name).parameters["properties"]
+            if arguments.keys() - fields.keys():
+                raise ToolError("Unexpected argument for album move recovery.")
         if isinstance(operation, str) and operation in ACOUSTID_LINK_OPERATIONS:
             values = arguments.get("arguments") if name == "operation_call" else arguments
             try:
@@ -5466,12 +5498,15 @@ def create_mcp_server(
         tracks: list[TagTrackReference] | None = None,
         whole_library: StrictBool = False,
         navidrome_write_now: StrictBool = False,
+        conductor_only_manual: StrictBool = False,
     ) -> dict[str, Any]:
-        """Preview missing disc titles, sort names and artist lists from saved approvals.
+        """Preview missing disc titles, sort names, artist lists and conductors.
 
         Separate artists need the matching IDs already on the song. No new research runs.
         MP3 and MP2 lists use TXXX:ARTISTS in ID3v2.4. In ID3v2.3 Fill skips collaborations.
         Solo credits need no list and count as unchanged.
+        Set conductor_only_manual to limit conductor additions to personal approvals.
+        Check conductor_counts and each recording credit before confirming.
         Choose exact tracks or set whole_library. Review the result and its backup note, then
         use library_tags_batch_items and library_tags_batch_apply for the same confirmation.
         """
@@ -5483,6 +5518,7 @@ def create_mcp_server(
                 else None,
                 "whole_library": whole_library,
                 "navidrome_write_now": navidrome_write_now,
+                "conductor_only_manual": conductor_only_manual,
             },
         )
 
@@ -6096,6 +6132,29 @@ def create_mcp_server(
         return service.invoke(
             "library.deep_research.deferred",
             _present(paths=paths, limit=limit, offset=offset),
+        )
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=False))
+    def library_conductor_research_run(
+        tracks: list[TagTrackReference] | None = None,
+        whole_library: StrictBool = False,
+        conductor_only_manual: StrictBool = False,
+        confirmation_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Count missing credits without a request. Show the message before confirming.
+
+        With consent, confirm the latest count for this scope once within an hour using
+        confirmation_id. Retired recordings are counted separately and skipped while cached.
+        Count again to resume. Preview Fill separately. No audio is sent or edited.
+        """
+        return service.invoke(
+            "library.conductor_research.run",
+            {
+                "tracks": [row.model_dump() for row in tracks] if tracks is not None else None,
+                "whole_library": whole_library,
+                "conductor_only_manual": conductor_only_manual,
+                "confirmation_id": confirmation_id,
+            },
         )
 
     # 0.8.37 part AI: the AI research report and cover image reading (evidence only).
@@ -7136,6 +7195,55 @@ def create_mcp_server(
         """Restore the confirmed tracks and companions in reverse move order."""
         return service.execute_full_auto_album_undo(group_id, confirmation_id)
 
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=False, idempotent_hint=False
+        )
+    )
+    def library_rename_batch_preview() -> dict[str, Any]:
+        """Preview the saved naming pattern across every Library folder as a run.
+
+        Read its result and page through library_rename_batch_items before confirming.
+        This changes no songs. Use library_rename_preview for a selection instead.
+        """
+        return service.invoke("library.rename.batch.preview", {})
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=True, destructive_hint=False, idempotent_hint=True
+        )
+    )
+    def library_rename_batch_items(
+        preview_id: RenameBatchID,
+        kind: RenameBatchKind = "all",
+        offset: RenameBatchOffset = 0,
+        limit: RenameBatchLimit = 100,
+    ) -> dict[str, Any]:
+        """Read one page of songs, playlists or warnings from the whole-library preview."""
+        return service.invoke(
+            "library.rename.batch.items",
+            {"preview_id": preview_id, "kind": kind, "offset": offset, "limit": limit},
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=False
+        )
+    )
+    def library_rename_batch_execute(
+        confirmation_id: RenameBatchID, keep_copies: StrictBool = False
+    ) -> dict[str, Any]:
+        """Rename the confirmed library one album at a time. Confirm the copy choice first.
+
+        Use confirmation_id for the previewed mix of moves and required copies.
+        To copy every moving song, pass copy_confirmation_id as confirmation_id with
+        keep_copies true. Either choice consumes the whole preview. Undo works by album.
+        """
+        return service.invoke(
+            "library.rename.batch.execute",
+            {"confirmation_id": confirmation_id, "keep_copies": keep_copies},
+        )
+
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def library_rename_preview(
         paths: list[str],
@@ -7577,6 +7685,42 @@ def create_mcp_server(
     def history_sidecar_settlement_undo(operation_id: str) -> dict[str, Any]:
         """Undo one verified sidecar restoration."""
         return service.invoke("history.sidecar_settlement.undo", {"operation_id": operation_id})
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=False, idempotent_hint=False
+        )
+    )
+    def history_recovery_attention_keep_album_move_preview(
+        operation_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")],
+    ) -> dict[str, Any]:
+        """Check each file in an interrupted album move or Undo without moving any files.
+
+        Show the person all locations and ask whether to leave the files where they are.
+        This check replaces the previous confirmation_id for the same operation.
+        """
+        return service.invoke(
+            "history.recovery_attention.keep_album_move.preview", {"operation_id": operation_id}
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=False, idempotent_hint=False
+        )
+    )
+    def history_recovery_attention_keep_album_move(
+        operation_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")],
+        confirmation_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")],
+        note: Annotated[str, Field(max_length=500)] = "",
+    ) -> dict[str, Any]:
+        """Close this recovery entry permanently only after the person checks the preview
+        and agrees to leave the files where they are. Use the preview's confirmation_id once.
+        The optional note accompanies that decision. No files change.
+        """
+        return service.invoke(
+            "history.recovery_attention.keep_album_move",
+            {"operation_id": operation_id, "confirmation_id": confirmation_id, "note": note},
+        )
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def history_recovery_attention_check(operation_id: str) -> dict[str, Any]:

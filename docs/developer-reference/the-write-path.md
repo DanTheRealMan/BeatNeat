@@ -146,7 +146,20 @@ Undo warns about late songs and names both covers if the same role now has anoth
 format. An occupied original name still blocks the return. The warning excludes
 files this Undo itself takes out. A later Rename names both pictures when the
 same role occurs twice in the source folder. A real destination conflict keeps
-its separate reason for the handover checks.
+its separate reason for the handover checks. A second clash over a file name
+cannot replace the first reason in the album summary.
+
+When Rename copied a front cover, Undo sends that copy to recovery. If no
+other front cover stays, `recovered_cover_notes` checks the songs still there
+against the departing album on disk, including unscanned songs. The preview and
+result name up to three matches. They name the original folder only after a
+fresh size and SHA-256 match. These notes have no say in the Undo checks.
+If the last songs followed the copy in a later Rename, Full Auto Undo can refuse
+to restore a song beside a shared image until that Rename is undone.
+
+For a server Undo, the desktop checks the returned Undo ID against the committed
+journal and checks that its parent is the requested Rename. The backup paths
+belong to that original Rename. The completion notice uses the Undo ID.
 
 Metadata Apply detects companions during shared manifest planning and retains the source path
 for tag writes. The executor rechecks any path change before intent, before promotion, and before
@@ -462,6 +475,88 @@ artists tag** enabled for the library. Plex ignores the list.
 Jellyfin and Music Assistant need the uppercase ID3 frame description. With
 ID3v2.3, a joined string can leave Navidrome and Jellyfin with one combined
 artist. Review and Fill explain why BeatNeat skips the list.
+
+</details>
+
+<a id="recording-conductor"></a>
+
+<details>
+<summary><strong>Recording conductor</strong></summary>
+
+`application/conductor.py` reads [saved performance credits](providers-and-network.md)
+for the exact recording. Manual Apply requires the current approved decision and its
+completed identification run. A direct values approval supplies no conductor. The
+independent `fill_missing_conductor` setting defaults off. Apply and Fill previews and
+writes do not request credits.
+
+The separate [Research conductors](../automation/tags-names-and-identifiers.md#research-conductors)
+action runs `automation/conductor_research.py`. It pages through current Library rows,
+uses pending manual approvals or the effective applied decision and excludes direct
+values. A database-only count skips current typed answers, even an explicit absence of a
+conductor or a conflict. The confirmation binds the selected scope, missing recording
+IDs, work lookup policy and provider settings. A change requires a fresh count.
+`db/conductor_research.py` keeps the latest count for each scope as digests in
+`app_settings`. Confirmation atomically consumes that count before any lookup.
+An unused count expires in one hour. A permanent HTTP 404 or 410 stores a separate
+retirement marker for the MusicBrainz recording cache lifetime. An outage never
+retires a recording. Current typed evidence takes precedence over that marker.
+Research counts distinct retired recordings. Apply and Fill count affected songs. Each
+response uses the shared MusicBrainz work gateway and cache. Only the confirmed refresh
+can request performance roles again when an older, unexpired answer lacks them.
+Stopping retains each completed response. A new count skips it. Research never grants
+authority to change tags.
+
+For a finished song, `application/release_fill.py` selects the last applied approval
+that has not been undone. A pending approval blocks Fill. The album, disc and track
+must still agree with the file and inventory, as must any recording and release IDs
+in the tags. A Full Auto choice also needs one of these checks.
+
+- An AcoustID result on the same fingerprint meets `FINGERPRINT_MATCH_MINIMUM_SCORE`
+  and identifies only this recording. A competing strong match rules out this proof.
+- The album, disc and track saved before the exact Apply must match this recording
+  uniquely on the complete saved release. A position written by Apply cannot prove
+  itself. The original year must match the release date unless the original release ID
+  matches. Conflicting album, release group, recording or track IDs rule out this proof.
+  Only a complete single-disc edition can supply an absent disc number. An untitled
+  disc is eligible.
+
+For each page, Fill checks applied recording IDs against the typed MusicBrainz credits
+in batches. Without an approval and current evidence, the conductor alone cannot
+trigger a file read. Other requested fields remain eligible. This check only filters
+the preview. Confirmation still rechecks the approval, file and recording proof.
+
+The `conductor_only_manual` option in [the Fill preview](../automation/tags-names-and-identifiers.md#fill-missing-disc-titles-sort-names-and-artist-lists)
+can exclude even a proved automatic choice. It does not restrict other fields.
+
+`application/conductor_names.py` takes the first available spelling in this order.
+
+1. An override for the linked artist ID.
+2. An override without an ID whose `artist_spelling_key` matches the main or credited name.
+3. One library spelling for this artist ID.
+4. The MusicBrainz artist name. If it uses mostly another script and the credited name
+   uses mostly Latin letters, use the credit.
+
+Conflicting names at the winning step prevent the addition. A different credited
+spelling stays visible in the preview. `ManagedID3Values.conductor` carries the
+`ConductorPlan` with the decision, recording, evidence digest, spelling and native
+format. Disabled manifests omit the field. For Fill the exact value also has to match
+the release patch. Recheck the approval, evidence, spelling, settings and source
+before executing the confirmed write.
+
+Only a skipped `conflict` plan can carry a specific conflict code. A medley takes
+precedence over multiple work links. Repeating the same link cannot establish a
+second work or a second conductor. File conflicts name a known field without
+exposing custom text. Older documents without a conflict code remain readable.
+
+`audio/conductor.py` refuses occupied, ambiguous and alternate fields and verifies the
+staged native value. These additions follow the existing backup policy. Full backups
+allow Undo. Database history alone cannot restore the file.
+
+| Format | One empty field |
+|---|---|
+| MP3 and MP2 | `TPE3` in ID3v2.3 or ID3v2.4. Preserve other role pairs. One conductor fits both versions. The separate artists option keeps an existing v2.4 tag. Otherwise the usual writer rules apply. |
+| FLAC, Ogg Vorbis and Opus | One `CONDUCTOR` comment. |
+| M4A and MP4 | One UTF-8 value in `----:com.apple.iTunes:CONDUCTOR`. |
 
 </details>
 

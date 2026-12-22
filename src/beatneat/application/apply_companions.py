@@ -258,7 +258,7 @@ def require_companion_layout(
             require_matching_pictures(manifest.matching_pictures)
         if not manifest.companions:
             if (manifest.retains_album_companions or manifest.matching_pictures) and at_target:
-                _require_no_new_source_companions(manifest)
+                _require_no_new_source_companions(manifest, undo=allow_restored_predecessors)
             return
         _require_ownership(
             manifest,
@@ -287,7 +287,7 @@ def require_companion_layout(
                 raise MetadataMutationError("A verified companion backup has changed.")
         require_album_destination_roles(manifest.companions, manifest.target_path.parent)
         if at_target:
-            _require_no_new_source_companions(manifest)
+            _require_no_new_source_companions(manifest, undo=allow_restored_predecessors)
             _require_no_unbound_target_companions(manifest)
     except CompanionFileError as exc:
         raise MetadataMutationError(str(exc)) from exc
@@ -421,7 +421,7 @@ def _require_ownership(
         )
 
 
-def _require_no_new_source_companions(manifest: MutationManifest) -> None:
+def _require_no_new_source_companions(manifest: MutationManifest, *, undo: bool) -> None:
     """An added matching sidecar or folder image must trigger a fresh Review."""
 
     source, target = manifest.source.path, manifest.target_path
@@ -450,7 +450,10 @@ def _require_no_new_source_companions(manifest: MutationManifest) -> None:
                 for move in owner.companions
             ):
                 continue
-            raise MetadataMutationError("The original folder gained a companion during Apply.")
+            reason = "The original folder gained a companion during Apply."
+            if undo and manifest.retains_album_companions and is_album_companion(path):
+                reason += " Undo the later Rename first."
+            raise MetadataMutationError(reason)
 
 
 def _require_no_unbound_target_companions(manifest: MutationManifest) -> None:

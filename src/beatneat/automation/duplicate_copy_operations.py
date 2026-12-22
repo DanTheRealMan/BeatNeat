@@ -301,6 +301,10 @@ UNDO_NOTE: Final = (
 )
 
 
+class DuplicateGroupLimitExceeded(ValueError):
+    """The removal preview found more groups than one batch can hold."""
+
+
 def _digest(value: object) -> str:
     return hashlib.sha256(
         json.dumps(value, ensure_ascii=False, sort_keys=True, default=str).encode()
@@ -1609,7 +1613,7 @@ class DuplicateCopyOperations:
             else [value for value in wanted_ids if value not in {g.group_id for g in groups}]
         )
         if len(groups) > MAX_REMOVE_GROUPS:
-            raise ValueError(
+            raise DuplicateGroupLimitExceeded(
                 f"A duplicates removal plans 1-{MAX_REMOVE_GROUPS} groups; "
                 f"these files form {len(groups)}."
             )
@@ -3662,6 +3666,7 @@ __all__ = [
     "UNDO_NOTE",
     "CarryPlan",
     "DuplicateCopyOperations",
+    "DuplicateGroupLimitExceeded",
     "PlannedGroup",
     "write_report",
 ]

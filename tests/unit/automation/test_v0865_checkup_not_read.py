@@ -10,8 +10,9 @@ only; the decoder and the stream walk are fakes.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from tests.unit.automation.test_v0864_decode_stream_followups import _finding, _walks
@@ -19,6 +20,7 @@ from tests.unit.automation.test_v0864_glitch_recheck import library
 from tests.unit.automation.test_v0864_stream_pass import _store
 
 from beatneat.automation import checkup_operations
+from beatneat.db import decode_verify_repository
 from beatneat.db.decode_verify_repository import verification_key
 
 __all__ = ["library"]
@@ -27,9 +29,14 @@ __all__ = ["library"]
 def test_an_mp3_the_glitch_check_alone_read_is_not_named_as_not_read(
     library: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    service, ordered, calls = _walks(library, monkeypatch)
+    # On Windows the fixture decode and the check-up can share one clock tick.
+    # Date only the saved decode earlier, leaving the real stream walk clock alone.
+    start = datetime.now(UTC)
+    with patch.object(decode_verify_repository, "datetime", wraps=datetime) as clock:
+        clock.now.return_value = start - timedelta(days=1)
+        service, ordered, calls = _walks(library, monkeypatch)
     walked, *others = ordered
-    began = datetime.now(UTC).isoformat()  # the check-up begins
+    began = start.isoformat()
 
     result = service.audit_decodes(mode="stream_only", paths=[walked], workers=1)
     assert result["stored"] == 1 and calls == [str(walked)], result

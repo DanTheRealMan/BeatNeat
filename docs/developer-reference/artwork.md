@@ -79,6 +79,10 @@ plan and Full Auto) and by the desktop's `CoverArtMetadataWorker`, which also pa
 (`_GONE_ORIGINAL_STATUSES`) or bytes that are no image (a `ProviderResponseError` other than a
 size limit) to `_archive_thumbnail_instead`, like a 5xx answer.
 
+`ProviderResponseSizeError` identifies a size refusal. This includes an empty artwork body,
+a body over the byte limit and unsafe decoded dimensions (`ArtworkUnsafeDimensionsError`).
+The fallback and the record of failed downloads use this type regardless of the message.
+
 </details>
 
 <details>

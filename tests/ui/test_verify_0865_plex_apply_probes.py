@@ -31,6 +31,15 @@ from beatneat.ui.review_queue_index import STATE_COLUMN
 _WAIT_MS = 60_000
 
 
+def _cover_written(song: Path, expected: bytes) -> bool:
+    try:
+        cover = read_media_embedded_front_cover(song)
+    except OSError:
+        # Windows can briefly refuse the open while the writer replaces the song.
+        return False
+    return cover is not None and cover.data == expected
+
+
 def _apply_with_a_cover_that_has_to_wait(
     qtbot: Any,
     monkeypatch: pytest.MonkeyPatch,
@@ -201,13 +210,7 @@ def test_a_waiting_confirmed_cover_is_reported_on_close_and_retried_after_reopen
             )
             assert read_media_embedded_front_cover(song) == previous
         else:
-            qtbot.waitUntil(
-                lambda: (
-                    (cover := read_media_embedded_front_cover(song)) is not None
-                    and cover.data == expected
-                ),
-                timeout=_WAIT_MS,
-            )
+            qtbot.waitUntil(lambda: _cover_written(song, expected), timeout=_WAIT_MS)
             qtbot.waitUntil(lambda: reopened._artwork_mutation_thread is None, timeout=_WAIT_MS)
             with reopened._session_factory() as session:
                 assert saved_cover_for(session, song) is None

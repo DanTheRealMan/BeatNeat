@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from beatneat.db.compressed_text import decode
 from beatneat.db.undone_applies import undone_candidates
+from beatneat.domain.identification import carries_exact_values
 from beatneat.domain.release_identity import canonical_uuid
 from beatneat.domain.release_names import ReleaseNames, release_names
 
@@ -40,7 +41,7 @@ class ApprovedRelease:
 _DECISIONS: Final = text("""
     SELECT d.inventory_record_id, d.proposed_album, c.album_artist,
            d.provider_recording_id, d.provider_release_id, p.payload,
-           d.candidate_id, c.status, d.id
+           d.candidate_id, c.status, d.id, d.provider
     FROM review_decisions AS d
     JOIN inventory_records AS i ON i.id = d.inventory_record_id
     JOIN identification_candidates AS c ON c.id = d.candidate_id AND c.inventory_record_id = i.id
@@ -114,6 +115,7 @@ def read_approved_releases(
     readings: dict[int, ApprovedRelease | None],
     *,
     rename: bool,
+    exact_values: set[int] | None = None,
 ) -> None:
     """Read each song once in a naming plan, only when the pattern asks for a release."""
 
@@ -122,9 +124,24 @@ def read_approved_releases(
         reverted = undone_candidates(
             session, [row.candidate_id for row in rows if row.status == "applied"]
         )
-        for key, title, artist, recording, release, payload, candidate, _, decision in rows:
+        for (
+            key,
+            title,
+            artist,
+            recording,
+            release,
+            payload,
+            candidate,
+            _,
+            decision,
+            provider,
+        ) in rows:
             if key in readings or candidate in reverted:
                 continue
+            # Fill can explain an exact-value approval even without a recorded release.
+            # This flag grants no authority and cannot revive an older decision.
+            if exact_values is not None and carries_exact_values(provider):
+                exact_values.add(key)
             labels = _recorded(recording, release, payload)
             readings[key] = (
                 ApprovedRelease(title, artist, labels, decision) if title and labels else None

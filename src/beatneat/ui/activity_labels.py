@@ -103,6 +103,7 @@ _FIELDS = {
     "composer": msg.FIELD_COMPOSER,
     "disc_title": msg.FIELD_WRITTEN_DISC_TITLE,
     "song_artists": msg.FIELD_SONG_ARTISTS,
+    "conductor": msg.FIELD_CONDUCTOR,
 }
 
 

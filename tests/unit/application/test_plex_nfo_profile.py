@@ -22,6 +22,7 @@ from beatneat.application.settings_profile import (
     V0920_PROFILE_FIELDS,
     V0940_PROFILE_FIELDS,
     V0950_PROFILE_FIELDS,
+    V0960_PROFILE_FIELDS,
     SettingsProfileError,
     SettingsProfileService,
 )
@@ -35,7 +36,7 @@ def test_current_profile_carries_the_explicit_plex_music_sidecar_choice(tmp_path
     profiles.export(settings, target)
 
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v112"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v113"
     assert document["settings"]["plex_music_nfo_enabled"] is True
     assert profiles.preview_import(target, UserSettings()).settings.plex_music_nfo_enabled
 
@@ -67,6 +68,7 @@ def test_v94_does_not_change_the_current_nfo_setting(tmp_path: Path) -> None:
         | V0920_PROFILE_FIELDS
         | V0940_PROFILE_FIELDS
         | V0950_PROFILE_FIELDS
+        | V0960_PROFILE_FIELDS
         | {"startup_screen"}
     ):
         document["settings"].pop(field)

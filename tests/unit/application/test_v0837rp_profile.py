@@ -18,7 +18,7 @@ from beatneat.config import UserSettings
 
 
 def test_the_v82_fields_and_the_machine_local_ones() -> None:
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v112"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v113"
     assert settings_profile._V81_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v81"
     fields = settings_profile.V0837RP_PROFILE_FIELDS
     assert {name for name in fields if name.startswith("field_policy_")} == {
@@ -112,6 +112,7 @@ def test_a_v81_profile_predates_them_and_keeps_the_current_values(tmp_path: Path
         | settings_profile.V0920_PROFILE_FIELDS
         | settings_profile.V0940_PROFILE_FIELDS
         | settings_profile.V0950_PROFILE_FIELDS
+        | settings_profile.V0960_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["settings"]["duplicate_copies_analysis_workers"] = 3

@@ -558,10 +558,9 @@ def _reconcile_screen_choices(
     decide the start-up window from now on, and the copy beside the database follows them when
     it differs (0.8.64, T1015c; on the start's worker thread).
 
-    T1015d: what is committed when it writes, read just before; the database decides even over
-    a copy with a newer stamp (a restore can bring older settings back). A save committed
-    between that read and the write wrote its own copy, which the write may have replaced: read
-    again, the copy follows the newest commit."""
+    Restoring a database may rewind the sequence. Reconcile only while the active database
+    still agrees under the hint lock. Read again so a racing commit also updates this window.
+    """
 
     committed = _committed_screen_choices(session_factory)
     if committed is None:
@@ -590,6 +589,8 @@ def _write_screen_choices(data_dir: Path, choices: CommittedScreenChoices, *, fo
             choices.theme,
             choices.font_size,
             stamp=choices.stamp,
+            sequence=choices.sequence,
+            is_current=lambda: choices.is_current(data_dir),
             force=force,
         )
 

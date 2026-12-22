@@ -16,6 +16,7 @@ from beatneat.providers.http import (
     HttpResponse,
     JsonHttpClient,
     ProviderCircuitBreaker,
+    ProviderDeadlineError,
     ProviderHttpError,
     ProviderRequestCoalescer,
     ProviderResponseError,
@@ -153,6 +154,7 @@ def test_download_interruption_never_writes_a_late_chunk(
             check_response=lambda _status, _headers: None,
         )
     assert captured.value.failure_kind == ("network" if expire else "cancelled")
+    assert isinstance(captured.value, ProviderDeadlineError) is expire
 
 
 class FakeClock:

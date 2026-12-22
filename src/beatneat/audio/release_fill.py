@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from beatneat.audio.conductor import apply_conductor, conductor_key, require_conductor_written
 from beatneat.audio.id3_writer import ID3WriteError
 from beatneat.audio.song_artists import artist_list_key, verify_filled_artists, write_song_artists
 from beatneat.audio.tag_preservation import TagSnapshot, WriteScope
@@ -16,15 +17,16 @@ if TYPE_CHECKING:
 type Native = Literal["id3", "mp4", "vorbis", "apev2"]
 
 
-def _values(patch: TagPatch) -> tuple[str | None, SortNames | None, tuple[str, ...]]:
+def _values(patch: TagPatch) -> tuple[str | None, SortNames | None, tuple[str, ...], str | None]:
     if not patch.release_fill:
         raise ID3WriteError("Choose an approved release before filling missing tags.")
     values = dict(patch.fields)
     artists = values.pop("song_artists", ())
     fields = {key: value[0] for key, value in values.items()}
     disc = fields.pop("disc_title", None)
+    conductor = fields.pop("conductor", None)
     if not fields:
-        return disc, None, artists
+        return disc, None, artists, conductor
     from beatneat.domain.sort_names import SortNames
 
     return (
@@ -33,12 +35,15 @@ def _values(patch: TagPatch) -> tuple[str | None, SortNames | None, tuple[str, .
             artist_sort=fields.get("artist_sort"), album_artist_sort=fields.get("album_artist_sort")
         ),
         artists,
+        conductor,
     )
 
 
 def fill_scope(patch: TagPatch) -> WriteScope:
-    disc, sorts, artists = _values(patch)
+    disc, sorts, artists, conductor = _values(patch)
     fields = sorts.fields() if sorts else frozenset()
+    if conductor:
+        fields = fields | {"conductor"}
     if artists:
         fields = fields | {"song_artists"}
     if disc is not None:
@@ -60,7 +65,11 @@ def require_empty_fill_fields(suffix: str, scope: WriteScope, before: TagSnapsho
         extension == ".ape" or any(artist_list_key(item.key) for item in before.items)
     ):
         raise ID3WriteError("Separate song artists need an empty, supported native field.")
-    if fields := scope.fields - DISC_TITLE_FIELDS - {"song_artists"}:
+    if "conductor" in scope.fields and (
+        extension == ".ape" or any(conductor_key(item.key) for item in before.items)
+    ):
+        raise ID3WriteError("A conductor needs an empty, supported native field.")
+    if fields := scope.fields - DISC_TITLE_FIELDS - {"song_artists", "conductor"}:
         from beatneat.audio.sort_names import require_empty_sort_fields
 
         if extension == ".ape":
@@ -74,14 +83,18 @@ def require_empty_id3_fill(path: Path, fields: frozenset[str]) -> None:
 
     if fields & DISC_TITLE_FIELDS:
         require_empty_id3_disc_title(path)
-    if sorts := fields - DISC_TITLE_FIELDS - {"song_artists"}:
+    if sorts := fields - DISC_TITLE_FIELDS - {"song_artists", "conductor"}:
         from beatneat.audio.sort_names import require_empty_id3_sort_fields
 
         require_empty_id3_sort_fields(path, sorts)
 
 
 def write_fill(tags: Any, patch: TagPatch, *, kind: Native) -> None:
-    disc, sorts, artists = _values(patch)
+    disc, sorts, artists, conductor = _values(patch)
+    if conductor:
+        if kind == "apev2":
+            raise ID3WriteError("Cannot fill a conductor in this format.")
+        apply_conductor(tags, conductor, kind=kind)
     if artists:
         write_song_artists(tags, artists, kind=kind, fill=True)
     if disc is not None:
@@ -100,7 +113,9 @@ def verify_fill(tags: Any, patch: TagPatch, *, kind: str) -> None:
     if kind not in ("id3", "mp4", "vorbis", "apev2"):
         raise ID3WriteError("Cannot verify a release fill in this format.")
     native = cast(Native, kind)
-    disc, sorts, artists = _values(patch)
+    disc, sorts, artists, conductor = _values(patch)
+    if conductor:
+        require_conductor_written(tags, conductor, kind=kind)
     if artists:
         verify_filled_artists(tags, artists, kind=kind)
     if disc is not None:

@@ -9051,7 +9051,7 @@ def test_cover_art_result_is_discarded_after_review_selection_changes(
 
 
 def test_late_full_artwork_result_is_discarded_after_same_release_review_change(
-    qtbot: object, tmp_path: Path
+    qtbot: object, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
     release_id = "11111111-1111-4111-8111-111111111111"
@@ -9109,6 +9109,12 @@ def test_late_full_artwork_result_is_discarded_after_same_release_review_change(
     window.artwork_lookup_controller.show_selected_artwork_full_resolution()
     assert started.wait(2)
 
+    # Only the old fetch may finish during this assertion. The new row's independent
+    # 500 ms lookup can legitimately replace its status on a busy desktop. Its retry
+    # after the first thread closes is covered separately above.
+    monkeypatch.setattr(
+        window.artwork_lookup_controller, "_start_changed_album_artwork_lookup", lambda _key: None
+    )
     table.selectRow(1)
     assert window._cover_art_cancellation is not None
     assert window._cover_art_cancellation.is_cancelled()

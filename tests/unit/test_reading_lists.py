@@ -74,6 +74,9 @@ def test_actual_warnings_first_all_forms_and_remaining_page_counts() -> None:
         "effect.lost",
         "tools.audio.trim.confirm",
         "tools.covers.picker.no_backup",
+        "library.whole_copy",
+        "library.whole_back",
+        "library.whole_nocopy",
     ):
         assert selected[key][1] == "risk"
     assert "nav.home" not in selected

@@ -1730,51 +1730,53 @@ def test_a_busy_database_does_not_make_the_writer_a_non_writer(library, monkeypa
 
 
 @pytest.mark.parametrize(
-    ("owner", "writer", "write_age", "acquired_age", "settled"),
+    ("host", "has_writer", "write_age", "acquired_age", "settled"),
     [
         # Another computer: the clocks differ, so a lease's length of quiet is needed, even for
         # a run last written before the current lease was acquired.
-        ("remote:84:manager", "remote:84:lease", 30, 60, False),
-        ("remote:84:manager", "remote:84:lease", 89, 60, False),
-        ("remote:84:manager", "remote:84:lease", 91, 60, True),
-        ("remote:84:manager", None, 89, 60, False),
-        ("remote:84:manager", None, 91, None, True),
+        ("remote", True, 30, 60, False),
+        ("remote", True, 89, 60, False),
+        ("remote", True, 91, 60, True),
+        ("remote", False, 89, 60, False),
+        ("remote", False, 91, None, True),
         # This computer (one clock): not written since the current lease was acquired, or a
         # lease's length of quiet.
-        ("local:84:manager", "local:84:lease", 30, 20, True),
-        ("local:84:manager", "local:84:lease", 30, 60, False),
-        ("local:84:manager", None, 30, 60, False),
-        ("local:84:manager", None, 91, 60, True),
+        ("local", True, 30, 20, True),
+        ("local", True, 30, 60, False),
+        ("local", False, 30, 60, False),
+        ("local", False, 91, 60, True),
     ],
 )
 def test_recovery_waits_for_a_runs_writes_to_settle(
-    owner, writer, write_age, acquired_age, settled
+    host, has_writer, write_age, acquired_age, settled
 ) -> None:
     from datetime import UTC
 
     from beatneat.automation import run_owners
 
     moment = datetime(2026, 12, 5, 8, tzinfo=UTC)
+    owner_pid = os.getpid() + 1
     lease = (
-        "local:85:current-lease",
+        f"local:{os.getpid()}:current-lease",
         moment.isoformat(),
         None if acquired_age is None else (moment - timedelta(seconds=acquired_age)).isoformat(),
     )
 
     def exists(pid: int) -> bool:
-        assert owner.startswith("local"), "a process on another computer is never asked"
+        assert host == "local", "a process on another computer is never asked"
+        assert pid == owner_pid
         return True
 
     assert (
         run_owners.recoverable(
-            owner,
-            84,
+            f"{host}:{owner_pid}:manager",
+            owner_pid,
             (moment - timedelta(seconds=write_age)).isoformat(),
             lease=lease,
             process_exists=exists,
             now=moment,
             host="local",
-            writer=writer,
+            writer=f"{host}:{owner_pid}:lease" if has_writer else None,
         )
         is settled
     )

@@ -11,7 +11,8 @@ under older counters, so the next call sees the counters moved and reads again; 
 could keep older data under newer counters, a stale result. :func:`read_generations` is one read
 of a tiny table (about 50 µs).
 
-Nothing here writes; the counters are the triggers' alone.
+The separate writer counters added in 0197 advance once per saved batch, in the same transaction
+as the rows they identify. Deleting and reinserting a result never reuses an older generation.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any, Final
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 
 GENERATION_NAMES: Final = (
@@ -33,12 +35,28 @@ _SQL: Final = "SELECT name, generation FROM data_generations"
 type Generations = tuple[tuple[str, int], ...]
 
 
+def next_generation(session: Session, name: str) -> int:
+    """Reserve a batch number or refuse to write if the counter is missing or exhausted."""
+    if name not in ("decode_full_saves", "comparison_saves"):
+        raise ValueError("Unknown writer counter.")
+    number = session.execute(
+        text("""
+            UPDATE data_generations SET generation = generation + 1
+            WHERE name = :name AND typeof(generation) = 'integer'
+              AND generation >= 0 AND generation < 9223372036854775807
+            RETURNING generation
+        """),
+        {"name": name},
+    ).scalar_one_or_none()
+    if not isinstance(number, int):
+        raise RuntimeError("Cannot allocate a new result generation.")
+    return number
+
+
 def _rows(session: Session) -> list[Any]:
     connection = session.connection()
     driver = getattr(connection.connection, "driver_connection", None)
     if driver is None:  # pragma: no cover - every supported engine has one
-        from sqlalchemy import text
-
         return list(session.execute(text(_SQL)))
     cursor = driver.cursor()
     try:
@@ -74,4 +92,4 @@ def read_session_generations(session: Session, names: Iterable[str]) -> Generati
     return tuple((name, found[name]) for name in wanted)
 
 
-__all__ = ["GENERATION_NAMES", "Generations", "read_generations"]
+__all__ = ["GENERATION_NAMES", "Generations", "next_generation", "read_generations"]

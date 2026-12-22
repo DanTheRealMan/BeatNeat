@@ -15,6 +15,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
+from beatneat.db.data_generations import next_generation
 from beatneat.db.engine import SessionFactory
 from beatneat.db.inventory_scope import normalize_path, scope_expressions
 from beatneat.db.models import InventoryRecordModel as Track
@@ -42,6 +43,7 @@ _COLUMNS: Final = (
     "observed_mtime_ns",
     "observed_sha256",
     "last_problem",
+    "generation",
 )
 _SAVED = table("file_comparisons", *(column(name) for name in _COLUMNS))
 _CHECKS = table(
@@ -63,15 +65,18 @@ _SAVE = text("""
 INSERT INTO file_comparisons (
     inventory_record_id,path_key,size_bytes,modified_time_ns,sha256,source,recorded_at_ns,
     audio_sha256,audio_version,audio_at_ns,outcome,checked_at_ns,
-    observed_size,observed_mtime_ns,observed_sha256,last_problem
+    observed_size,observed_mtime_ns,observed_sha256,last_problem,generation
 )
 SELECT :inventory_record_id,:path_key,:size_bytes,:modified_time_ns,:sha256,:source,:recorded_at_ns,
     :audio_sha256,:audio_version,:audio_at_ns,:outcome,:checked_at_ns,
-    :observed_size,:observed_mtime_ns,:observed_sha256,:last_problem
+    :observed_size,:observed_mtime_ns,:observed_sha256,:last_problem,:generation
 FROM inventory_records i
 WHERE i.id=:inventory_record_id AND i.normalized_path=:key AND i.path=:path
     AND i.size_bytes=:scan_size AND i.modified_time_ns=:scan_time
     AND i.status!='unavailable'
+    AND (:previous IS NULL OR EXISTS (
+        SELECT 1 FROM file_comparisons WHERE inventory_record_id=i.id
+    ))
 ON CONFLICT(inventory_record_id) DO UPDATE SET
     path_key=excluded.path_key,size_bytes=excluded.size_bytes,
     modified_time_ns=excluded.modified_time_ns,sha256=excluded.sha256,
@@ -79,20 +84,45 @@ ON CONFLICT(inventory_record_id) DO UPDATE SET
     audio_sha256=excluded.audio_sha256,audio_version=excluded.audio_version,
     audio_at_ns=excluded.audio_at_ns,outcome=excluded.outcome,checked_at_ns=excluded.checked_at_ns,
     observed_size=excluded.observed_size,observed_mtime_ns=excluded.observed_mtime_ns,
-    observed_sha256=excluded.observed_sha256,last_problem=excluded.last_problem
-WHERE file_comparisons.checked_at_ns=:previous
+    observed_sha256=excluded.observed_sha256,last_problem=excluded.last_problem,
+    generation=excluded.generation
+WHERE file_comparisons.generation=:previous
 """)
+
+
+def current_generation(factory: SessionFactory) -> int:
+    """Read the high-water mark before streaming a filter across multiple transactions."""
+    with factory() as session:
+        number = session.scalar(
+            text("SELECT generation FROM data_generations WHERE name='comparison_saves'")
+        )
+    if not isinstance(number, int) or number < 0:
+        raise RuntimeError("Cannot read the comparison generation.")
+    return number
 
 
 def carry_path(session: Session, track_id: int, old: str, new: str) -> None:
     """Follow a verified BeatNeat Rename or its Undo, never a general scan or re-link."""
-    if old != new:
+    if (
+        old != new
+        and session.scalar(
+            select(_SAVED.c.inventory_record_id).where(
+                _SAVED.c.inventory_record_id == track_id, _SAVED.c.path_key == path_key(old)
+            )
+        )
+        is not None
+    ):
         session.execute(
             text(
-                "UPDATE file_comparisons SET path_key=:new "
+                "UPDATE file_comparisons SET path_key=:new, generation=:generation "
                 "WHERE inventory_record_id=:id AND path_key=:old"
             ),
-            {"id": track_id, "old": path_key(old), "new": path_key(new)},
+            {
+                "id": track_id,
+                "old": path_key(old),
+                "new": path_key(new),
+                "generation": next_generation(session, "comparison_saves"),
+            },
         )
 
 
@@ -165,7 +195,7 @@ class File:
 
 @dataclass(frozen=True, slots=True)
 class Selection:
-    """A bounded explicit choice or a whole filter frozen at its review time."""
+    """A bounded explicit choice or a whole filter frozen at its reviewed generation."""
 
     ids: tuple[int, ...] = ()
     kinds: tuple[str, ...] = ()
@@ -203,7 +233,7 @@ def files(
         else:
             query = query.where(
                 _SAVED.c.outcome.in_(selection.kinds),
-                _SAVED.c.checked_at_ns <= selection.cutoff,
+                _SAVED.c.generation <= selection.cutoff,
                 _SAVED.c.last_problem.is_(None),
             )
     key: Any
@@ -244,7 +274,7 @@ def files(
                 normalized,
                 row["size"],
                 row["mtime"],
-                row["checked_at_ns"],
+                row["generation"],
                 saved,
                 checks.get(normalized, {}),
             )
@@ -273,18 +303,19 @@ def pages(
 
 def save(session: Session, rows: Sequence[dict[str, Any]]) -> set[int]:
     """Return just the rejected identities. Keep all neighboring valid records."""
-    result = session.connection().execute(_SAVE, list(rows))
+    if not rows:
+        return set()
+    generation = next_generation(session, "comparison_saves")
+    result = session.connection().execute(_SAVE, [dict(row, generation=generation) for row in rows])
     if result.rowcount == len(rows):
         return set()
-    expected = {row["inventory_record_id"]: row["checked_at_ns"] for row in rows}
-    actual = dict(
-        session.execute(
-            select(_SAVED.c.inventory_record_id, _SAVED.c.checked_at_ns).where(
-                _SAVED.c.inventory_record_id.in_(expected)
-            )
-        ).all()
+    expected = {row["inventory_record_id"] for row in rows}
+    saved = session.scalars(
+        select(_SAVED.c.inventory_record_id).where(
+            _SAVED.c.inventory_record_id.in_(expected), _SAVED.c.generation == generation
+        )
     )
-    return {key for key, stamp in expected.items() if actual.get(key) != stamp}
+    return expected.difference(saved)
 
 
 def save_retries(session: Session, run: str, page: int, rows: dict[int, str]) -> None:

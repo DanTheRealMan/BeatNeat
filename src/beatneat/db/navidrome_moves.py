@@ -9,7 +9,7 @@ from itertools import batched
 from pathlib import Path
 from typing import Any, Final
 
-from sqlalchemy import column, exists, literal, select, table
+from sqlalchemy import column, exists, literal, select, table, text
 from sqlalchemy.orm import Session, aliased
 
 from beatneat.db.engine import SessionFactory
@@ -20,6 +20,7 @@ from beatneat.db.models import (
     FileTransactionEventModel,
     InventoryRecordModel,
 )
+from beatneat.db.move_journal import in_flight_paths
 from beatneat.db.navidrome_scan_state import ScanSnapshot, _begin_read
 
 type _Journal = type[FilenameRenameEventModel] | type[FileTransactionEventModel]
@@ -62,6 +63,11 @@ def _moves(
     start = dict(observed.starting or ())
     after = start if incoming else dict(observed.covered or start)
     positions = dict(observed.positions)
+    # Open albums are checked separately by in_flight_paths. A commit after
+    # the snapshot may have closed one before the selective scan takes its guard.
+    album = "album_move_events"
+    if incoming or after[album] < positions[album]:
+        yield from _album_moves(session, positions[album] if incoming else after[album])
     for journal in _MOVING:
         name = journal.name if isinstance(journal, _Conversion) else journal.__tablename__
         if not incoming and after[name] == positions[name]:
@@ -72,6 +78,41 @@ def _moves(
             yield from _conversion_moves(session, journal, after[name], through)
         else:
             yield from _file_moves(session, journal, after[name], through)
+
+
+def _album_moves(session: Session, after: int) -> Iterator[tuple[str, str]]:
+    """Undo has its own plan in the actual direction. Read each committed plan once."""
+    from beatneat.application.move_without_copy import document_digest
+
+    # Use the sequence (rowid) range, not every COMMITTED row in the phase index.
+    rows = session.execute(
+        text("""
+            SELECT p.plan_document, p.plan_digest, p.member_count
+            FROM album_move_events AS e NOT INDEXED
+            JOIN album_move_plans AS p ON p.operation_id=e.operation_id
+            WHERE e.sequence > :after AND e.phase='COMMITTED'
+        """),
+        {"after": after},
+    )
+    for document, digest, count in rows:
+        plan = json.loads(document)["plan"]
+        members = plan["members"]
+        if (
+            document_digest(plan) != digest
+            or not isinstance(members, list)
+            or len(members) != count
+        ):
+            raise ValueError("Cannot verify the album's move.")
+        for member in members:
+            source, target = member["source"], member["target"]
+            if (
+                not isinstance(source, str)
+                or not isinstance(target, str)
+                or not source
+                or not target
+            ):
+                raise ValueError("Cannot verify the album's paths.")
+            yield source, target
 
 
 def _file_moves(
@@ -281,14 +322,18 @@ def removed_copies(
 def incoming_move(
     factory: SessionFactory, observed: ScanSnapshot, includes: Callable[[str], bool]
 ) -> bool:
-    """Open at the snapshot or recorded later, even if it has since finished."""
+    """Open at the snapshot or recorded later, even if it has since finished.
+
+    0.9.6: an album moving without a copy counts from its intent until it commits or goes back,
+    at both ends: its recovery may finish it or put it back.
+    """
     with factory() as session:
         _begin_read(session)
         try:
             return any(
                 not isinstance(path, str) or includes(path)
                 for _, path in _moves(session, observed, incoming=True)
-            )
+            ) or any(includes(path) for pair in in_flight_paths(session) for path in pair)
         except (KeyError, ValueError, TypeError, RecursionError):
             # An unreadable open intent cannot rule out an incoming move.
             return True

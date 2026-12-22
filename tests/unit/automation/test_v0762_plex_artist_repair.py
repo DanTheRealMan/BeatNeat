@@ -18,7 +18,11 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from mutagen.id3 import ID3, TALB, TIT2, TPE1, TPE2, TRCK
 
-from beatneat.application.plex_integration import PlexClient, PlexIntegrationError
+from beatneat.application.plex_integration import (
+    PlexClient,
+    PlexIntegrationError,
+    PlexNotFoundError,
+)
 from beatneat.automation.artist_name_operations import invalidate_artist_name_model_cache
 from beatneat.automation.plex_artist_repair_operations import (
     PlexArtistRepairOperations,
@@ -226,7 +230,7 @@ class FakePlex:
                 if key in self.artists or key in self.tracks
             ]
             if not items:
-                raise PlexIntegrationError("Plex rejected the request with HTTP 404.")
+                raise PlexNotFoundError("Plex rejected the request with HTTP 404.")
             return self._container(items)
         raise AssertionError(path)
 

@@ -167,9 +167,11 @@ from beatneat.ui.window_controller import WindowController
 from beatneat.ui.window_text import format_bytes, safe_status_error
 
 if TYPE_CHECKING:
+    from beatneat.db.operation_run_repository import RunCard
     from beatneat.ui.main_window import MainWindow
     from beatneat.ui.operation_run_job import OperationRunJob
     from beatneat.ui.saved_view_export_job import SavedViewExportJob
+    from beatneat.ui.whole_rename_dialog import WholeRenameDialog
 
 # 0.8.34 (part SA): the desktop application reads the track table once typing in the filter box
 # pauses this long (each key read the table on the GUI thread, about 0.5 s a key on production).
@@ -432,6 +434,7 @@ class LibraryPage(WindowController):
         self._custom_details_wanted: _CustomDetailsKey | None = None
         self._custom_details_generation = 0
         self._custom_tag_job: OperationRunJob | None = None
+        self._whole_rename: WholeRenameDialog | None = None
         self._saved_view_export_job: SavedViewExportJob | None = None
         self._recognition_evidence_runner: TaskRunner | None = None
         self._recognition_evidence_key: tuple[Path, int, int] | None = None
@@ -732,6 +735,7 @@ class LibraryPage(WindowController):
         workspace.inventory_genre_filter.textChanged.connect(self._inventory_search_typed)
         workspace.inventory_year_filter.textChanged.connect(self._inventory_search_typed)
         workspace.track_view_requested.connect(self.apply_inventory_filters)
+        workspace.whole_rename_requested.connect(self.open_whole_rename)
         self.clear_inventory_filters_button.clicked.connect(self.clear_inventory_filters)
         workspace.analytics_filter_cleared.connect(self.clear_library_analytics_slice)
         workspace.analytics_chip_removed.connect(self.remove_analytics_chip)
@@ -829,6 +833,8 @@ class LibraryPage(WindowController):
         self._custom_details_runner.discard()
         if self._custom_tag_job is not None:
             self._custom_tag_job.shutdown()
+        if self._whole_rename is not None:
+            self._whole_rename.shutdown()
         super().shutdown()
 
     def _albums_host(self) -> AlbumsHost:
@@ -1039,6 +1045,56 @@ class LibraryPage(WindowController):
             return False
         return True
 
+    def _whole_rename_blocker(self) -> str:
+        from beatneat.ui.filename_rename_controller import rename_job_conflict
+        from beatneat.ui.review_items import KEEP_CURRENT_PATH_MODE
+
+        window = self._window
+        if window._safe_mode:
+            return words.LIBRARY_RENAME_SAFE()
+        if window._user_settings.path_update_mode == KEEP_CURRENT_PATH_MODE:
+            return words.LIBRARY_RENAME_FORMAT()
+        if not window._user_settings.backup_directory:
+            return words.LIBRARY_RENAME_BACKUP()
+        if rename_job_conflict(window):
+            return words.WHOLE_WAIT()
+        return window.track_menu_controller.server_change_blocker("files") or ""
+
+    @Slot()
+    def open_whole_rename(self) -> None:
+        self.show_whole_rename()
+
+    def show_whole_rename(self, resume: RunCard | None = None) -> bool:
+        from beatneat.ui.whole_rename_dialog import WholeRenameDialog
+
+        window = self._window
+        dialog = self._whole_rename
+        started = False
+        if dialog is None or not dialog.following:
+            if reason := self._whole_rename_blocker():
+                window.status_label.setText(reason)
+                return False
+            if dialog is None:
+                dialog = WholeRenameDialog(window, blocker=self._whole_rename_blocker)
+                self._whole_rename = dialog
+                dialog.changed.connect(self._after_whole_rename)
+            if resume is not None:
+                started = dialog.continue_saved(resume)
+            elif not dialog.isVisible() and not dialog.unseen:
+                dialog.begin()
+        dialog.unseen = False
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+        return started
+
+    @Slot()
+    def _after_whole_rename(self) -> None:
+        self._after_tag_write(())
+        self._window.review_queue_controller.reload_review_queue()
+        self.refresh_summary()
+        self._window.history_controller.reload_all_history()
+
     @Slot()
     def open_tag_editor(self) -> None:
         from beatneat.automation.tag_editor import MAX_TAG_BATCH
@@ -1110,6 +1166,7 @@ class LibraryPage(WindowController):
             disc=window._user_settings.fill_missing_disc_titles,
             sorts=window._user_settings.fill_missing_sort_names,
             artists=window._user_settings.fill_missing_song_artists,
+            conductor=window._user_settings.fill_missing_conductor,
             write_blocker=window.reviewer_decisions_controller.cover_only_write_blocker,
             parent=window,
         )

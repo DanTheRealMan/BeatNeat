@@ -15,6 +15,7 @@ from typing import Any
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QLabel
+from tests.ui.progress_wait import wait_for_progress
 
 from beatneat.application.activity_feed import (
     DEFAULT_ACTIVITY_LIMIT,
@@ -95,7 +96,7 @@ def test_a_page_of_rows_of_fifty_tracks_renders_without_blocking_the_window(qtbo
     last[0] = started
     workspace.set_feed(entries, datetime.now(UTC), undo=UndoState(lambda _entry: True))
     beat()  # set_feed's own turn counts as a gap
-    qtbot.waitUntil(lambda: not workspace.rendering(), timeout=120_000)
+    wait_for_progress(qtbot, lambda: not workspace.rendering(), lambda: workspace._plan_index)
     # A change of what Undo may do updates the rows in place: one more turn, no rebuild.
     workspace.set_undo_state(UndoState(lambda _entry: True, enabled=False, blocked_reason="Busy"))
     beat()

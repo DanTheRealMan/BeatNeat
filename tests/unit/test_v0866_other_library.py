@@ -1,5 +1,6 @@
 """A choice made for one reason cannot replace a person's choice or split two starters."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -133,6 +134,7 @@ def test_reader_keeps_the_question_and_names_a_verified_server(both, monkeypatch
     from beatneat.application import other_library as other
     from beatneat.application.upgrade_reservation import API_SERVER_KIND
     from beatneat.db import writer_lease
+    from beatneat.process_alive import process_is_running
 
     old, new = both
     _add(new, 1)
@@ -144,7 +146,14 @@ def test_reader_keeps_the_question_and_names_a_verified_server(both, monkeypatch
     assert folders.choose_data_folder(old, new).path == old
     monkeypatch.setattr(writer_lease, "live_holder_record", lambda _: None)
     assert "server" not in other.home_notice(old, new).lower()
-    server = writer_lease.LeaseHolder(API_SERVER_KIND, 57, "example")
+    own = writer_lease.LeaseHolder(API_SERVER_KIND, os.getpid(), "example")
+    monkeypatch.setattr(writer_lease, "live_holder_record", lambda _: own)
+    assert "server" not in other.home_notice(old, new).lower()
+    # A Linux test worker can itself have the small PID assigned to a fake server.
+    server_pid = os.getpid() + 1
+    while process_is_running(server_pid):
+        server_pid *= 2
+    server = writer_lease.LeaseHolder(API_SERVER_KIND, server_pid, "example")
     monkeypatch.setattr(writer_lease, "live_holder_record", lambda _: server)
     notice = other.home_notice(old, new)
     assert "server" in notice and "Settings" in notice and "Take over writing" in notice

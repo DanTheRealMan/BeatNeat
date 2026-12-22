@@ -1629,6 +1629,9 @@ class IdentificationWorkRepository:
         identities = payload.get("artist_identities")
         if not isinstance(identities, list) or len(identities) > 32:
             return
+        # Keep the last spelling of each folded name within one answer. Only a strictly
+        # newer answer may refresh a spelling already stored for this identity.
+        spellings: dict[tuple[str, str], str] = {}
         for identity in identities:
             if not isinstance(identity, Mapping):
                 continue
@@ -1648,29 +1651,27 @@ class IdentificationWorkRepository:
                 normalized = _provider_artist_alias_key(clean)
                 if not clean or len(clean) > 500 or not normalized:
                     continue
-                primary_key = {
-                    "provider": provider,
-                    "provider_artist_id": raw_id.strip(),
-                    "normalized_alias": normalized,
-                }
-                statement = sqlite_insert(ProviderArtistAliasModel).values(
-                    **primary_key,
-                    alias=clean,
-                    retrieved_at=retrieved_at,
+                spellings[raw_id.strip(), normalized] = clean
+        model = ProviderArtistAliasModel
+        for (artist_id, normalized), clean in spellings.items():
+            statement = sqlite_insert(model).values(
+                provider=provider,
+                provider_artist_id=artist_id,
+                normalized_alias=normalized,
+                alias=clean,
+                retrieved_at=retrieved_at,
+            )
+            self._session.execute(
+                statement.on_conflict_do_update(
+                    index_elements=(
+                        model.provider,
+                        model.provider_artist_id,
+                        model.normalized_alias,
+                    ),
+                    set_={"alias": clean, "retrieved_at": retrieved_at},
+                    where=statement.excluded.retrieved_at > model.retrieved_at,
                 )
-                self._session.execute(
-                    statement.on_conflict_do_update(
-                        index_elements=(
-                            ProviderArtistAliasModel.provider,
-                            ProviderArtistAliasModel.provider_artist_id,
-                            ProviderArtistAliasModel.normalized_alias,
-                        ),
-                        set_={"alias": clean, "retrieved_at": retrieved_at},
-                        where=(
-                            statement.excluded.retrieved_at >= ProviderArtistAliasModel.retrieved_at
-                        ),
-                    )
-                )
+            )
 
     def finish_identification_run(
         self,

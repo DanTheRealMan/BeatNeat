@@ -159,7 +159,7 @@ def test_the_guide_the_changelog_and_the_help_say_the_same() -> None:
     root = Path(__file__).resolve().parents[3]
     for name in (
         "docs/user-guide/review-and-apply.md",
-        "CHANGELOG.md",
+        "docs/changelog/0.8.60-0.8.69.md",
         "src/beatneat/ui/documentation_workspace.py",
     ):
         words = " ".join((root / name).read_text(encoding="utf-8").replace('"', " ").split())

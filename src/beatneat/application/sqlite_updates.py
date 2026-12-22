@@ -76,6 +76,7 @@ from beatneat.application.update_schedule import (
     retry_delay,
     utc_now,
 )
+from beatneat.application.update_state import UpdateStateFile
 from beatneat.db import sqlite_library
 from beatneat.db.sqlite_library import (
     BUNDLED_DISTRIBUTION,
@@ -486,40 +487,21 @@ def _result_from(value: object) -> SqliteCheckResult | None:
     )
 
 
-class SqliteUpdateStateStore:
-    """``sqlite-update-state.json`` in the data folder (``None``: memory only)."""
+class SqliteUpdateStateStore(UpdateStateFile[SqliteUpdateState]):
+    """Shared SQLite check state. A path of None keeps the state in memory only."""
 
     def __init__(self, path: Path | None) -> None:
-        self.path = path
-        self._lock = threading.Lock()
-        self._memory: SqliteUpdateState | None = None
-        self.last_write_error: str | None = None
-
-    def load(self) -> SqliteUpdateState:
-        with self._lock:
-            return self._load_locked()
-
-    def _load_locked(self) -> SqliteUpdateState:
-        stored = SqliteUpdateState(problem="missing") if self.path is None else _read(self.path)
-        remembered = self._memory
-        if remembered is None:
-            return stored
-        stored_at = stored.attempted_at or datetime.min.replace(tzinfo=UTC)
-        remembered_at = remembered.attempted_at or datetime.min.replace(tzinfo=UTC)
-        return stored if stored_at > remembered_at else remembered
+        super().__init__(
+            path,
+            missing=SqliteUpdateState(problem="missing"),
+            unreadable=SqliteUpdateState(problem="unreadable"),
+            parse=_parse_state,
+            document=_state_document,
+            maximum_bytes=MAXIMUM_STATE_BYTES,
+        )
 
     def change(self, update: Callable[[SqliteUpdateState], SqliteUpdateState]) -> SqliteUpdateState:
-        with self._lock:
-            state = update(replace(self._load_locked(), problem=None))
-            self._memory = state
-            if self.path is not None:
-                try:
-                    _write(self.path, state)
-                except OSError as exc:
-                    self.last_write_error = type(exc).__name__
-                else:
-                    self.last_write_error = None
-            return state
+        return self._change(lambda state: update(replace(state, problem=None)))
 
     def record_success(
         self, result: SqliteCheckResult, *, at: datetime, trigger: str
@@ -560,17 +542,7 @@ class SqliteUpdateStateStore:
         return self.change(lambda previous: replace(previous, stage=entry))
 
 
-def _read(path: Path) -> SqliteUpdateState:
-    try:
-        if path.is_symlink():
-            return SqliteUpdateState(problem="unreadable")
-        if path.stat().st_size > MAXIMUM_STATE_BYTES:
-            return SqliteUpdateState(problem="unreadable")
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return SqliteUpdateState(problem="missing")
-    except (OSError, ValueError):
-        return SqliteUpdateState(problem="unreadable")
+def _parse_state(document: object) -> SqliteUpdateState:
     if not isinstance(document, Mapping) or document.get("format") != STATE_FORMAT:
         return SqliteUpdateState(problem="unreadable")
     failures = document.get("failures")
@@ -591,8 +563,8 @@ def _read(path: Path) -> SqliteUpdateState:
     )
 
 
-def _write(path: Path, state: SqliteUpdateState) -> None:
-    document = {
+def _state_document(state: SqliteUpdateState) -> dict[str, object]:
+    return {
         "format": STATE_FORMAT,
         "written_by": __version__,
         "attempted_at": _iso(state.attempted_at),
@@ -604,22 +576,6 @@ def _write(path: Path, state: SqliteUpdateState) -> None:
         "failure": state.failure,
         "stage": None if state.stage is None else dict(state.stage),
     }
-    payload = (json.dumps(document, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode(
-        "utf-8"
-    )
-    if len(payload) > MAXIMUM_STATE_BYTES:
-        raise OSError("The SQLite update state exceeded its size limit.")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
-    try:
-        with temporary.open("xb") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-    finally:
-        with contextlib.suppress(OSError):
-            temporary.unlink(missing_ok=True)
 
 
 # --- when -------------------------------------------------------------------------------------

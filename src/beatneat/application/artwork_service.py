@@ -11,7 +11,7 @@ from inspect import signature
 from io import BytesIO
 from pathlib import Path
 from time import monotonic
-from typing import Any, Literal, Protocol, cast
+from typing import Any, Final, Literal, Protocol, cast
 
 from mutagen import MutagenError
 from PIL import Image, UnidentifiedImageError
@@ -45,7 +45,6 @@ from beatneat.domain.curation_rules_0791 import is_two_title_lp
 from beatneat.providers.artwork import (
     ArtworkImageBytes,
     ArtworkImageClient,
-    ArtworkUnsafeDimensionsError,
 )
 from beatneat.providers.coverartarchive import CoverArtImage, CoverArtRelease
 from beatneat.providers.discogs import (
@@ -56,6 +55,7 @@ from beatneat.providers.http import (
     ObservedCancellation,
     ProviderHttpError,
     ProviderResponseError,
+    ProviderResponseSizeError,
     current_limiter_caller,
     tagged_cancellation,
 )
@@ -64,6 +64,7 @@ from beatneat.providers.itunes import itunes_collection_number
 _MAX_CANDIDATES = 12
 _MAX_THUMBNAIL_BYTES = 3_000_000
 _MAX_FULL_IMAGE_BYTES = 25_000_000
+TOO_LARGE_RENDITION: Final = "larger than the image size limit"
 _MAXIMUM_PREVIEW_BYTES_TOTAL = 12_000_000
 _MAX_ALBUM_EDITION_LOOKUPS = 8
 # 0.7.79: the release IDs of Discogs proof proposals (application/discogs_proof.py).
@@ -2304,12 +2305,12 @@ class ArtworkDiscoveryService:
                 is_cancelled=is_cancelled,
                 use_cache=use_cache,
             )
-        except (ArtworkUnsafeDimensionsError, ProviderResponseError) as exc:
+        except ProviderResponseError as exc:
             # Discovery already decoded the provider's highest-ranked bounded
             # rendition. If the original is a pixel bomb or simply outside the
             # supported decoder envelope, that safe rendition—not the unsafe
             # original—is the actionable proposal.
-            if isinstance(exc, ProviderResponseError) and "exceeded" not in str(exc).casefold():
+            if not isinstance(exc, ProviderResponseSizeError):
                 if not archive or not fallback_allowed:
                     raise
                 # 0.7.31: an archive original whose bytes are no decodable image (an HTML error
@@ -2642,8 +2643,8 @@ def _rendition_failure(error: ProviderHttpError | ProviderResponseError) -> str:
         if error.status is not None:
             return f"HTTP {error.status}"
         return "transport failure" if error.failure_kind == "network" else str(error.failure_kind)
-    if "exceeded" in str(error).casefold():
-        return "larger than the image size limit"
+    if isinstance(error, ProviderResponseSizeError):
+        return TOO_LARGE_RENDITION
     return "not a usable image"
 
 

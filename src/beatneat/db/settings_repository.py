@@ -5,16 +5,17 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping
-from contextlib import suppress
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
-from sqlalchemy import Connection, event, select, update
+from sqlalchemy import Connection, Integer, String, cast, event, select, update
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session, SessionTransaction
 
-from beatneat.application.startup_timings import save_screen_hint
+from beatneat.application.startup_timings import MAX_SCREEN_SEQUENCE, save_screen_hint
 from beatneat.config import (
     HOME_SECTION_LABELS,
     HomeSection,
@@ -26,6 +27,7 @@ from beatneat.db import sqlite_library
 from beatneat.db.compressed_text import set_compression_enabled
 from beatneat.db.models import AppSettingModel
 from beatneat.db.saved_settings import USER_SETTINGS_KEY as USER_SETTINGS_KEY
+from beatneat.db.sqlite_uri import sqlite_file_uri
 from beatneat.platform_paths import DATABASE_FILE_NAME, managed_path
 
 PLEX_VERIFICATION_KEY = "plex-verification-v1"
@@ -243,9 +245,8 @@ class UserSettingsRepository:
         settings in between.
 
         0.8.64 (T1015c): once the save commits, the start-up window's hint beside the database
-        follows it (:func:`_remember_screen_choices`). T1015d: the row's ``updated_at`` is its
-        commit stamp, taken while this transaction holds SQLite's write lock, so a later commit
-        always has a later stamp.
+        follows it (:func:`_remember_screen_choices`). Its sequence is assigned in the same
+        transaction. The timestamp can repeat or go backwards.
         """
         model = self._session.scalar(
             select(AppSettingModel).where(AppSettingModel.key == USER_SETTINGS_KEY)
@@ -273,8 +274,6 @@ class UserSettingsRepository:
                     key=_EXPLICIT_LEGACY_HOME_ORDER_KEY, value="true", updated_at=model.updated_at
                 )
             )
-        # 0.8.64 (T1015d): written now, the transaction holds SQLite's single write lock until
-        # it ends; a stamp taken from here on orders this save among every process's commits.
         self._session.flush()
         navidrome = settings.media_server_navidrome
         previous = stored.get("media_server_navidrome")
@@ -321,16 +320,22 @@ class UserSettingsRepository:
 # after the restore and the compaction (ui/app._prepare_desktop). T1015d: each queued copy
 # belongs to the transaction (or savepoint) the save ran in and goes when that or an enclosing
 # one is rolled back; a session that joins a connection's own transaction (a rehearsal, which is
-# always rolled back) queues none; the copy carries the save's commit stamp.
+# always rolled back) queues none. The sequence is local to the database, so a restore can
+# bring an earlier one back. A delayed callback must still match the active database.
 _SCREEN_HINT_KEY = "beatneat.startup_screen_hint"
+_SCREEN_SEQUENCE_KEY = "startup-screen-sequence-v1"
+_SCREEN_SQL = (
+    "SELECT value, updated_at, (SELECT value FROM app_settings WHERE key = ?) "
+    "FROM app_settings WHERE key = ?"
+)
+_SCREEN_PARAMETERS = (_SCREEN_SEQUENCE_KEY, USER_SETTINGS_KEY)
 
 
 @dataclass(frozen=True, slots=True)
 class _QueuedHint:
     transaction: SessionTransaction
     folder: Path
-    choices: tuple[str, str, str]
-    stamp: str
+    choices: CommittedScreenChoices
 
 
 @dataclass(frozen=True, slots=True)
@@ -342,10 +347,25 @@ class CommittedScreenChoices:
     theme: str
     font_size: str
     stamp: str | None
+    sequence: int | None
+
+    def is_current(self, folder: Path) -> bool:
+        """Check the active database under the publication lock, without waiting for a writer.
+
+        The committing session cannot issue another statement in its after-commit hook.
+        The read-only connection must never recreate a missing database after a restore.
+        """
+
+        if self.sequence is None:
+            return False
+        uri = sqlite_file_uri(folder / DATABASE_FILE_NAME, mode="ro")
+        with closing(sqlite_library.connect(uri, uri=True, timeout=0.0)) as connection:
+            row = connection.execute(_SCREEN_SQL, _SCREEN_PARAMETERS).fetchone()
+        return self == _screen_choices(*row if row is not None else ())
 
 
 def screen_hint_stamp(moment: datetime) -> str:
-    """A commit stamp as the hint carries it: UTC, to the microsecond, comparable as text."""
+    """The diagnostic timestamp as the hint carries it, UTC to the microsecond."""
 
     if moment.tzinfo is not None:
         moment = moment.astimezone(UTC).replace(tzinfo=None)
@@ -353,35 +373,77 @@ def screen_hint_stamp(moment: datetime) -> str:
 
 
 def committed_screen_choices(session: Session) -> CommittedScreenChoices:
-    """The saved start-up window choices and their commit stamp, read now (outside a write)."""
+    """Read the document and its sequence together, including during a concurrent save."""
 
-    row = session.execute(
-        select(AppSettingModel.value, AppSettingModel.updated_at).where(
-            AppSettingModel.key == USER_SETTINGS_KEY
-        )
-    ).first()
-    if row is None:
-        settings, stamp = UserSettings(), None
-    else:
-        settings = UserSettings.model_validate_json(row.value, context="saved_settings")
-        stamp = screen_hint_stamp(row.updated_at)
+    row = session.connection().exec_driver_sql(_SCREEN_SQL, _SCREEN_PARAMETERS).first()
+    return _screen_choices(*row if row is not None else ())
+
+
+def _screen_choices(
+    document: str | None = None, updated_at: str | None = None, counter: str | None = None
+) -> CommittedScreenChoices:
+    settings = (
+        UserSettings()
+        if document is None
+        else UserSettings.model_validate_json(document, context="saved_settings")
+    )
+    stamp = screen_hint_stamp(datetime.fromisoformat(updated_at)) if updated_at else None
+    # Before the first numbered save, the database can still reconcile its legacy hint.
+    sequence: int | None = 0
+    if counter is not None:
+        sequence = None
+        if (
+            isinstance(counter, str)
+            and len(counter) <= 19
+            and counter.isascii()
+            and counter.isdecimal()
+        ):
+            parsed = int(counter)
+            if 1 <= parsed <= MAX_SCREEN_SEQUENCE and str(parsed) == counter:
+                sequence = parsed
     return CommittedScreenChoices(
-        str(settings.startup_screen), str(settings.theme), str(settings.font_size), stamp
+        str(settings.startup_screen), str(settings.theme), str(settings.font_size), stamp, sequence
     )
 
 
+def _next_screen_sequence(session: Session, stamp: datetime) -> int | None:
+    """Allocate a number in this write. Leave a corrupt or exhausted counter alone."""
+
+    model = AppSettingModel
+    current = cast(model.value, Integer)
+    change = (
+        insert(model)
+        .values(key=_SCREEN_SEQUENCE_KEY, value="1", updated_at=stamp)
+        .on_conflict_do_update(
+            index_elements=[model.key],
+            set_={"value": cast(current + 1, String), "updated_at": stamp},
+            where=(model.value == cast(current, String))
+            & current.between(1, MAX_SCREEN_SEQUENCE - 1),
+        )
+        .returning(model.value)
+    )
+    value = session.scalar(change)
+    return int(value) if value is not None else None
+
+
 def _remember_screen_choices(session: Session, settings: UserSettings, stamp: datetime) -> None:
+    sequence = _next_screen_sequence(session, stamp)
     folder = _hint_folder(session)
     transaction = session.get_nested_transaction() or session.get_transaction()
-    if folder is None or transaction is None:
+    if sequence is None or folder is None or transaction is None:
         return
     queued: list[_QueuedHint] = session.info.setdefault(_SCREEN_HINT_KEY, [])
     queued.append(
         _QueuedHint(
             transaction,
             folder,
-            (str(settings.startup_screen), str(settings.theme), str(settings.font_size)),
-            screen_hint_stamp(stamp),
+            CommittedScreenChoices(
+                str(settings.startup_screen),
+                str(settings.theme),
+                str(settings.font_size),
+                screen_hint_stamp(stamp),
+                sequence,
+            ),
         )
     )
 
@@ -420,8 +482,17 @@ def _write_screen_hint(session: Session) -> None:
     if not queued:
         return
     latest = queued[-1]
+    choices = latest.choices
     with suppress(Exception):  # a copy for the next start: never fails the save
-        save_screen_hint(latest.folder, *latest.choices, stamp=latest.stamp)
+        save_screen_hint(
+            latest.folder,
+            choices.startup_screen,
+            choices.theme,
+            choices.font_size,
+            stamp=choices.stamp,
+            sequence=choices.sequence,
+            is_current=lambda: choices.is_current(latest.folder),
+        )
 
 
 @event.listens_for(Session, "after_soft_rollback")

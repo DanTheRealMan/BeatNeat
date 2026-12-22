@@ -346,6 +346,20 @@ DOCUMENTATION_SECTIONS = (
                 "Library rows only when no proposal row is selected. It omits tracks that already "
                 "match, safely withholds conflicting destinations, preserves MP3 bytes, tags and "
                 "evidence, and records a verified-backup Undo in Activity.",
+                "In the Library folder menu, <b>Rename whole library…</b> previews the saved "
+                "pattern across every library folder, regardless of selections and filters. "
+                "You can also open it in Settings &gt; Tags and names &gt; File and folder names. "
+                "Check both paths, held albums, playlists and the space needed. Only the "
+                "final Rename button starts moving files, even with immediate Apply on.",
+                "Preview checks the files without reading each song in full. Continuing an "
+                "interrupted preview checks the library afresh. Rename shows the size of one "
+                "full read of the moving songs. When the first albums finish, their measured "
+                "read speed helps estimate the time left. Copies and checks take extra time.",
+                "<b>Also keep a copy of every song</b> starts off. Some albums always need "
+                "copies. The preview explains why. Without a copy, Undo can move unchanged "
+                "files back but cannot recover lost or damaged songs. Follow the run on Home. "
+                "Pause and Cancel take effect between albums. Continue picks up paused work. "
+                "In Activity choose the completed album and Undo, even after Cancel.",
                 "<b>Export</b> writes the complete active filter as CSV, JSON or M3U8. "
                 "<i>Filenames only</i> is the privacy-preserving default; relative and absolute "
                 "paths are explicit choices.",

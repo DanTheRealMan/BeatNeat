@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Albums and releases, continued](albums-compilations.md) · Next: [Covers and art](covers.md)
 
-What can change in tags, file and folder names, credits and genres. This page explains the 80 settings of **Settings > Tags and names**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+What can change in tags, file and folder names, credits and genres. This page explains the 81 settings of **Settings > Tags and names**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 80 Tags and names settings at a glance</summary>
+<summary>The 81 Tags and names settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -68,6 +68,7 @@ What can change in tags, file and folder names, credits and genres. This page ex
 | `credit_model_full_auto` | [Tags and names → Composers and classical → Advanced → Performer proposals](#setting-credit-model-full-auto) | Leave them for Review | `review_only` · `automatic` | Choose whether Full Auto may write performer and composer corrections. | yes |
 | `credit_model_work_lookups` | [Tags and names → Composers and classical → Advanced → Work relationships](#setting-credit-model-work-lookups) | When cached | `cached_only` · `fetch` · `off` | Choose when research uses MusicBrainz's work credits to identify the composer. | yes |
 | `classical_work_tags` | [Tags and names → Composers and classical → Advanced → Classical work tags](#setting-classical-work-tags) | Off | On · Off | Allow manual Apply to write a verified classical work, movement and number. | yes |
+| `fill_missing_conductor` | [Tags and names → Composers and classical → Advanced → Fill missing conductor](#setting-fill-missing-conductor) | Off | On · Off | Fill an empty conductor field from the approved recording in manual Apply and Fill. | yes |
 | `credit_model_length_tolerance_seconds` | [Tags and names → Composers and classical → Advanced → Performer length tolerance](#setting-credit-model-length-tolerance-seconds) | 3 s | 1-2 · 3-15 | How many seconds the performer's recording may be from the file's length (1-15). | yes |
 | `credit_model_composer_names` | [Tags and names → Composers and classical → Advanced → More composers](#setting-credit-model-composer-names) | Empty | Empty · Names | Add composer names the credit check should recognize. | yes |
 | `manual_value_convergence` | [Tags and names → Values you enter → Advanced → Reviewer values](#setting-manual-value-convergence) | Write them as given | `write_as_given` · `record_substitution` | Keep the album artist chosen by the reviewer or apply the usual matching rules. | yes |
@@ -1616,6 +1617,33 @@ A value other than the default changes the album-choice segment of the research 
 **What never changes.** The exact values require confirmation, and Undo restores the verified backup.
 
 *Settings → Tags and names → Composers and classical → Advanced → Classical work tags · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-fill-missing-conductor"></a>
+<details>
+<summary><b>Fill missing conductor</b> · <code>fill_missing_conductor</code> · default: Off</summary>
+
+**What it decides.** Manual Apply and Fill can add a conductor when saved MusicBrainz research names exactly one conductor for the approved recording.
+
+**Choices and their effect**
+
+- **On**: Offer the confirmed name when the conductor field is empty.
+- **Off**: Leave the conductor field alone.
+
+**Default.** Off. You can turn it on independently of Classical work tags.
+
+**Example.** Two recordings of the same symphony have different conductors. You approved the one conducted by Mira Vale. Only that recording can supply her name.
+
+**Works with other settings.** No linked work or movement number is required. Full Auto leaves the field alone. Later, Fill can use a Full Auto approval if a fingerprint or a track on the approved release proves the exact recording.
+
+Select Only songs I approved myself to exclude those songs. Apply and Fill make no new requests.
+
+**When to change it.** Turn it on to tell performances of the same work apart by conductor.
+
+**What never changes.** Review the name before confirming. Existing values stay in place. Missing or conflicting credits leave the field alone. Choose full backups for Undo.
+
+*Settings → Tags and names → Composers and classical → Advanced → Fill missing conductor · exported and imported with settings profiles.*
 
 </details>
 

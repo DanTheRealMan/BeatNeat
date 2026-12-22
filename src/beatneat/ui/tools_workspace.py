@@ -1146,6 +1146,8 @@ class ToolsWorkspace(QWidget):
             return
         try:
             with self._session_factory.begin() as session:
+                # Tools and deep check-ups share a document. Lock before reading its other keys.
+                session.connection().exec_driver_sql("BEGIN IMMEDIATE")
                 ToolAuditRepository(session).save(
                     key, ToolAuditRecord(datetime.now(UTC), max(0, found), summary)
                 )

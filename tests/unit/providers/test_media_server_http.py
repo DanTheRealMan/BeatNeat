@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from ipaddress import ip_address
 from ssl import SSLCertVerificationError
+from unittest.mock import Mock
 from urllib.error import URLError
 
 import pytest
@@ -290,6 +291,37 @@ def test_an_address_refused_by_the_network_rule_has_its_own_reason() -> None:
     with pytest.raises(MediaServerRequestError) as caught:
         requester.send("GET", "/rest/getOpenSubsonicExtensions")
     assert caught.value.reason == "address"
+
+
+@pytest.mark.parametrize("expired", [True, False])
+def test_media_server_reports_a_real_deadline_even_with_different_wording(
+    monkeypatch: pytest.MonkeyPatch, expired: bool
+) -> None:
+    if expired:
+        # Exercise the transport's deadline conversion without a clock wait or a connection.
+        transport = UrllibTransport()
+        cancelled = ProviderHttpError(
+            "late", status=None, retryable=False, failure_kind="cancelled"
+        )
+        monkeypatch.setattr(transport, "_send", Mock(side_effect=cancelled))
+        request = HttpRequest("GET", "https://music.test", {}, None, 2, deadline_seconds=1)
+        clock = Mock()
+        clock.monotonic.side_effect = [0, 2]
+        monkeypatch.setattr("beatneat.providers.http.time", clock)
+        with pytest.raises(ProviderHttpError) as caught:
+            transport.send(request)
+        error = caught.value
+        assert error.failure_kind == "network" and not error.retryable
+        error.args = ("No time left.",)
+    else:
+        error = ProviderHttpError(
+            "Provider request exceeded its time limit.", status=None, retryable=False
+        )
+
+    requester = MediaServerRequester("https://music.test", transport=FakeTransport(error))
+    with pytest.raises(MediaServerRequestError) as failure:
+        requester.send("GET", "/rest/getOpenSubsonicExtensions")
+    assert failure.value.reason == ("slow" if expired else "unreachable")
 
 
 def test_media_server_tls_failure_has_a_safe_reason() -> None:

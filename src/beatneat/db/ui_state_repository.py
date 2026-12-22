@@ -33,6 +33,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final, Literal
+from uuid import uuid4
 
 from sqlalchemy import case, func, select
 from sqlalchemy.dialects.sqlite import insert
@@ -456,6 +457,14 @@ class ToolAuditRecord:
     at: datetime
     found: int
     summary: str
+    # Every save has its own identity, even if the time, count and summary all repeat.
+    revision: str = ""
+
+
+def audit_revision(value: object) -> str:
+    """Older audit documents have no revision until the next save of that tool."""
+
+    return value if isinstance(value, str) and re.fullmatch("[0-9a-f]{32}", value) else ""
 
 
 class ToolAuditRepository:
@@ -494,7 +503,9 @@ class ToolAuditRepository:
                 and isinstance(summary, str)
             ):
                 aware = at if at.tzinfo is not None else at.replace(tzinfo=UTC)
-                records[key] = ToolAuditRecord(aware, found, summary[:_MAX_SUMMARY])
+                records[key] = ToolAuditRecord(
+                    aware, found, summary[:_MAX_SUMMARY], audit_revision(raw.get("revision"))
+                )
         return records
 
     def save(self, tool: str, record: ToolAuditRecord) -> None:
@@ -520,6 +531,7 @@ class ToolAuditRepository:
                     "at": value.at.astimezone(UTC).isoformat(),
                     "found": value.found,
                     "summary": value.summary[:_MAX_SUMMARY],
+                    "revision": uuid4().hex if key == tool else value.revision,
                 }
                 for key, value in records.items()
             },

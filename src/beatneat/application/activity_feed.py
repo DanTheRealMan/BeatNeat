@@ -674,6 +674,59 @@ def read_activity_detail(
 ) -> ActivityDetail:
     """A row's tracks (title, what changed, the folder it moved to) and its journal steps."""
 
+    if entry.journal == "album_move_recovery":
+        from beatneat.db.move_journal import MoveJournal
+
+        op = entry.operation_ids[0]
+        stored = MoveJournal(session_factory).load(op)
+        if stored is None:
+            return ActivityDetail(entry.key, (), ())
+        plan = stored.document.get("plan")
+        members = plan.get("members") if isinstance(plan, dict) else None
+        tracks = tuple(
+            ActivityTrack(Path(member["source"]).name, member["target"], member["source"])
+            for member in (members if isinstance(members, list) else ())
+            if isinstance(member, dict)
+            and isinstance(member.get("source"), str)
+            and isinstance(member.get("target"), str)
+        )
+        steps = tuple(
+            JournalStep(
+                "filename",
+                op,
+                event.event_index,
+                event.phase,
+                datetime.fromtimestamp(event.occurred_at / 1e9, UTC),
+            )
+            for event in stored.events
+        )
+        return ActivityDetail(entry.key, tracks, steps)
+    if entry.source == "whole_rename" and entry.key.startswith("album_move:"):
+        with session_factory() as session:
+            op = entry.operation_ids[0]
+            steps = tuple(
+                JournalStep("filename", op, index, phase, datetime.fromtimestamp(at / 1e9, UTC))
+                for index, phase, at in session.connection().exec_driver_sql(
+                    "SELECT event_index,phase,occurred_at FROM album_move_events "
+                    "WHERE operation_id=? ORDER BY event_index",
+                    (op,),
+                )
+            )
+            document = (
+                session.connection()
+                .exec_driver_sql(
+                    "SELECT a.document FROM rename_batch_albums a JOIN rename_batch_receipts r "
+                    "USING(preview_id,ordinal) WHERE r.operation_id=?",
+                    (op,),
+                )
+                .scalar_one()
+            )
+            tracks = tuple(
+                ActivityTrack(Path(song["source"]).name, song["target"], song["source"])
+                for song in json.loads(document)["songs"]
+                if song["status"] == "move"
+            )
+        return ActivityDetail(entry.key, tracks, steps)
     if entry.journal == FORMAT_CONVERSION_JOURNAL:
         return _format_conversion_detail(session_factory, entry)
     if entry.key.startswith(f"{TRIM_RUN_PREFIX}:"):
@@ -1099,9 +1152,10 @@ def read_home_activity(
         laps=laps,
     )
     # A drive can be away for months. Keep its retry action visible even after newer writes.
-    waiting = [entry for entry in collected.others if entry.journal == "file_waiting"]
+    notices = {"file_waiting", "album_move_recovery"}
+    waiting = [entry for entry in collected.others if entry.journal in notices]
     if waiting:
-        wanted = waiting + [entry for entry in wanted if entry.journal != "file_waiting"]
+        wanted = waiting + [entry for entry in wanted if entry.journal not in notices]
     laps.lap("rows", matching_rows=len(wanted))
     return ActivityFeed(
         entries=tuple(wanted[:limit]),
@@ -1126,10 +1180,34 @@ def _tool_rows(session_factory: sessionmaker[Session]) -> list[ActivityEntry]:
 
 def _file_recovery_entries(session_factory: sessionmaker[Session]) -> list[ActivityEntry]:
     from beatneat.application.pending_file_recovery import waiting_changes
+    from beatneat.application.recovery_attention import album_move_notices
     from beatneat.db.filename_rename_repository import FilenameRenameEventStore
 
     store = FilenameRenameEventStore(session_factory)
     entries: list[ActivityEntry] = []
+    for notice in album_move_notices(session_factory, limit=TOOL_JOURNAL_LIMIT):
+        stopped = notice.severity == "failure"
+        action = (
+            "Undo of an album move"
+            if notice.transaction_kind == "album_move_undo"
+            else "Album move"
+        )
+        entries.append(
+            ActivityEntry(
+                key=f"album_move_recovery:{notice.operation_id}",
+                kind="stopped",
+                filters=("tools", "file_changes"),
+                title=f"{action} needs attention" if stopped else f"{action} is waiting",
+                detail=notice.detail,
+                at=notice.occurred_at,
+                first_at=notice.occurred_at,
+                outcome="failed" if stopped else "interrupted",
+                journal="album_move_recovery",
+                operation_ids=(notice.operation_id,),
+                source="whole_rename",
+                search_text=notice.detail.casefold(),
+            )
+        )
     for change in waiting_changes(session_factory):
         operation_id, occurred_at = change.operation_id, change.occurred_at
         detail = (
@@ -1577,6 +1655,7 @@ _STANDALONE_SOURCES: Final[
     "album_cover_group": _album_cover_entries,
     "artist_image": _artist_image_entries,
     "file_waiting": _file_recovery_entries,
+    "album_move_recovery": _file_recovery_entries,
     "rename_recovery": _file_recovery_entries,
 }
 
@@ -1679,6 +1758,53 @@ def _add_parts(
         laps.lap("unifications", unifications=len(collected.unify))
 
 
+def _album_moves(session: Session, limit: int) -> list[ActivityEntry]:
+    """Read the newest core commits without loading whole plans into Activity."""
+    db = session.connection()
+    if not db.exec_driver_sql("SELECT 1 FROM sqlite_master WHERE name='album_move_events'").first():
+        return []
+    rows = db.exec_driver_sql(
+        """
+        SELECT e.operation_id, e.occurred_at, json_extract(a.document,'$.name'),
+               json_extract(a.document,'$.counts.move'),
+               (SELECT b.phase FROM album_move_plans u JOIN album_move_events b
+                       ON u.operation_id=b.operation_id
+                       WHERE u.parent_operation_id=e.operation_id AND u.kind='undo'
+                       ORDER BY b.sequence DESC LIMIT 1)
+        FROM album_move_events e JOIN rename_batch_receipts r ON e.operation_id=r.operation_id
+        JOIN rename_batch_albums a USING(preview_id,ordinal)
+        WHERE e.phase='COMMITTED' AND r.route='move' ORDER BY e.sequence DESC LIMIT ?
+    """,
+        (limit,),
+    )
+    result = []
+    for op, at, name, count, undo_phase in rows:
+        when = datetime.fromtimestamp(at / 1e9, UTC)
+        # Only a rolled-back attempt frees this move for another Undo.
+        can_undo = undo_phase is None or undo_phase == "ROLLED_BACK"
+        result.append(
+            ActivityEntry(
+                key=f"album_move:{op}",
+                kind="write",
+                filters=("file_changes",),
+                title=f"Renamed {plural(count, 'song')}",
+                detail=name,
+                at=when,
+                first_at=when,
+                outcome="undone" if undo_phase == "COMMITTED" else "done",
+                journal="filename",
+                operation_ids=(op,),
+                count=count,
+                writes_files=True,
+                source="whole_rename",
+                search_text=name.casefold(),
+                undo_operation="library.rename.undo" if can_undo else None,
+                undo_operation_id=op if can_undo else None,
+            )
+        )
+    return result
+
+
 def _collect(
     session_factory: sessionmaker[Session],
     *,
@@ -1697,6 +1823,7 @@ def _collect(
     with session_factory() as session:
         repository = ActivityRepository(session)
         overview = HomeOverviewRepository(session)
+        album_moves = _album_moves(session, head_limit)
         heads = overview.journal_heads(
             limit=head_limit,
             written_values=True,
@@ -1796,12 +1923,28 @@ def _collect(
     # and apart from ordinary edits before recent_changes folds nearby tag writes.
     # A Tag editor chunk can be one song. Keep its own receipt until we group the run.
     batches = {op: run if run in fill_groups else op for op, run in chunk_runs.items()}
+    # Each whole-library album keeps its own confirmation receipt, even when two
+    # transactions commit in the same second. Selection Rename keeps its usual grouping.
+    album_ids = [head.operation_id for head in heads if head.transaction_kind == "filename_apply"]
+    whole: dict[str, str] = {}
+    if album_ids:
+        with session_factory() as session:
+            whole = {
+                op: op
+                for op in session.scalars(
+                    text(
+                        "SELECT operation_id FROM rename_batch_receipts WHERE route='copy' AND "
+                        "operation_id IN (SELECT value FROM json_each(:ids))"
+                    ),
+                    {"ids": json.dumps(album_ids)},
+                )
+            }
     changes = recent_changes(
         heads,
         members,
         limit=10 * MAX_HEAD_LIMIT,
-        source_of=sources.of,
-        stopped={**stopped, **batches},
+        source_of=lambda head: "whole_rename" if head.operation_id in whole else sources.of(head),
+        stopped={**stopped, **batches, **whole},
     )
     review_groups = _review_groups(changes, stopped)
     laps.lap("group_changes", changes=len(changes))
@@ -1857,7 +2000,7 @@ def _collect(
         ),
         targets=targets,
         unify=unify,
-        others=(*decision_rows, *scan_rows, *workflow, *tool_rows),
+        others=(*decision_rows, *scan_rows, *workflow, *tool_rows, *album_moves),
         runs=tuple(full_auto_runs),
         older_activity=older_heads or older_decisions or older_scans or older_workflow,
         chunk_runs=chunk_runs,
@@ -2514,6 +2657,8 @@ def _change_entry(
     unified_artist: str | None = None
     detail_parts: list[str] = []
     undo_operation = undo_operation_for(change, targets)
+    if source == "whole_rename" and not change.is_undo and not change.undone:
+        undo_operation = "library.rename.undo"
     undo_operation_id = change.operation_id if undo_operation is not None else None
     if category in {"tags", "batch"}:
         if source in _TOOL_TITLES:
@@ -2746,6 +2891,27 @@ def _song_artist_changes(managed: Mapping[str, Any]) -> tuple[FieldChange, ...]:
     return ()
 
 
+def _conductor_changes(managed: Mapping[str, Any]) -> tuple[FieldChange, ...]:
+    """A confirmed addition proves the conductor field was empty before the write."""
+    from beatneat.domain.conductor import ConductorPlan
+    from beatneat.domain.tag_editor import TagPatch
+
+    if not managed.get("conductor"):
+        return ()
+    try:
+        credit = ConductorPlan.from_document(managed["conductor"])
+        patch = managed.get("tag_patch")
+        if patch is not None:
+            saved = dict(TagPatch.from_document(patch).fields).get("conductor")
+            if saved != (credit.value,):
+                return ()
+        if credit.value:
+            return (FieldChange("conductor", "Conductor", None, credit.value),)
+    except (TypeError, ValueError):
+        return ()
+    return ()
+
+
 def field_changes(payload_document: str) -> tuple[FieldChange, ...]:
     """Read changes with a recorded before-state, including an explicit artist list."""
 
@@ -2761,7 +2927,7 @@ def field_changes(payload_document: str) -> tuple[FieldChange, ...]:
     if not isinstance(managed, dict):
         return ()
     # An explicit plan carries the previous list even without a general tag snapshot.
-    artists = _song_artist_changes(managed)
+    artists = _song_artist_changes(managed) + _conductor_changes(managed)
     if not isinstance(state, dict):
         return artists
     if managed.get("letter_run_id"):
@@ -3624,7 +3790,9 @@ def _fold_chunk_runs(
                     newest,
                     key=f"chunkrun:{run}",
                     title=f"Filled missing release fields in {plural(fill.count, 'file')}",
-                    detail=counts.detail("Fill missing disc titles, sort names and artist lists"),
+                    detail=counts.detail(
+                        "Fill missing disc titles, sort names, artist lists and conductors"
+                    ),
                     description=WriteDescription(
                         0,
                         None,

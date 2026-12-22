@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Review and Apply operations](review-and-apply-operations.md) · Next: [Artwork operations](artwork-operations.md)
 
-The 13 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 15 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -20,6 +20,8 @@ The 13 operations of this area, generated from the code like the rest of the [op
 | [`history.recovery_attention.check`](#op-history-recovery_attention-check) | read-only |  | — | Check one recovery-attention entry before resolving it (Activity's Check and resolve): every affected path as it is now, whether it exists, its size and modification time, the library's integrity check of it, whether it matches the library's current record (`library_match`) and the later committed writes the journal follows from the entry's recorded bytes on it. |
 | [`history.recovery_attention.resolve`](#op-history-recovery_attention-resolve) | writes database |  | `preview_id` | Mark one checked recovery-attention entry as resolved: the user's own decision for an entry the journal and its files cannot prove, recorded in its journal only. |
 | [`history.recovery_attention.resolve.undo`](#op-history-recovery_attention-resolve-undo) | writes database |  | `operation_id` | Undo a Mark as resolved: the entry goes back to the recovery list as it was and the next start judges it again. |
+| [`history.recovery_attention.keep_album_move.preview`](#op-history-recovery_attention-keep_album_move-preview) | writes database |  | — | Check where each file is for one album move or Undo that needs attention. |
+| [`history.recovery_attention.keep_album_move`](#op-history-recovery_attention-keep_album_move) | writes database |  | `confirmation_id` | Record the person's decision to leave the checked files where they are. |
 | [`history.recovery_attention.reconcile`](#op-history-recovery_attention-reconcile) | writes database |  | — | Revalidate the exact durable bytes of 1-256 recovery-attention operations and close what the evidence proves, without writing media. |
 
 <a id="op-history-list"></a>
@@ -257,6 +259,39 @@ A change that was waiting waits again and can be retried with `history.file_reco
 - **Interfaces:** MCP `history_recovery_attention_resolve_undo` · HTTP `POST
   /v1/history/recovery-attention/resolve/undo` · terminal `automation call
   history.recovery_attention.resolve.undo`.
+
+</details>
+
+<a id="op-history-recovery_attention-keep_album_move-preview"></a>
+<details>
+<summary><code>history.recovery_attention.keep_album_move.preview</code>: Check where each file is for one album move or Undo that needs attention.</summary>
+
+- **Arguments:** `operation_id`. `operation_id` from `history.recovery_attention`.
+- **Result:** `locations` lists the original and planned names and where each file was found. Show
+  all of them before asking the person to leave the files where they are.
+- **Safety:** the writer replaces the previous `confirmation_id` for this album operation. No files
+  change.
+- **Effect:** writes database.
+- **Interfaces:** MCP `history_recovery_attention_keep_album_move_preview` · HTTP `POST
+  /v1/history/recovery-attention/keep-album-move/preview` · terminal `automation call
+  history.recovery_attention.keep_album_move.preview`.
+
+</details>
+
+<a id="op-history-recovery_attention-keep_album_move"></a>
+<details>
+<summary><code>history.recovery_attention.keep_album_move</code>: Record the person's decision to leave the checked files where they are.</summary>
+
+- **Arguments:** `confirmation_id`, `operation_id`, *`note`*. one `operation_id` and its single-use
+  `confirmation_id` from `history.recovery_attention.keep_album_move.preview` within ten minutes. An
+  optional `note` can add up to 500 characters.
+- **Result:** `outcome` is `kept` and `media_changed` is false.
+- **Safety:** the writer checks the locations again and refuses a change. The decision closes that
+  recovery entry permanently. No files move.
+- **Effect:** writes database; an execute echoes its preview's `confirmation_id`.
+- **Interfaces:** MCP `history_recovery_attention_keep_album_move` · HTTP `POST
+  /v1/history/recovery-attention/keep-album-move` · terminal `automation call
+  history.recovery_attention.keep_album_move`.
 
 </details>
 

@@ -35,6 +35,7 @@ from beatneat.automation.move_after_tags import MOVE_ANYWAY
 from beatneat.messages import current_catalog, using_catalog
 from beatneat.ui import review_messages as words
 from beatneat.ui.album_notes import year_document_note
+from beatneat.ui.conductor import conductor_details, conductor_summary
 from beatneat.ui.disc_titles import disc_title_details, disc_title_summary
 from beatneat.ui.join_status import display_status, left_out
 from beatneat.ui.playlist_file_confirmation import playlist_exception_dialog_fields
@@ -315,6 +316,7 @@ def _review_confirmation(
                 m.managed_values.disc_title is not None
                 or m.managed_values.sort_names is not None
                 or m.managed_values.song_artists is not None
+                or m.managed_values.conductor is not None
                 for m in manifests
             ),
         )
@@ -332,6 +334,7 @@ def _review_confirmation(
                 m.managed_values.disc_title is not None
                 or m.managed_values.sort_names is not None
                 or m.managed_values.song_artists is not None
+                or m.managed_values.conductor is not None
                 for m in manifests
             ),
             cover_paths=covers,
@@ -339,6 +342,7 @@ def _review_confirmation(
         + disc_title_summary(manifests)
         + sort_name_summary(manifests)
         + song_artist_summary(manifests)
+        + conductor_summary(manifests)
         + repair_sentence(repairs),
         scope=str(manifests[0].source.path) if count == 1 else scope,
         rows=tuple(rows),
@@ -350,6 +354,7 @@ def _review_confirmation(
             *repair_steps(repairs),
             *sort_name_details(manifests),
             *song_artist_details(manifests),
+            *conductor_details(manifests),
             *apply_steps(
                 manifests[0].backup_path.parent.parent,
                 retain_backup=kept == count,

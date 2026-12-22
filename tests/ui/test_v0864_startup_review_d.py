@@ -20,13 +20,13 @@ from typing import Any
 import pytest
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
-from sqlalchemy import update
+from sqlalchemy import delete, update
 
 from beatneat.application import startup_timings
 from beatneat.application.startup_timings import load_screen_hint, save_screen_hint
 from beatneat.automation.service import AutomationService
 from beatneat.config import AppPaths, UserSettings
-from beatneat.db import saved_settings
+from beatneat.db import saved_settings, settings_repository
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.models import AppSettingModel
 from beatneat.db.settings_repository import USER_SETTINGS_KEY, UserSettingsRepository
@@ -205,6 +205,7 @@ def test_a_commit_between_the_reconciles_read_and_its_write_still_wins(
     engine, factory = _session_factory(paths)
     real_write = desktop.save_screen_hint
     raced: list[bool] = []
+    published: list[str | None] = []
 
     def write_after_a_commit(*arguments: Any, **options: Any) -> None:
         if not raced:
@@ -213,6 +214,8 @@ def test_a_commit_between_the_reconciles_read_and_its_write_still_wins(
             with closing(AutomationService.open(paths)) as service:
                 service.update_settings({"startup_screen": "never"})
         real_write(*arguments, **options)
+        # Even briefly publishing the stale copy could affect a launch at this point.
+        published.append(_hint(paths.data_dir))
 
     monkeypatch.setattr(desktop, "save_screen_hint", write_after_a_commit)
     presenter = StartupPresenter(load_application_icon(), delay_ms=60_000)
@@ -223,17 +226,28 @@ def test_a_commit_between_the_reconciles_read_and_its_write_still_wins(
         presenter.handoff()
         engine.dispose()
     assert raced
+    assert published and set(published) == {"never"}
     assert (_saved(paths.database_path), _hint(paths.data_dir)) == ("never", "never")
 
 
 def test_a_restore_that_brings_older_settings_back_still_reconciles(
-    qapp: QApplication, tmp_path: Path
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     paths = _paths(tmp_path)
     _commit(paths.database_path, "never")
     # A restore brought back a database whose settings (Always) were saved before the hint was.
     engine, factory = _session_factory(paths)
     try:
+        pending: list[Callable[[], None]] = []
+        publish = settings_repository.save_screen_hint
+
+        def postpone(*args: Any, **kwargs: Any) -> None:
+            pending.append(lambda: publish(*args, **kwargs))
+
+        with monkeypatch.context() as patch:
+            patch.setattr(settings_repository, "save_screen_hint", postpone)
+            _commit(paths.database_path, "slow")
+        assert len(pending) == 1
         with factory.begin() as session:
             row = session.get(AppSettingModel, USER_SETTINGS_KEY)
             assert row is not None
@@ -248,6 +262,10 @@ def test_a_restore_that_brings_older_settings_back_still_reconciles(
                     updated_at=datetime.now(UTC) - timedelta(days=30),
                 )
             )
+            # A backup made before saves had sequence numbers.
+            session.execute(
+                delete(AppSettingModel).where(AppSettingModel.key == "startup-screen-sequence-v1")
+            )
         assert (_saved(paths.database_path), _hint(paths.data_dir)) == ("always", "never")
         presenter = StartupPresenter(load_application_icon(), delay_ms=60_000)
         try:
@@ -258,6 +276,8 @@ def test_a_restore_that_brings_older_settings_back_still_reconciles(
             presenter.handoff()
     finally:
         engine.dispose()
+    assert _hint(paths.data_dir) == "always"
+    pending[0]()  # even a higher sequence in the replaced database has lost its authority
     assert _hint(paths.data_dir) == "always"
     # The next save, with a new commit stamp, replaces the reconciled hint as usual.
     _commit(paths.database_path, "never")

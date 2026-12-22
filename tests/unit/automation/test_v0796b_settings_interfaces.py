@@ -206,6 +206,33 @@ def test_cover_write_settings_use_all_automation_interfaces(
     assert {field: cli_settings[field] for field in fields} == off
 
 
+def test_conductor_setting_is_shared_across_interfaces(
+    service: AutomationService,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    field = "fill_missing_conductor"
+    assert service.invoke("settings.get", {})[field] is False
+    with TestClient(create_api_app(service, api_token=TOKEN)) as client:
+        refused = client.patch("/v1/settings", json={"changes": {field: "yes"}}, headers=HEADERS)
+        assert refused.status_code == 400
+        changed = client.patch("/v1/settings", json={"changes": {field: True}}, headers=HEADERS)
+        assert changed.json()[field] is True
+        assert changed.json()["classical_work_tags"] is False
+    server = create_mcp_server(service)
+    assert json.loads(_text(_mcp(server, "settings_get", {})))[field] is True
+    assert not _mcp(server, "settings_update", {"changes": {field: False}}).is_error
+    assert service.invoke("settings.get", {})[field] is False
+
+    paths = AppPaths.from_base(tmp_path / "terminal")
+    monkeypatch.setattr(AppPaths, "from_platform", classmethod(lambda cls: paths))
+    request = tmp_path / "conductor-settings.json"
+    request.write_text(json.dumps({"changes": {field: True}}), encoding="utf-8")
+    assert main(["automation", "call", "settings.update", "--input-file", str(request)]) == 0
+    assert json.loads(capsys.readouterr().out)[field] is True
+
+
 def test_profiles_carry_the_portable_fields_and_keep_the_local_ones(tmp_path: Path) -> None:
     target = tmp_path / "profile.json"
     SettingsProfileService().export(
@@ -213,7 +240,7 @@ def test_profiles_carry_the_portable_fields_and_keep_the_local_ones(tmp_path: Pa
         target,
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v112"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v113"
     assert {field: document["settings"][field] for field in _CHANGED} == _CHANGED
     assert not set(_LOCAL) & set(document["settings"])
     assert set(_LOCAL) <= set(document["preserved_on_import"])
@@ -257,6 +284,7 @@ def test_profiles_carry_the_portable_fields_and_keep_the_local_ones(tmp_path: Pa
         | _settings_profile.V0920_PROFILE_FIELDS
         | _settings_profile.V0940_PROFILE_FIELDS
         | _settings_profile.V0950_PROFILE_FIELDS
+        | _settings_profile.V0960_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["settings"]["duplicate_copies_analysis_workers"] = 3

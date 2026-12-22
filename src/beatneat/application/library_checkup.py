@@ -131,6 +131,9 @@ def read_checkup_audits(session: Session) -> dict[str, ToolAuditRecord]:
     checks = CheckupRepository(session).load(CHECKUP_TOOLS)
     for key, record in checks.items():
         previous = audits.get(key)
+        # An exact audit takes precedence over a projection at the same tick.
+        if previous is not None and key in PROJECTED_AUDIT_TOOLS and previous.at == record.audit.at:
+            continue
         if previous is None or previous.at <= record.audit.at:
             audits[key] = record.audit
     return audits
@@ -311,7 +314,11 @@ def _extended_check(
                 and (
                     not marker or scope == repository.generations()["cover_facts"].scope_generation
                 )
-                and (current is None or current.audit.at <= audit.at)
+                # Preserve a concurrent refresh of the same facts or a new exact audit.
+                and current == saved
+                and ToolAuditRepository(session).load_all().get(key) is None
+                # Some projections carry the source event's time, not this check's start.
+                and (saved is None or saved.audit.at <= audit.at)
             ):
                 repository.save(key, CheckupRecord(clock.generation, audit, marker))
     return audit, False, "stale" if stale else "current"

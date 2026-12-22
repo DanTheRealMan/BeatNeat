@@ -22,7 +22,7 @@ PREVIEW = "library.tags.release.preview"
 def saved_releases(monkeypatch, saved):
     from beatneat.application import disc_titles, sort_names
 
-    def read(session, ids, readings, *, rename):
+    def read(session, ids, readings, *, rename, exact_values=None):
         assert rename
         readings.update({key: saved.get(key) for key in ids})
 

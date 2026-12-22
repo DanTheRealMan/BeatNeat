@@ -14,13 +14,17 @@ def test_review_letters_profile_and_older_settings(tmp_path: Path) -> None:
     path = tmp_path / "letters.json"
     profiles.export(enabled, path)
     saved = json.loads(path.read_text(encoding="utf-8"))
-    assert saved["schema"] == "mp3-cleaner-settings-profile-v112"
+    assert saved["schema"] == "mp3-cleaner-settings-profile-v113"
     assert saved["settings"]["review_garbled_letters"] is True
     assert profiles.preview_import(path, UserSettings()).settings.review_garbled_letters
-    from beatneat.application.settings_profile import V0940_PROFILE_FIELDS, V0950_PROFILE_FIELDS
+    from beatneat.application.settings_profile import (
+        V0940_PROFILE_FIELDS,
+        V0950_PROFILE_FIELDS,
+        V0960_PROFILE_FIELDS,
+    )
 
     saved["schema"] = "mp3-cleaner-settings-profile-v110"
-    for field in V0940_PROFILE_FIELDS | V0950_PROFILE_FIELDS:
+    for field in V0940_PROFILE_FIELDS | V0950_PROFILE_FIELDS | V0960_PROFILE_FIELDS:
         del saved["settings"][field]
     path.write_text(json.dumps(saved), encoding="utf-8")
     assert profiles.preview_import(path, enabled).settings.review_garbled_letters

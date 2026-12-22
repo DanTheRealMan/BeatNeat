@@ -9,11 +9,13 @@ from typing import TYPE_CHECKING, Any, cast
 from PySide6.QtCore import QElapsedTimer, QSignalBlocker, Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -31,9 +33,11 @@ from beatneat.application.release_fill import (
     TRACK_CHANGED,
     UNSUPPORTED,
 )
+from beatneat.automation.conductor_research import OPERATION as RESEARCH
 from beatneat.automation.release_fill import PREVIEW
 from beatneat.automation.tag_editor_batches import TAG_BATCH_APPLY, TAG_BATCH_ITEMS
 from beatneat.ui import review_messages as words
+from beatneat.ui.conductor import conductor_note, conductor_reason, recorded_conductor
 from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.service_task import Progress, TaskRunner
@@ -64,12 +68,13 @@ def _can_continue(run: Document) -> bool:
     )
 
 
-def _fields(*, artists: bool = True) -> dict[str, str]:
+def _fields(*, artists: bool = True, conductor: bool = True) -> dict[str, str]:
     return {
         "disc_title": words.FIELD_WRITTEN_DISC_TITLE(),
         "artist_sort": words.FIELD_ARTIST_SORT(),
         "album_artist_sort": words.FIELD_ALBUM_ARTIST_SORT(),
         **({"song_artists": words.FIELD_SONG_ARTISTS()} if artists else {}),
+        **({"conductor": words.FIELD_CONDUCTOR()} if conductor else {}),
     }
 
 
@@ -87,7 +92,44 @@ def _artist_detail(item: Document) -> str:
     )
 
 
-def _notes(item: Document) -> str:
+def _retired_recordings(report: Document) -> str:
+    total = report.get("retired")
+    if not total:
+        return ""
+    if total == 1:
+        return words.FILL_RESEARCH_RETIRED_ONE()
+    return words.FILL_RESEARCH_RETIRED(n=total)
+
+
+def _conductor_counts(report: Document) -> str:
+    """Use totals for the whole preview, including songs beyond the displayed page."""
+    counts = report.get("conductor_counts")
+    if not counts:
+        return ""
+    lines = [
+        words.FILL_CONDUCTOR_COUNTS(
+            ready=counts["ready"],
+            research=counts["needs_research"],
+            unknown=counts["unknown"],
+            present=counts["present"],
+            conflict=counts["conflict"],
+            unsupported=counts["unsupported"],
+            excluded=counts["excluded"],
+        ),
+        words.FILL_CONDUCTOR_APPROVALS(
+            manual=counts["manual"], automatic=counts["full_auto"], unproven=counts["unproven"]
+        ),
+    ]
+    if counts.get("retired"):
+        lines.append(words.CONDUCTOR_RETIRED_SONGS(n=counts["retired"]))
+    if counts["without_work"]:
+        lines.append(
+            words.FILL_CONDUCTOR_WITHOUT_WORK(n=counts["without_work"], ready=counts["ready"])
+        )
+    return "\n".join(lines)
+
+
+def _notes(item: Document, *, detailed: bool = False) -> str:
     labels = _fields()
     translations = {
         NEEDS_RESEARCH: words.FILL_RESEARCH(),
@@ -102,8 +144,22 @@ def _notes(item: Document) -> str:
         if key == "song_artists":
             artists = recorded_artist_plan(item.get(key))
             reason = artist_reason(artists) if artists else fill_artist_note(reason)
+        if key == "conductor" and (plan := recorded_conductor(item.get(key))):
+            if detailed:
+                notes.append(conductor_note(plan))
+                continue
+            reason = conductor_reason(plan)
         notes.append(f"{labels[key]} — {reason}" if key in labels else reason)
     return " · ".join(notes) or str(item.get("reason") or "")
+
+
+def _change_tooltip(row: Document, field: str) -> str:
+    parts = [row["path"]]
+    if field == "song_artists":
+        parts.append(_artist_detail(row))
+    elif field == "conductor" and (plan := recorded_conductor(row.get("conductor"))):
+        parts.append(conductor_note(plan))
+    return "\n".join(parts)
 
 
 def _label(text: str = "") -> QLabel:
@@ -130,6 +186,7 @@ class ReleaseFillDialog(QDialog):
         disc: bool,
         sorts: bool,
         artists: bool = False,
+        conductor: bool = False,
         confirm: Callable[[QWidget, WriteConfirmationSpec], bool] = confirm_write,
         write_blocker: Callable[[Sequence[Path]], str | None] = lambda _: None,
         parent: QWidget | None = None,
@@ -143,7 +200,8 @@ class ReleaseFillDialog(QDialog):
         self._track_source = track_source
         self._selected = selected_count
         self._artists = artists
-        self._enabled = disc or sorts or artists
+        self._conductor = conductor
+        self._enabled = disc or sorts or artists or conductor
         self._confirm = confirm
         self._blocker = write_blocker
         self._runner = TaskRunner(self)
@@ -159,6 +217,7 @@ class ReleaseFillDialog(QDialog):
         self._page: list[Document] = []
         self._size = 100
         self._applying = False
+        self._researching = False
         self._stopping = False
 
         layout = QVBoxLayout(self)
@@ -169,13 +228,32 @@ class ReleaseFillDialog(QDialog):
         layout.addWidget(title)
         fields = [
             label
-            for key, label in _fields(artists=artists).items()
-            if {"disc_title": disc, "song_artists": artists}.get(key, sorts)
+            for key, label in _fields(artists=artists, conductor=conductor).items()
+            if {"disc_title": disc, "song_artists": artists, "conductor": conductor}.get(key, sorts)
         ]
         self.intro = _label(
             words.FILL_INTRO() + "\n" + " · ".join(fields) if self._enabled else words.FILL_OFF()
         )
         layout.addWidget(self.intro)
+        self.only_manual = QCheckBox(words.FILL_CONDUCTOR_MANUAL(), self)
+        self.only_manual.setObjectName("fillConductorOnlyManual")
+        self.only_manual.setAccessibleName(words.FILL_CONDUCTOR_MANUAL())
+        self.only_manual.setAccessibleDescription(words.FILL_CONDUCTOR_SCOPE())
+        self.only_manual.setMinimumHeight(24)
+        self.research = QPushButton(words.FILL_RESEARCH_ACTION(), self)
+        self.research.setObjectName("fillResearchConductors")
+        self.research.setAccessibleName(words.FILL_RESEARCH_ACTION())
+        self.research.setMinimumHeight(24)
+        self.research.setAutoDefault(False)
+        if conductor:
+            options = QHBoxLayout()
+            options.addWidget(self.only_manual)
+            options.addWidget(_label(words.FILL_CONDUCTOR_SCOPE()), 1)
+            options.addWidget(self.research)
+            layout.addLayout(options)
+        else:
+            self.only_manual.hide()
+            self.research.hide()
         controls = QHBoxLayout()
         self.scope = QComboBox()
         self.scope.setAccessibleName(words.FILL_SCOPE())
@@ -198,6 +276,9 @@ class ReleaseFillDialog(QDialog):
         self.summary = _label()
         self.summary.setProperty("typeStyle", "heading")
         layout.addWidget(self.summary)
+        self.conductor_counts = _label()
+        self.conductor_counts.setObjectName("fillConductorCounts")
+        layout.addWidget(self.conductor_counts)
         limit_row = QHBoxLayout()
         self.limit_note = _label()
         self.limits = QPushButton(words.FILL_LIMITS())
@@ -258,7 +339,9 @@ class ReleaseFillDialog(QDialog):
         layout.addLayout(actions)
         self.close_button.clicked.connect(self.reject)
         self.scope.currentIndexChanged.connect(self._clear)
+        self.only_manual.toggled.connect(self._clear)
         self.preview.clicked.connect(self._preview)
+        self.research.clicked.connect(self._count_research)
         self.write.clicked.connect(self._write)
         self.stop.clicked.connect(self._stop)
         self.resume.clicked.connect(self._resume)
@@ -277,6 +360,14 @@ class ReleaseFillDialog(QDialog):
         header = self.table.horizontalHeader()
         if not header.count():
             return
+        if self._conductor:
+            # Reserve a full song even when translated counts wrap at the minimum width.
+            self.table.setMinimumHeight(
+                header.sizeHint().height()
+                + self.table.verticalHeader().defaultSectionSize()
+                + self.table.horizontalScrollBar().sizeHint().height()
+                + 2 * self.table.frameWidth()
+            )
         # Keep translated field names legible without sizing to unbounded tag values.
         # Song and notes share the remaining space. Narrow windows can scroll.
         header.setMinimumSectionSize(
@@ -347,14 +438,22 @@ class ReleaseFillDialog(QDialog):
         self._run = {}
         self._page = []
         self._applying = False
+        self._researching = False
         self._stopping = False
         with QSignalBlocker(self.kind):
             self.kind.clear()
         self._rows.replace(
-            (words.WHY_SONG(), *_fields(artists=self._artists).values(), words.FILL_NOTES()), []
+            (
+                words.WHY_SONG(),
+                *_fields(artists=self._artists, conductor=self._conductor).values(),
+                words.FILL_NOTES(),
+            ),
+            [],
         )
         self.pager.set_state(0, self._size, 0)
         self.summary.clear()
+        self.conductor_counts.clear()
+        self.conductor_counts.hide()
         self.status.clear()
         self.detail.clear()
         self.artist_info.clear()
@@ -371,6 +470,8 @@ class ReleaseFillDialog(QDialog):
         ready = idle and (not paused or self._discovered)
         self.close_button.setEnabled(idle)
         self.scope.setEnabled(ready and self._enabled)
+        self.only_manual.setEnabled(ready and self._conductor)
+        self.research.setEnabled(ready and self._conductor)
         self.preview.setEnabled(ready and self._enabled)
         self.retry.setEnabled(ready and bool(self._report.get("report_id")))
         self.rest.setEnabled(ready and bool(self._report.get("deferred_id")))
@@ -395,31 +496,112 @@ class ReleaseFillDialog(QDialog):
             if not isinstance(active, ToolServerService):
                 active.operation_runs.background = True
             with long_lived_build():
+                if operation == "submit_research":
+                    return active, active.submit_operation_run(RESEARCH, arguments())
                 return active, active.invoke(operation, arguments())
 
         self._runner.start(operation, work)
 
-    @Slot()
-    def _preview(self) -> None:
-        self._clear()
+    def _scope_arguments(self) -> Callable[[], Document]:
         whole = self.scope.currentData() == _WHOLE
         source, count = self._track_source, self._selected
+        options = self._conductor_options()
 
         def arguments() -> Document:
             if whole:
-                return {_WHOLE: True}
+                return {_WHOLE: True, **options}
             tracks = [{"inventory_id": key, "path": str(path)} for key, path in source()]
             if len(tracks) != count:
                 raise ValueError(words.LIBRARY_TRACK_SELECTION_CHANGED())
-            return {_TRACKS: tracks}
+            return {_TRACKS: tracks, **options}
 
+        return arguments
+
+    @Slot()
+    def _count_research(self) -> None:
+        self._clear()
+        self.status.setText(words.FILL_CHECKING())
+        self._call(RESEARCH, self._scope_arguments())
+
+    def _ask_research(self, count: Document) -> None:
+        """The count carries no authority to change tags, including after a successful run."""
+        token = count.get("confirmation_id")
+        retired = _retired_recordings(count)
+        if not token:
+            if not count["missing"]:
+                message = words.FILL_RESEARCH_ALL()
+            elif not count["online"]:
+                message = words.FILL_RESEARCH_OFF()
+            else:
+                message = words.FILL_RESEARCH_WORKS()
+            self.status.setText(" ".join(filter(None, (message, retired))))
+            return
+        summary = words.FILL_RESEARCH_COUNT(n=count["missing"])
+        if retired:
+            summary += "\n" + retired
+        self.status.setText(summary)
+        lines = [summary, words.FILL_RESEARCH_ASK()]
+        if count["policy"] == "cached_only":
+            lines.append(words.FILL_RESEARCH_CACHED())
+        if count["mirror"]:
+            lines.append(words.FILL_RESEARCH_MIRROR())
+            if count["fallback"]:
+                lines.append(words.FILL_RESEARCH_FALLBACK())
+        button = QMessageBox.StandardButton
+        if (
+            QMessageBox.question(
+                self,
+                words.FILL_RESEARCH_ACTION(),
+                "\n\n".join(lines),
+                button.Yes | button.No,
+                button.No,
+            )
+            != button.Yes
+        ):
+            return
+        # Rebuild the selection off the GUI thread. The service recomputes the count and
+        # rejects changed paths, recording IDs or provider settings before any request.
+        scope = self._scope_arguments()
+        self._researching = True
+        self._elapsed.start()
+        self.status.setText(words.FILL_RESEARCH_BUSY())
+        self._call("submit_research", lambda: {**scope(), "confirmation_id": token})
+
+    def _research_result(self, run: Document) -> None:
+        result = run.get("result") or {}
+        if run["status"] == "completed" and "remaining" in result:
+            lines = [
+                words.FILL_RESEARCH_DONE(n=result["refreshed"]),
+                words.FILL_RESEARCH_LEFT(n=result["remaining"]),
+                words.FILL_RESEARCH_PREVIEW(),
+            ]
+            if retired := _retired_recordings(result):
+                lines.append(retired)
+            if result.get("stop_reason") == "provider_unavailable":
+                lines.append(words.FILL_RESEARCH_UNAVAILABLE())
+            if result["remaining"]:
+                lines.append(words.FILL_RESEARCH_PAUSED())
+        else:
+            error = run.get("error")
+            message = error.get("message") if isinstance(error, dict) else error
+            lines = [str(message or ""), words.FILL_RESEARCH_PAUSED()]
+        self.status.setText(" ".join(filter(None, lines)))
+
+    @Slot()
+    def _preview(self) -> None:
+        self._clear()
         self._elapsed.start()
         self.status.setText(words.FILL_CHECKING())
-        self._call(PREVIEW, arguments)
+        self._call(PREVIEW, self._scope_arguments())
 
     @Slot()
     def _retry(self) -> None:
         self._new_preview("report_id", "left_out_count")
+
+    def _conductor_options(self) -> dict[str, bool]:
+        if not self._conductor:
+            return {}
+        return {"conductor_only_manual": self.only_manual.isChecked()}
 
     def _new_preview(self, key: str, size: str) -> None:
         report_id = self._report.get(key)
@@ -429,6 +611,7 @@ class ReleaseFillDialog(QDialog):
         count = int(self._report[size])
         self._clear()
         self._retrying = count
+        options = self._conductor_options()
 
         def arguments() -> Document:
             # The summary is a sample. Read all pages from the immutable refusal report.
@@ -451,7 +634,7 @@ class ReleaseFillDialog(QDialog):
                 )
             if len(tracks) != count:
                 raise ValueError(words.LIBRARY_TRACK_SELECTION_CHANGED())
-            return {_TRACKS: tracks}
+            return {_TRACKS: tracks, **options}
 
         self._elapsed.start()
         self.status.setText(words.FILL_CHECKING())
@@ -475,8 +658,9 @@ class ReleaseFillDialog(QDialog):
     def _poll(self, action: str = "get") -> None:
         self._timer.stop()
         run_id = self._run["run_id"]
-        if self._stopping and self._run.get("control") != "pause":
-            action = "pause"
+        stop = "cancel" if self._researching else "pause"
+        if self._stopping and self._run.get("control") != stop:
+            action = stop
         self._call("operations.runs." + action, lambda: {"run_id": run_id})
 
     @Slot(str, str)
@@ -493,12 +677,21 @@ class ReleaseFillDialog(QDialog):
     @Slot(str, object)
     def _result(self, phase: str, outcome: object) -> None:
         self._service, document = cast("tuple[ToolService, Document]", outcome)
+        if phase == RESEARCH:
+            self._ask_research(document)
+            self._controls()
+            return
         if phase == "find_paused_fill":
             if not document:
                 self._controls()
                 return
             self._discovered = True
             self._applying = document["operation"] == TAG_BATCH_APPLY
+            if self._conductor and not self._applying:
+                with QSignalBlocker(self.only_manual):
+                    self.only_manual.setChecked(
+                        (document.get("arguments") or {}).get("conductor_only_manual") is True
+                    )
             selection = (document.get("arguments") or {}).get("_tag_selection") or {}
             self._retrying = int(
                 (document.get("result") or {}).get("selection_count", selection.get("count", 0))
@@ -513,16 +706,21 @@ class ReleaseFillDialog(QDialog):
         self.progress.setValue(round(progress.get("percent") or 0.0))
         if status in {"queued", "running"}:
             hint = words.FILL_WRITING() if self._applying else words.FILL_CHECKING()
+            if self._researching:
+                hint = words.FILL_RESEARCH_BUSY()
             if self._stopping or document.get("control") == "pause":
                 hint = words.FILL_STOPPING()
             seconds = self._elapsed.elapsed() // 1000
             elapsed = words.FILL_ELAPSED(time=f"{seconds // 60}:{seconds % 60:02}")
-            line = run_line(done, total, unit="songs", eta_seconds=progress.get("eta_seconds"))
+            unit = "recordings" if self._researching else "songs"
+            line = run_line(done, total, unit=unit, eta_seconds=progress.get("eta_seconds"))
             self.status.setText(" · ".join(filter(None, [hint, line, elapsed])))
             self._timer.start()
         else:
             self._stopping = False
-            if _can_continue(document):
+            if self._researching:
+                self._research_result(document)
+            elif _can_continue(document):
                 result = document.get("result") or {}
                 if self._applying and "written" in result:
                     self.summary.setText(
@@ -560,6 +758,9 @@ class ReleaseFillDialog(QDialog):
 
     def _show_report(self, report: Document) -> None:
         self._report = report
+        if self._conductor and "conductor_only_manual" in report:
+            with QSignalBlocker(self.only_manual):
+                self.only_manual.setChecked(report["conductor_only_manual"] is True)
         if self._applying:
             self.summary.setText(
                 words.FILL_FINISHED(changes=report["written"], skipped=report["left_out_count"])
@@ -576,6 +777,9 @@ class ReleaseFillDialog(QDialog):
                 )
             )
             self.status.setText(str(report.get("navidrome_wait_note") or ""))
+            counts = _conductor_counts(report)
+            self.conductor_counts.setText(counts)
+            self.conductor_counts.setVisible(bool(counts))
             if left := report.get("deferred_count"):
                 count = report["write_count"]
                 self.limit_note.setText(
@@ -639,7 +843,8 @@ class ReleaseFillDialog(QDialog):
         changes = result["kind"] == _CHANGES
         fields = _fields(
             artists=self._artists
-            or any("song_artists" in row or _artist_detail(row) for row in self._page)
+            or any("song_artists" in row or _artist_detail(row) for row in self._page),
+            conductor=self._conductor or any("conductor" in row for row in self._page),
         )
         headers = (
             (words.WHY_SONG(), *fields.values(), words.FILL_NOTES())
@@ -664,7 +869,9 @@ class ReleaseFillDialog(QDialog):
             artists = _artist_detail(item)
             self.artist_info.setPlainText(artists)
             self.artist_info.setVisible(bool(artists))
-            self.detail.setText("\n".join(filter(None, [item["path"], _notes(item)])))
+            self.detail.setText(
+                "\n".join(filter(None, [item["path"], _notes(item, detailed=True)]))
+            )
 
     @Slot()
     def _write(self) -> None:
@@ -682,11 +889,7 @@ class ReleaseFillDialog(QDialog):
                 fields[change["field"]],
                 None,
                 _after(change),
-                tooltip="\n".join(
-                    [row["path"], _artist_detail(row)]
-                    if change["field"] == "song_artists"
-                    else [row["path"]]
-                ),
+                tooltip=_change_tooltip(row, change["field"]),
             )
             for row in report["items"]
             for change in row["changes"]
@@ -696,6 +899,8 @@ class ReleaseFillDialog(QDialog):
         if warning := report.get("navidrome_wait_note"):
             problems.append(warning)
         summary = self.summary.text()
+        if counts := _conductor_counts(report):
+            summary += "\n" + counts
         if report.get("deferred_count"):
             summary += "\n" + self.limit_note.text()
         if len(paths) < report["write_count"]:
@@ -712,7 +917,7 @@ class ReleaseFillDialog(QDialog):
             if self._retrying
             else self.scope.currentText(),
         )
-        if not self._confirm(self, spec):
+        if not self._confirm(self, spec) or self._report is not report:
             return
         if problem := self._blocker(paths):
             self.status.setText(problem)

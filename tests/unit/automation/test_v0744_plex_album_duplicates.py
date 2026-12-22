@@ -17,7 +17,11 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from mutagen.id3 import ID3, TALB, TDRC, TIT2, TPE1, TPE2, TXXX
 
-from beatneat.application.plex_integration import PlexClient, PlexIntegrationError
+from beatneat.application.plex_integration import (
+    PlexClient,
+    PlexIntegrationError,
+    PlexNotFoundError,
+)
 from beatneat.automation.plex_album_duplicate_operations import (
     PlexAlbumDuplicateOperations,
     invalidate_album_catalog_cache,
@@ -183,7 +187,7 @@ class FakeAlbumPlex:
         if path.startswith("/library/metadata/"):
             found = [key for key in parts[3].split(",") if key in self.albums]
             if not found:
-                raise PlexIntegrationError("Plex rejected the request with HTTP 404.")
+                raise PlexNotFoundError("Plex rejected the request with HTTP 404.")
             return self._container([self._album_item(key) for key in found])
         raise AssertionError(path)
 

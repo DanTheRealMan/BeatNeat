@@ -24,9 +24,13 @@ PREFIX = "plex.playlists.recipes."
 
 
 def _finish(service: Any, run: dict[str, Any]) -> dict[str, Any]:
+    events = run["progress"]["events"]
     deadline = time.monotonic() + 60
     while run["status"] in {"queued", "running"} and time.monotonic() < deadline:
         run = service.get_operation_run(run["run_id"], wait_seconds=2)
+        if run["progress"]["events"] > events:
+            events = run["progress"]["events"]
+            deadline = time.monotonic() + 60
     return run
 
 

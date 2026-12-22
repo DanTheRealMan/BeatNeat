@@ -312,7 +312,7 @@ def test_the_server_apply_confirmation_gives_the_same_reason(
         source=source,
         backup_path=tmp_path / "recovery" / ("a" * 32) / "Afterglow.mp3",
         managed_values=SimpleNamespace(
-            cleared=(), disc_title=None, sort_names=None, song_artists=None
+            cleared=(), disc_title=None, sort_names=None, song_artists=None, conductor=None
         ),
         companions=(),
         playlist_edits=(),

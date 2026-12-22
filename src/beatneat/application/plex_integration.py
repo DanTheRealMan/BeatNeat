@@ -229,11 +229,17 @@ def _http_error(code: int) -> PlexIntegrationError:
         return PlexAccessRefusedError(message, status=code)
     if code == 404:
         return PlexNotFoundError(message)
+    if code == 410:
+        return PlexGoneError(message)
     return PlexIntegrationError(message)
 
 
 class PlexNotFoundError(PlexIntegrationError):
     """The server explicitly returned HTTP 404 for this resource."""
+
+
+class PlexGoneError(PlexIntegrationError):
+    """The server explicitly returned HTTP 410 for this resource."""
 
 
 class PlexAccessRefusedError(PlexIntegrationError):
@@ -1768,9 +1774,7 @@ class PlexClient:
         def read(batch: tuple[str, ...]) -> list[PlexArtistDetails]:
             try:
                 container = self._container(f"/library/metadata/{','.join(batch)}?{query}")
-            except PlexIntegrationError as exc:
-                if "HTTP 404" not in str(exc):
-                    raise
+            except PlexNotFoundError:
                 if len(batch) == 1:
                     return []
                 return [item for value in batch for item in read((value,))]
@@ -2571,9 +2575,7 @@ class PlexClient:
         def read(batch: tuple[str, ...]) -> list[PlexAlbum]:
             try:
                 container = self._container(f"/library/metadata/{','.join(batch)}?{query}")
-            except PlexIntegrationError as exc:
-                if "HTTP 404" not in str(exc):
-                    raise
+            except PlexNotFoundError:
                 if len(batch) == 1:
                     return []
                 return [album for value in batch for album in read((value,))]

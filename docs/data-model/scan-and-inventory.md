@@ -452,10 +452,10 @@ A single counter that rises whenever any stored custom tag text changes. A saved
 
 ## `data_generations`
 
-One counter per kind of change, raised by triggers in the same transaction as the change. A view that remembers what it read (the Albums view, the duplicates comparison, saved view exports, the Library's counts) reads the counters first, and reads its data again only when one moved.
+One counter per kind of change, raised in the same transaction as the change. A view that remembers what it read (the Albums view, the duplicates comparison, saved view exports, the Library's counts) reads the counters first, and reads its data again only when one moved.
 
 - `inventory` counts changes to `inventory_records`, `scan_roots` and `inventory_path_history`; `identification` to candidates, Review decisions and provider results; `cover_journal` to cover writes, reviewer decisions and the pending reviewed-cover retries; `cover_facts` to `cover_facts`; `audio_quality` to `audio_quality_profiles`; `measurements` (0.8.64) to `track_measurements`, so the Genre explorer reads measured tempo and key again only after a change.
-- Nothing in the app writes the counters directly; only the triggers do, whenever one of those tables changes.
+- Triggers advance the view counters. The full decode and file comparison writers each reserve a separate generation per batch. Their counters survive removal of the results.
 
 | | |
 |---|---|
@@ -467,7 +467,7 @@ One counter per kind of change, raised by triggers in the same transaction as th
 
 | Column | Type | Required | Meaning |
 |---|---|---|---|
-| `name` | `TEXT` | yes | Which kind of change the counter follows: `inventory`, `identification`, `cover_journal`, `cover_facts`, `audio_quality` or `measurements`. *Primary key.* |
+| `name` | `TEXT` | yes | The kind of change tracked by `inventory`, `identification`, `cover_journal`, `cover_facts`, `audio_quality`, `measurements`, `decode_full_saves` or `comparison_saves`. *Primary key.* |
 | `generation` | `INTEGER` | yes | How many changes of that kind there have been; it only rises. *Default: `0`.* |
 
 **Keys, indexes and triggers**

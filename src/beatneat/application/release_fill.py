@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from itertools import batched
 from typing import Final, Literal
 
 from sqlalchemy import select
@@ -12,7 +14,10 @@ from sqlalchemy.orm import Session
 from beatneat.application import release_folder_evidence as evidence
 from beatneat.config import UserSettings
 from beatneat.db.models import ReviewDecisionModel
-from beatneat.db.repositories import InventoryRecord
+from beatneat.db.repositories import InventoryRecord, ProviderCacheRepository
+from beatneat.domain.conductor import ConductorPlan
+from beatneat.domain.identification import carries_exact_values
+from beatneat.domain.release_identity import canonical_uuid
 from beatneat.domain.song_artists import SongArtistPlan
 from beatneat.domain.tag_editor import TagPatch
 
@@ -23,7 +28,16 @@ DISC_CHANGED: Final = "The disc number has changed since approval."
 TRACK_CHANGED: Final = "The track number has changed since approval."
 CHANGED: Final = (ALBUM_CHANGED, DISC_CHANGED, TRACK_CHANGED)
 UNSUPPORTED: Final = "Not supported for this file format."
-type Status = Literal["ready", "unchanged", "needs_research", "unsupported", "changed"]
+type Status = Literal[
+    "ready",
+    "unchanged",
+    "needs_research",
+    "unsupported",
+    "changed",
+    "conflict",
+    "excluded",
+    "retired",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +47,12 @@ class Fill:
     notes: dict[str, str]
     needs_research: bool = False
     song_artists: SongArtistPlan | None = None
+    conductor: ConductorPlan | None = None
+
+    @property
+    def conductor_write(self) -> ConductorPlan | None:
+        """Skip reasons are visible in the preview but never authorize a patch."""
+        return self.conductor if self.conductor and self.conductor.value else None
 
 
 def options(settings: UserSettings) -> dict[str, bool]:
@@ -40,16 +60,18 @@ def options(settings: UserSettings) -> dict[str, bool]:
     disc = settings.fill_missing_disc_titles
     sorts = settings.fill_missing_sort_names
     artists = settings.fill_missing_song_artists
-    if not disc and not sorts and not artists:
+    conductor = settings.fill_missing_conductor
+    if not disc and not sorts and not artists and not conductor:
         raise ValueError(
-            "Turn on Fill missing disc titles, Fill missing sort names or "
-            "Save each song artist separately in Settings."
+            "Turn on Fill missing disc titles, Fill missing sort names, "
+            "Save each song artist separately or Fill missing conductor in Settings."
         )
     return {
         "disc": disc,
         "sorts": sorts,
         "retained": settings.backup_strategy == "full_file",
         **({"artists": True} if artists else {}),
+        **({"conductor": True} if conductor else {}),
     }
 
 
@@ -66,10 +88,13 @@ def decisions(
     records: Mapping[int, InventoryRecord],
     *,
     album_changes: set[int] | None = None,
+    exact_values: set[int] | None = None,
 ) -> dict[int, ReviewDecisionModel]:
     """For one bounded portion, share Rename's last non-undone applied release rule."""
     readings: dict[int, evidence.ApprovedRelease | None] = {}
-    evidence.read_approved_releases(session, records, readings, rename=True)
+    evidence.read_approved_releases(
+        session, records, readings, rename=True, exact_values=exact_values
+    )
     if album_changes is not None:
         album_changes.update(
             key
@@ -98,22 +123,125 @@ def decisions(
     }
 
 
+def approved_recording(decision: ReviewDecisionModel | None) -> str | None:
+    """Use only a recording identity from the applied approval selected by decisions()."""
+    if not decision or decision.decision != "approved" or carries_exact_values(decision.provider):
+        return None
+    return canonical_uuid(decision.provider_recording_id)
+
+
+def usable_conductor_recordings(
+    session: Session, recordings: Iterable[str], *, now: datetime | None = None
+) -> set[str]:
+    """Find current typed answers, including negative and ambiguous ones, without file I/O."""
+    from beatneat.providers.musicbrainz_works import recording_work_cache_key, stored_conductor
+
+    instant = now or datetime.now(UTC)
+    ids = {identity for value in recordings if (identity := canonical_uuid(value))}
+    cache = ProviderCacheRepository(session)
+    usable: set[str] = set()
+    for group in batched(ids, 256):
+        keys = {recording_work_cache_key(identity): identity for identity in group}
+        hits = cache.get_many(provider="musicbrainz", keys=list(keys), now=instant)
+        for key, record in hits.items():
+            identity = keys[key]
+            if stored_conductor(record, identity, now=instant).status != "needs_research":
+                usable.add(identity)
+    return usable
+
+
+def other_fields_enabled(settings: UserSettings) -> bool:
+    return (
+        settings.fill_missing_disc_titles
+        or settings.fill_missing_sort_names
+        or settings.fill_missing_song_artists
+    )
+
+
+def _conductor(
+    session: Session,
+    settings: UserSettings,
+    record: InventoryRecord,
+    decision: ReviewDecisionModel | None,
+    only_manual: bool,
+    usable: set[str] | None,
+    retired: set[str] | None,
+) -> ConductorPlan:
+    from beatneat.application.conductor import plan_conductor
+    from beatneat.db.conductor_research import retired_recordings
+
+    if record.path.suffix.casefold() not in _FORMATS:
+        return ConductorPlan("unsupported")
+    recording = approved_recording(decision)
+    if not recording or not decision or decision.inventory_record_id != record.id:
+        return ConductorPlan("needs_research")
+    # Preview passes one page of IDs. A confirmation always rechecks the current cache.
+    if usable is None:
+        usable = usable_conductor_recordings(session, [recording])
+    if recording not in usable:
+        if retired is None:
+            retired = retired_recordings(session, [recording])
+        return ConductorPlan(
+            "retired" if recording in retired else "needs_research",
+            recording_id=recording,
+            decision_id=decision.id,
+            approval="manual" if decision.origin == "manual" else None,
+        )
+    # The database filter never authorizes a change. Recheck proof, tags and exact evidence.
+    return plan_conductor(session, record, decision, only_manual=only_manual, settings=settings)
+
+
 def plan(
     session: Session,
     settings: UserSettings,
     record: InventoryRecord,
     decision: ReviewDecisionModel | None,
+    *,
+    only_manual: bool = False,
+    usable_conductors: set[str] | None = None,
+    retired_conductors: set[str] | None = None,
+    exact_values: bool = False,
 ) -> Fill:
     """Only the native planners can supply values. No lookup or spelling guess."""
     choice = options(settings)
+    other_fields = other_fields_enabled(settings)
     suffix = record.path.suffix.casefold()
-    if suffix not in _FORMATS and not (suffix == ".ape" and choice["disc"]):
-        return Fill("unsupported", None, {"file": UNSUPPORTED})
-    if decision is None or decision.inventory_record_id != record.id:
-        return Fill("needs_research", None, {"file": NEEDS_RESEARCH}, True)
-    fields: dict[str, tuple[str, ...]] = {}
     notes: dict[str, str] = {}
+    if suffix not in _FORMATS and not (suffix == ".ape" and choice["disc"]):
+        conductor = ConductorPlan("unsupported") if choice.get("conductor") else None
+        if conductor:
+            notes["conductor"] = conductor.reason
+        if other_fields:
+            notes["file"] = UNSUPPORTED
+        return Fill("unsupported", None, notes, conductor=conductor)
+    fields: dict[str, tuple[str, ...]] = {}
     research = unsupported = False
+    conductor = None
+    if choice.get("conductor"):
+        conductor = (
+            ConductorPlan("conflict", conflict="exact_values")
+            if exact_values or (decision is not None and carries_exact_values(decision.provider))
+            else _conductor(
+                session,
+                settings,
+                record,
+                decision,
+                only_manual,
+                usable_conductors,
+                retired_conductors,
+            )
+        )
+        if conductor.value:
+            fields["conductor"] = (conductor.value,)
+        notes["conductor"] = conductor.reason
+        research = conductor.status == "needs_research"
+        unsupported = conductor.status == "unsupported"
+    if decision is None or decision.inventory_record_id != record.id:
+        if other_fields:
+            notes["file"] = NEEDS_RESEARCH
+        elif conductor and conductor.conflict == "exact_values":
+            return Fill("conflict", None, notes, conductor=conductor)
+        return Fill("needs_research", None, notes, True, conductor=conductor)
     if choice["disc"]:
         from beatneat.application.disc_titles import finished_disc_title
         from beatneat.domain.disc_titles import DiscTitlePlan
@@ -131,7 +259,7 @@ def plan(
             research = True
         elif reason:
             notes["disc_title"] = reason
-            research = reason == DiscTitlePlan("incomplete").reason
+            research |= reason == DiscTitlePlan("incomplete").reason
     if choice["sorts"]:
         from beatneat.application.sort_names import finished_sort_names
 
@@ -172,9 +300,22 @@ def plan(
             notes,
             research,
             artists,
+            conductor,
         )
     if any(note in CHANGED for note in notes.values()):
-        return Fill("changed", None, notes, song_artists=artists)
+        return Fill("changed", None, notes, song_artists=artists, conductor=conductor)
+    if conductor and conductor.status == "conflict":
+        return Fill("conflict", None, notes, research, artists, conductor)
+    if conductor and conductor.status == "excluded":
+        return Fill("excluded", None, notes, research, artists, conductor)
+    if conductor and conductor.status == "retired":
+        return Fill("retired", None, notes, research, artists, conductor)
     if research:
-        return Fill("needs_research", None, notes, True, artists)
-    return Fill("unsupported" if unsupported else "unchanged", None, notes, song_artists=artists)
+        return Fill("needs_research", None, notes, True, artists, conductor)
+    return Fill(
+        "unsupported" if unsupported else "unchanged",
+        None,
+        notes,
+        song_artists=artists,
+        conductor=conductor,
+    )

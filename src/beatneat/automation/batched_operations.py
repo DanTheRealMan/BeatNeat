@@ -743,6 +743,8 @@ class BatchedOperations:
         ``attention`` report both with their counts.
         """
 
+        from beatneat.automation.duplicate_copy_operations import DuplicateGroupLimitExceeded
+
         if not 2 <= len(paths) <= MAX_PLANNED_PATHS:
             raise ValueError(f"A planned duplicates removal names 2-{MAX_PLANNED_PATHS:,} files.")
         split_settings = self._split_settings(oversized_components, split_groups)
@@ -896,7 +898,7 @@ class BatchedOperations:
                 )
             except ValueError as exc:
                 halves: Sequence[PlannedBatch] | None = None
-                if "groups" in str(exc):
+                if isinstance(exc, DuplicateGroupLimitExceeded):
                     if batch.split_component is None or policy is None:
                         halves = split_batch(batch)
                     else:

@@ -230,7 +230,7 @@ def test_the_model_sorts_by_the_index_ranks_as_by_the_texts(tmp_path: Path) -> N
 def _desktop(qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rows: int) -> Any:
     reads = _Reads(_queue(tmp_path, rows)).install(monkeypatch)
     window = _window(qtbot, tmp_path)
-    qtbot.waitUntil(lambda: _settled(window, rows), timeout=_WAIT_MS)
+    reads.wait_for(qtbot, lambda: _settled(window, rows))
     return window, reads
 
 
@@ -276,7 +276,7 @@ def test_a_naming_setting_is_drawn_off_the_gui_thread_while_review_holds(
     assert "refreshing" in window.review_page.review_filter_count.text()
     controller.show_review_queue(list(window._review_items))  # a filter meanwhile: no rebuild
     gate.set()
-    qtbot.waitUntil(lambda: not controller._review_redraw_pending, timeout=_WAIT_MS)
+    reads.wait_for(qtbot, lambda: not controller._review_redraw_pending)
 
     assert redrawn_on and "MainThread" not in redrawn_on
     assert "MainThread" not in built_on
@@ -318,7 +318,7 @@ def test_after_a_decision_only_its_rows_are_read_again(
 
     controller.reload_review_queue(changed_paths=(Path(target.path),))
     assert controller.review_refresh_holds()
-    qtbot.waitUntil(lambda: not controller.review_refresh_holds(), timeout=_WAIT_MS)
+    reads.wait_for(qtbot, lambda: not controller.review_refresh_holds())
 
     assert read_on and "MainThread" not in read_on
     assert target.inventory_record_id in asked
@@ -327,7 +327,7 @@ def test_after_a_decision_only_its_rows_are_read_again(
     assert row.review_state == "approved"
     # The whole queue is read again later, without holding Review.
     qtbot.waitUntil(lambda: len(reads.queue_threads) > full_reads, timeout=_WAIT_MS)
-    qtbot.waitUntil(lambda: _settled(window, rows), timeout=_WAIT_MS)
+    reads.wait_for(qtbot, lambda: _settled(window, rows))
     assert not controller.review_refresh_holds()
 
 

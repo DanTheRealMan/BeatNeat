@@ -20,7 +20,7 @@ import pytest
 from tests.unit.application.test_v0743_folder_art import cover_image, write_track
 from tests.unit.automation.test_v0743_folder_art_operations import FakePlex, _service, _with_plex
 
-from beatneat.application.plex_integration import PlexIntegrationError
+from beatneat.application.plex_integration import PlexNotFoundError
 from beatneat.application.plex_poster_state import upload_copy
 from beatneat.automation.service import AutomationService
 
@@ -45,7 +45,7 @@ class PosterPlex(FakePlex):
     ) -> bytes:
         path = urlparse(url).path
         if "/thumb/" in path and (path in self.gone or path not in self.images):
-            raise PlexIntegrationError("Plex rejected the request with HTTP 404.")
+            raise PlexNotFoundError("Plex rejected the request with HTTP 404.")
         return super().__call__(method, url, headers, _t, _m)
 
     def upload(

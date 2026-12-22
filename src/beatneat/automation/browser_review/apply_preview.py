@@ -461,6 +461,8 @@ def _changes(manifest: MutationManifest) -> list[dict[str, Any]]:
                 },
             )
         )
+    if values.conductor and values.conductor.value:
+        rows.append({"field": "Conductor", "before": None, "after": values.conductor.value})
     if values.song_artists is not None and (artist_changes := values.song_artists.changes()):
         artists = artist_changes["song_artists"]
         rows.append(
@@ -517,6 +519,7 @@ def _project(
     before, after = manifest.source.path, place or manifest.target_path
     source, target = paths.name(before), paths.name(after)
     disc_title = manifest.managed_values.disc_title
+    conductor = manifest.managed_values.conductor
     if (manifest.requires_source_removal or place is not None) and source == target:
         raise ApplyRefused(f"These locations cannot be told apart in the browser. {_DESKTOP}")
     return {
@@ -532,6 +535,7 @@ def _project(
         ),
         "tags": _changes(manifest),
         **_artist_note(manifest),
+        **({"conductor_note": conductor.description} if conductor else {}),
         **(
             {
                 "disc_title_note": (

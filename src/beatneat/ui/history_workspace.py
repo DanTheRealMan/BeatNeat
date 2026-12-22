@@ -58,6 +58,7 @@ class HistoryCallbacks:
     # 0.8.61: Check and resolve (ui/recovery_check_dialog) for the selected entries.
     check_recovery_entries: Callable[[], None] = lambda: None
     check_earlier_failures: Callable[[], None] = lambda: None
+    keep_album_move: Callable[[], None] = lambda: None
 
 
 # 0.8.15: the journal's columns fit Activity's width (ui/table_fit.py). Paths, details and
@@ -215,6 +216,15 @@ class HistoryWorkspace(QWidget):
         self.check_recovery_entries_button.setEnabled(False)
         self.check_recovery_entries_button.clicked.connect(callbacks.check_recovery_entries)
         recovery_actions.addWidget(self.check_recovery_entries_button)
+        self.keep_album_move_button = QPushButton(msg.RECOVERY_ALBUM_KEEP())
+        self.keep_album_move_button.setObjectName("keepAlbumMoveButton")
+        self.keep_album_move_button.setAccessibleName(msg.RECOVERY_ALBUM_KEEP())
+        self.keep_album_move_button.setMinimumSize(24, 24)
+        self.keep_album_move_button.setToolTip(msg.RECOVERY_ALBUM_EXPLAIN())
+        self.keep_album_move_button.setEnabled(False)
+        self.keep_album_move_button.hide()
+        self.keep_album_move_button.clicked.connect(callbacks.keep_album_move)
+        recovery_actions.addWidget(self.keep_album_move_button)
         recovery_layout.addLayout(recovery_actions)
         self.recovery_attention_model = QStandardItemModel(0, 7, self)
         self.recovery_attention_model.setHorizontalHeaderLabels(

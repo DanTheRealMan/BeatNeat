@@ -71,6 +71,7 @@ from beatneat.automation.activity import WRITE_EFFECTS
 from beatneat.automation.drain_client import (
     DrainClient,
     DrainClientError,
+    DrainExitStarted,
     DrainTarget,
     resolve_target,
 )
@@ -898,7 +899,7 @@ def cancel_server_drain(
     try:
         document = reached.client.cancel()
     except DrainClientError as exc:
-        if getattr(exc.__cause__, "code", None) == 400 and "already exiting" in str(exc):
+        if isinstance(exc, DrainExitStarted):
             return CancelDrainOutcome(
                 "exiting",
                 f"The automation API server at {where} has already started exiting (its running "

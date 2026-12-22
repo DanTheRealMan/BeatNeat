@@ -75,11 +75,41 @@ _GUARD_TRIGGERS: Final[Mapping[str, frozenset[str]]] = {
             "artist_image_events_update_guard",
         }
     ),
+    **{
+        table: frozenset(f"{table}_{event}_guard" for event in ("insert", "delete", "update"))
+        for table in (
+            "rename_batches",
+            "rename_batch_albums",
+            "rename_batch_claims",
+        )
+    },
+    "rename_batch_receipts": frozenset(
+        {
+            "rename_batch_receipts_insert_guard",
+            "rename_batch_receipts_update_guard",
+            "rename_batch_receipts_delete_guard",
+            "rename_batch_receipts_move_guard",
+        }
+    ),
     "lyric_export_events": frozenset(
         {
             "lyric_export_events_insert_guard",
             "lyric_export_events_update_guard",
             "lyric_export_events_delete_guard",
+        }
+    ),
+    "album_move_plans": frozenset(
+        {
+            "album_move_plans_insert_guard",
+            "album_move_plans_update_guard",
+            "album_move_plans_delete_guard",
+        }
+    ),
+    "album_move_events": frozenset(
+        {
+            "album_move_events_insert_guard",
+            "album_move_events_update_guard",
+            "album_move_events_delete_guard",
         }
     ),
     "folder_rest_events": frozenset(

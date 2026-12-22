@@ -657,3 +657,100 @@ device = "The volume identifier of the verified copy, stored as decimal text."
 inode = "The file number on that volume, stored as decimal text."
 modified_ns = "The modification time of the exported copy in nanoseconds since 1970."
 rename_id = "The operation that moved the file, present only for a recorded move."
+
+[tables.rename_batches]
+purpose = "One sealed question about renaming the whole library, with a separate confirmation for each available copy choice."
+written_by = ["renames"]
+read_by = ["renames"]
+retention = "Expired unused previews are discarded on the next preview. A confirmed question is kept with its receipts."
+
+[tables.rename_batches.columns]
+preview_id = "The digest of the complete preview, used for paging."
+normal = "The confirmation for moving eligible albums without a copy, if available."
+copies = "The confirmation for keeping every original, if available."
+expires = "The last time an unused preview can be claimed, in UTC seconds since 1970."
+header = "The saved roots and settings, expiry, summary, page counts and ordered album digests."
+
+[tables.rename_batch_albums]
+purpose = "The frozen songs, decisions, dependencies and reviewed paths in one album."
+written_by = ["renames"]
+read_by = ["renames", "recovery"]
+retention = "Kept with the whole-library preview."
+
+[tables.rename_batch_albums.columns]
+preview_id = "The whole-library preview containing this album."
+ordinal = "The album's position in execution order, starting at zero."
+document = "The album's sealed evidence, song rows, playlist lines and move eligibility."
+
+[tables.rename_batch_claims]
+purpose = "Binds both possible answers to a single confirmed run. A second answer cannot start a new run."
+written_by = ["renames"]
+read_by = ["renames", "recovery"]
+retention = "Permanent. Downgrade refuses to lose the confirmed question."
+
+[tables.rename_batch_claims.columns]
+preview_id = "The preview consumed exactly once."
+confirmation = "The chosen answer including whether to keep every copy."
+run_id = "The first execution run. Continue must belong to this run."
+
+[tables.rename_batch_receipts]
+purpose = "Links the confirmed album to its child transaction in the same commit as the intent, or records why no transaction began."
+written_by = ["renames"]
+read_by = ["renames", "recovery", "undo"]
+retention = "Permanent for recovery and Undo, even when Activity discards an old run."
+
+[tables.rename_batch_receipts.columns]
+preview_id = "The confirmed whole-library preview."
+ordinal = "The album's position in the preview."
+operation_id = "The album transaction for recovery and Undo, absent when held."
+route = "Whether this album moved with a copy, moved without one or stayed in place."
+reason = "Why the album stayed in place before any transaction began."
+reviewed_plan_id = "For a copy, the plan ID on the approved album page before reading the songs in full."
+execution_plan_id = "For a copy, the full plan ID in the open filename intent after verifying the songs. The receipt also checks every approved source and destination."
+[tables.album_move_plans]
+purpose = """
+One album whose files move to new names without a copy, or the Undo of such a move. The row keeps the plan the person approved: every file, its new name and the exact identity of the file object that was checked before the move.
+"""
+details = [
+    "The plan is written once, together with the first event, before any file moves. Rows are never changed or removed.",
+    "An Undo row names the move it reverses. A second Undo is refused while one is running, needs a person, or has finished.",
+    "The digest binds the plan to the run that approved it.",
+]
+written_by = ["renames", "undo"]
+read_by = ["renames", "undo", "recovery"]
+retention = "Kept permanently for Undo. Downgrade stops while any plan exists."
+
+[tables.album_move_plans.columns]
+operation_id = "The unique identifier of this move or Undo."
+kind = "Whether the row moves an album or undoes a move."
+parent_operation_id = "For an Undo, the move it reverses. Empty for a move."
+run_id = "The whole-library Rename run that approved the move, when there is one."
+album_key = "The run's identifier of the album."
+plan_digest = "The SHA-256 digest of the approved plan, which includes the run."
+plan_document = "The approved plan as JSON: each file's old and new name and its volume, file number, size and times, the SHA-256 read when the move held each file, the temporary names of case-only renames and the folders that were missing."
+member_count = "How many files the album moves."
+created_at = "When the plan was recorded, in nanoseconds since 1970."
+
+[tables.album_move_events]
+purpose = """
+The steps of one album move or Undo: the intent, each file proved at its new name, the commit, or the way back. Startup recovery and Continue read the last step of every unfinished album.
+"""
+details = [
+    "Guards refuse gaps, replays, changes and removals. The album commits only after every file was proved at its new name. It is rolled back only after every moved file was proved back at its old name.",
+    "Recovery checks each file by its volume, file number, size and modification time. It reads a file only where its change time differs from the journal's, and compares the bytes with the SHA-256 read at the move. A file found in two places or none, or a changed file, stops the album for a person.",
+    "A drive that does not answer, or a question it does not answer, leaves the album waiting without a new step.",
+    "COMMITTED records the Library record ID for each song by member number in the transaction that updates its path. If a later Rename and its Undo gave the song a new file number, Undo requires the same Library record and bytes. Companion files and folder pictures must keep their file numbers.",
+    "Only a move or Undo requiring attention can end with KEPT. The writer checks the previewed locations again and records the person's decision and optional note. The files stay where they are. This frees Navidrome scans and Continue.",
+]
+written_by = ["renames", "undo", "recovery"]
+read_by = ["renames", "undo", "recovery"]
+retention = "Kept permanently with its plan."
+
+[tables.album_move_events.columns]
+sequence = "The position of the event in the journal."
+operation_id = "The move or Undo this step belongs to."
+event_index = "The step number within the operation, starting at 1."
+phase = "Intent, a file proved at its new name, commit, the start of the way back, a file proved back, rolled back, recovery required, or a person's final decision."
+member_ordinal = "The file of the plan this step is about, counted from 0. Empty for a step of the whole album."
+details = "A small JSON object records who added the step, a file's change time after its move, the folders the move made, why the album went back or stopped, or the person's note when the files were kept as they are."
+occurred_at = "When the event was recorded, in nanoseconds since 1970."

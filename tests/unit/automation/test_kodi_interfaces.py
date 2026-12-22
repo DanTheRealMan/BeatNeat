@@ -318,7 +318,9 @@ def _home_rows(health: MediaServerHealth) -> list[Any]:
 
 
 @pytest.mark.parametrize("server", ["jriver", "kodi"])
-@pytest.mark.parametrize("when", ["last_entry", "paused", "second_client", "rollback", "cut_off"])
+@pytest.mark.parametrize(
+    "when", ["last_entry", "paused", "second_client", "rollback", "cut_off", "cancel_then_exit"]
+)
 def test_send_run_cancel_keeps_only_the_sent_changes(
     programs: tuple[FakeKodi, FakeMCWS, MediaServerOperations, dict[str, Any], Path],
     monkeypatch: pytest.MonkeyPatch,
@@ -360,7 +362,7 @@ def test_send_run_cancel_keeps_only_the_sent_changes(
         event = append(*args, **kwargs)
         if event.event_type == "ENTRY_APPLIED":
             applied_count += 1
-            if when == "cut_off" and "after" in event.details:
+            if when in {"cut_off", "cancel_then_exit"} and "after" in event.details:
                 raise RuntimeError("simulated process exit")
             if (when == "last_entry" and applied_count == lines) or (
                 when != "last_entry" and not started.is_set() and "after" in event.details
@@ -407,7 +409,7 @@ def test_send_run_cancel_keeps_only_the_sent_changes(
     try:
         operation = "media_servers.waiting.send"
         arguments = {"confirmation_id": preview["confirmation_id"]}
-        if when == "cut_off":
+        if when in {"cut_off", "cancel_then_exit"}:
             run_id = "c" * 32
             with engine.begin() as connection:
                 repository = OperationRunRepository(connection)
@@ -431,9 +433,16 @@ def test_send_run_cancel_keeps_only_the_sent_changes(
             with pytest.raises(RuntimeError, match="simulated process exit"):
                 flow.programs.send(arguments["confirmation_id"])
             assert follow_up.journal.entry(follow_up_id).state == "ENTRY_APPLIED"
-            cancelled = observer.cancel_operation_run(run_id)
+            if when == "cancel_then_exit":
+                with engine.begin() as connection:
+                    repository = OperationRunRepository(connection)
+                    assert repository.request_control(run_id, "cancel", segment=1)
+                observer.operation_runs.recover_interrupted()
+                cancelled = observer.get_operation_run(run_id)
+            else:
+                cancelled = observer.cancel_operation_run(run_id)
+                assert cancelled["result"]["cancelled_run_id"] == run_id
             assert cancelled["status"] == "cancelled"
-            assert cancelled["result"]["cancelled_run_id"] == run_id
         else:
             run_id = actor.submit_operation_run(operation, arguments)["run_id"]
             assert started.wait(10)

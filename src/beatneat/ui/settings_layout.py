@@ -816,6 +816,7 @@ naming_template                                  files         E
 @namingPartsPicker                               files         E
 include_disc_when_single                         files         E
 @namingWritePolicyNote                           files         E
+@renameWholeLibraryButton                        files         E
 copy_shared_album_images                         files         E
 move_folder_rest                                 files         E
 playlist_files_follow_changes                    files         E
@@ -859,6 +860,7 @@ credit_model_composer_field                      composers     A
 credit_model_full_auto                           composers     A
 credit_model_work_lookups                        composers     A
 classical_work_tags                              composers     A
+fill_missing_conductor                           composers     A
 credit_model_length_tolerance_seconds            composers     A
 credit_model_composer_names                      composers     A
 manual_value_convergence                         values        A
@@ -1642,7 +1644,7 @@ typed | pencil | Values you type
 naming | file | How files are named
     : The pattern every write follows.
     path_update_mode @namingPresetList naming_template @namingPatternPreview @namingPartsPicker
-    include_disc_when_single @namingWritePolicyNote
+    include_disc_when_single @namingWritePolicyNote @renameWholeLibraryButton
 moves | folder | When tracks move
     : What goes along: album images, the other files of an album, and playlist entries.
     copy_shared_album_images move_folder_rest playlist_files_follow_changes
@@ -1687,9 +1689,9 @@ artist | people | Composer or performer
     credit_model_composer_artist credit_model_classical_artist credit_model_composer_field
     credit_model_full_auto
 works | search | Works and matching
-    : Work lookups, work tags, length tolerance and more composers.
-    credit_model_work_lookups classical_work_tags credit_model_length_tolerance_seconds
-    credit_model_composer_names
+    : Work lookups, work tags, conductors, length tolerance and more composers.
+    credit_model_work_lookups classical_work_tags fill_missing_conductor
+    credit_model_length_tolerance_seconds credit_model_composer_names
 [names values]
 typed | pencil | Values you type
     : How typed values are written, cleared and approved.
@@ -2694,6 +2696,7 @@ REASONS: Final[Mapping[str, str]] = {
     "featured_artist_join_style": "How a featured guest is written (feat., ft.).",
     "album_artist_featured_credit": "Whether the album artist names featured guests.",
     "credit_model_classical_artist": "Matters for classical collections only.",
+    "fill_missing_conductor": "Use a confirmed conductor only when the field is empty.",
     "embed_artwork": "The one switch that allows any cover to be written into files.",
     "confirm_artwork_replacement": "Whether replacing an existing cover asks first.",
     "artwork_max_dimension": "The largest cover written into a file.",

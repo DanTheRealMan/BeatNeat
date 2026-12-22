@@ -23,6 +23,13 @@ de nuevo. Si cada carpeta tiene una sola imagen para esa función y los archivos
 byte por byte, las canciones pueden trasladarse. Las dos imágenes y la carpeta antigua
 se conservan en su sitio. Una imagen diferente sigue impidiendo el traslado.
 
+Al deshacer un cambio de nombre que copió una carátula, BeatNeat envía la copia
+a recuperación. La vista previa muestra hasta tres canciones del álbum que quedarían
+en la carpeta sin carátula. Si la imagen original aún coincide con la copia, también
+te indica dónde está. Si usaste «Renombrar» más tarde para mover las últimas canciones
+a esa carpeta, deshaz primero ese cambio para que conserven su carátula. El Modo
+automático también puede pedirte que deshagas ese cambio antes de deshacer «Aplicar».
+
 **Cuando dos álbumes necesitan la misma carpeta.** Supongamos que las canciones de
 *Coastlines* están en la carpeta *Piers*. «Renombrar» y «Aplicar lote» pueden sacarlas
 de allí con su carátula y poner en su lugar las canciones de *Piers*. Si otra carátula

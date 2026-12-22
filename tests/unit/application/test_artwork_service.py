@@ -1,6 +1,7 @@
 """Artwork discovery and bounded image-byte policy tests."""
 
 import base64
+import hashlib
 import struct
 import threading
 import zlib
@@ -620,7 +621,8 @@ def test_unsafe_original_uses_the_already_validated_safe_rendition() -> None:
     assert selected.data == b"safe-rendering"
 
 
-def test_oversized_original_uses_the_already_validated_safe_rendition() -> None:
+@pytest.mark.parametrize("body", [b"", b"oversize"])
+def test_image_size_refusal_uses_the_already_validated_safe_rendition(body: bytes) -> None:
     image = CoverArtImage(
         image_id=8,
         image_url="https://archive.org/download/release/front-oversized.jpg",
@@ -646,17 +648,33 @@ def test_oversized_original_uses_the_already_validated_safe_rendition() -> None:
         context_id="review-candidate",
     )
 
+    client = ArtworkImageClient(
+        transport=Transport(
+            HttpResponse(status=200, headers={"content-type": "image/jpeg"}, body=body)
+        ),
+        rate_limiter=RateLimiter(requests_per_second=2, clock=Clock()),
+        url_policy=_policy(),
+    )
+
     class Images:
-        def fetch(self, _url: str, *, maximum_bytes: int) -> ArtworkImageBytes:
-            del maximum_bytes
-            raise ProviderResponseError("Provider response exceeded the configured size limit.")
+        def fetch(self, url: str, *, maximum_bytes: int) -> ArtworkImageBytes:
+            try:
+                return client.fetch(url, maximum_bytes=4)
+            except ProviderResponseError as error:
+                error.args = ("Image size outside accepted bounds.",)
+                raise
 
     service = ArtworkDiscoveryService(
         object(),  # type: ignore[arg-type]
         Images(),  # type: ignore[arg-type]
     )
 
-    selected = service.fetch_full_resolution(discovery, candidate)
+    selected = service.fetch_full_resolution(
+        discovery,
+        candidate,
+        expected_sha256=hashlib.sha256(thumbnail.data).hexdigest(),
+        rendition_fallback=False,
+    )
 
     assert selected.url == image.image_url
     assert selected.final_url == image.preferred_thumbnail_url

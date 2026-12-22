@@ -33,6 +33,7 @@ def test_new_journals_require_a_migration_of_saved_positions():
     assert {series.name for series in _JOURNALS} | {_TRIMS} == {
         "file_transaction_events",
         "filename_rename_events",
+        "album_move_events",
         "artwork_transaction_events",
         "artist_image_events",
         "playlist_file_events",

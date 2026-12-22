@@ -611,6 +611,13 @@ class ProviderHttpError(RuntimeError):
         self.rate_limited = rate_limited
 
 
+class ProviderDeadlineError(ProviderHttpError):
+    """The whole request ran out of time, including the read of its response."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, status=None, retryable=False, failure_kind="network")
+
+
 def provider_http_error_summary(
     provider: str,
     operation: str,
@@ -638,7 +645,11 @@ def provider_http_error_summary(
 
 
 class ProviderResponseError(RuntimeError):
-    """Provider returned a successful but invalid JSON document."""
+    """The provider's response could not be used."""
+
+
+class ProviderResponseSizeError(ProviderResponseError):
+    """The response fell outside the permitted size bounds."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1412,12 +1423,7 @@ class UrllibTransport:
                 and not (user_cancelled is not None and user_cancelled())
                 and time.monotonic() >= deadline
             ):
-                raise ProviderHttpError(
-                    "Provider request exceeded its time limit.",
-                    status=None,
-                    retryable=False,
-                    failure_kind="network",
-                ) from error
+                raise ProviderDeadlineError("Provider request exceeded its time limit.") from error
             raise
 
     def download(
@@ -1456,12 +1462,7 @@ class UrllibTransport:
             )
         except ProviderHttpError as error:
             if error.failure_kind == "cancelled" and not interrupted:
-                raise ProviderHttpError(
-                    "Provider download exceeded its time limit.",
-                    status=None,
-                    retryable=False,
-                    failure_kind="network",
-                ) from error
+                raise ProviderDeadlineError("Provider download exceeded its time limit.") from error
             raise
 
     def _send(
@@ -1596,7 +1597,7 @@ class UrllibTransport:
                 ) from error
             break
         if len(body) > maximum_body_bytes:
-            raise ProviderResponseError("Provider response exceeded the configured size limit.")
+            raise ProviderResponseSizeError("Provider response exceeded the configured size limit.")
         return HttpResponse(status=status, headers=headers, body=body, final_url=current_url)
 
     def _require_public_destination(
@@ -2057,7 +2058,7 @@ def _write_download(
             return
         total += len(chunk)
         if total > maximum_bytes:
-            raise ProviderResponseError("Provider download exceeded the configured size limit.")
+            raise ProviderResponseSizeError("Provider download exceeded the configured size limit.")
         write_chunk(chunk)
 
 

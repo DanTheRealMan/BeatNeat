@@ -64,6 +64,7 @@ from beatneat.db.workflow_activity_repository import (
 from beatneat.domain.identification import MANUAL_VALUES_PROVIDER
 from beatneat.messages import Message, display_date, display_number, viewing_draft
 from beatneat.ui import review_messages as msg
+from beatneat.ui.action_availability import set_action_blocker
 from beatneat.ui.history_workspace import HistoryCallbacks, HistoryWorkspace
 from beatneat.ui.join_status import display_status
 from beatneat.ui.journal_labels import event_label, kind_label, stage_label
@@ -75,6 +76,7 @@ from beatneat.ui.window_controller import WindowController
 from beatneat.ui.window_text import safe_status_error
 
 if TYPE_CHECKING:
+    from beatneat.ui.keep_album_move_dialog import KeepAlbumMoveDialog
     from beatneat.ui.main_window import MainWindow
 
 
@@ -105,6 +107,19 @@ def _member_count(value: object) -> str:
     if not isinstance(value, int):
         return ""
     return display_number(value) if viewing_draft() else str(value)
+
+
+def _stopped_album(selected: Sequence[RecoveryAttention]) -> RecoveryAttention | None:
+    if len(selected) != 1:
+        return None
+    item = selected[0]
+    if (
+        item.album_move
+        and item.event_type == "RECOVERY_REQUIRED"
+        and item.stage == "Recovery required"
+    ):
+        return item
+    return None
 
 
 _HISTORY_PARTS = frozenset(
@@ -290,6 +305,11 @@ class HistoryController(WindowController):
         self._history_runner = TaskRunner(self._window)
         self._history_runner.succeeded.connect(self._on_history_loaded)
         self._history_runner.failed.connect(self._on_history_load_failed)
+        self.keep_album_move_dialog: KeepAlbumMoveDialog | None = None
+
+    def shutdown(self) -> None:
+        if self.keep_album_move_dialog is not None:
+            self.keep_album_move_dialog.shutdown()
 
     def build_history_page(self) -> QWidget:
         workspace = HistoryWorkspace(
@@ -310,6 +330,7 @@ class HistoryController(WindowController):
                 undo_filenames=self._window.filename_rename_controller.undo_last_filename_change,
                 check_recovery_entries=self._check_selected_recovery_entries,
                 check_earlier_failures=self._check_earlier_failures,
+                keep_album_move=self._keep_selected_album_move,
             ),
         )
         workspace.documentation_requested.connect(
@@ -327,6 +348,7 @@ class HistoryController(WindowController):
         self.open_recovery_items_in_review_button = workspace.open_recovery_items_in_review_button
         self.reconcile_recovery_inventory_button = workspace.reconcile_recovery_inventory_button
         self.check_recovery_entries_button = workspace.check_recovery_entries_button
+        self.keep_album_move_button = workspace.keep_album_move_button
         self.recovery_attention_table.selectionModel().selectionChanged.connect(
             self._update_recovery_resolution_actions
         )
@@ -521,6 +543,9 @@ class HistoryController(WindowController):
 
         self._history_renders["recovery"] += 1
         self._recovery_report = report
+        dialog = self.keep_album_move_dialog
+        if dialog is not None and dialog.item not in report.items:
+            dialog.reject()
         # 0.8.61: the entries the user marked as resolved are listed after the others (their
         # Check and resolve can undo the mark); they need no attention and count in no total.
         self._recovery_attention_by_id = {
@@ -600,12 +625,22 @@ class HistoryController(WindowController):
     @Slot()
     def _update_recovery_resolution_actions(self) -> None:
         selected = self._selected_recovery_attention_items()
+        checks = sum(not item.album_move for item in selected)
         self.check_recovery_entries_button.setText(
-            msg.ACTIVITY_RESOLVE_CHECK_COUNT(count=len(selected))
-            if len(selected) > 1
+            msg.ACTIVITY_RESOLVE_CHECK_COUNT(count=checks)
+            if checks > 1
             else msg.ACTIVITY_RESOLVE_CHECK()
         )
-        self.check_recovery_entries_button.setEnabled(bool(selected))
+        self.check_recovery_entries_button.setEnabled(bool(checks))
+        keep = _stopped_album(selected) is not None
+        self.keep_album_move_button.setVisible(keep)
+        blocked = keep and self._window._safe_mode
+        blocker = msg.RECOVERY_ALBUM_SAFE() if blocked else ""
+        set_action_blocker(self.keep_album_move_button, blocker, enabled=keep)
+        self.keep_album_move_button.setAccessibleDescription(self.keep_album_move_button.toolTip())
+        self.check_recovery_entries_button.setVisible(not keep)
+        self.open_recovery_items_in_review_button.setVisible(not keep)
+        self.reconcile_recovery_inventory_button.setVisible(not keep)
         selected = tuple(item for item in selected if item.stage != MARKED_RESOLVED_STAGE)
         review_count = sum(bool(item.affected_paths) for item in selected)
         reconcile_count = sum("reconcile_inventory" in item.resolution_options for item in selected)
@@ -623,6 +658,10 @@ class HistoryController(WindowController):
         self.reconcile_recovery_inventory_button.setEnabled(reconcile_count > 0)
         if not selected:
             guidance = msg.ACTIVITY_RESOLVE_SELECT()
+        elif blocked:
+            guidance = blocker
+        elif not checks:
+            guidance = selected[0].detail
         elif reconcile_count:
             guidance = msg.ACTIVITY_RESOLVE_SELECTED(n=reconcile_count)
         else:
@@ -700,7 +739,11 @@ class HistoryController(WindowController):
         """The entries needing attention, as the recovery list shows them now."""
 
         report = getattr(self, "_recovery_report", None)
-        return () if report is None else tuple(item.operation_id for item in report.items)
+        return (
+            ()
+            if report is None
+            else tuple(item.operation_id for item in report.items if not item.album_move)
+        )
 
     @Slot()
     def _check_earlier_failures(self) -> None:
@@ -713,8 +756,35 @@ class HistoryController(WindowController):
         ).open()
 
     @Slot()
+    def _keep_selected_album_move(self) -> None:
+        from beatneat.ui.keep_album_move_dialog import KeepAlbumMoveDialog
+
+        item = _stopped_album(self._selected_recovery_attention_items())
+        if item is None or self._window._safe_mode:
+            return
+        previous = self.keep_album_move_dialog
+        if previous is not None:
+            if previous.isVisible():
+                return
+            previous.delete_when_idle()
+        dialog = KeepAlbumMoveDialog(self._window, item)
+        self.keep_album_move_dialog = dialog
+        dialog.accepted.connect(self._album_move_kept)
+        dialog.open()
+        dialog.preview()
+
+    @Slot()
+    def _album_move_kept(self) -> None:
+        self.after_recovery_resolution()
+        self._window.shell.announce(msg.RECOVERY_ALBUM_KEPT())
+
+    @Slot()
     def _check_selected_recovery_entries(self) -> None:
-        selected = [item.operation_id for item in self._selected_recovery_attention_items()]
+        selected = [
+            item.operation_id
+            for item in self._selected_recovery_attention_items()
+            if not item.album_move
+        ]
         if selected:
             self._window.open_recovery_check(selected)
 
@@ -723,8 +793,15 @@ class HistoryController(WindowController):
         operation_id = self.recovery_attention_model.index(index.row(), 0).data(
             Qt.ItemDataRole.UserRole
         )
-        if isinstance(operation_id, str) and operation_id:
-            self._window.open_recovery_check([operation_id])
+        if (
+            isinstance(operation_id, str)
+            and operation_id
+            and (item := self._recovery_attention_by_id.get(operation_id))
+        ):
+            if not item.album_move:
+                self._window.open_recovery_check([operation_id])
+            elif item == _stopped_album(self._selected_recovery_attention_items()):
+                self._keep_selected_album_move()
 
     def after_recovery_resolution(self) -> None:
         """A Check and resolve recorded something: read the recovery list again (the

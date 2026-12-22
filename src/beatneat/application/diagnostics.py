@@ -222,6 +222,11 @@ _SUPPORTED_SCHEMA_REVISIONS = frozenset(
         "0190_m3u_previews",
         "0191_file_comparisons",
         "0192_lyric_exports",
+        "0193_rename_batches",
+        "0194_move_journal",
+        "0195_rename_move_receipts",
+        "0196_navidrome_album_moves",
+        "0197_decode_generation",
     }
 )
 

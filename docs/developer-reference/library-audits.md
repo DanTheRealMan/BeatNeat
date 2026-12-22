@@ -291,7 +291,10 @@ Tests: `tests/unit/automation/test_v0746_artist_names.py` (fake Plex),
   ones; `summary_in` (joins the Library), `counts_in` (Analytics, no join), `rejudge`, `prune`,
   `damaged_keys`. `duration_recheck_keys` selects only Verified v1 and v2 decodes missing
   both codec and length for `.wv`, `.mka`, `.mkv` and `.webm`. A v3 measurement settles
-  that recheck even when no length is available.
+  that recheck even when no length is available. Each full save takes its generation from
+  `decode_full_saves` in the same transaction. Rejudging the sensitivity must still match the
+  generation read at the start, even after pruning and reinsertion. Stream-only updates and
+  run credits leave the full decode generation unchanged.
 - `automation/decode_verify_runs.py`: `library.decode_verify.check` (cache-only research),
   `.audit` (a run; chunks admitted as `.check`), `.findings`. `application/decode_damage.py`
   feeds Damaged sources, Approve All, Full Auto's source health and Home. During a targeted

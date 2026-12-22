@@ -8,7 +8,7 @@ Every change BeatNeat makes to a file is a transaction in a journal. A journal r
 
 An Apply records its intent first, then that the backup and the staged copy were verified, then that the file was promoted and the Library updated, and finally that it committed. Undo is a separate operation that names the Apply as its parent and restores the verified backup. At the next start, startup recovery reads the latest event of every operation that did not finish and either completes it, rolls it back or marks it for your attention.
 
-This page describes 21 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
+This page describes 27 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
 
 ## Contents
 
@@ -34,6 +34,12 @@ This page describes 21 tables. Each column's type, whether it is required, its a
 - [`full_auto_album_moves`](#full_auto_album_moves)
 - [`full_auto_album_undo_claims`](#full_auto_album_undo_claims)
 - [`lyric_export_events`](#lyric_export_events)
+- [`rename_batches`](#rename_batches)
+- [`rename_batch_albums`](#rename_batch_albums)
+- [`rename_batch_claims`](#rename_batch_claims)
+- [`rename_batch_receipts`](#rename_batch_receipts)
+- [`album_move_plans`](#album_move_plans)
+- [`album_move_events`](#album_move_events)
 
 ## How the tables relate
 
@@ -42,6 +48,12 @@ erDiagram
     filename_rename_events ||--o{ filename_recovery_events : "filename_event_sequence"
     filename_rename_events ||--o{ filename_playlist_checkpoints : "filename_event_sequence"
     album_cover_file_events ||--o{ album_cover_group_members : "head_sequence"
+    rename_batches ||--o{ rename_batch_albums : "preview_id"
+    rename_batches ||--o| rename_batch_claims : "preview_id"
+    rename_batch_albums ||--o| rename_batch_receipts : "preview_id, ordinal"
+    rename_batch_claims ||--o{ rename_batch_receipts : "preview_id"
+    album_move_plans |o--o{ album_move_plans : "parent_operation_id"
+    album_move_plans ||--o{ album_move_events : "operation_id"
     review_decisions ||..o{ file_transaction_events : "decision applied"
     bulk_file_transaction_events ||..o{ file_transaction_events : "batch members"
     bulk_file_transaction_events ||..o{ bulk_write_runs : "run chunks"
@@ -975,6 +987,191 @@ One reviewed copy of the lyrics in a song to a new file beside it. The journal k
 - Index `ix_lyric_export_target` on `target_path,sequence`.
 - Unique constraint on `operation_id, event_index`.
 - Triggers (3): `lyric_export_events_delete_guard`, `lyric_export_events_insert_guard`, `lyric_export_events_update_guard`.
+
+## `rename_batches`
+
+One sealed question about renaming the whole library, with a separate confirmation for each available copy choice.
+
+| | |
+|---|---|
+| **Written by** | [Renames and moves](how-data-is-used.md#renames-and-moves) |
+| **Read by** | [Renames and moves](how-data-is-used.md#renames-and-moves) |
+| **Kept** | Expired unused previews are discarded on the next preview. A confirmed question is kept with its receipts. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `preview_id` | `TEXT` | yes | The digest of the complete preview, used for paging. *Primary key.* |
+| `normal` | `TEXT` | no | The confirmation for moving eligible albums without a copy, if available. |
+| `copies` | `TEXT` | no | The confirmation for keeping every original, if available. |
+| `expires` | `INTEGER` | yes | The last time an unused preview can be claimed, in UTC seconds since 1970. |
+| `header` | `TEXT` (JSON) | yes | The saved roots and settings, expiry, summary, page counts and ordered album digests. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `preview_id`.
+- Index `ix_rename_batches_expiry` on `expires`.
+- Unique constraint on `normal`.
+- Unique constraint on `copies`.
+- Referred to by [`rename_batch_albums`](apply-and-journals.md#rename_batch_albums).`preview_id` (on delete: cascade).
+- Referred to by [`rename_batch_claims`](apply-and-journals.md#rename_batch_claims).`preview_id` (on delete: no action).
+- Triggers (3): `rename_batches_delete_guard`, `rename_batches_insert_guard`, `rename_batches_update_guard`.
+
+## `rename_batch_albums`
+
+The frozen songs, decisions, dependencies and reviewed paths in one album.
+
+| | |
+|---|---|
+| **Written by** | [Renames and moves](how-data-is-used.md#renames-and-moves) |
+| **Read by** | [Renames and moves](how-data-is-used.md#renames-and-moves), [Startup recovery](how-data-is-used.md#startup-recovery) |
+| **Kept** | Kept with the whole-library preview. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `preview_id` | `TEXT` | yes | The whole-library preview containing this album. *Primary key. Refers to [`rename_batches`](apply-and-journals.md#rename_batches).`preview_id`.* |
+| `ordinal` | `INTEGER` | yes | The album's position in execution order, starting at zero. *Primary key.* |
+| `document` | `TEXT` (JSON) | yes | The album's sealed evidence, song rows, playlist lines and move eligibility. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `preview_id`, `ordinal`.
+- Foreign key `preview_id` to [`rename_batches`](apply-and-journals.md#rename_batches) (on delete: cascade).
+- Referred to by [`rename_batch_receipts`](apply-and-journals.md#rename_batch_receipts).`preview_id`, `ordinal` (on delete: no action).
+- Triggers (3): `rename_batch_albums_delete_guard`, `rename_batch_albums_insert_guard`, `rename_batch_albums_update_guard`.
+
+## `rename_batch_claims`
+
+Binds both possible answers to a single confirmed run. A second answer cannot start a new run.
+
+| | |
+|---|---|
+| **Written by** | [Renames and moves](how-data-is-used.md#renames-and-moves) |
+| **Read by** | [Renames and moves](how-data-is-used.md#renames-and-moves), [Startup recovery](how-data-is-used.md#startup-recovery) |
+| **Kept** | Permanent. Downgrade refuses to lose the confirmed question. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `preview_id` | `TEXT` | yes | The preview consumed exactly once. *Primary key. Refers to [`rename_batches`](apply-and-journals.md#rename_batches).`preview_id`.* |
+| `confirmation` | `TEXT` | yes | The chosen answer including whether to keep every copy. |
+| `run_id` | `TEXT` | yes | The first execution run. Continue must belong to this run. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `preview_id`.
+- Unique constraint on `confirmation`.
+- Unique constraint on `run_id`.
+- Foreign key `preview_id` to [`rename_batches`](apply-and-journals.md#rename_batches) (on delete: no action).
+- Referred to by [`rename_batch_receipts`](apply-and-journals.md#rename_batch_receipts).`preview_id` (on delete: no action).
+- Triggers (3): `rename_batch_claims_delete_guard`, `rename_batch_claims_insert_guard`, `rename_batch_claims_update_guard`.
+
+## `rename_batch_receipts`
+
+Links the confirmed album to its child transaction in the same commit as the intent, or records why no transaction began.
+
+| | |
+|---|---|
+| **Written by** | [Renames and moves](how-data-is-used.md#renames-and-moves) |
+| **Read by** | [Renames and moves](how-data-is-used.md#renames-and-moves), [Startup recovery](how-data-is-used.md#startup-recovery), [Undo](how-data-is-used.md#undo) |
+| **Kept** | Permanent for recovery and Undo, even when Activity discards an old run. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `preview_id` | `TEXT` | yes | The confirmed whole-library preview. *Primary key. Refers to [`rename_batch_albums`](apply-and-journals.md#rename_batch_albums).`preview_id`.* |
+| `ordinal` | `INTEGER` | yes | The album's position in the preview. *Primary key. Refers to [`rename_batch_albums`](apply-and-journals.md#rename_batch_albums).`ordinal`.* |
+| `operation_id` | `TEXT` | no | The album transaction for recovery and Undo, absent when held. |
+| `route` | `TEXT` | yes | Whether this album moved with a copy, moved without one or stayed in place. *Allowed: `copy`, `move`, `held`.* |
+| `reason` | `TEXT` | yes | Why the album stayed in place before any transaction began. |
+| `reviewed_plan_id` | `TEXT` | no | For a copy, the plan ID on the approved album page before reading the songs in full. |
+| `execution_plan_id` | `TEXT` | no | For a copy, the full plan ID in the open filename intent after verifying the songs. The receipt also checks every approved source and destination. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `preview_id`, `ordinal`.
+- Unique constraint on `operation_id`.
+- Foreign key `preview_id`, `ordinal` to [`rename_batch_albums`](apply-and-journals.md#rename_batch_albums) (on delete: no action).
+- Foreign key `preview_id` to [`rename_batch_claims`](apply-and-journals.md#rename_batch_claims) (on delete: no action).
+- Triggers (4): `rename_batch_receipts_delete_guard`, `rename_batch_receipts_insert_guard`, `rename_batch_receipts_move_guard`, `rename_batch_receipts_update_guard`.
+
+## `album_move_plans`
+
+One album whose files move to new names without a copy, or the Undo of such a move. The row keeps the plan the person approved: every file, its new name and the exact identity of the file object that was checked before the move.
+
+- The plan is written once, together with the first event, before any file moves. Rows are never changed or removed.
+- An Undo row names the move it reverses. A second Undo is refused while one is running, needs a person, or has finished.
+- The digest binds the plan to the run that approved it.
+
+| | |
+|---|---|
+| **Written by** | [Renames and moves](how-data-is-used.md#renames-and-moves), [Undo](how-data-is-used.md#undo) |
+| **Read by** | [Renames and moves](how-data-is-used.md#renames-and-moves), [Undo](how-data-is-used.md#undo), [Startup recovery](how-data-is-used.md#startup-recovery) |
+| **Kept** | Kept permanently for Undo. Downgrade stops while any plan exists. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `operation_id` | `TEXT` | yes | The unique identifier of this move or Undo. *Primary key.* |
+| `kind` | `TEXT` | yes | Whether the row moves an album or undoes a move. *Allowed: `move`, `undo`.* |
+| `parent_operation_id` | `TEXT` | no | For an Undo, the move it reverses. Empty for a move. *Refers to [`album_move_plans`](apply-and-journals.md#album_move_plans).`operation_id`.* |
+| `run_id` | `TEXT` | no | The whole-library Rename run that approved the move, when there is one. |
+| `album_key` | `TEXT` | yes | The run's identifier of the album. |
+| `plan_digest` | `TEXT` | yes | The SHA-256 digest of the approved plan, which includes the run. |
+| `plan_document` | `TEXT` (JSON) | yes | The approved plan as JSON: each file's old and new name and its volume, file number, size and times, the SHA-256 read when the move held each file, the temporary names of case-only renames and the folders that were missing. |
+| `member_count` | `INTEGER` | yes | How many files the album moves. |
+| `created_at` | `INTEGER` | yes | When the plan was recorded, in nanoseconds since 1970. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `operation_id`.
+- Index `ix_album_move_plans_parent` on `parent_operation_id`.
+- Foreign key `parent_operation_id` to [`album_move_plans`](apply-and-journals.md#album_move_plans) (on delete: no action).
+- Referred to by [`album_move_events`](apply-and-journals.md#album_move_events).`operation_id` (on delete: no action).
+- Referred to by [`album_move_plans`](apply-and-journals.md#album_move_plans).`parent_operation_id` (on delete: no action).
+- Triggers (3): `album_move_plans_delete_guard`, `album_move_plans_insert_guard`, `album_move_plans_update_guard`.
+
+## `album_move_events`
+
+The steps of one album move or Undo: the intent, each file proved at its new name, the commit, or the way back. Startup recovery and Continue read the last step of every unfinished album.
+
+- Guards refuse gaps, replays, changes and removals. The album commits only after every file was proved at its new name. It is rolled back only after every moved file was proved back at its old name.
+- Recovery checks each file by its volume, file number, size and modification time. It reads a file only where its change time differs from the journal's, and compares the bytes with the SHA-256 read at the move. A file found in two places or none, or a changed file, stops the album for a person.
+- A drive that does not answer, or a question it does not answer, leaves the album waiting without a new step.
+- COMMITTED records the Library record ID for each song by member number in the transaction that updates its path. If a later Rename and its Undo gave the song a new file number, Undo requires the same Library record and bytes. Companion files and folder pictures must keep their file numbers.
+- Only a move or Undo requiring attention can end with KEPT. The writer checks the previewed locations again and records the person's decision and optional note. The files stay where they are. This frees Navidrome scans and Continue.
+
+| | |
+|---|---|
+| **Written by** | [Renames and moves](how-data-is-used.md#renames-and-moves), [Undo](how-data-is-used.md#undo), [Startup recovery](how-data-is-used.md#startup-recovery) |
+| **Read by** | [Renames and moves](how-data-is-used.md#renames-and-moves), [Undo](how-data-is-used.md#undo), [Startup recovery](how-data-is-used.md#startup-recovery) |
+| **Kept** | Kept permanently with its plan. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `sequence` | `INTEGER` | yes | The position of the event in the journal. *Primary key.* |
+| `operation_id` | `TEXT` | yes | The move or Undo this step belongs to. *Refers to [`album_move_plans`](apply-and-journals.md#album_move_plans).`operation_id`.* |
+| `event_index` | `INTEGER` | yes | The step number within the operation, starting at 1. |
+| `phase` | `TEXT` | yes | Intent, a file proved at its new name, commit, the start of the way back, a file proved back, rolled back, recovery required, or a person's final decision. *Allowed: `INTENT`, `MEMBER_MOVED`, `COMMITTED`, `REVERSING`, `MEMBER_RETURNED`, `ROLLED_BACK`, `RECOVERY_REQUIRED`, `KEPT`.* |
+| `member_ordinal` | `INTEGER` | no | The file of the plan this step is about, counted from 0. Empty for a step of the whole album. |
+| `details` | `TEXT` (JSON) | yes | A small JSON object records who added the step, a file's change time after its move, the folders the move made, why the album went back or stopped, or the person's note when the files were kept as they are. |
+| `occurred_at` | `INTEGER` | yes | When the event was recorded, in nanoseconds since 1970. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `sequence`.
+- Index `ix_album_move_events_phase` on `phase, operation_id`.
+- Unique constraint on `operation_id, event_index`.
+- Foreign key `operation_id` to [`album_move_plans`](apply-and-journals.md#album_move_plans) (on delete: no action).
+- Triggers (3): `album_move_events_delete_guard`, `album_move_events_insert_guard`, `album_move_events_update_guard`.
 
 ---
 

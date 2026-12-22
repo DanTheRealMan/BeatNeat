@@ -48,7 +48,13 @@ from beatneat.automation.desktop_server import (
 from beatneat.automation.move_after_tags import MOVE_ANYWAY, WhenUnread
 from beatneat.db.filename_rename_repository import FilenameRenameEventStore
 from beatneat.ui import thread_lifetime
-from beatneat.ui.album_notes import kept_folder_note, rename_failure, staying_files_note, year_note
+from beatneat.ui.album_notes import (
+    kept_folder_note,
+    recovered_cover_note,
+    rename_failure,
+    staying_files_note,
+    year_note,
+)
 from beatneat.ui.background_workers import FileMutationWorker, FilePreflightWorker
 from beatneat.ui.home_workspace import plural
 from beatneat.ui.playlist_file_confirmation import playlist_exception_dialog_fields
@@ -313,13 +319,19 @@ class FilenameRenameController(JobController):
         operation_id = result.get("operation_id")
         if not isinstance(operation_id, str):
             raise FilenameRenameError("The server returned no verified receipt. Check Activity.")
+        parent: str | None = None
+        if operation == "library.rename.undo":
+            requested = arguments.get("operation_id")
+            if not isinstance(requested, str) or result.get("parent_operation_id") != requested:
+                raise FilenameRenameError("The server returned a different Undo. Check Activity.")
+            parent = requested
         receipt = FilenameRenameService(self._window._session_factory).committed_receipt(
-            operation_id
+            operation_id, undo_of=parent
         )
         return replace(
             receipt,
             lyrics_notes=tuple(result.get("lyrics_notes", ())),
-            folder_image_notes=tuple(result.get("folder_image_notes", ())),
+            plain_image_notes=tuple(result.get("folder_image_notes", ())),
         )
 
     def _rename(
@@ -925,6 +937,8 @@ class FilenameRenameController(JobController):
         changes = tuple(
             f"{member.target_path} → {member.source.path}" for member in receipt.plan.members[:24]
         )
+        # Show the cover warning before a long list of companion paths hides it.
+        changes += tuple(recovered_cover_note(note) for note in receipt.recovered_covers)
         if receipt.plan.folder_rest is not None:
             changes += (COMES_BACK,)
         changes += tuple(
@@ -934,7 +948,7 @@ class FilenameRenameController(JobController):
             for item in receipt.restored_companions
         )
         changes += receipt.lyrics_notes
-        changes += receipt.folder_image_notes
+        changes += receipt.plain_image_notes
         changes += tuple(
             f"Restore the playlist at {edit.path}" for edit in receipt.plan.playlist_edits
         )

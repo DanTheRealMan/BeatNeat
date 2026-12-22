@@ -63,7 +63,7 @@ def test_post_write_refresh_prepares_cell_differences_off_the_gui_thread(
         ),
     )
     assert controller.review_refresh_holds()
-    qtbot.waitUntil(lambda: bool(applied), timeout=30_000)
+    reads.wait_for(qtbot, lambda: bool(applied))
 
     assert applied == ["approved"]
     assert not controller.review_refresh_holds()
@@ -80,7 +80,7 @@ def test_post_write_refresh_prepares_cell_differences_off_the_gui_thread(
 def test_post_write_refresh_preserves_a_newer_review_selection(
     qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    window, _reads = _desktop(qtbot, tmp_path, monkeypatch, 1_500)
+    window, reads = _desktop(qtbot, tmp_path, monkeypatch, 1_500)
     controller = window.review_queue_controller
     page = window.review_page
     first, second = window._review_items[7:9]
@@ -119,7 +119,7 @@ def test_post_write_refresh_preserves_a_newer_review_selection(
         assert controller.review_refresh_holds()
     finally:
         proceed.set()
-    qtbot.waitUntil(lambda: not controller.review_refresh_holds(), timeout=30_000)
+    reads.wait_for(qtbot, lambda: not controller.review_refresh_holds())
 
     assert controller.review_selection_snapshot() == (frozenset({second.path}), second.path)
     assert not applied
@@ -162,7 +162,7 @@ def test_newer_full_refresh_supersedes_an_older_patch(
         finish_patch.set()
         finish_full.set()
 
-    qtbot.waitUntil(lambda: not controller.review_refresh_holds(), timeout=30_000)
+    reads.wait_for(qtbot, lambda: not controller.review_refresh_holds())
     assert controller.review_items_at((Path(target.path),))[Path(target.path)] == current
 
 
@@ -180,7 +180,7 @@ def test_background_review_reload_reuses_a_current_queue_until_the_database_chan
     def reload() -> None:
         done: list[bool] = []
         controller.reload_review_queue(then=lambda: done.append(True), after_write=False)
-        qtbot.waitUntil(lambda: bool(done), timeout=30_000)
+        reads.wait_for(qtbot, lambda: bool(done))
 
     reload()
 
@@ -223,18 +223,18 @@ def test_first_review_open_reuses_startup_rows_and_saves_the_shortcut_hint(
             return ReviewKeysHintRepository(session).seen()
 
     assert window.workspace_stack.currentIndex() == Workspace.HOME
-    qtbot.waitUntil(controller.first_load_settled.is_set, timeout=15_000)
+    reads.wait_for(qtbot, controller.first_load_settled.is_set)
     assert len(reads.queue_threads) == 1
     assert not hint_saved()
 
     window.navigation.setCurrentRow(Workspace.REVIEW)
-    qtbot.waitUntil(
+    reads.wait_for(
+        qtbot,
         lambda: (
             not controller._review_queue_runner.busy
             and controller._review_draw_request is None
             and hint_saved()
         ),
-        timeout=15_000,
     )
     assert window.job_surface_controller.review_keys_line.isVisible()
     assert len(reads.queue_threads) == 1
@@ -266,7 +266,7 @@ def test_first_review_open_joins_the_startup_rows_while_they_are_being_drawn(
 
     try:
         assert window.workspace_stack.currentIndex() == Workspace.HOME
-        qtbot.waitUntil(drawing.is_set, timeout=15_000)
+        reads.wait_for(qtbot, drawing.is_set)
         assert not controller._review_queue_runner.busy
         assert len(reads.queue_threads) == 1
 
@@ -275,7 +275,7 @@ def test_first_review_open_joins_the_startup_rows_while_they_are_being_drawn(
     finally:
         finish.set()
 
-    qtbot.waitUntil(lambda: len(window._review_items) == len(rows), timeout=15_000)
+    reads.wait_for(qtbot, lambda: len(window._review_items) == len(rows))
     assert len(reads.queue_threads) == 1
 
 

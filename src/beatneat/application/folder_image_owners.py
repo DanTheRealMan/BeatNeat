@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
@@ -16,9 +17,96 @@ from beatneat.application.companion_files import (
     is_audio_name,
     one_album,
 )
-from beatneat.application.metadata_mutation import MetadataMutationError
-from beatneat.application.mutation_plan import CompanionMove, MutationManifest
+from beatneat.application.metadata_mutation import (
+    MetadataMutationError,
+    capture_file_identity,
+    checked_source_status,
+)
+from beatneat.application.mutation_plan import CompanionMove, MutationManifest, PathIdentity
 from beatneat.audio.id3_writer import ManagedID3Values
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveredCover:
+    """A folder that loses a copied front cover while songs of its album stay."""
+
+    folder: str
+    songs: str
+    picture: str
+    original_folder: str | None
+
+    @property
+    def message(self) -> str:
+        note = f"After this Undo, {self.songs} will stay in {self.folder} without {self.picture}."
+        if self.original_folder:
+            note += f" The picture is still in {self.original_folder}."
+        return note
+
+
+def _remaining_songs(folder: Path, owner: Path, departing: set[Path]) -> str:
+    """Name a few neighbours on disk, including songs that have not been scanned."""
+    paths = [path for path in folder_paths(folder) if path not in departing]
+    if any(is_cover(path) for path in paths):
+        return ""
+    songs = [path for path in paths if is_audio_name(path)]
+    if not songs:
+        return ""
+    album = album_image_identity(owner)
+    names: list[str] = []
+    for song in songs:
+        try:
+            if not album.agrees(album_image_identity(song)):
+                continue
+        except (MetadataMutationError, OSError, ValueError):
+            continue  # An unreadable neighbour cannot prevent an exact Undo.
+        if len(names) == 3:
+            return ", ".join(names) + ", …"
+        names.append(song.stem)
+    return ", ".join(names)
+
+
+def _original_folder(source: PathIdentity) -> str | None:
+    """The independent original may have changed or gone since the copy."""
+    try:
+        if checked_source_status(source.path).st_size != source.size_bytes:
+            return None
+        current = capture_file_identity(source.path)
+    except (MetadataMutationError, OSError, ValueError):
+        return None
+    if current.size_bytes == source.size_bytes and current.sha256_hex == source.sha256_hex:
+        return source.path.parent.name
+    return None
+
+
+def recovered_cover_notes(
+    moves: Mapping[Path, Path], companions: tuple[CompanionMove, ...]
+) -> tuple[RecoveredCover, ...]:
+    """Undo sends the created copy to recovery, even when other songs have joined it."""
+    copies = [item for item in companions if item.copy and is_cover(item.target_path)]
+    if not copies:
+        return ()
+    departing = set(moves.values()) | {item.target_path for item in companions}
+    owners = {(old.parent, new.parent): new for old, new in moves.items()}
+
+    @cache
+    def remaining(folder: Path, owner: Path) -> str:
+        return _remaining_songs(folder, owner, departing)
+
+    notes = []
+    for item in copies:
+        source, folder = item.source, item.target_path.parent
+        owner = owners.get((source.path.parent, folder))
+        if owner is None:
+            continue
+        try:
+            songs = remaining(folder, owner)
+        except (CompanionFileError, MetadataMutationError, OSError, ValueError):
+            continue  # These warnings never grant or refuse permission to recover a copy.
+        if songs:
+            notes.append(
+                RecoveredCover(folder.name, songs, item.target_path.name, _original_folder(source))
+            )
+    return tuple(notes)
 
 
 def returning_cover_notes(

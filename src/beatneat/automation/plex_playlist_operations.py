@@ -50,6 +50,7 @@ from beatneat.application.dropped_plex_history import PLAYLIST_NOT_MOVED_MESSAGE
 from beatneat.application.plex_integration import (
     PlexClient,
     PlexIntegrationError,
+    PlexNotFoundError,
     PlexPathMapper,
     PlexPlaylist,
     PlexPlaylistItem,
@@ -697,7 +698,7 @@ class PlexPlaylistOperations:
             try:
                 entries = client.list_playlist_items(playlist_key)
             except PlexIntegrationError as exc:
-                gone = "HTTP 404" in str(exc)
+                gone = isinstance(exc, PlexNotFoundError)
                 for carry in members:
                     self._finish(
                         store,

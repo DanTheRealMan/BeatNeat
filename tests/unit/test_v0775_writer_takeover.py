@@ -84,9 +84,12 @@ class _Response:
         return self._body
 
 
-def _http_error(url: str, code: int, detail: str) -> urllib.error.HTTPError:
+def _http_error(
+    url: str, code: int, detail: str, *, kind: str | None = None
+) -> urllib.error.HTTPError:
     body = io.BytesIO(json.dumps({"detail": detail}).encode("utf-8"))
-    return urllib.error.HTTPError(url, code, detail, {}, body)  # type: ignore[arg-type]
+    headers = {"X-BeatNeat-Error": kind} if kind is not None else {}
+    return urllib.error.HTTPError(url, code, detail, headers, body)  # type: ignore[arg-type]
 
 
 def _running(operation: str, *, writes: bool, started: datetime) -> dict[str, Any]:
@@ -175,9 +178,7 @@ class _Server:
             if self.cancel_error is not None:
                 raise self.cancel_error
             if self.exiting:
-                raise _http_error(
-                    request.full_url, 400, "The server is already exiting; start it again instead."
-                )
+                raise _http_error(request.full_url, 400, "Shutdown started.", kind="writer_exiting")
             cancelled, self.drain_requested = self.drain_requested, False
             return _Response({"writer": {"state": "ready", "drain": None}, "cancelled": cancelled})
         assert request.full_url.endswith("/v1/status/busy"), request.full_url
@@ -1033,6 +1034,49 @@ def test_a_server_that_is_not_draining_says_so(setup: _Setup) -> None:
     assert outcome.title == "The server was not draining"
     assert "was not draining" in outcome.message
     assert len(setup.server.cancels()) == 2
+
+
+@pytest.mark.parametrize(
+    ("status", "kind", "expected"),
+    [
+        (400, None, "exiting"),
+        (400, "other", "refused"),
+        (400, "", "refused"),
+        (503, None, "refused"),
+    ],
+)
+def test_only_an_older_cancel_without_a_header_can_report_exit_by_text(
+    setup: _Setup, status: int, kind: str | None, expected: str
+) -> None:
+    setup.publish()
+    setup.time_out()
+    setup.server.cancel_error = _http_error(
+        "http://127.0.0.1:59999/v1/system/drain/cancel",
+        status,
+        "The server is already exiting; start it again instead.",
+        kind=kind,
+    )
+    outcome = setup.cancel()
+    assert outcome.result == expected
+    assert outcome.warning is (expected == "refused")
+    assert setup.server.drain_requested and setup.writer.state == "read_only"
+
+
+@pytest.mark.parametrize("kind", [None, "unrelated"])
+def test_an_uncoded_or_unrelated_cancel_refusal_cannot_imply_exit(
+    setup: _Setup, kind: str | None
+) -> None:
+    setup.publish()
+    setup.time_out()
+    setup.server.cancel_error = _http_error(
+        "http://127.0.0.1:59999/v1/system/drain/cancel",
+        400,
+        "We cannot tell whether the server is already exiting.",
+        kind=kind,
+    )
+    outcome = setup.cancel()
+    assert outcome.result == "refused" and outcome.warning
+    assert setup.server.drain_requested and setup.writer.state == "read_only"
 
 
 def test_a_server_that_has_started_exiting_refuses_and_the_next_change_takes_the_lease(

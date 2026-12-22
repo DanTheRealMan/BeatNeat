@@ -710,6 +710,32 @@ DETAILS: dict[str, SettingDetails] = {
         when_to_change="Enable if your player groups classical recordings by work and movement.",
         safety="The exact values require confirmation, and Undo restores the verified backup.",
     ),
+    "fill_missing_conductor": SettingDetails(
+        decides=(
+            "Manual Apply and Fill can add a conductor when saved MusicBrainz research "
+            "names exactly one conductor for the approved recording."
+        ),
+        options=(
+            on("Offer the confirmed name when the conductor field is empty."),
+            off("Leave the conductor field alone."),
+        ),
+        default="Off. You can turn it on independently of Classical work tags.",
+        example=(
+            "Two recordings of the same symphony have different conductors. You approved "
+            "the one conducted by Mira Vale. Only that recording can supply her name."
+        ),
+        interactions=(
+            "No linked work or movement number is required. Full Auto leaves the field alone. "
+            "Later, Fill can use a Full Auto approval if a fingerprint or a track on the "
+            "approved release proves the exact recording. Select Only songs I approved myself "
+            "to exclude those songs. Apply and Fill make no new requests."
+        ),
+        when_to_change="Turn it on to tell performances of the same work apart by conductor.",
+        safety=(
+            "Review the name before confirming. Existing values stay in place. Missing or "
+            "conflicting credits leave the field alone. Choose full backups for Undo."
+        ),
+    ),
     "credit_model_length_tolerance_seconds": SettingDetails(
         decides=(
             'At the default 3, a 4:30 file matches Janet Baker\'s 4:28 "Du bist die Ruh" and can '

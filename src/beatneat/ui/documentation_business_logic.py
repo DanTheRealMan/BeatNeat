@@ -3279,6 +3279,14 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "Allow manual Apply to write a verified classical work, movement and number.",
     ),
     _ref(
+        "fill_missing_conductor",
+        "naming",
+        "fillMissingConductorCheckBox",
+        "Fill missing conductor",
+        "Off",
+        "Fill an empty conductor field from the approved recording in manual Apply and Fill.",
+    ),
+    _ref(
         "credit_model_length_tolerance_seconds",
         "naming",
         "creditModelLengthToleranceSpinBox",
@@ -7916,6 +7924,38 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             ),
         ),
         DocCollapsible(
+            "the conductor of a recording",
+            (
+                DocText(
+                    "Two performances of a work can have different conductors. Turn on "
+                    + _link("fill_missing_conductor")
+                    + " to add one name to an empty field. In Apply, check the name on the "
+                    "recording you approved. The preview shows any different spelling in "
+                    "the credit. If another field already names a conductor, the preview "
+                    "identifies the field and BeatNeat keeps its value."
+                ),
+                DocText(
+                    "Check the recording in Review for two conductors, a guest or assistant "
+                    "conductor, a partial performance or a medley. Two linked works also need "
+                    "Review, even when MusicBrainz does not mark the recording as a medley. "
+                    "For two spellings of the same conductor, choose one in Artist name spellings."
+                ),
+                DocText(
+                    "Full Auto leaves this field alone. For finished songs, use Fill in "
+                    "Library. For a Full Auto choice, the fingerprint or the position on the "
+                    "approved release must identify the exact recording. Tick <b>Only songs I "
+                    "approved myself</b> to skip those conductors. Check songs without a "
+                    "linked work too. Some may be songs with an orchestra."
+                ),
+                DocText(
+                    "Apply and Fill use saved research. An older list of performers may lack "
+                    "their roles. Check "
+                    + _link("credit_model_work_lookups")
+                    + " before Deep Research. Choose full backups for Undo."
+                ),
+            ),
+        ),
+        DocCollapsible(
             "reviewer values in detail",
             (
                 DocText(
@@ -8027,6 +8067,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             "approved_credit_spelling",
             "fill_missing_sort_names",
             "fill_missing_song_artists",
+            "fill_missing_conductor",
             "album_change_track_numbers",
             "approve_values_without_research",
             "review_garbled_letters",

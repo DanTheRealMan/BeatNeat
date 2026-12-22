@@ -12,11 +12,12 @@
 
 BeatNeat listens to every song in your music library, works out where each recording was first
 released, and fixes the tags, covers, file names and duplicates. You see the evidence before
-anything changes. Every file is backed up and verified first, and with the default backups you can
-undo what BeatNeat wrote. Use the desktop app, or just ask your AI agent.
+anything changes. BeatNeat verifies a backup before changing file contents. When renaming
+your whole library, you choose whether to keep a copy of every song that moves. Use the
+desktop app, or just ask your AI agent.
 
-[New in 0.9.5](CHANGELOG.md#095-2026-12-21) · Save each song artist separately and see
-which songs and covers will move together before you confirm.
+[New in 0.9.6](CHANGELOG.md#096-2026-12-21) · Preview file and folder names across your
+whole library and fill missing conductors from saved recording credits.
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE.md)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
@@ -51,7 +52,7 @@ five spellings of one artist, missing covers, file names that disagree with thei
 same song in three folders. BeatNeat cleans that up, carefully, and it is built from the ground
 up to work with AI.
 
-- 🤖 **It's AI-forward.** All 603 of its operations are open to AI agents through an MCP server,
+- 🤖 **It's AI-forward.** All 609 of its operations are open to AI agents through an MCP server,
   the command line and a local HTTP API, with the same previews, confirmations and Undo as the
   app. Connect Claude, Codex or ChatGPT in one step and look after your library from a chat,
   without opening the window. [See how](#run-it-from-your-ai-agent).
@@ -67,8 +68,8 @@ up to work with AI.
 - 🔍 **It shows its work.** Current and proposed values side by side, with their sources and
   separate recording and release confidence. Keep any value, approve a song as it is, or let the
   opt-in **Full Auto** write only what the evidence proves.
-- 🛡️ **It protects your songs.** Every change to a file is a journaled transaction with a verified
-  backup. By default the originals are kept, so you can undo it, even after a restart. Tag values
+- 🛡️ **It protects your songs.** Changes to file contents use a journal and a verified backup.
+  By default the originals are kept, so you can undo it, even after a restart. Tag values
   BeatNeat doesn't manage stay exactly as they were.
   Removed files go to a recovery folder or the Recycle Bin, never straight to deletion.
 - 👯 **It handles duplicates properly.** Copies are matched by their audio and ranked by measured
@@ -514,6 +515,9 @@ and the [settings in detail](docs/business-logic.md#settings-in-detail).
   selection, with pause, stop-after-current and restart-safe resume.
 - **Full Auto Process** (off by default) writes by evidence tier and leaves everything it cannot
   prove in Review.
+- [Fill missing conductor](docs/user-guide/review-and-apply.md#fill-missing-conductor)
+  (unreleased) lets you preview the conductor of the exact recording you approved.
+  Manual Apply and Fill can add the name to an empty field. Full Auto leaves it alone.
 - Large runs are planned in batches that never split an album, and a reviewed plan can run on the
   automation server as one resumable job.
 
@@ -558,9 +562,11 @@ and the [settings in detail](docs/business-logic.md#settings-in-detail).
 
 ### 🛡️ Safe writes, backups and Undo
 
-- A write re-validates the exact source file, creates and verifies a backup, stages the change,
-  journals its intent before touching the file, never replaces an occupied path and verifies the
-  promoted bytes.
+- Before changing a file's contents, BeatNeat rechecks the exact source, records its intent,
+  verifies a backup and stages the change. It checks the final bytes and never moves a file
+  onto an occupied name.
+- **Rename whole library…** has a separate copy choice. If you move a song without a copy,
+  Undo needs the unchanged song at its new path. The preview shows which albums need copies.
 - Every tag value, frame, picture and audio byte a write does not manage is compared with the
   source; any loss refuses the write.
 - Interrupted transactions are recovered at the next start; nothing is deleted permanently.
@@ -707,8 +713,10 @@ See [Data safety](docs/data-safety.md).
   name is shortened at a word break, and the tag keeps the full text.
 - **Taken names.** When another file already holds the standardized name, the track keeps its
   name and the result names the other file; nothing is overwritten.
-- **Rename only.** A saved naming convention can be applied without changing any tag, and **Undo
-  latest rename** restores every original path.
+- **Rename only.** Apply a saved naming pattern to selected songs or
+  [the whole library](docs/user-guide/review-and-apply.md#renaming-files-and-the-naming-patterns)
+  without changing any tags. Preview the paths and space needed before confirming.
+  A whole-library Rename gives each completed album its own Undo.
 
 </details>
 
@@ -954,9 +962,10 @@ assistant for each goal and gives command-line recipes.
 
 > [!IMPORTANT]
 > Scanning, inspection, auditing, fingerprinting, research, Review decisions, duplicate analysis
-> and Activity never change a media file. A file changes only through a reviewed or Full Auto
-> transaction with a verified backup and a durable journal. Removed songs go to the recovery
-> folder or the Recycle Bin.
+> and Activity never change a media file. A file's contents change only through a confirmed
+> transaction with a verified backup and a durable journal. A whole-library Rename records
+> moves even when you choose to move songs without copies. Removed songs go to the
+> recovery folder or the Recycle Bin.
 
 > [!NOTE]
 > Online lookups are opt-in and rate-limited. AcoustID receives a fingerprint, a duration and

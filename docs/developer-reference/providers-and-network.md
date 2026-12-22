@@ -76,6 +76,38 @@ no request for these fields. See the [MusicBrainz relationship documentation](ht
 </details>
 
 <details>
+<summary><strong>MusicBrainz performance credits</strong></summary>
+
+When the existing work lookup fetches a recording, `providers/musicbrainz_works.py` saves its
+[artist relationships](https://musicbrainz.org/relationships/artist-recording) and work links
+in `performance_roles_v1` in the same `recording-work-credits:v1:` cache row. A single write
+keeps both sets of credits and their expiry together. No extra request is made. Old entries still
+supply composer and movement evidence, but a list of performer names cannot identify a conductor.
+
+The recording ID must match. The reader checks relationship IDs, types, directions, linked IDs
+and bounded text. It retains the six performance roles in order, with the artist's canonical
+name, credited spelling, artist type when known, attributes and dates. It rejects incomplete
+lists, more than 128 relationships or more than 32 attributes on a retained link. A digest
+binds these values to the recording and the cache timestamps.
+
+`cached_conductor(cache, recording_id, now=...)` reads only the cache. Its result distinguishes
+four cases.
+
+| Status | Meaning |
+|---|---|
+| `needs_research` | Evidence is missing, malformed, altered or out of date. |
+| `unknown` | A complete response names no conductor. |
+| `conflict` | More than one conductor or work, a qualified conductor, a partial credit, a medley or a partial performance needs review. |
+| `ready` | One unqualified [conductor](https://musicbrainz.org/relationship/234670ce-5f22-4fd0-921b-ef1662695c5d) with an artist ID and canonical name. |
+
+The result keeps the credited spelling separate. A recording can have a conductor without a
+linked work (`has_work=False`). Calendar dates alone are allowed. A narrower span than the
+performance dates, contradictory dates or a time range needs review. The caller must check
+the recording approval and any preferred library spelling separately.
+
+</details>
+
+<details>
 <summary><strong>Original-album search terms</strong></summary>
 
 Apple's and Wikidata's `search_original_albums` return no match for a term they cannot take.
@@ -154,6 +186,9 @@ Plex container reads retry through `PlexReadRetry`; commands and uploads never r
 - `providers/http.py`: `ProviderHttpError(rate_limited=)`, set by `JsonHttpClient` from
   `_rate_limited(response)` (headers only); `JsonHttpClient.request_json_array` shares the retry
   loop `_request_uncoalesced` with a decoder.
+- `ProviderDeadlineError` records when a request or download reached its time limit. It remains
+  a non-retryable network failure. Credential tests and media server checks use the exception
+  type to recognize it even when the message changes. User cancellation stays separate.
 - `providers/credentials.py`: `delete_keyring_secret(reference)`,
   `github_reference_problem(reference)`, `looks_like_github_token(value)`.
 

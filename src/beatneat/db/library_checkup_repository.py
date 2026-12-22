@@ -6,13 +6,14 @@ import json
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from uuid import uuid4
 
 from sqlalchemy import select, text
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
 from beatneat.db.models import AppSettingModel
-from beatneat.db.ui_state_repository import ToolAuditRecord
+from beatneat.db.ui_state_repository import ToolAuditRecord, audit_revision
 
 _PREFIX = "library-checkup-v1-"
 RANGE_BITS = 10
@@ -75,7 +76,12 @@ class CheckupRepository:
             ):
                 result[key.removeprefix(_PREFIX)] = CheckupRecord(
                     generation,
-                    ToolAuditRecord(checked_at.replace(tzinfo=UTC), found, summary),
+                    ToolAuditRecord(
+                        checked_at.replace(tzinfo=UTC),
+                        found,
+                        summary,
+                        audit_revision(raw.get("revision")),
+                    ),
                     raw.get("scope") if isinstance(raw.get("scope"), str) else "",
                 )
         return result
@@ -90,6 +96,7 @@ class CheckupRepository:
                     "found": record.audit.found,
                     "summary": record.audit.summary,
                     "scope": record.scope,
+                    "revision": uuid4().hex,
                 }
             ),
             updated_at=record.audit.at,

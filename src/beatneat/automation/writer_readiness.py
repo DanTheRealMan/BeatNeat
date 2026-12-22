@@ -68,6 +68,10 @@ MAX_TAKE_WAIT_SECONDS: Final = 60.0
 TAKE_POLL_SECONDS: Final = 0.25
 
 
+class WriterExitingError(ValueError):
+    """A drain can no longer be cancelled because the server has started to exit."""
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -526,7 +530,7 @@ class WriterReadiness:
             if self._local_drain is not local:
                 raise ValueError("Only the program that asked for this stop can cancel it.")
             if self._drain is not None and self._drain.get("exiting"):
-                raise ValueError("The server is already exiting; start it again instead.")
+                raise WriterExitingError("The server is already exiting; start it again instead.")
             cancelled = self._drain is not None
             if cancelled and self._upgrade_handoff is not None:
                 self._upgrade_handoff.cancel_restart()

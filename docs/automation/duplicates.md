@@ -564,6 +564,10 @@ in different batches follows `split_groups` / `duplicates_batch_split_groups`: `
 refused, its files held: named so their albums stay whole, never grouped, kept or removed) or
 `plan_parts` (each batch decides the copies it holds).
 
+If the removal preview finds more than 256 groups, the planner tries smaller batches that
+keep albums together. Any other refusal leaves the batch out of the plan and gives the reason
+in `oversized`.
+
 An album larger than one batch is listed in `oversized` as `album_too_large`. The preview adds:
 
 | Field | Meaning |

@@ -127,6 +127,54 @@ def test_filename_summary_keeps_conflicts_even_when_the_sample_is_full(monkeypat
     )
 
 
+@pytest.mark.parametrize("language", ["en", "de", "es", "fr"])
+def test_undo_confirmation_names_the_song_losing_its_copy(tmp_path, monkeypatch, language):
+    from tests.naming_fixtures import named_library
+
+    with named_library(tmp_path, naming_template="{album}/{title}.mp3") as library:
+        first, last = library.album("Incoming/x", 2)
+        for name in ("cover.jpg", "disc1.jpg", "disc2.jpg", "back.jpg"):
+            first.with_name(name).write_bytes(name.encode())
+        operation = library.rename([first])["operation_id"]
+        later = library.rename([last])["operation_id"]
+        controller = Mock()
+        window = controller._window
+        window.database_writer_state = "ready"
+        window._safe_mode = False
+        window._has_active_job.return_value = False
+        window._session_factory = library.service.session_factory
+        window.track_menu_controller.server_change_blocker.return_value = None
+        confirm = Mock(return_value=False)
+        monkeypatch.setattr(rename, "confirm_write", confirm)
+        with using_catalog(load_catalog(language)):
+            rename.FilenameRenameController._undo_filename_change(controller, operation)
+        spec = spec_from_legacy(confirm.call_args.args[1])
+        # The dialog shows the first four notes before the user asks for the full list.
+        note = next(note for note in spec.filename_notes[:4] if "Song 2" in note)
+        assert "Coastlines" in note and "cover.jpg" in note
+        assert {"en": "without", "de": "ohne", "fr": "sans", "es": "sin"}[language] in note
+        assert ("The picture is still in x." in note) == (language == "en")
+        if language == "en":
+            writer = Mock()
+            result = library.service.undo_filename_rename(operation)
+            writer.run_operation.return_value = result
+            receipt = rename.FilenameRenameController._server_rename_receipt(
+                controller, writer, "library.rename.undo", {"operation_id": operation}
+            )
+            assert receipt.operation_id == result["operation_id"] != operation
+            assert receipt.folder_image_notes == (note,)
+            for response, requested in (
+                ({**result, "operation_id": operation}, operation),
+                ({**result, "parent_operation_id": later}, operation),
+                ({**result, "parent_operation_id": later}, later),
+            ):
+                writer.run_operation.return_value = response
+                with pytest.raises(rename.FilenameRenameError):
+                    rename.FilenameRenameController._server_rename_receipt(
+                        controller, writer, "library.rename.undo", {"operation_id": requested}
+                    )
+
+
 def test_filename_changed_case_announced_and_large_preview_uses_window(qtbot, monkeypatch):
     from dataclasses import replace
 

@@ -376,7 +376,9 @@ def longest_checkpoint(plan: FilenameRenamePlan) -> int:
                 most(
                     move.source.path if undo else move.target_path,
                     move.source.size_bytes,
-                    move.source.sha256_hex,
+                    # A whole-library preview has no song digest yet. Budget the
+                    # same 64 characters as the verified copy will require.
+                    move.source.sha256_hex or "0" * 64,
                 )
                 for move in plan.moves
             ]

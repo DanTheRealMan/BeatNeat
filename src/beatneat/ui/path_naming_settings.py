@@ -3,7 +3,7 @@ may hold and the live example."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from functools import partial
 from pathlib import PureWindowsPath
@@ -115,6 +115,9 @@ DISPLAYS = (
     ),
     DeferredDisplayRow("namingPartsPicker", words.NAMING_PARTS.text, caption=words.NAMING_PARTS),
     DeferredDisplayRow("namingWritePolicyNote", "Write policy"),
+    DeferredDisplayRow(
+        "renameWholeLibraryButton", words.WHOLE_PREVIEW.text, caption=words.WHOLE_PREVIEW
+    ),
     DeferredDisplayRow("playlistCheckNowRow", "Check for new playlists now"),
 )
 # 0.8.64: when the playlist index checks the whole library (playlist_index_check_mode).
@@ -167,8 +170,23 @@ class NamingPartsPicker(QWidget):
 
 
 class PathNamingSettingsGroup(QObject):
-    def __init__(self, settings: UserSettings, *, parent: QObject | None = None) -> None:
+    def __init__(
+        self,
+        settings: UserSettings,
+        *,
+        parent: QObject | None = None,
+        rename: Callable[[], None] | None = None,
+    ) -> None:
         super().__init__(parent)
+        self.rename_whole = QPushButton(words.WHOLE_OPEN())
+        self.rename_whole.setObjectName("renameWholeLibraryButton")
+        self.rename_whole.setToolTip(words.WHOLE_TIP())
+        self.rename_whole.setAccessibleName(words.WHOLE_OPEN())
+        self.rename_whole.setAccessibleDescription(words.WHOLE_TIP())
+        if rename is not None:
+            self.rename_whole.clicked.connect(rename)
+        else:
+            self.rename_whole.setEnabled(False)
         self.naming_preset_setting = QComboBox()
         self.naming_preset_setting.setObjectName("namingPresetComboBox")
         self.naming_preset_setting.addItem(words.NAMING_KEEP(), KEEP_CURRENT_PATH_MODE)
@@ -331,6 +349,7 @@ class PathNamingSettingsGroup(QObject):
         form.addRow(words.NAMING_EXAMPLE(), self.naming_pattern_preview)
         form.addRow(words.NAMING_PARTS(), self.parts_picker)
         form.addRow("Write policy", self.write_policy)
+        form.addRow(words.WHOLE_PREVIEW(), self.rename_whole)
         # 0.8.64: the window's check for new playlists takes the button and the status line
         # (``ui/playlist_check_controller.py``) once the rows are in the window.
         controller = getattr(

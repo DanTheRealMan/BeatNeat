@@ -23,6 +23,7 @@ from beatneat.application.settings_profile import (
     V0779B_PROFILE_FIELDS,
     V0840CXM_PROFILE_FIELDS,
     V0940_DISC_TITLE_PROFILE_FIELDS,
+    V0960_CONDUCTOR_PROFILE_FIELDS,
 )
 from beatneat.config import UserSettings
 from beatneat.db.engine import create_database, create_session_factory
@@ -54,6 +55,7 @@ _CHANGED: dict[str, Any] = {
     "credit_model_composer_names": "Leroy Anderson",
     "fill_missing_disc_titles": True,
     "classical_work_tags": True,
+    "fill_missing_conductor": True,
 }
 
 
@@ -101,7 +103,12 @@ def test_every_setting_has_a_row_a_reference_and_details() -> None:
     assert (
         {row.field for row in ROWS}
         == set(_CHANGED)
-        == set(V0779B_PROFILE_FIELDS | V0840CXM_PROFILE_FIELDS | V0940_DISC_TITLE_PROFILE_FIELDS)
+        == set(
+            V0779B_PROFILE_FIELDS
+            | V0840CXM_PROFILE_FIELDS
+            | V0940_DISC_TITLE_PROFILE_FIELDS
+            | V0960_CONDUCTOR_PROFILE_FIELDS
+        )
     )
     for row in ROWS:
         reference = SETTINGS_BY_FIELD[row.field]
@@ -167,6 +174,7 @@ def test_the_rows_follow_the_release_rule_rows_save_and_reload(qtbot: Any, tmp_p
             "Albums and releases · Advanced  \N{RIGHTWARDS ARROW}  Discogs proposal cover",
         ),
         ("disc subtitle", "Albums and releases · Advanced  \N{RIGHTWARDS ARROW}  Disc titles"),
+        ("conductor", "Tags and names · Advanced  \N{RIGHTWARDS ARROW}  Fill missing conductor"),
         ("orchestra", "Tags and names · Advanced  \N{RIGHTWARDS ARROW}  Classical artist"),
         ("lyricist", "Tags and names · Advanced  \N{RIGHTWARDS ARROW}  Work relationships"),
         (

@@ -18,10 +18,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mutagen.id3 import ID3
 from PySide6.QtCore import QThread
-from PySide6.QtWidgets import QMessageBox, QPushButton
+from PySide6.QtWidgets import QPushButton
 from tests.ui.test_main_window import _ONE_PIXEL_PNG
+from tests.ui.test_v0865_review_saved_cover_writes import _bulk_apply
 from tests.ui.test_v0865_review_saved_covers import (
     _choose_cover,
     _cover_decisions,
@@ -50,45 +50,6 @@ def _approve_with_covers(qtbot: Any, tmp_path: Path, names: tuple[str, ...]) -> 
         window.findChild(QPushButton, "approveProposalButton").click()
         assert _state(window, song) == "Approved · Cover"
     return session_factory, songs, window
-
-
-def _bulk_apply(
-    qtbot: Any,
-    monkeypatch: pytest.MonkeyPatch,
-    window: MainWindow,
-    songs: list[Path],
-    *,
-    when_noted: Callable[[], None],
-) -> None:
-    """Apply the songs' tags in one Bulk Apply. ``when_noted`` runs once, as Review's refresh
-    first names the written files, just before the saved covers start waiting (a job that
-    starts after the write, as the automatic Plex step does)."""
-
-    controller = window.artwork_apply_controller
-    original = controller.note_confirmed_bulk_covers
-    noted = False
-
-    def noting(paths: Any, covers: Any) -> None:
-        nonlocal noted
-        if not noted:
-            noted = True
-            when_noted()
-        original(paths, covers)
-
-    monkeypatch.setattr(controller, "note_confirmed_bulk_covers", noting)
-    monkeypatch.setattr(
-        QMessageBox, "question", lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes
-    )
-    _select(window, tuple(_row_of(window, song) for song in songs))
-    window.findChild(QPushButton, "applySelectedChangesButton").click()
-    qtbot.waitUntil(
-        lambda: (
-            window._file_mutation_thread is None
-            and all(str(ID3(song).get("TIT2")) == f"Quiet Harbour {song.stem}" for song in songs)
-        ),
-        timeout=60_000,
-    )
-    qtbot.waitUntil(lambda: noted, timeout=10_000)
 
 
 def _waits(session_factory: Any, song: Path) -> bool:

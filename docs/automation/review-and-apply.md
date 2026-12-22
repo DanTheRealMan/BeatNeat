@@ -53,6 +53,25 @@ number in each manifest's `managed_values.classical_tags`. The values come from 
 MusicBrainz relationships for the approved recording. Execute refuses a confirmation whose exact
 values have changed. The same setting and manifest behavior apply to MCP, HTTP and CLI.
 
+Enable [Fill missing conductor](../user-guide/review-and-apply.md#fill-missing-conductor)
+with `settings.update` and `{"changes":{"fill_missing_conductor":true}}`. It defaults to
+false and works independently of classical work tags. Check `conductors` in
+`review.apply.preview`, `review.apply.bulk_preview` and their execute results. Each
+planned row gives the `path`, `status` and `reason`. For a `ready` row, show the
+`recording_id`, proposed `value` and any different `credited_name`. A recording
+without a linked work can qualify. An existing value stays in place.
+When conductor rows are present, `conductor_counts.retired` counts songs whose approved
+recording MusicBrainz no longer has. Show the `retired` reason and check the identification
+in Review before trying another lookup.
+For a skipped `conflict` row, display its `reason`. If available, the optional
+`conflict` code distinguishes a protected field, a spelling choice or ambiguous
+[recording credits](tags-names-and-identifiers.md#fill-missing-disc-titles-sort-names-and-artist-lists).
+
+The optional `managed_values.conductor` binds the name, approval and recording evidence
+to the manifest. A changed plan requires a fresh preview. Approving your own values
+and running Full Auto both skip this addition. For an earlier applied approval,
+use [Fill](tags-names-and-identifiers.md#fill-missing-disc-titles-sort-names-and-artist-lists).
+
 A changed song needs a local [recording check](../user-guide/review-and-apply.md#what-apply-writes)
 before Apply. Full Auto also checks the song before combining a cover and tags. A conflict
 with another program keeps the `source_changed` refusal and asks you to close the program
@@ -1133,6 +1152,66 @@ be reviewed and approved separately; no recheck operation authorizes or writes m
 
 ## Filename-only renames
 
+### Rename the whole library
+
+Use a separate preview when you want every saved Library folder. The pattern comes
+from Settings. No call accepts a selection, a replacement path or a new pattern.
+
+1. Start `library.rename.batch.preview` with `{}`. Follow the run with `operations.runs.get`.
+   Check the finished result's `songs` and `albums` counts for `move`, `unchanged`,
+   `held` and `unavailable`. Review `playlist_count` and compare `recovery` with
+   `copy_recovery`. The forecast reserves no space. `read_bytes` is the size of
+   one read of every moving song. Preview skips full song reads. `estimate_seconds`
+   is null until a recent run with the box off has measured a rate for the same
+   saved folders. Continuing a stopped preview starts a fresh inventory.
+2. Read `library.rename.batch.items` with the result's `preview_id`. The first page
+   starts at `offset` 0. Increase the offset by the number of returned `items` until
+   you reach `total`. The default `limit` is 100 and the maximum is 500. Use `kind`
+   to see `all` songs, one of the four song groups, `playlists` or `warnings`.
+   Group rows by `album_key` within a preview. Different folders can have albums
+   with the same label. Filters change only the display. When a playlist names
+   songs moving in several albums, group the `warnings` rows by `shared_playlist`
+   across pages. Each row names one held album. For up to 256 songs, offer a
+   separate selected Rename of all those albums. Larger groups stay in place.
+   Read `copy_reason` for each album that needs
+   copies even with the box off. Examples include tracked lyric exports,
+   a change only to the case of a folder name and moves with over 1,024 files.
+   The separate limit of 256 songs per album still applies.
+3. Show the plan and ask whether to keep a copy of every moving song. With the box off,
+   use the result's `confirmation_id` and `keep_copies` false. This keeps copies where
+   the preview requires them. With the box on, pass `copy_confirmation_id` as
+   `confirmation_id` and set `keep_copies` to true. A null ID rules out that choice.
+   The first accepted `library.rename.batch.execute` consumes both choices.
+4. Follow the execution run. Use `operations.runs.pause`, `operations.runs.resume` or
+   `operations.runs.cancel`. Cancel leaves completed albums in place. An acknowledged
+   cancellation survives a restart and closes the run to Continue. Continue
+   reconciles each recorded transaction before starting unfinished albums. Check
+   `progress.position` for completed song bytes and `progress.eta_seconds` for
+   time left once the first albums give a measured rate. Read the pages
+   again for each album's `operation_id` and any reason it could not finish. The
+   preview status stays fixed. Check `library.rename.undo.preview` before
+   calling `library.rename.undo` for that album. Without a copy, Undo requires the
+   unchanged file at its new path.
+
+For example, use the terminal with the IDs from your own preview. Wait for the preview
+to finish and check **all** relevant pages before the last command. This example
+assumes the person asked to keep copies of all moving songs.
+
+```powershell
+uv run beatneat automation call library.rename.batch.preview
+uv run beatneat automation call library.rename.batch.items --input '{"preview_id":"<preview id>","kind":"move","limit":100}'
+uv run beatneat automation call library.rename.batch.execute --input '{"confirmation_id":"<copy confirmation id>","keep_copies":true}'
+```
+
+The authenticated HTTP routes use POST under `/v1/library/rename/batch/` with
+`preview`, `items` and `execute`. MCP offers `library_rename_batch_preview`,
+`library_rename_batch_items` and `library_rename_batch_execute`. An AI app allowed
+only to look and prepare can preview and page. Only an app allowed to apply
+changes can start the moves. Unused confirmations expire after
+`operation_run_retention_days`. A later preview clears expired unclaimed pages.
+
+### Rename selected songs
+
 `library.rename.preview` applies the currently saved Track naming convention to 1-256 exact
 inventory paths and returns every safe source/target pair plus a `preview_id`. Its `unchanged_count`
 reports tracks that need no rename; `skipped_count` and `skipped` report occupied or ambiguous
@@ -1158,9 +1237,9 @@ events appear in `history.list` under `filename_transactions`. This is independe
 approval because it does not apply metadata proposals.
 
 The desktop Apply control prefers selected proposal rows and uses selected Library rows only when no
-proposal row is selected. Automation transports have no selection fallback: every MCP tool, HTTP
-route, and CLI call requires the exact `paths` array, keeping their scope explicit and behaviorally
-identical. Flat naming templates produce a filename in the source file's current directory.
+proposal row is selected. For selected songs, each automation transport requires the exact
+`paths` array at preview and execution. Flat naming templates produce a filename in the
+source file's current directory.
 
 Folder-bearing templates produce a path relative to the saved library root. This placement rule is
 shared by Review Apply, filename-only Rename, bulk Apply, CLI, HTTP API, and MCP; no transport can
@@ -1660,6 +1739,28 @@ file started from exactly its before bytes after the Apply's first recovery even
 Apply's new name must not exist, or must hold the file that later write moved there. The paths
 compare as one file whether a journal spells the file by its mapped drive or its UNC path
 ([superseded after promotion](safety-model.md#superseded-after-promotion)).
+
+### Leave an interrupted album where it is
+
+For a whole-library move or Undo in `RECOVERY_REQUIRED`, pass one `operation_id` from
+`history.recovery_attention` to `history.recovery_attention.keep_album_move.preview`.
+Show the person every entry in `locations`, including its message, source and target.
+Each file can be at the original, destination or temporary name, at both names or
+at neither. The check also reports a mismatch or an unreachable drive.
+
+Only after the person confirms, call `history.recovery_attention.keep_album_move`
+with that `operation_id` and the latest single-use `confirmation_id`. An optional
+`note` can contain up to 500 characters. Preview again after ten minutes, a failed
+confirmation or a change of location. Both calls need the Library writer. The
+decision permanently closes the entry and returns `outcome` of `kept` and
+`media_changed` of `false`. It grants no permission to move or repair a file.
+
+Use `automation call` with those operation names. The authenticated HTTP routes
+are `POST /v1/history/recovery-attention/keep-album-move/preview` and
+`POST /v1/history/recovery-attention/keep-album-move`. The MCP tools are
+`history_recovery_attention_keep_album_move_preview` and
+`history_recovery_attention_keep_album_move`. An app limited to preparation
+can request only the preview.
 
 ### Check and resolve
 

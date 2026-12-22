@@ -15,6 +15,7 @@ Over a real database, with a fake operation that saves its position after every 
 
 from __future__ import annotations
 
+import socket
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -245,6 +246,117 @@ def test_cancel_a_paused_run_discards_its_saved_position(engine) -> None:  # typ
     with pytest.raises(ValueError):
         manager.resume(run_id)
     manager.stop()
+
+
+def test_local_cancel_is_durable_before_the_next_safe_point(engine: Any, tmp_path: Path) -> None:
+    """Take a snapshot while the worker is still in an item, then restart from that snapshot."""
+
+    work = CheckpointedWork()
+    owner = _manager(engine, work)
+    other = _manager(engine, CheckpointedWork())
+    snapshot = create_database(tmp_path / "at-cancel.sqlite3")
+    restarted = None
+    try:
+        run_id = owner.submit(OPERATION, {}, transport="http")["run_id"]
+        assert work.reached.wait(10)
+        assert _until(lambda: _stored(engine, run_id).result == {CHECKPOINT_KEY: {"next": 1}})
+        with pytest.raises(ValueError, match="displayed job has changed"):
+            owner.cancel(run_id, running_segment=2)
+        assert _stored(engine, run_id).control is None
+        assert owner.cancel(run_id, running_segment=1)["outcome"] == "requested"
+        pending = _stored(engine, run_id)
+        assert pending.status == "running" and pending.control == "cancel"
+        assert owner.cancel(run_id)["outcome"] == "requested"
+        assert other.pause(run_id)["outcome"] == "already_cancelling"
+        with engine.connect() as source, snapshot.connect() as target:
+            source.connection.driver_connection.backup(target.connection.driver_connection)
+
+        work.step()
+        assert _until(lambda: _stored(engine, run_id).status == "cancelled")
+        assert work.seen == [0]
+        assert _stored(engine, run_id).result == {"stopped": True, "done": 1}
+
+        restarted = _manager(snapshot, CheckpointedWork(), process_exists=lambda _pid: False)
+        # The desktop can discover the dead owner before server startup recovery.
+        for after_recovery in (False, True):
+            if after_recovery:
+                assert restarted.recover_interrupted() == []  # no interrupted runs to report
+            seen = restarted.document(run_id)
+            assert seen["status"] == seen["stop_reason"] == "cancelled"
+            assert not seen["controls"]["continue"] and not seen["controls"]["resume"]
+            with pytest.raises(ValueError, match="cancelled"):
+                restarted.resume(run_id)
+            with snapshot.connect() as connection:
+                cards = OperationRunRepository(connection).home_run_cards(
+                    interrupted_since="2000-01-01T00:00:00+00:00",
+                    host=socket.gethostname(),
+                    process_exists=lambda _pid: False,
+                )
+                assert run_id not in {card.run_id for card in cards}
+        stored = _stored(snapshot, run_id)
+        assert stored.status == "cancelled" and stored.control is None
+        assert stored.result is None
+    finally:
+        work.gated = False
+        work.step(ITEMS)
+        owner.stop()
+        other.stop()
+        if restarted is not None:
+            restarted.stop()
+        snapshot.dispose()
+
+
+@pytest.mark.parametrize("checkpoint_only", [False, True])
+def test_recovering_an_abandoned_segment_honours_a_stored_cancel(
+    engine: Any, checkpoint_only: bool
+) -> None:
+    run_id = "e" * 32
+    stamp = "2026-01-01T00:00:00+00:00"
+    with engine.begin() as connection:
+        repository = OperationRunRepository(connection)
+        assert repository.insert(
+            run_id=run_id,
+            operation="library.tempo_key.batch.measure" if checkpoint_only else OPERATION,
+            lane=None,
+            status="running" if checkpoint_only else "queued",
+            transport="http",
+            arguments={},
+            items=[],
+            owner="old",
+            owner_process_id=123,
+            now=stamp,
+        )
+        stale = repository.get(run_id)
+        assert stale is not None
+        assert repository.request_control(run_id, "cancel", segment=1, now=stamp)
+        continuation = {
+            "run_id": "f" * 32,
+            "operation": stale.operation,
+            "lane": None,
+            "status": "queued",
+            "transport": "http",
+            "arguments": {},
+            "items": [],
+            "owner": "new",
+            "owner_process_id": 456,
+            "progress": {"resumed_from": run_id},
+            "continues": run_id,
+        }
+        # Another client prepared Continue from a stale observation of that dead owner.
+        assert not repository.insert(**continuation)
+        if checkpoint_only:
+            # The observation and Cancel can have exactly the same timestamp.
+            assert not repository.persist_interrupted_checkpoint(stale)
+            current = repository.get(run_id)
+            assert current is not None
+            assert repository.persist_interrupted_checkpoint(current)
+        else:
+            assert repository.mark_interrupted(keep_owner="new") == []
+        stored = repository.get(run_id)
+        assert stored is not None
+        assert stored.status == stored.stop_reason == "cancelled"
+        assert stored.control is None
+        assert not repository.insert(**continuation)
 
 
 def test_cancel_an_interrupted_run_is_a_record_and_continue_is_refused(engine) -> None:  # type: ignore[no-untyped-def]

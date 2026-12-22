@@ -131,7 +131,11 @@ def test_both_journals_extend_saved_positions_including_disabled_connections(tmp
     engine = create_database(path)
     old = "0179_playlist_file_events"
     original = {"file_transaction_events": 23}
-    journals = {"album_cover_file_events": 0, "reviewed_sidecar_settlement_events": 0}
+    journals = {
+        "album_cover_file_events": 0,
+        "reviewed_sidecar_settlement_events": 0,
+        "album_move_events": 0,
+    }
     try:
         engine.dispose()
         command.downgrade(config, old)

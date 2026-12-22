@@ -323,6 +323,21 @@ def test_no_document_shows_a_rule_code(document: Path) -> None:
     assert RULE_CODE_SPAN.findall(raw) == []
 
 
+def test_changelog_archive_navigation_follows_real_versions() -> None:
+    from scripts.docs_split import ARCHIVES, CHANGELOG
+
+    current = (PROJECT_ROOT / CHANGELOG).read_text(encoding="utf-8")
+    for index, archive in enumerate(ARCHIVES):
+        page = (PROJECT_ROOT / archive.page).read_text(encoding="utf-8")
+        if index:
+            newer = ARCHIVES[index - 1]
+            link = f"Newer: [{newer.label}]({Path(newer.page).name})"
+            assert page.count(link) == 2
+        else:
+            assert f"({archive.page})" in current
+            assert page.count("Newer: [Recent releases](../../CHANGELOG.md)") == 2
+
+
 def test_the_rule_code_check_reads_inside_code_spans(tmp_path: Path) -> None:
     page = tmp_path / "page.md"
     page.write_text(

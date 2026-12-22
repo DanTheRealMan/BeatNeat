@@ -164,13 +164,20 @@ class _Transport:
                 assert self.cancel_gate.wait(_WAIT_MS / 1000)
             if self.cancel_answer == "crash":
                 raise RuntimeError("transport broke")
-            if self.cancel_answer == "exiting":
-                detail = json.dumps({"detail": "The server is already exiting; start it again."})
+            if self.cancel_answer in ("exiting", "legacy_exiting"):
+                legacy = self.cancel_answer == "legacy_exiting"
+                detail = json.dumps(
+                    {
+                        "detail": "The server is already exiting; start it again."
+                        if legacy
+                        else "Shutdown started."
+                    }
+                )
                 raise urllib.error.HTTPError(
                     request.full_url,
                     400,
                     "Bad Request",
-                    {},  # type: ignore[arg-type]
+                    {} if legacy else {"X-BeatNeat-Error": "writer_exiting"},  # type: ignore[arg-type]
                     io.BytesIO(detail.encode("utf-8")),
                 )
             cancelled = self.drain_requested.is_set()
@@ -1062,8 +1069,9 @@ def test_the_keyboard_never_cancels_the_drain(
     assert not window.writer_lease_controller._drain_cancel_runner.busy and transport.cancels() == 0
 
 
+@pytest.mark.parametrize("answer", ["exiting", "legacy_exiting"])
 def test_a_stopped_wait_offers_the_cancel_and_an_exiting_server_refuses_it(
-    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str
 ) -> None:
     window, writer, _lease, _threads, transport = _window(qtbot, tmp_path)
     _publish(tmp_path)
@@ -1075,7 +1083,7 @@ def test_a_stopped_wait_offers_the_cancel_and_an_exiting_server_refuses_it(
     [box] = _notices(window, "writerTakeoverNotice")
     button = _cancel_button(box)
     assert button is not None
-    transport.cancel_answer = "exiting"
+    transport.cancel_answer = answer
 
     button.click()
     _cancel_idle(qtbot, window)

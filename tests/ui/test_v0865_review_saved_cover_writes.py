@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from mutagen import MutagenError
 from mutagen.id3 import ID3
 from PySide6.QtCore import QThread
 from PySide6.QtWidgets import QMessageBox, QPushButton
@@ -77,13 +78,21 @@ def _bulk_apply(
     )
     _select(window, tuple(_row_of(window, song) for song in songs))
     window.findChild(QPushButton, "applySelectedChangesButton").click()
-    qtbot.waitUntil(
-        lambda: (
-            window._file_mutation_thread is None
-            and all(str(ID3(song).get("TIT2")) == f"Quiet Harbour {song.stem}" for song in songs)
-        ),
-        timeout=60_000,
-    )
+
+    def titles_written() -> bool:
+        if window._file_mutation_thread is not None or window._artwork_mutation_thread is not None:
+            return False
+        try:
+            return all(str(ID3(song).get("TIT2")) == f"Quiet Harbour {song.stem}" for song in songs)
+        except OSError:
+            return False
+        except MutagenError as error:
+            # Mutagen wraps a failed open. A malformed tag should still fail the test.
+            if isinstance(error.__cause__, OSError):
+                return False
+            raise
+
+    qtbot.waitUntil(titles_written, timeout=60_000)
     qtbot.waitUntil(lambda: noted, timeout=10_000)
 
 

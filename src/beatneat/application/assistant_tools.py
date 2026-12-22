@@ -28,6 +28,7 @@ from typing import Any, Final, Literal, Protocol
 
 from beatneat.application.settings_profile import _MACHINE_LOCAL_FIELDS
 from beatneat.domain.assistant import AssistantPrivacy, ToolCall, ToolResult, ToolSpec
+from beatneat.domain.conductor import ConductorPlan
 from beatneat.security import is_sensitive_key
 
 # The read-only catalogue operations the Assistant may call, and nothing else. A test checks each
@@ -1049,7 +1050,12 @@ class AssistantToolbox:
                 confirmation_id,
                 Path(manifest["backup_path"]),
                 tuple(
-                    (key.replace("_", " ").capitalize(), json.dumps(value, ensure_ascii=False))
+                    (
+                        key.replace("_", " ").capitalize(),
+                        ConductorPlan.from_document(value).description
+                        if key == "conductor"
+                        else json.dumps(value, ensure_ascii=False),
+                    )
                     for key, value in manifest["managed_values"].items()
                     if value is not None and value != []
                 ),

@@ -206,6 +206,57 @@ def test_provider_artist_alias_graph_persists_names_by_stable_identity(tmp_path:
     assert reverse_aliases == ()
 
 
+def test_only_a_newer_answer_can_refresh_a_provider_artist_spelling(tmp_path: Path) -> None:
+    tick = datetime(2026, 8, 31, tzinfo=UTC)
+    factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
+    with factory.begin() as session:
+        inventory = InventoryRepository(session).upsert_discovered_file(
+            path=tmp_path / "song.mp3", size_bytes=10, modified_time_ns=20, status="ok"
+        )
+        work = IdentificationWorkRepository(session)
+        work.attach_fingerprint(
+            inventory_record_id=inventory.id,
+            fingerprint_payload="fingerprint",
+            duration_seconds=10,
+            generated_at=tick,
+        )
+        run_id = work.begin_identification_run(
+            inventory_record_id=inventory.id,
+            resolver_version="1",
+            scoring_policy_version="conservative-v1",
+            now=tick,
+        ).id
+
+    def answer(at: datetime, spelling: str) -> tuple[str, ...]:
+        with factory.begin() as session:
+            work = IdentificationWorkRepository(session)
+            work.store_provider_result(
+                identification_run_id=run_id,
+                provider_lookup_job_id=None,
+                provider="musicbrainz",
+                result_kind="recording",
+                external_id="recording",
+                payload={
+                    "artist_identities": [
+                        {"artist_id": "group", "credited_name": "A and B", "aliases": [spelling]}
+                    ]
+                },
+                from_cache=False,
+                retrieved_at=at,
+            )
+            return work.provider_artist_aliases(
+                provider="musicbrainz", provider_artist_ids=("group",)
+            )
+
+    # The last spelling in one answer wins. Separate answers can arrive out of order,
+    # even with an identical retrieval time supplied by the provider's clock.
+    assert answer(tick, "A & B") == ("A & B",)
+    assert answer(tick, "A + B") == ("A & B",)
+    assert answer(tick - timedelta(microseconds=1), "A + B") == ("A & B",)
+    assert answer(tick + timedelta(microseconds=1), "A + B") == ("A + B",)
+    assert answer(tick, "A & B") == ("A + B",)
+
+
 def test_provider_artist_alias_reverse_lookup_requires_one_stable_identity(tmp_path: Path) -> None:
     now = datetime(2026, 9, 1, tzinfo=UTC)
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))

@@ -86,6 +86,7 @@ One row per Library file that the full decode check verified: what decoding it f
 | `findings_document` | `TEXT` (JSON) | yes | The findings behind the verdict, as a JSON list of `code`, `severity` (`damage` or `attention`) and `text` in plain words. |
 | `verified_at` | `VARCHAR(40)` | yes | When the file was verified (UTC, ISO 8601 text). |
 | `verify_seconds` | `FLOAT` | no | How long the decode took, in seconds. |
+| `generation` | `INTEGER` | yes | Number of the full decode save. A sensitivity change can update only the generation it read. Stream checks and run credits keep that number. Existing rows start at zero. *Default: `0`.* |
 
 **JSON fields of `measurement_document`**
 
@@ -656,6 +657,7 @@ One remembered file and its latest result in **Files that changed by themselves*
 | `observed_size` | `INTEGER` | no | Size of a different file version waiting for agreement. |
 | `observed_mtime_ns` | `INTEGER` | no | Modification time of that save in nanoseconds. |
 | `observed_sha256` | `BLOB` | no | Whole-file SHA-256 of the file version waiting for agreement. |
+| `generation` | `INTEGER` | yes | Number of the save or verified path change. A filter approval excludes later generations, including on Continue. Existing rows start at zero. *Default: `0`.* |
 
 **Keys, indexes and triggers**
 

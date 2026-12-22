@@ -168,7 +168,7 @@ def _recovery_spec(
                 ),
             ),
         )
-        if check_and_resolve is not None
+        if check_and_resolve is not None and any(not item.album_move for item in report.items)
         else ()
     )
     return BannerSpec(

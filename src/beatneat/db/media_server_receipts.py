@@ -6,7 +6,7 @@ import json
 import re
 from collections.abc import Sequence
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import batched
 from pathlib import PurePath, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Literal
@@ -15,6 +15,7 @@ from sqlalchemy import column, select, text
 from sqlalchemy import table as sql_table
 from sqlalchemy.orm import Session, sessionmaker
 
+from beatneat.application import move_without_copy
 from beatneat.application.artist_image_transactions import ArtistFolderPlan, artist_image_store
 from beatneat.application.artwork_mutation import (
     ArtworkMutationError,
@@ -52,6 +53,7 @@ from beatneat.db.media_repair_journal import (
     MP2_CONTAINER_SPEC,
     RIFF_MP3_REPAIR_SPEC,
 )
+from beatneat.db.move_journal import MoveJournal
 from beatneat.db.plex_repair_journal import JournalEntry, JournalSpec, RepairJournal, fold_entry
 from beatneat.db.rehearsal import active_rehearsal
 
@@ -82,6 +84,7 @@ _JOURNAL_KEYS = {
     "file_transaction_events": "operation_id",
     "bulk_file_transaction_events": "operation_id",
     "filename_rename_events": "operation_id",
+    "album_move_events": "operation_id",
     "artwork_transaction_events": "operation_id",
     "artist_image_events": "operation_id",
     "playlist_file_events": "operation_id",
@@ -126,6 +129,8 @@ def media_changes_for_operation(
                 return _bulk_changes(session, reader, operation_id)
             if table == "filename_rename_events":
                 return _filename_changes(session, reader, operation_id)
+            if table == "album_move_events":
+                return _album_changes(reader, operation_id)
             if table == "artwork_transaction_events":
                 return _artwork_changes(session, reader, operation_id)
             if table == "artist_image_events":
@@ -185,6 +190,7 @@ _WRITER_OF_JOURNAL = {
     "file_transaction_events": "metadata",
     "bulk_file_transaction_events": "metadata",
     "filename_rename_events": "rename",
+    "album_move_events": "rename",
     "artwork_transaction_events": "artwork",
     "lossless_conversion_events": "conversion",
     FORMAT_CONVERSION_SPEC.table: "conversion",
@@ -530,6 +536,86 @@ def _filename_changes(
             source = _media_path(str(companion.source.path), protected)
             target = _media_path(str(companion.target_path), protected)
             changes.extend(_movement(source, target, not companion.copy, undo))
+    return _distinct(changes)
+
+
+def _committed_album(store: MoveJournal, operation: str) -> move_without_copy._Journaled:
+    """Verify stored evidence without opening, hashing or testing a live file."""
+    stored = store.load(operation)
+    if (
+        stored is None
+        or len(stored.events) != stored.member_count + 2
+        or stored.events[0].phase != "INTENT"
+        or stored.last.phase != "COMMITTED"
+        or stored.ordinals("MEMBER_MOVED") != frozenset(range(stored.member_count))
+        or stored.kind != stored.document["kind"]
+    ):
+        raise ValueError("The album move has no complete commit.")
+    checked = move_without_copy._decode(stored)
+    plan = checked.plan
+    if (
+        plan.run_id != stored.run_id
+        or plan.album_key != stored.album_key
+        or not plan.library_root.is_absolute()
+        or any(
+            str(member.source) == str(member.target)
+            or not member.source.is_relative_to(plan.library_root)
+            or not member.target.is_relative_to(plan.library_root)
+            or member.identity.sha256_hex not in ("", checked.hashes[member.ordinal])
+            for member in plan.members
+        )
+    ):
+        raise ValueError("The album receipt does not match the stored move.")
+    return checked
+
+
+def _album_changes(
+    reader: SessionFactory, operation: str, *, through: int | None = None
+) -> tuple[MediaChange, ...]:
+    """Use the actual direction in each plan. A scan also sees superseded commits."""
+    store = MoveJournal(reader)
+    checked = _committed_album(store, operation)
+    if through is not None and checked.stored.last.sequence != through:
+        return ()
+    parent = checked.stored.parent_operation_id
+    if checked.stored.kind == "undo":
+        if parent is None:
+            return ()
+        original = _committed_album(store, parent)
+        if (
+            original.stored.kind != "move"
+            or checked.plan.album_key != original.plan.album_key
+            or str(checked.plan.library_root) != str(original.plan.library_root)
+            or len(checked.plan.members) != len(original.plan.members)
+        ):
+            return ()
+        # The move can change the object's change time. Undo binds the actual
+        # digest from the intent and reverses both the order and the paths.
+        for new, old in zip(checked.plan.members, reversed(original.plan.members), strict=True):
+            identity = replace(
+                old.identity,
+                changed_ns=new.identity.changed_ns,
+                sha256_hex=original.hashes[old.ordinal],
+            )
+            if (
+                new.kind != old.kind
+                or str(new.source) != str(old.target)
+                or str(new.target) != str(old.source)
+                or new.identity != identity
+            ):
+                return ()
+    elif parent is not None or (
+        through is None and any(phase != "ROLLED_BACK" for _, phase in store.children(operation))
+    ):
+        return ()
+    changes: list[MediaChange] = []
+    fields = _FIELDS.get()
+    for member in checked.plan.members:
+        source = _media_path(str(member.source))
+        target = _media_path(str(member.target))
+        changes.extend(_movement(source, target, True, False))
+        if fields is not None:
+            fields[target] = frozenset()
     return _distinct(changes)
 
 
@@ -1215,6 +1301,9 @@ def _unchecked_paths(session: Session, reader: SessionFactory, event: ScanEvent)
             plan = FilenameRenameEventStore(reader).load_transaction(op)[0].payload
             for member in json.loads(str(plan["plan_document"]))["members"]:
                 possible.extend((member.get("target_path"), member.get("source", {}).get("path")))
+        elif name == "album_move_events":
+            # A conflicting or damaged plan cannot name selective scan targets.
+            return ()
         elif name == "artwork_transaction_events":
             for cover in ArtworkTransactionEventStore(reader).list_events(op):
                 possible.append(cover.payload.get("source_path"))
@@ -1292,6 +1381,8 @@ def _scan_changes(
         return _file_changes(session, reader, op, history=True)
     if name == "filename_rename_events":
         return _filename_changes(session, reader, op, history=True)
+    if name == "album_move_events":
+        return _album_changes(reader, op, through=through)
     if name == "artwork_transaction_events":
         return _artwork_changes(session, reader, op, history=True)
     if name == "artist_image_events":
@@ -1365,9 +1456,10 @@ def verify_scan_receipts(session: Session, events: Sequence[ScanEvent]) -> tuple
             or event.event_type in _ROLLED_BACK
             or event.event_type == "UNDONE"
         )
-        result.append(
-            ScanReceipt(
-                event.operation_id, changes, tuple(moves), written if restores else (), identity
-            )
-        )
+        reread = written if restores else ()
+        if event.journal == "album_move_events":
+            # A whole scan first, then a proved full reread of both mapped
+            # folders, including the one the album left, also on Undo.
+            reread = tuple(path for path, _ in changes)
+        result.append(ScanReceipt(event.operation_id, changes, tuple(moves), reread, identity))
     return tuple(result)

@@ -13,7 +13,7 @@ The 58 operations of this area, generated from the code like the rest of the [op
 | [`library.tags.preview`](#op-library-tags-preview) | writes database |  | — | Preview exact tag edits on the selected Library tracks after turning on Tag editor in Settings. |
 | [`library.tags.names.preview`](#op-library-tags-names-preview) | writes database |  | — | Preview tags from the file and folder names of up to 256 selected tracks. |
 | [`library.tags.apply`](#op-library-tags-apply) | writes media and database |  | `preview_id` | Apply the exact tag editor, name pattern or CSV import preview once. |
-| [`library.tags.release.preview`](#op-library-tags-release-preview) | writes database |  | — | Fill missing disc titles, sort names and artist lists. |
+| [`library.tags.release.preview`](#op-library-tags-release-preview) | writes database |  | — | Fill missing disc titles, sort names, artist lists and conductors. |
 | [`library.tags.batch.preview`](#op-library-tags-batch-preview) | writes database |  | — | Start a resumable preview of one tag edit on any number of selected Library tracks, planned in chunks of 256. |
 | [`library.tags.batch.items`](#op-library-tags-batch-items) | read-only |  | — | Read one page of a large tag edit preview. |
 | [`library.tags.batch.apply`](#op-library-tags-batch-apply) | writes media and database |  | `preview_id` | Write one confirmed large tag edit or fill missing release fields in a resumable run. |
@@ -151,20 +151,24 @@ Returns existing custom text as `custom_fields` using the stored names.
 
 <a id="op-library-tags-release-preview"></a>
 <details>
-<summary><code>library.tags.release.preview</code>: Fill missing disc titles, sort names and artist lists.</summary>
+<summary><code>library.tags.release.preview</code>: Fill missing disc titles, sort names, artist lists and conductors.</summary>
 
-Preview in portions for songs from saved research and the last applied approval on the same album.
+Preview songs from saved research and the last applied approval on the same album.
 
-- **Arguments:** *`navidrome_write_now`*, *`tracks`*, *`whole_library`*. `tracks` with exact
-  `inventory_id` and `path`, or `whole_library` true.
+- **Arguments:** *`conductor_only_manual`*, *`navidrome_write_now`*, *`tracks`*, *`whole_library`*.
+  `tracks` with exact `inventory_id` and `path`, or `whole_library` true.
 - **Result:** a run with progress, Pause and Continue. Read `needs_research_count`, `backup_note`
   and the planned changes before confirming. Page with `library.tags.batch.items`.
 - **Safety:** no new lookup or file write. Only empty fields enabled by `fill_missing_disc_titles`,
-  `fill_missing_sort_names` or `fill_missing_song_artists` are eligible. A collaboration needs the
-  matching MusicBrainz artist IDs already on the song in credit order. See `song_artists` on each
-  page for the names, IDs and reason. Fill never edits the IDs. For MP3 and MP2, Fill writes
-  `TXXX:ARTISTS` in ID3v2.4. It leaves ID3v2.3 lists and the tag version unchanged. Solo credits
-  need no list. Only collaborations can be left out because of the tag version.
+  `fill_missing_sort_names`, `fill_missing_song_artists` or `fill_missing_conductor` are eligible.
+  For conductors, set `conductor_only_manual` to limit additions to songs you approved yourself.
+  Otherwise a Full Auto choice needs a matching fingerprint or exact release position on the
+  original edition. Check `conductor_counts`, including `without_work`, `retired` and `unproven`,
+  and each song's `conductor` credit or reason. A collaboration needs the matching MusicBrainz
+  artist IDs already on the song in credit order. See `song_artists` on each page for the names, IDs
+  and reason. Fill never edits the IDs. For MP3 and MP2, Fill writes `TXXX:ARTISTS` in ID3v2.4. It
+  leaves ID3v2.3 lists and the tag version unchanged. Solo credits need no list. Only collaborations
+  can be left out because of the tag version.
 - **Effect:** writes database.
 - **Interfaces:** MCP `library_tags_release_preview` · HTTP `POST /v1/library/tags/release/preview`
   · terminal `automation call library.tags.release.preview`.

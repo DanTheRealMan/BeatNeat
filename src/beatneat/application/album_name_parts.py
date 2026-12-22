@@ -197,7 +197,10 @@ class _Plan:
 
     def read_titles(self, session: Session) -> None:
         if self.spellings is None:
-            self.spellings = _spellings(tuple(map(str, session.scalars(_ALBUM_TITLES))))
+            shared = _shared_titles(session, self)
+            if shared.spellings is None:
+                shared.spellings = _spellings(tuple(map(str, session.scalars(_ALBUM_TITLES))))
+            self.spellings = shared.spellings
 
 
 @lru_cache(maxsize=2)
@@ -211,6 +214,38 @@ def _spellings(titles: tuple[str, ...]) -> Mapping[str, tuple[str, ...]]:
 
 
 _PLAN: ContextVar[_Plan | None] = ContextVar("beatneat_album_names_plan", default=None)
+_TITLES: ContextVar[dict[tuple[object, Generations], _Plan] | None] = ContextVar(
+    "beatneat_album_titles", default=None
+)
+
+
+@contextmanager
+def shared_album_titles() -> Iterator[None]:
+    """Share the two Library-wide title reads, never an album's vote or its selected songs."""
+    token = _TITLES.set({})
+    try:
+        yield
+    finally:
+        _TITLES.reset(token)
+
+
+def _shared_titles(session: Session, plan: _Plan) -> _Plan:
+    cache = _TITLES.get()
+    if cache is None or plan.generations is None:
+        return plan
+    key = session.get_bind(), plan.generations
+    if key not in cache:
+        cache.clear()
+        cache[key] = _Plan()
+    return cache[key]
+
+
+def matching_album_titles(session: Session, album: str | None) -> tuple[str, ...]:
+    """Every current spelling under the same name, including for a flat Rename pattern."""
+    plan = _Plan()
+    plan.refresh(session)
+    plan.read_titles(session)
+    return (plan.spellings or {}).get(_title_key(_clean(album)), ())
 
 
 @contextmanager
@@ -1779,11 +1814,13 @@ def _approvals(session: Session, plan: _Plan, ids: Sequence[int]) -> Mapping[int
 def _approved_titles(session: Session, plan: _Plan) -> Mapping[str, tuple[int, ...]]:
     """The songs that wait for the tags of an album, by its title."""
 
-    if plan.approved is None:
+    shared = _shared_titles(session, plan)
+    if shared.approved is None:
         found: dict[str, dict[int, None]] = {}
         for title, record_id in session.execute(_APPROVED_TITLES):
             found.setdefault(_title_key(_clean(title)), {})[int(record_id)] = None
-        plan.approved = {title: tuple(ids) for title, ids in found.items()}
+        shared.approved = {title: tuple(ids) for title, ids in found.items()}
+    plan.approved = shared.approved
     return plan.approved
 
 

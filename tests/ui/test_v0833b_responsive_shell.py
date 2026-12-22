@@ -25,6 +25,7 @@ import pytest
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QLabel
 from tests.ui.lazy_pages import build_page
+from tests.ui.progress_wait import wait_for_progress
 
 from beatneat.application.activity_feed import ActivityEntry, ActivityTrack
 from beatneat.application.duplicate_service import DuplicateAnalysisService
@@ -384,7 +385,7 @@ def test_incremental_rendering_builds_rows_a_few_at_a_time(qtbot: Any) -> None:
     assert 0 < len(workspace.rows()) < len(entries)  # the newest rows first, the rest later
     assert first_turn < 0.5
     assert workspace.rows()[0].entry.key == "write:0"
-    qtbot.waitUntil(lambda: not workspace.rendering(), timeout=_WAIT_MS)
+    wait_for_progress(qtbot, lambda: not workspace.rendering(), lambda: workspace._plan_index)
     assert [row.entry.key for row in workspace.rows()] == [entry.key for entry in entries]
 
 

@@ -86,7 +86,8 @@ def test_the_start_up_window_itself_loads_no_sqlite_and_reads_no_database(
     data_dir.mkdir()
     (tmp_path / "cache").mkdir()
     _saved_screen(data_dir / "inventory.sqlite3", "never")
-    save_screen_hint(data_dir, "always", "system", "medium")
+    # Deliberately install an out-of-date copy, as a restored database can have.
+    save_screen_hint(data_dir, "always", "system", "medium", force=True)
     completed = subprocess.run(
         [sys.executable, "-X", "utf8", "-c", _EARLY_START_CHILD, str(tmp_path)],
         capture_output=True,

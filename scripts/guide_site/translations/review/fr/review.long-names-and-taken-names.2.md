@@ -22,6 +22,14 @@ images. Si chaque dossier contient une seule image pour ce rôle et que les fich
 identiques octet par octet, les morceaux peuvent être déplacés. Les deux images restent
 en place et l’ancien dossier est conservé. Une image différente bloque toujours le déplacement.
 
+Si vous annulez une opération « Renommer » qui a copié une pochette, BeatNeat place
+la copie en récupération. L’aperçu indique jusqu’à trois morceaux de l’album qui
+resteraient dans le dossier sans pochette. Il précise où se trouve l’original si les
+deux images sont toujours identiques. Si vous avez ensuite utilisé « Renommer » pour
+déplacer les derniers morceaux dans ce dossier, annulez d’abord ce déplacement pour
+qu’ils gardent leur pochette. Le Mode automatique peut aussi vous demander de le faire
+avant d’annuler « Appliquer ».
+
 **Quand deux albums ont besoin du même dossier.** Supposons que les morceaux de
 *Coastlines* se trouvent dans le dossier *Piers*. « Renommer » et « Application par lot »
 peuvent les déplacer avec leur pochette et mettre les morceaux de *Piers* à leur place.

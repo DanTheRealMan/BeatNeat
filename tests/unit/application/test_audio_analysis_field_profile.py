@@ -26,6 +26,7 @@ from beatneat.application.settings_profile import (
     V0920_PROFILE_FIELDS,
     V0940_PROFILE_FIELDS,
     V0950_PROFILE_FIELDS,
+    V0960_PROFILE_FIELDS,
     SettingsProfileError,
     SettingsProfileService,
 )
@@ -45,7 +46,7 @@ def test_current_profile_carries_analyzed_field_policies(tmp_path: Path) -> None
     profiles.export(source, target)
 
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v112"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v113"
     assert [document["settings"][field] for field in _FIELDS] == [
         "strong_evidence_only",
         "never_change",
@@ -83,6 +84,7 @@ def test_v93_import_preserves_current_analyzed_field_policies(tmp_path: Path) ->
         *V0920_PROFILE_FIELDS,
         *V0940_PROFILE_FIELDS,
         *V0950_PROFILE_FIELDS,
+        *V0960_PROFILE_FIELDS,
     ):
         document["settings"].pop(field)
     target.write_text(json.dumps(document), encoding="utf-8")

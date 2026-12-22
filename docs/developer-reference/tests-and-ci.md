@@ -9,6 +9,54 @@ For a Programs pin update in `installer/programs.py`, verify the versioned HTTPS
 size, SHA-256 and signed asset path, then update the platform pin tests.
 
 <details>
+<summary><strong>Try a conductor search in Kodi, Navidrome and MPD</strong></summary>
+
+Use the same synthetic files for each trial. Only report what you could find after a fresh
+import, with the player version and settings you used.
+
+Use a test laptop with ffmpeg on PATH. Its encoders need to include libmp3lame, FLAC,
+libvorbis, libopus and AAC. From the checkout, run this once in PowerShell.
+
+```powershell
+$samples = Join-Path $env:TEMP "BeatNeat-Conductors"
+uv run --frozen python scripts/conductor_samples.py $samples
+```
+
+Choose a new folder each time. The script refuses an existing one. Import only a complete set
+with `README.txt` and `SHA256SUMS.txt` beside the two libraries. Keep the originals read-only
+for the trials. If you copy the files, compare their SHA-256 hashes with the list.
+
+1. Start with a disposable, empty local library. Turn off online lookups and tag changes.
+   Import only `without`. Repeat with `with` in a second empty library. Keep the settings
+   identical. Importing the parent folder can merge the two copies.
+2. Each library has 18 five-second tones, three per album. Check MP3 with ID3v2.3 and ID3v2.4
+   separately, then FLAC, Ogg Vorbis, Opus and M4A. The album name includes the format.
+3. Check the song details, then try to find the songs by conductor. Record a general text
+   search separately from a conductor filter. A name displayed on a song does not establish
+   that you can search by role.
+
+| Player | What to try in an isolated test setup |
+|---|---|
+| Kodi | In a profile with its own music library and sources, add just the test folder and scan it. Inspect the song credits and try browsing by role. |
+| Navidrome | Use a separate data folder and point the test instance at just the chosen music folder. Scan it, then try the conductor role in a song filter or smart playlist. |
+| MPD | Give the test instance its own music directory and database. Update the database and try listing and finding conductors through a local client. |
+
+The control library should have no conductor. In `with`, check these results for **each**
+format. The conductor name occurs only in the conductor tag.
+
+| Conductor | Tracks to look for |
+|---|---|
+| Mira Dahl | 01 River Suite (Take 1) and 03 Summer Rain |
+| Éva Sol | 02 River Suite (Take 2) |
+
+The first two tracks share a work. Summer Rain has no work tag. Willow House Ensemble should
+remain the song and album artist, with Nora Field as composer. Record the player and client
+versions, settings, format, imported count, names displayed and exact tracks found in each
+library. Note merged or missing tracks and unavailable filters separately.
+
+</details>
+
+<details>
 <summary><strong>Documentation contract</strong></summary>
 
 `docs/business-logic.md` ("How BeatNeat works: business logic and settings") holds the

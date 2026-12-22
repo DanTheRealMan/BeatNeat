@@ -17,6 +17,7 @@ import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QWidget
+from tests.ui.progress_wait import wait_for_progress
 from tests.ui.test_v0869_activity_fresh import _Desk
 from tests.unit.automation.test_v0863_rolled_back_approvals import _library
 from tests.unit.automation.test_v0867_activity_group_undo import apply_one
@@ -25,8 +26,6 @@ import beatneat.ui.activity_wiring as wiring
 from beatneat.application.activity_feed import ActivityEntry
 from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
 from beatneat.ui.activity_workspace import ActivityCallbacks, ActivityWorkspace
-
-_WAIT_MS = 30_000
 
 
 @pytest.fixture(autouse=True)
@@ -143,8 +142,10 @@ def test_many_new_rows_keep_the_reader_and_the_focus_without_holding_the_window(
     _research(desk, 0, 250)
     desk.leave()
     desk.visit()
-    desk.qtbot.waitUntil(
-        lambda: len(desk.page._rows) >= 240 and not desk.page.rendering(), timeout=_WAIT_MS
+    wait_for_progress(
+        desk.qtbot,
+        lambda: len(desk.page._rows) >= 240 and not desk.page.rendering(),
+        lambda: desk.page._plan_index,
     )
     desk.quiet()
     page, area = desk.page, desk.page.scroll_area
@@ -170,7 +171,7 @@ def test_many_new_rows_keep_the_reader_and_the_focus_without_holding_the_window(
     second = apply_one(desk.service, desk.items[1])
     desk.controller.look()
     desk.shows(second)
-    desk.qtbot.waitUntil(lambda: not page.rendering(), timeout=_WAIT_MS)
+    wait_for_progress(desk.qtbot, lambda: not page.rendering(), lambda: page._plan_index)
     desk.qtbot.wait(50)
 
     assert held and held[1] == 1.0, "the rows are built a few at a time, not at once"
@@ -199,7 +200,11 @@ def _page_of_250_with_focus_on(desk: _Desk, index: int) -> tuple[Any, str, int]:
     desk.leave()
     desk.visit()
     page = desk.page
-    desk.qtbot.waitUntil(lambda: len(page._rows) == 250 and not page.rendering(), timeout=_WAIT_MS)
+    wait_for_progress(
+        desk.qtbot,
+        lambda: len(page._rows) == 250 and not page.rendering(),
+        lambda: page._plan_index,
+    )
     desk.quiet()
     row = list(page._rows.values())[index]
     page.scroll_area.ensureWidgetVisible(row, 0, 0)
@@ -218,11 +223,12 @@ def test_near_the_end_of_the_page_the_focused_row_stays_in_view(desk: _Desk, arr
 
     _research(desk, 1000, arrivals)
     desk.controller.look()
-    desk.qtbot.waitUntil(
+    wait_for_progress(
+        desk.qtbot,
         lambda: (
             page._rows.get(key) is not None and not page.rendering() and not desk.controller.reading
         ),
-        timeout=_WAIT_MS,
+        lambda: page._plan_index,
     )
     desk.qtbot.wait(70)
 
@@ -240,9 +246,10 @@ def test_when_the_focused_row_drops_to_the_next_page_the_last_row_left_takes_the
 
     _research(desk, 1000, 9)
     desk.controller.look()
-    desk.qtbot.waitUntil(
+    wait_for_progress(
+        desk.qtbot,
         lambda: key not in page._rows and not page.rendering() and not desk.controller.reading,
-        timeout=_WAIT_MS,
+        lambda: page._plan_index,
     )
     desk.qtbot.wait(70)
 
@@ -265,14 +272,15 @@ def test_a_focused_row_out_of_view_never_pulls_the_list_back(desk: _Desk, focuse
 
     _research(desk, 1000, 9)
     desk.controller.look()
-    desk.qtbot.waitUntil(
+    wait_for_progress(
+        desk.qtbot,
         lambda: (
             reader in page._rows
             and page._rows[reader] is not reading
             and not page.rendering()
             and not desk.controller.reading
         ),
-        timeout=_WAIT_MS,
+        lambda: page._plan_index,
     )
     desk.qtbot.wait(70)
 

@@ -49,6 +49,49 @@ def _loose_pair(music: Path) -> tuple[Path, Path]:
 # -- the duplicates removal --------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("over_limit", [True, False])
+def test_only_the_removal_group_limit_can_retry_a_refused_preview_in_smaller_batches(
+    library: tuple[AutomationService, Path],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    over_limit: bool,
+) -> None:
+    from beatneat.automation import duplicate_copy_operations
+
+    service, music = library
+    filed, copies = _rush(music)
+    paths = [*filed, *copies, *_loose_pair(music)]
+    _scan(service, music)
+    _network(monkeypatch)
+    # The combined preview exceeds the test limit. Each whole component fits on its own.
+    monkeypatch.setattr(duplicate_copy_operations, "MAX_REMOVE_GROUPS", len(filed))
+    preview = DuplicateCopyOperations.preview
+    attempts = []
+
+    def checked_preview(operations: DuplicateCopyOperations, **kwargs: Any) -> dict[str, Any]:
+        attempts.append(len(kwargs["paths"]))
+        if not over_limit and len(attempts) == 1:
+            raise ValueError("These groups require another review.")
+        try:
+            return preview(operations, **kwargs)
+        except ValueError as exc:
+            # A translated explanation must not change whether the batch can split.
+            exc.args = ("Too many copies.",)
+            raise
+
+    monkeypatch.setattr(DuplicateCopyOperations, "preview", checked_preview)
+    plan = service.preview_duplicate_copies_batches(paths, synchronize_plex=False)
+    if over_limit:
+        assert attempts[0] == len(paths)
+        assert sorted(attempts[1:]) == [2, len(filed) + len(copies)]
+        assert plan["batch_count"] == 2 and plan["oversized"] == []
+    else:
+        assert attempts == [len(paths)]
+        assert plan["batch_count"] == 0 and plan["files_removed"] == 0
+        assert plan["oversized"][0]["code"] == "batch_preview_refused"
+        assert plan["oversized"][0]["item_count"] == len(paths)
+    assert all(path.is_file() for path in paths)
+
+
 def test_a_planned_removal_never_splits_an_album_and_restores_by_its_run_id(
     library: tuple[AutomationService, Path],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,

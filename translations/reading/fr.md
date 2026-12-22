@@ -4,9 +4,9 @@ BeatNeat vous aide à organiser votre bibliothèque musicale. Comparez la traduc
 
 BeatNeat remplace les champs comme `{count}` par des valeurs. Les nombres devant les variantes indiquent quand chaque forme apparaît.
 
-## 1. Avertissements et confirmations (1845)
+## 1. Avertissements et confirmations (1915)
 
-### À lire en premier · risque de perte de données (447)
+### À lire en premier · risque de perte de données (455)
 
 #### Accueil
 
@@ -79,6 +79,14 @@ BeatNeat remplace les champs comme `{count}` par des valeurs. Les nombres devant
 | 2029 | Remove the exported lyrics file | Retirer le fichier de paroles exporté |
 | 2030 | Restore the original song | Rétablir le morceau d’origine |
 | 2031 | BeatNeat checks the file and its backup first. A file that changed stays in place. | BeatNeat vérifie d’abord le fichier et sa sauvegarde. Un fichier modifié reste en place. |
+| 2214 | Preview the saved pattern in every library folder. Selections and filters have no effect. | Afficher le modèle enregistré pour tous les dossiers de la bibliothèque. La sélection et les filtres sont ignorés. |
+| 2215 | Also keep a copy of every song | Conserver aussi une copie de chaque morceau |
+| 2216 | Undo can move an unchanged song back. Without a copy, it cannot recover a lost or damaged song. | Annuler peut remettre un morceau intact à sa place. Sans copie, impossible de récupérer un morceau perdu ou endommagé. |
+| 2217 | BeatNeat keeps verified copies for Undo. Audio and tags stay the same. | BeatNeat conserve des copies vérifiées pour l’annulation. Le son et les tags restent identiques. |
+| 2220 | Rename {songs} in {albums}? | Renommer {songs} dans {albums} ? |
+| 2224 | Undo this album | Annuler pour cet album |
+| 2225 | Move this album back to its earlier paths. | Remettre cet album à ses emplacements précédents. |
+| 2226 | This album moved without a copy. Undo requires the same unchanged files. | Cet album a été déplacé sans copie. L’annulation exige les mêmes fichiers intacts. |
 
 #### Doublons
 
@@ -500,7 +508,7 @@ BeatNeat remplace les champs comme `{count}` par des valeurs. Les nombres devant
 | 397 | If the sound differs or cannot be compared after an outside edit, listen to the song and approve it again if the proposal fits. | Si le son a changé après une modification externe ou si la comparaison est impossible, écoutez le titre. Approuvez-le de nouveau si la proposition convient. |
 | 2102 | This library was last used by a newer BeatNeat. Open it with that version, or go back with the backup from before the update. | Cette bibliothèque a été utilisée pour la dernière fois avec une version plus récente de BeatNeat. Ouvrez-la avec cette version ou revenez à la version précédente avec la sauvegarde faite avant la mise à jour. |
 
-### Autres avertissements et confirmations (1398)
+### Autres avertissements et confirmations (1460)
 
 #### Accueil
 
@@ -528,10 +536,10 @@ BeatNeat remplace les champs comme `{count}` par des valeurs. Les nombres devant
 | 2111 | Tag edit undone | Modification des tags annulée |
 | 2112 | Repairing garbled letters | Correction des caractères illisibles |
 | 2113 | Garbled letters repaired | Caractères illisibles corrigés |
-| 2114 | Checking disc titles, sort names and artist lists | Vérification des titres de disque, noms de tri et listes d’artistes |
-| 2115 | Disc titles, sort names and artist lists preview | Aperçu des titres de disque, noms de tri et listes d’artistes |
-| 2116 | Filling disc titles, sort names and artist lists | Ajout des titres de disque, noms de tri et listes d’artistes |
-| 2117 | Disc titles, sort names and artist lists filled | Titres de disque, noms de tri et listes d’artistes ajoutés |
+| 2114 | Checking disc titles, sort names, artist lists and conductors | Vérification des titres de disque, noms de tri, listes d’artistes et chefs d’orchestre |
+| 2115 | Disc titles, sort names, artist lists and conductors preview | Aperçu des titres de disque, noms de tri, listes d’artistes et chefs d’orchestre |
+| 2116 | Filling disc titles, sort names, artist lists and conductors | Ajout des titres de disque, noms de tri, listes d’artistes et chefs d’orchestre |
+| 2117 | Disc titles, sort names, artist lists and conductors filled | Titres de disque, noms de tri, listes d’artistes et chefs d’orchestre ajoutés |
 | 2118 | Songs | Morceaux |
 
 #### Vérification
@@ -827,6 +835,33 @@ BeatNeat remplace les champs comme `{count}` par des valeurs. Les nombres devant
 | 2147 | MusicBrainz has no ID for one of the artists. | Il manque l’identifiant MusicBrainz de l’un des artistes. |
 | 2148 | Another tag in the file also holds the artist. | Une autre balise du fichier contient aussi le nom de l’artiste. |
 | 2149 | The old list was removed. This file's tag version can't hold a new one. | L’ancienne liste a été supprimée. La version des balises de ce fichier ne permet pas d’en enregistrer une nouvelle. |
+| 2160 | Conductor | Chef d’orchestre |
+| 2161 | One conductor on the approved MusicBrainz recording. | MusicBrainz indique un seul chef d’orchestre pour l’enregistrement approuvé. |
+| 2162 | Needs research first. No current performance credits for this recording. | Une recherche est nécessaire. Les crédits de cet enregistrement sont absents ou périmés. |
+| 2163 | MusicBrainz lists no conductor for this recording. | MusicBrainz ne mentionne aucun chef d’orchestre pour cet enregistrement. |
+| 2164 | The file already has a conductor. | Le fichier indique déjà le nom du chef d’orchestre. |
+| 2165 | Check the recording and conductor credits in Review. | Vérifiez l’enregistrement et les crédits de direction dans Révision. |
+| 2166 | This file does not support a conductor tag. | Ce fichier ne prend pas en charge la balise du chef d’orchestre. |
+| 2167 | Left out by Only songs I approved myself. | Exclu par le filtre « Uniquement les morceaux que j’ai approuvés moi-même ». |
+| 2168 | Full Auto found the work, but not exactly this recording. | Full Auto a trouvé l’œuvre sans pouvoir confirmer qu’il s’agissait précisément de cet enregistrement. |
+| 2169 | The audio fingerprint confirms the recording chosen by Full Auto. | L’empreinte audio confirme l’enregistrement choisi par Full Auto. |
+| 2170 | The position on the release confirms the recording chosen by Full Auto. | La position sur l’édition confirme l’enregistrement choisi par Full Auto. |
+| 2171 | No linked work. | Aucune œuvre associée. |
+| 2172 | MusicBrainz recording | Enregistrement MusicBrainz |
+| 2173 | Conductor · Added {changed} · Left as they are {kept} | Chef d’orchestre · Ajouts {changed} · Inchangés {kept} |
+| 2180 | At least two conductors are credited on this recording. Check it in Review. | Au moins deux chefs d’orchestre sont crédités sur cet enregistrement. Consultez-le dans Vérification. |
+| 2181 | The file already has a conductor in another field ({field}). | Le fichier indique déjà le chef d’orchestre dans un autre champ ({field}). |
+| 2182 | This recording is a medley. Check the conductor in Review. | Cet enregistrement est un pot-pourri. Vérifiez le chef d’orchestre dans Vérification. |
+| 2183 | The credit may cover only part of the recording. Check it in Review. | Le crédit ne concerne peut-être qu’une partie de l’enregistrement. Consultez-le dans Vérification. |
+| 2184 | The conductor has a special role, such as guest or assistant. Check it in Review. | Le chef d’orchestre a un rôle particulier, par exemple de chef invité ou d’assistant. Consultez les crédits dans Vérification. |
+| 2185 | At least two spellings in your library match this conductor. Choose one in Artist name spellings. | Votre bibliothèque contient au moins deux orthographes du nom de ce chef d’orchestre. Choisissez-en une dans « Orthographe des artistes ». |
+| 2186 | This recording has at least two linked works. Check the conductor in Review. | Au moins deux œuvres sont liées à cet enregistrement. Vérifiez le chef d’orchestre dans Vérification. |
+| 2200 | After this Undo, {songs} will stay in {folder} without {picture}. | Après l’annulation, le dossier {folder} se retrouvera sans {picture}. Cela concerne {songs}. |
+| 2201 | The picture is still in {folder}. | L’image est toujours dans {folder}. |
+| 2202 | MusicBrainz no longer has this recording. Check the song's identification in Review. | MusicBrainz ne répertorie plus cet enregistrement. Vérifiez l’identification du morceau dans Révision. |
+| 2203 | Songs whose recording is no longer at MusicBrainz: {n} | Morceaux dont l’enregistrement ne figure plus dans MusicBrainz : {n} |
+| 2210 | MusicBrainz credits the same conductor more than once. Check the recording in Review. | MusicBrainz mentionne plusieurs fois le même chef d’orchestre. Contrôlez l’enregistrement dans Vérification. |
+| 2211 | This approval specifies exact tag values. It cannot supply a conductor. | Cette approbation fixe les valeurs exactes des tags. Elle ne permet pas de déterminer qui a dirigé l’enregistrement. |
 
 #### Bibliothèque
 
@@ -908,8 +943,8 @@ BeatNeat remplace les champs comme `{count}` par des valeurs. Les nombres devant
 | 672 | Wait for the conflicting active task to finish. | Attendez la fin de la tâche en conflit. |
 | 673 | 1 · A cover chosen in Review could not be fetched when {n} track was written, so it keeps the previous cover.<br>2 · A cover chosen in Review could not be fetched when {n} tracks were written, so they keep the previous cover.<br>1 000 000 · A cover chosen in Review could not be fetched when {n} tracks were written, so they keep the previous cover. | 1 · La pochette choisie dans Vérification n’a pas pu être récupérée lors de l’écriture de {n} morceau. Il conserve son ancienne pochette.<br>2 · La pochette choisie dans Vérification n’a pas pu être récupérée lors de l’écriture de {n} morceaux. Ils conservent leur ancienne pochette.<br>1 000 000 · La pochette choisie dans Vérification n’a pas pu être récupérée lors de l’écriture de {n} de morceaux. Ils conservent leur ancienne pochette. |
 | 674 | Review and write front covers for selected tracks without a Review candidate: an image file, an image URL with its SHA-256, a reviewed-cover store pin or a discovered image. Preview, confirm, write; Undo is available. | Vérifier et écrire les pochettes avant des morceaux sans proposition dans Vérification. Utilisez un fichier image, une URL avec son SHA-256, une pochette validée épinglée ou une image trouvée. Prévisualisez, confirmez puis écrivez. Annulation possible. |
-| 1900 | Fill missing disc titles, sort names and artist lists | Compléter les titres de disque, les noms de tri et les listes d’artistes manquants |
-| 1902 | In Settings, turn on Fill missing disc titles, Fill missing sort names or Save each song artist separately first. | Dans les paramètres, activez d’abord « Titres des disques », « Compléter les noms de tri manquants » ou « Enregistrer séparément chaque artiste du morceau ». |
+| 1900 | Fill missing disc titles, sort names, artist lists and conductors | Compléter les titres de disque, les noms de tri, les listes d’artistes et les chefs d’orchestre manquants |
+| 1902 | In Settings, turn on Fill missing disc titles, Fill missing sort names, Save each song artist separately or Fill missing conductor first. | Dans les paramètres, activez d’abord « Titres des disques », « Compléter les noms de tri manquants », « Enregistrer séparément chaque artiste du morceau » ou « Compléter le chef d’orchestre manquant ». |
 | 1903 | Selected songs ({n}) | Morceaux sélectionnés ({n}) |
 | 1904 | Whole library | Toute la bibliothèque |
 | 1905 | Songs to check | Morceaux à vérifier |
@@ -966,6 +1001,39 @@ BeatNeat remplace les champs comme `{count}` par des valeurs. Les nombres devant
 | 2038 | Lyrics of {title} | Paroles de {title} |
 | 2039 | Earlier lyrics file: {path} | Ancien fichier de paroles : {path} |
 | 2040 | Turn this on to save the lyrics in a song as an .lrc or .txt file, or to fill an empty lyrics tag from such a file. | Activez cette option pour enregistrer les paroles d’un morceau dans un fichier .lrc ou .txt, ou pour remplir un champ de paroles vide à partir d’un tel fichier. |
+| 2174 | Only songs I approved myself | Uniquement les morceaux que j’ai approuvés moi-même |
+| 2175 | This choice affects conductors only. | Ce choix concerne uniquement les chefs d’orchestre. |
+| 2176 | Conductors to add {ready} · Need research {research} · No known conductor {unknown} · Already present {present} · Check in Review {conflict} · Unsupported {unsupported} · Filtered out {excluded} | Chefs d’orchestre à ajouter {ready} · Recherche nécessaire {research} · Aucun chef connu {unknown} · Déjà présents {present} · À vérifier {conflict} · Non pris en charge {unsupported} · Exclus par le filtre {excluded} |
+| 2177 | Approved by you {manual} · Full Auto with proof {automatic} · Full Auto without proof {unproven} | Approuvés par vous {manual} · Full Auto avec preuve {automatic} · Full Auto sans preuve {unproven} |
+| 2178 | No linked work {n} of {ready}. Some may be songs with an orchestra. | Aucune œuvre associée pour {n} enregistrements sur {ready}. Il peut s’agir de chansons avec orchestre. |
+| 2187 | Research conductors | Rechercher les chefs |
+| 2188 | No approved recordings need new performance credits. | Aucun enregistrement approuvé ne nécessite de nouveaux crédits d’interprétation. |
+| 2189 | Look up these recordings at MusicBrainz now? Only recording IDs are sent. | Rechercher ces enregistrements sur MusicBrainz maintenant ? Seuls les identifiants des enregistrements sont envoyés. |
+| 2190 | Researching conductors… | Recherche des chefs en cours… |
+| 2191 | Your setting keeps automatic lookups to saved answers. This lookup leaves it unchanged. | Les recherches automatiques utilisent seulement les réponses enregistrées. Ce réglage reste inchangé. |
+| 2192 | Recordings needing research: {n} | Enregistrements à rechercher : {n} |
+| 2193 | 1 · Refreshed {n} recording.<br>2 · Refreshed {n} recordings.<br>1 000 000 · Refreshed {n} recordings. | 1 · {n} enregistrement actualisé.<br>2 · {n} enregistrements actualisés.<br>1 000 000 · {n} d’enregistrements actualisés. |
+| 2194 | The public service may answer if the mirror is unavailable. | Si le miroir est indisponible, le service public peut répondre. |
+| 2195 | BeatNeat tries your MusicBrainz mirror first. | BeatNeat interroge d’abord votre miroir MusicBrainz. |
+| 2196 | Turn on online lookups and MusicBrainz in Settings, then count again. | Activez les recherches en ligne et MusicBrainz dans les paramètres, puis relancez le décompte. |
+| 2197 | Choose Research conductors again to count the remaining recordings. | Choisissez à nouveau Rechercher les chefs pour compter les enregistrements restants. |
+| 2198 | The lookup stopped because the service is unavailable. | La recherche s’est arrêtée car le service est indisponible. |
+| 2199 | Turn on MusicBrainz work lookups in Settings, then count again. | Activez la recherche d’œuvres sur MusicBrainz dans les paramètres, puis relancez le décompte. |
+| 2204 | {n} recordings are no longer at MusicBrainz. | {n} enregistrements ne figurent plus dans MusicBrainz. |
+| 2205 | One recording is no longer at MusicBrainz. | Un enregistrement ne figure plus dans MusicBrainz. |
+| 2212 | 1 · {n} still needs research.<br>2 · {n} still need research.<br>1 000 000 · {n} still need research. | 1 · Il reste {n} enregistrement à rechercher.<br>2 · Il reste {n} enregistrements à rechercher.<br>1 000 000 · Il reste {n} d’enregistrements à rechercher. |
+| 2213 | Choose Preview to check the songs. | Choisissez Aperçu pour vérifier les morceaux. |
+| 2218 | Albums that require copies anyway: {n} | Albums nécessitant toujours des copies : {n} |
+| 2219 | Recovery folder · Files: {files} · {size} | Dossier de récupération · Fichiers : {files} · {size} |
+| 2221 | This preview is incomplete. Preview again before renaming. | Cet aperçu est incomplet. Actualisez-le avant de renommer. |
+| 2222 | Wait for the active task to finish. | Attendez la fin de la tâche en cours. |
+| 2223 | Rename stopped. Check Activity for completed albums and Undo. | Renommage arrêté. Consultez Activité pour voir les albums terminés et annuler les changements. |
+| 2227 | Verify the files and refuse any occupied return path. | Vérifier les fichiers et refuser tout emplacement de retour occupé. |
+| 2228 | Activity keeps the record of this Undo. | Activité conserve une trace de cette annulation. |
+| 2229 | 1 · {n} approved song goes back to Review.<br>2 · {n} approved songs go back to Review.<br>1 000 000 · {n} approved songs go back to Review. | 1 · {n} morceau approuvé revient dans Révision.<br>2 · {n} morceaux approuvés reviennent dans Révision.<br>1 000 000 · {n} morceaux approuvés reviennent dans Révision. |
+| 2230 | Preview skips full song reads. During Rename, one full read of the songs to move covers {size}. The first albums give the read speed for estimating time left. | L’aperçu évite de lire les morceaux en entier. Lors du renommage, une lecture complète des morceaux à déplacer représente {size}. La vitesse de lecture des premiers albums permet d’estimer le temps restant. |
+| 2231 | At the last measured speed, that read takes {duration}. | À la dernière vitesse mesurée, cette lecture prend {duration}. |
+| 2232 | Keeping copies of every song is unavailable in this preview. | Cet aperçu ne permet pas de conserver une copie de chaque morceau. |
 
 #### Doublons
 
@@ -1920,6 +1988,8 @@ BeatNeat remplace les champs comme `{count}` par des valeurs. Les nombres devant
 | 1968 | Garbled letters | Caractères illisibles |
 | 2120 | Save each song artist separately | Enregistrer séparément chaque artiste du morceau |
 | 2121 | Navidrome, Kodi, Music Assistant and Emby read this list. Jellyfin reads it when its library option Prefer non-standard artists tag is on. | Navidrome, Kodi, Music Assistant et Emby lisent cette liste. Jellyfin la lit si vous activez l’option « Prefer non-standard artists tag » de la bibliothèque. |
+| 2140 | Fill missing conductor | Compléter le chef d’orchestre manquant |
+| 2141 | Use one confirmed conductor from the approved recording in manual Apply and Fill. | Reprendre un seul chef d’orchestre confirmé pour l’enregistrement approuvé lors de l’application manuelle et du remplissage. |
 
 #### Installation
 
@@ -1945,15 +2015,15 @@ BeatNeat remplace les champs comme `{count}` par des valeurs. Les nombres devant
 | 1701 | Close | Fermer |
 | 1702 | Show all {count} notes | Afficher les {count} notes |
 
-## 2. Autres textes par page (8834)
+## 2. Autres textes par page (8871)
 
 | Page | Nombre |
 | --- | ---: |
 | [Accueil](../fr.po) | 657 |
 | [Vérification](../fr.po) | 1069 |
-| [Bibliothèque](../fr.po) | 911 |
+| [Bibliothèque](../fr.po) | 936 |
 | [Doublons](../fr.po) | 851 |
-| [Activité](../fr.po) | 684 |
+| [Activité](../fr.po) | 696 |
 | [Outils](../fr.po) | 2755 |
 | [Statistiques](../fr.po) | 1246 |
 | [Paramètres](../fr.po) | 180 |

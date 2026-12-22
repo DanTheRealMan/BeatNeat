@@ -218,8 +218,14 @@ Each tool has a service method, capabilities and `invoke` handlers, HTTP routes 
     in the future (a clock set back) count as now.
   - `UpdateCheckStateStore`: `update-check-state.json` in `AppPaths.data_dir`, one
     `ChannelRecord` per channel; atomic writes, a 64 KiB bound, `parse_result_document`
-    re-validates links; an in-memory copy is merged by `attempted_at`. `result_document` /
-    `parse_result_document` carry `authenticated` (a record without it reads as `False`).
+    re-validates links. `result_document` and `parse_result_document` carry `authenticated`
+    (a record without it reads as `False`).
+  - `application/update_state.py` coordinates the app and SQLite check stores. Each writer
+    briefly locks its own sibling file (`update-check-state.lock` or `sqlite-update-state.lock`),
+    reads the latest saved document, applies one change and atomically replaces the JSON file.
+    The empty lock files stay in the data folder. A failed write keeps the local retry history
+    only while its original file and contents remain unchanged. A transient read error prevents
+    replacement. Check times still determine when to retry.
   - `failure_kind` gives `"<sentence> [<kind>]"` for an `UpdateCheckError`; `failure_cause`
     extracts the sentence.
   - `update_status_document(authenticated=)` (top-level `authenticated`, `last_failure.cause`);

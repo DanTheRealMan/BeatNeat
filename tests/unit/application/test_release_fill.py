@@ -70,7 +70,7 @@ def test_finished_song_requires_the_same_album_and_the_latest_applied_decision(
                 for i in range(1, 6)
             }
 
-            def read(session, ids, readings, *, rename):
+            def read(session, ids, readings, *, rename, exact_values=None):
                 assert rename and set(ids) == set(records)
                 readings.update(
                     {

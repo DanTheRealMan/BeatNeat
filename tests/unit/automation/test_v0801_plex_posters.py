@@ -28,6 +28,7 @@ from PIL import Image
 from beatneat.application.plex_integration import (
     PlexAlbum,
     PlexIntegrationError,
+    PlexNotFoundError,
     PlexPoster,
     PlexTrack,
 )
@@ -224,7 +225,7 @@ class FakePlex:
             if path in self.errors:
                 raise PlexIntegrationError(self.errors[path])
             if path not in self.images:
-                raise PlexIntegrationError("Plex returned HTTP 404 for the request.")
+                raise PlexNotFoundError("Plex returned HTTP 404 for the request.")
             return self.images[path]
         finally:
             with self.lock:
@@ -244,7 +245,7 @@ class FakePlex:
         if not data or len(data) > 10_000_000:
             raise ValueError("Plex artwork must contain between 1 byte and 10 MB.")
         if key not in self.albums:
-            raise PlexIntegrationError("Plex returned HTTP 404 for the request.")
+            raise PlexNotFoundError("Plex returned HTTP 404 for the request.")
         self.uploads.append((key, data, mime_type))
         scripted = self.effects.get(key) or []
         effect = scripted.pop(0) if scripted else "apply"

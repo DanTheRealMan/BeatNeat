@@ -37,7 +37,7 @@ from mutagen.id3 import (
     ID3NoHeaderError,
 )
 
-from beatneat.audio import disc_titles, song_artists
+from beatneat.audio import conductor, disc_titles, song_artists
 from beatneat.audio.album_frames import apply_id3_album_frames, id3_album_frames_written
 from beatneat.audio.classical_tags import (
     apply_id3_classical_tags,
@@ -69,6 +69,7 @@ from beatneat.audio.sort_names import (
 from beatneat.audio.user_frames import apply_id3_user_frames, id3_user_frames_written
 from beatneat.domain.album_frames import AlbumFramePlan
 from beatneat.domain.classical_tags import ClassicalTags
+from beatneat.domain.conductor import ConductorPlan
 from beatneat.domain.disc_titles import DiscTitlePlan
 from beatneat.domain.genre_values import (
     GENRE_CONTAINERS,
@@ -718,6 +719,7 @@ class ManagedID3Values:
     keep_artist_list_version: bool = dataclass_field(
         default=False, metadata={"omit_if_false": True}
     )
+    conductor: ConductorPlan | None = dataclass_field(default=None, metadata={"omit_if_none": True})
 
     def __post_init__(self) -> None:
         if not isinstance(self.keep_artist_list_version, bool):
@@ -728,6 +730,18 @@ class ManagedID3Values:
             raise TypeError("matroska_ffmpeg_names must be a bool.")
         if self.riff_info_text not in RIFF_INFO_TEXT_CHOICES:
             raise ValueError("riff_info_text must be windows_compatible or utf8.")
+        if self.conductor is not None:
+            if not isinstance(self.conductor, ConductorPlan):
+                raise TypeError("conductor must be a ConductorPlan or None.")
+            if self.lyrics is not None or self.exact_credits is not None:
+                raise ValueError("Only a release write can add a conductor.")
+        if isinstance(self.tag_patch, TagPatch) and self.tag_patch.release_fill:
+            selected = dict(self.tag_patch.fields).get("conductor")
+            if (self.conductor is None and selected is not None) or (
+                self.conductor is not None
+                and (not self.conductor.value or selected != (self.conductor.value,))
+            ):
+                raise ValueError("A conductor fill must match the confirmed recording credit.")
         if self.tag_patch is not None and (
             not isinstance(self.tag_patch, TagPatch)
             or self._has_other_fields(allow_filled_artists=True)
@@ -918,6 +932,9 @@ class ManagedID3Values:
     def _has_other_fields(self, *, allow_filled_artists: bool = False) -> bool:
         # This is evidence for exactly the same ordered addition, not a second tag write.
         artists = self.song_artists
+        performance = self.conductor
+        if allow_filled_artists and self.tag_patch and self.tag_patch.release_fill:
+            performance = None  # The exact value and evidence were checked together above.
         if (
             allow_filled_artists
             and isinstance(artists, SongArtistPlan)
@@ -955,6 +972,7 @@ class ManagedID3Values:
                     self.genres,
                     self.lyrics,
                     artists,
+                    performance,
                 )
             )
         )
@@ -1053,6 +1071,12 @@ def stage_id3_copy(
     if values.changes_sorts and not supports_sort_names(source_path):
         raise ID3WriteError("Sort names are not supported for this file.")
     if (
+        values.conductor
+        and values.conductor.value
+        and not conductor.supports_conductor(source_path)
+    ):
+        raise ID3WriteError("The file format does not support a conductor tag.")
+    if (
         values.song_artists
         and values.song_artists.changes()
         and not song_artists.supports_song_artists(source_path)
@@ -1109,6 +1133,7 @@ def stage_id3_copy(
     try:
         _require_mpeg_payload(source_path, layers)
         artist_check = song_artists.prepare_song_artists(source_path, values)
+        conductor_check = conductor.prepare_planned_conductor(source_path, values.conductor)
         source_audio_digest = _audio_payload_digest(source_path)
         source_credits = _stored_involved_people(source_path)
         # 0.7.54: everything this write does not manage must come back exactly.
@@ -1152,8 +1177,11 @@ def stage_id3_copy(
         _remove_copied_v1_comment(tags, values, source_v1_comment)
         if artwork is not None:
             _replace_front_cover(tags, artwork)
+        if conductor_check is not None:
+            conductor_check = replace(conductor_check, native=f"id3v2{_safe_output_version(tags)}")
         _save_rewritten_tags(tags, destination_path, values, source_v1_comment)
         song_artists.verify_song_artists(artist_check, destination_path, suffix=source_path.suffix)
+        conductor.verify_conductor(conductor_check, destination_path, suffix=source_path.suffix)
         if _audio_payload_digest(destination_path) != source_audio_digest:
             raise ID3WriteError("The staged copy did not preserve the source audio payload.")
         _require_mpeg_payload(destination_path, layers)
@@ -1283,6 +1311,7 @@ def rehearse_id3_write(source: str | PathLike[str], values: ManagedID3Values) ->
         if data is None:
             return False
         artist_check = song_artists.prepare_song_artists(source_path, values)
+        conductor_check = conductor.prepare_planned_conductor(source_path, values.conductor)
         before = tag_preservation.capture_id3_tag_bytes(data)
         scope = tag_preservation.metadata_scope(values, _source_metadata(source_path))
         source_credits = _stored_involved_people_of(_tags_from_bytes(data))
@@ -1306,6 +1335,8 @@ def rehearse_id3_write(source: str | PathLike[str], values: ManagedID3Values) ->
             # 0.7.57: the comment the staged copy's trailer would carry, as the writer finds it.
             _remove_copied_v1_comment(tags, values, _v1_comment_to_write(source_path, values))
         output_version = _safe_output_version(tags)
+        if conductor_check is not None:
+            conductor_check = replace(conductor_check, native=f"id3v2{output_version}")
         if output_version == 3 and values.musicbrainz is not None:
             _join_managed_musicbrainz_values(tags, values.musicbrainz)
         store_values_exactly(tags, output_version)
@@ -1313,6 +1344,7 @@ def rehearse_id3_write(source: str | PathLike[str], values: ManagedID3Values) ->
         tags.save(buffer, v1=0, v2_version=output_version, v23_sep=None, padding=lambda _i: 0)
         rendered = buffer.getvalue()
         song_artists.verify_rendered_song_artists(artist_check, rendered)
+        conductor.verify_rendered_conductor(conductor_check, rendered)
         if values.disc_title is not None and values.disc_title.changes:
             disc_titles.verify_planned_title(
                 _tags_from_bytes(rendered), values.disc_title, kind="id3"
@@ -1941,6 +1973,8 @@ def _discard_unserializable_legacy_frames(tags: Any) -> tuple[str, ...]:
 def _replace_managed_frames(tags: Any, values: ManagedID3Values) -> None:
     song_artists.keep_id3_version(tags, values.keep_artist_list_version)
     song_artists.apply_song_artists(tags, values, kind="id3")
+    if values.tag_patch is None and values.conductor and values.conductor.value:
+        conductor.apply_conductor(tags, values.conductor.value, kind="id3")
     if (
         values.sort_names is not None
         and tags.size

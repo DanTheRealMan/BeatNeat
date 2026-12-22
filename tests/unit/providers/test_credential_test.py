@@ -14,7 +14,12 @@ from beatneat.application.credential_test import test_stored_credential as verif
 from beatneat.application.media_server_settings import MediaServerConnection, NavidromeConnection
 from beatneat.config import UserSettings
 from beatneat.providers.credentials import CredentialResolutionError
-from beatneat.providers.http import HttpRequest, HttpResponse, ProviderHttpError
+from beatneat.providers.http import (
+    HttpRequest,
+    HttpResponse,
+    ProviderDeadlineError,
+    ProviderHttpError,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -573,11 +578,12 @@ def test_each_kind_of_result_has_a_plain_message(provider, http_status, payload,
     [
         (ConnectionRefusedError("synthetic refusal"), "unreachable"),
         (ProviderHttpError("Provider request failed.", status=None, retryable=True), "unreachable"),
+        (ProviderDeadlineError("No time left."), "timeout"),
         (
             ProviderHttpError(
                 "Provider request exceeded its time limit.", status=None, retryable=True
             ),
-            "timeout",
+            "unreachable",
         ),
     ],
 )

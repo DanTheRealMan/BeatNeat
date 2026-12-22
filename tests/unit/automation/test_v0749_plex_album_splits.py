@@ -29,6 +29,7 @@ from beatneat.application.plex_integration import (
     PlexAlbum,
     PlexClient,
     PlexIntegrationError,
+    PlexNotFoundError,
     PlexTrack,
 )
 from beatneat.automation.artist_name_operations import (
@@ -383,9 +384,7 @@ class SplittingPlex:
                 elif key in self.artists:
                     items.append(self._artist_item(key))
             if not items:
-                raise automation_module.PlexIntegrationError(
-                    "Plex rejected the request with HTTP 404."
-                )
+                raise PlexNotFoundError("Plex rejected the request with HTTP 404.")
             return self._container(items)
         raise AssertionError(path)
 

@@ -1140,6 +1140,50 @@ guest or a name’s spelling changes. Apply can remove the old list if it matche
 credit you applied earlier. It keeps version 2.3 and adds no new list. Undo restores
 the old one.
 
+## Fill missing conductor
+<!-- help:review.fill-missing-conductor -->
+
+Two recordings of the same symphony can have different conductors. To tell them apart,
+turn on **Settings > Tags and names > Composers and classical > Advanced > Fill missing conductor**.
+It starts off. You can leave **Classical work tags** off.
+
+1. Approve the recording in Review. Entering your own tag values cannot establish who
+   conducted it.
+   If the credits are missing, open [Fill in Library](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists).
+   Choose the songs or the whole Library, then **Research conductors**. BeatNeat counts
+   each approved recording once, without opening songs or contacting MusicBrainz.
+   Confirm to look up just the missing recording IDs. No music is sent. **Stop** keeps
+   saved answers. Choose **Research conductors** again to count what remains.
+   You can confirm the latest count once within an hour. If MusicBrainz no longer
+   has a recording, check the song’s identification in Review.
+2. Check **Conductor** in the Apply or Bulk Apply preview. The name comes from the
+   saved MusicBrainz credit for that recording. For example, the preview might show
+   “Mira Dahl is credited as M. Dahl.” BeatNeat prefers your chosen spelling, then
+   the spelling your library knows for that artist ID, then the artist’s main name.
+   If the main name uses another alphabet, BeatNeat can use a credit in Latin letters.
+3. Check the backup choice before confirming. Choose full backups for Undo.
+   For songs you finished earlier, use [Fill in Library](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists).
+
+Only an empty conductor field can change. If another field already names a conductor,
+the preview identifies it, for example `TXXX:CONDUCTOR`, `PERFORMER` or `APEv2`.
+BeatNeat leaves that credit in place. If the same conductor has two spellings in
+your library, choose one in **Artist name spellings**.
+
+Check the recording in Review if the preview lists two conductors, a guest or
+assistant conductor, a partial performance or a medley. Two linked works also
+need Review, even when MusicBrainz does not mark the recording as a medley.
+A recording can have a conductor without a linked work or movement number.
+
+Apply and the Fill preview use saved answers. An old list of performers can lack their
+roles. **Work relationships** starts at **When cached**. You can confirm a lookup now
+without changing that setting. Online lookups, MusicBrainz and work relationships must
+be enabled. With **Also request them**, Deep Research can also ask for missing credits
+when it checks a composer on some songs. If MusicBrainz lists no conductor, the field
+stays empty.
+
+This works with MP3, MP2, FLAC, Ogg Vorbis, Opus, M4A and MP4. Whether you can search
+by conductor depends on your player. Full Auto never adds a conductor.
+
 ## Classical works and movements
 <!-- help:review.classical-works-and-movements -->
 
@@ -1548,6 +1592,43 @@ path and filename (tags/artwork only)**:
   question. BeatNeat still asks when other files move with them, a playlist changes or
   you need to make a choice.
 
+**Rename whole library…** always asks first. Saving a pattern alone changes no files.
+
+1. Open the folder menu in **Library** or go to **Settings > Tags and names > File and
+   folder names**. Choose **Rename whole library…**. This includes every saved Library
+   folder, regardless of the current selection or filters.
+2. Compare the old and new paths. Check the counts of songs and albums that would move,
+   already match, are held or are unavailable. Read the reasons, playlist changes and
+   warnings. Filtering the preview changes only what you see.
+   A name Windows would change or refuse holds the whole album, even with copies.
+   If albums would spell one folder two ways, the preview shows both spellings and
+   holds all the albums involved. Correct the names and preview again.
+   If a playlist names songs moving in several albums, **Warnings** lists the
+   albums under that playlist. Rename them together in a single selection of up
+   to 256 songs. Larger groups stay where they are.
+   When albums share a folder, the picture stays while songs still need it.
+   Check that it is the right cover for the last album to leave.
+   Without reading songs in full, the preview shows how much data one pass would read
+   and estimates the time if BeatNeat has measured the same saved folders before.
+3. Check the recovery space needed. **Also keep a copy of every song** starts off.
+   Eligible songs move without a copy. The preview tells you which albums still need
+   copies and why. Without a copy, Undo needs the unchanged song at its new path.
+   It cannot recover a deleted or damaged file. Tick the box to keep a copy of every
+   moving song. BeatNeat keeps copies if it tracks exported lyrics for the album,
+   if only the capitalization of a folder name changes or if the move includes
+   more than 1,024 files. Albums with more than 256 songs stay on hold.
+4. Confirm once. BeatNeat works one album at a time and leaves tags and audio alone.
+   Use **Pause**, **Continue** or **Cancel**. Cancelling leaves completed albums in place.
+   Once BeatNeat confirms cancellation, restarting cannot bring that run back.
+   After a break the preview starts over, but a confirmed Rename continues album by
+   album and updates the time left as each album finishes.
+   In **Activity**, choose **Undo this album** for a completed album.
+   Check **Home** or **Activity** for moves that need
+   [your attention](activity-undo-and-recovery.md#recovery-attention).
+   If Navidrome is connected, BeatNeat requests a scan of both folders after a move or Undo.
+
+For just a selection, right-click up to 256 songs in Library. That Rename keeps copies.
+
 ### Your own pattern
 <!-- help:review.your-own-pattern -->
 
@@ -1797,6 +1878,13 @@ When the last songs follow a copy of their cover, Rename, Apply, Bulk Apply and
 Full Auto check both pictures again. If each folder has just one picture for that
 role and the files match byte for byte, the songs can move. Both pictures stay
 where they are. The old folder stays too. A different picture still blocks the move.
+
+If you undo a Rename that copied a cover, Undo sends the copy to recovery. The
+preview names up to three songs of the album that would stay in the folder without
+a cover. It also tells you where the original picture is if it still matches.
+If a later Rename moved the last songs into that folder, undo that Rename first
+to keep the songs with their cover. Full Auto can also ask you to undo the later
+Rename before you undo its Apply.
 
 **When two albums need the same folder.** Say the songs of *Coastlines* are in the
 *Piers* folder. Rename and Bulk Apply can move them out with their cover and put

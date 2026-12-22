@@ -90,6 +90,8 @@ writes the append-only journal `plex_playlist_carry_events`.
   (`capture_failed`), and the operation's own safety checks, receipts and Undo are unchanged.
 - A carry changes only Plex playlist entries (add, move, remove one stale entry of the moved file)
   and never media, the inventory, smart playlists or another playlist.
+- If Plex answers HTTP 404 when BeatNeat reads the playlist, BeatNeat stops trying to restore
+  that entry. Other read failures leave it available to retry.
 - It never runs while the moved file is still at its old path, never treats the moved file's own old
   Plex item as its successor, never adds an item a playlist already holds, runs one at a time per
   process, and re-reads every playlist it changed to verify the result.

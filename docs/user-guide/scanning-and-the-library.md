@@ -266,7 +266,7 @@ library into memory.
   | Find and identify | Fingerprint, Process to approval, Full Auto Process, Approve all proposals |
   | Check and repair files | Check audio integrity, Repair truncated frames…, Repair duration header…, Repair FLAC…, Repair MP4 containers… (opens it in Tools), Take audio from a backup copy…, Convert WAV and SHN to FLAC…, Files named as another format…, Write a cover…, About integrity checks |
   | Plex | Sync with Plex, Sync Plex folder, Plex setup (while it is due), Plex artist items…, Duplicate albums in Plex…, Folder artwork… |
-  | Tags and names | Edit tags…, Fill missing disc titles, sort names and artist lists, Artist name spellings…, Release IDs…, Credits…, Comment frames…, Open Duplicates |
+  | Tags and names | Edit tags…, Fill missing disc titles, sort names, artist lists and conductors, Artist name spellings…, Release IDs…, Credits…, Comment frames…, Open Duplicates |
   | Library | Export?, Import tags from CSV? |
 
   Artist name spellings?, Release IDs?, Credits?, Comment frames?, Plex artist items? and
@@ -511,19 +511,30 @@ the entire music library.
   companions from their verified backups. Use Windows to restore files from the Recycle Bin.
 
 <a id="fill-missing-disc-titles-and-sort-names"></a>
+<a id="fill-missing-disc-titles-sort-names-and-artist-lists"></a>
 
-## Fill missing disc titles, sort names and artist lists
+## Fill missing disc titles, sort names, artist lists and conductors
 
 For songs you have already finished, choose which empty fields to fill. In Settings, turn on
-**Fill missing disc titles**, **Fill missing sort names** or
-[Save each song artist separately](review-and-apply.md#save-each-song-artist-separately).
-You can use any combination. All three start off. They also apply the next time you write
-an approved release, including through Full Auto. The Tag editor can stay off.
+**Fill missing disc titles**, **Fill missing sort names**,
+[Save each song artist separately](review-and-apply.md#save-each-song-artist-separately)
+or [Fill missing conductor](review-and-apply.md#fill-missing-conductor).
+You can use any combination. All four start off. Manual Apply can use all four.
+Full Auto skips the conductor. The Tag editor can stay off.
 
-1. In Library, open **More > Tags and names > Fill missing disc titles, sort names and artist lists**
+1. In Library, open **More > Tags and names > Fill missing disc titles, sort names, artist lists and conductors**
    or right-click the selected songs.
    Choose **Selected songs** or **Whole library**. With nothing selected you can still check
-   the whole Library.
+   the whole Library. For conductors, tick **Only songs I approved myself** to leave out
+   Full Auto approvals. This starts off and leaves the other fields alone.
+   To get missing conductor credits, choose **Research conductors**. The count uses
+   saved approvals, including songs you approved in Review but have yet to apply.
+   Check the number of recordings and confirm the MusicBrainz lookup. BeatNeat tries
+   your mirror first if you set one up. **Stop** keeps the answers already saved.
+   Choose **Research conductors** again to count what remains. This step changes no tags.
+   You can confirm the latest count once within an hour. If MusicBrainz no longer has
+   a recording, check the song’s identification in Review. BeatNeat skips that recording
+   while the answer is saved.
 2. Choose **Preview**. BeatNeat uses the saved research for the last approval you applied
    for that album. It skips approvals you undid and makes no new lookup. On a large Library,
    **Stop** finishes the current portion. After a stop or an interruption, reopen the window
@@ -536,6 +547,18 @@ an approved release, including through Full Auto. The Tag editor can stay off.
    the file in credit order. Fill never changes those IDs. Check **Left out** and **Unchanged**
    for the other songs. If a song needs research first, research it again before trying
    another preview.
+   - **Conductors.** Check the counts for your approvals and Full Auto’s. For a song
+     Full Auto finished, the fingerprint must identify that exact recording or the song’s
+     original album, disc and track, saved before Full Auto changed it, must match that
+     recording on the approved release. For this second check, the original release
+     year or release ID must match too. Conflicting MusicBrainz IDs rule it out.
+     A missing disc number works only for a single-disc release. Check uncertain
+     matches in Review. A work title alone can point to another performance.
+     Fill checks saved approvals and recording credits before opening songs. If either is
+     missing, the conductor needs research. Fill can still check other fields you chose.
+     The counts for existing and conflicting tags cover only songs Fill could check.
+   - **No linked work.** These songs are included in the proposed conductors. Some may
+     be songs with an orchestra. Check them before you confirm.
 4. Check the backup message. With full backups, it estimates how much space the originals
    need and on which drive. With **Database history only** you cannot undo the changes.
    Database history needs room for one temporary original at a time. To keep originals,

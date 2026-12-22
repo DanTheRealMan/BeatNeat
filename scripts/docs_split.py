@@ -336,6 +336,7 @@ class Archive:
 CHANGELOG = "CHANGELOG.md"
 # Newest first. A new archive goes at the top when the CHANGELOG nears the page budget.
 ARCHIVES: tuple[Archive, ...] = (
+    Archive("docs/changelog/0.8.60-0.8.69.md", (0, 8, 60), (0, 8, 69)),
     Archive("docs/changelog/0.8.50-0.8.59.md", (0, 8, 50), (0, 8, 59)),
     Archive("docs/changelog/0.8.40-0.8.49.md", (0, 8, 40), (0, 8, 49)),
     Archive("docs/changelog/0.8.30-0.8.39.md", (0, 8, 30), (0, 8, 39)),
@@ -738,6 +739,14 @@ def split_changelog(text: str, root: Path, result: Result) -> list[Line]:
         page = root / archive.page
         numbers = archived.get(archive.page)
         if not numbers:
+            # A new archive changes the previous page's neighbour, even though no
+            # release entries move into that page. Keep its original line numbers.
+            if page.is_file():
+                existing = _read(page)
+                for line in existing:
+                    if line.text.startswith("**[Changelog](../../CHANGELOG.md)** · Newer: "):
+                        line.text = _archive_navigation(archive)
+                result.files[page] = existing
             continue
         result.files[page] = _archive_page(
             archive, [Line(texts[i], path, i) for i in numbers], page
@@ -756,31 +765,25 @@ def split_changelog(text: str, root: Path, result: Result) -> list[Line]:
     return _with_archive_list(lines, path, root, result)
 
 
-def _next_version(version: tuple[int, int, int]) -> str:
-    major, minor, patch = version
-    return f"{major}.{minor}.{patch + 1}"
-
-
-def _archive_neighbours(archive: Archive) -> tuple[str, str]:
+def _archive_navigation(archive: Archive) -> str:
     position = ARCHIVES.index(archive)
     newer = (
         f"[{ARCHIVES[position - 1].label}]({Path(ARCHIVES[position - 1].page).name})"
         if position
-        else f"[{_next_version(archive.last)} and later](../../CHANGELOG.md)"
+        else "[Recent releases](../../CHANGELOG.md)"
     )
     older = (
         f"[{ARCHIVES[position + 1].label}]({Path(ARCHIVES[position + 1].page).name})"
         if position + 1 < len(ARCHIVES)
         else ""
     )
-    return newer, older
+    return f"**[Changelog](../../CHANGELOG.md)** · Newer: {newer}" + (
+        f" · Older: {older}" if older else ""
+    )
 
 
 def _archive_page(archive: Archive, entries: list[Line], page: Path) -> list[Line]:
-    newer, older = _archive_neighbours(archive)
-    navigation = f"**[Changelog](../../CHANGELOG.md)** · Newer: {newer}" + (
-        f" · Older: {older}" if older else ""
-    )
+    navigation = _archive_navigation(archive)
     purpose = (
         f"The changelog entries of versions {archive.label}, most recent first. They moved here "
         "from the [changelog](../../CHANGELOG.md) as they were written, so that each page stays "

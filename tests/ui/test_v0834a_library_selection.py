@@ -24,8 +24,10 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QItemSelectionModel, Qt, QTimer
+from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication
 from sqlalchemy import text
+from tests.ui.progress_wait import wait_for_progress
 
 import beatneat.ui.library_actions_controller as actions_module
 from beatneat.config import UserSettings
@@ -255,6 +257,7 @@ def test_select_all_keeps_the_gui_thread_free_on_a_large_library(
     release_read = threading.Event()
     read_threads: list[threading.Thread] = []
     read_selection = actions_module.read_filter_selection
+    chunks = 0
 
     def held_read(*args, **kwargs):
         thread = threading.current_thread()
@@ -262,6 +265,14 @@ def test_select_all_keeps_the_gui_thread_free_on_a_large_library(
         read_entered.set()
         assert thread is not threading.main_thread(), "Select all read ran on the GUI thread"
         assert release_read.wait(_WAIT_MS / 1000)
+        stopped = kwargs["stopped"]
+
+        def between_chunks() -> bool:
+            nonlocal chunks
+            chunks += 1
+            return stopped()
+
+        kwargs["stopped"] = between_chunks
         return read_selection(*args, **kwargs)
 
     monkeypatch.setattr(actions_module, "read_filter_selection", held_read)
@@ -285,8 +296,9 @@ def test_select_all_keeps_the_gui_thread_free_on_a_large_library(
         assert window._inventory_select_all_pending
         assert window.inventory_model.rowCount() == 500
 
-        with qtbot.waitSignal(runner.succeeded, timeout=_WAIT_MS):  # type: ignore[attr-defined]
-            release_read.set()
+        selected = QSignalSpy(runner.succeeded)
+        release_read.set()
+        wait_for_progress(qtbot, lambda: selected.count() > 0, lambda: chunks)
     finally:
         release_read.set()
 

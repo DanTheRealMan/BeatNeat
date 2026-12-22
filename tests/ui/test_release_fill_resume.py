@@ -7,6 +7,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from tests.ui.progress_wait import wait_for_progress
 from tests.ui.test_release_fill_dialog import _dialog
 from tests.ui.test_release_fill_dialog import finished as finished
 from tests.unit.automation.test_release_fill_batches import preview
@@ -15,6 +16,14 @@ from beatneat.automation import release_fill
 from beatneat.automation.tag_editor_batches import TAG_BATCH_APPLY, TAG_BATCH_PREVIEW
 from beatneat.db.operation_run_repository import OperationRunRepository
 from beatneat.ui.tool_server_service import ToolServerService
+
+
+def _wait_for_fill(qtbot, dialog):
+    wait_for_progress(
+        qtbot,
+        lambda: dialog._run.get("status") == "completed",
+        lambda: dialog._run.get("progress", {}).get("done"),
+    )
 
 
 @pytest.mark.parametrize("writing", [False, True])
@@ -52,7 +61,7 @@ def test_reopening_finds_only_the_stopped_fill(qtbot, finished, monkeypatch, wri
     qtbot.waitUntil(reopened.resume.isEnabled, timeout=5000)
     assert reopened._run["run_id"] == run_id and reopened._applying is writing
     reopened.resume.click()
-    qtbot.waitUntil(lambda: reopened._run.get("status") == "completed", timeout=15000)
+    _wait_for_fill(qtbot, reopened)
     assert reopened._run["run_id"] == run_id
     if writing:
         assert reopened._report["written"] == 3 and len(calls) == 3
@@ -133,7 +142,7 @@ def test_interrupted_fill_without_result_continues_once_and_skips_tag_edits(
     if not writing:
         assert "3 songs" in dialog.status.text()
     dialog.resume.click()
-    qtbot.waitUntil(lambda: dialog._run.get("status") == "completed", timeout=15000)
+    _wait_for_fill(qtbot, dialog)
     qtbot.waitUntil(lambda: not dialog._runner.busy)
     assert dialog._run["progress"]["resumed_from"] == run_id
     assert dialog._report["written" if writing else "write_count"] == 3
@@ -231,6 +240,6 @@ def test_interrupted_fill_counts_commits_before_the_next_progress_save(
     assert progress["done"] == progress["position"]["done"] == 6
     assert progress["total"] == 14 and progress["percent"] == 42.9
     dialog.resume.click()
-    qtbot.waitUntil(lambda: dialog._run.get("status") == "completed", timeout=30000)
+    _wait_for_fill(qtbot, dialog)
     assert dialog._run["result"]["written"] == 14
     qtbot.waitUntil(lambda: not dialog._runner.busy, timeout=10000)

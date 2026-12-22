@@ -836,6 +836,7 @@ One row per Navidrome connection records which file journal positions a complete
 
 - A missing row or a row with no proof needs a baseline scan. Acceptance of a request alone cannot cover a write.
 - Each journal uses its own sequence. A selective scan alone cannot prove that the whole library was scanned.
+- Album moves and their Undos share a journal. Revision 0196 starts its position at zero for existing connections, including disabled ones. A missing proof stays absent.
 - The problem is a fixed category. This table holds no address, user name, folder, sign-in details or raw server reply.
 
 | | |

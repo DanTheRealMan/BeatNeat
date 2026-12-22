@@ -504,6 +504,80 @@ msgctxt "activity.action.undo_group"
 msgid "Preview these Review changes and put the files back newest first."
 msgstr ""
 
+#. Checkbox confirming the statement recorded in the journal.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ALBUM_CHECKED
+msgctxt "activity.album.checked"
+msgid "I checked these files and leave them where they are."
+msgstr ""
+
+#. Explain the decision before the person confirms an interrupted album move or Undo.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ALBUM_EXPLAIN
+msgctxt "activity.album.explain"
+msgid "Check every file before you confirm. This closes the recovery entry and records your decision in History. BeatNeat will leave every file where it is."
+msgstr ""
+
+#. Accessible name of a read-only list of file locations.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ALBUM_FILES
+msgctxt "activity.album.files"
+msgid "Where the album files are now"
+msgstr ""
+
+#. An unexpected reply cannot be used for a confirmation or to report success.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ALBUM_INVALID
+msgctxt "activity.album.invalid"
+msgid "BeatNeat couldn't verify this reply. Close this window and refresh Recovery attention."
+msgstr ""
+
+#. For one interrupted album move or Undo. Record a decision without moving any file.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ALBUM_KEEP
+msgctxt "activity.album.keep"
+msgid "Leave these files as they are"
+msgstr ""
+
+#. One interrupted album move or Undo was closed at the person's request.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ALBUM_KEPT
+msgctxt "activity.album.kept"
+msgid "Decision recorded in History. No files changed."
+msgstr ""
+
+#. Optional note recorded alongside the decision.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ALBUM_NOTE
+msgctxt "activity.album.note"
+msgid "Note for History (optional, up to 500 characters)"
+msgstr ""
+
+#. Arguments: path=text
+#. Path before this album move or Undo.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ALBUM_ORIGINAL
+msgctxt "activity.album.original"
+msgid "Original name · {path}"
+msgstr ""
+
+#. Arguments: path=text
+#. Intended path of this file after the interrupted move or Undo.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ALBUM_PLANNED
+msgctxt "activity.album.planned"
+msgid "Planned name · {path}"
+msgstr ""
+
+#. Reading the locations for this album move or Undo.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ALBUM_READING
+msgctxt "activity.album.reading"
+msgid "Checking where the files are…"
+msgstr ""
+
+#. Explain why this action is unavailable in Safe Mode.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ALBUM_SAFE
+msgctxt "activity.album.safe"
+msgid "Restart BeatNeat outside Safe Mode to record a decision in History."
+msgstr ""
+
+#. The person confirmed. Wait for History to record the decision.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ALBUM_SAVING
+msgctxt "activity.album.saving"
+msgid "Recording your decision…"
+msgstr ""
+
 #. Tool Undo. Keep the restore target and the unchanged files explicit.
 #: src/beatneat/ui/review_messages.py:ACTIVITY_ARTIST_CHECK
 msgctxt "activity.artist.check"
@@ -8568,6 +8642,153 @@ msgctxt "apply.check_first"
 msgid "Check the file is exactly as it was when you approved it."
 msgstr ""
 
+#. The credit is uncertain. Review is the name of the workspace.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_CONFLICT
+msgctxt "apply.conductor_conflict"
+msgid "Check the recording and conductor credits in Review."
+msgstr ""
+
+#. Why Review and Fill skip this conductor. Review is a workspace.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_CONFLICT_CONDUCTORS
+msgctxt "apply.conductor_conflict_conductors"
+msgid "At least two conductors are credited on this recording. Check it in Review."
+msgstr ""
+
+#. Review and Fill. The same artist has several conductor credits on one recording.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_CONFLICT_DUPLICATE_CONDUCTOR
+msgctxt "apply.conductor_conflict_duplicate_conductor"
+msgid "MusicBrainz credits the same conductor more than once. Check the recording in Review."
+msgstr ""
+
+#. Review and Fill. The approval covers specific tags only, without identifying a performance.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_CONFLICT_EXACT_VALUES
+msgctxt "apply.conductor_conflict_exact_values"
+msgid "This approval specifies exact tag values. It cannot supply a conductor."
+msgstr ""
+
+#. Arguments: field=text
+#. Review and Fill. Keep the technical field name unchanged.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_CONFLICT_FIELD
+msgctxt "apply.conductor_conflict_field"
+msgid "The file already has a conductor in another field ({field})."
+msgstr ""
+
+#. Why Review and Fill skip this conductor. Review is a workspace.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_CONFLICT_MEDLEY
+msgctxt "apply.conductor_conflict_medley"
+msgid "This recording is a medley. Check the conductor in Review."
+msgstr ""
+
+#. Why Review and Fill skip this conductor. Review is a workspace.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_CONFLICT_PARTIAL
+msgctxt "apply.conductor_conflict_partial"
+msgid "The credit may cover only part of the recording. Check it in Review."
+msgstr ""
+
+#. Why Review and Fill skip this conductor. Review is a workspace.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_CONFLICT_QUALIFIED
+msgctxt "apply.conductor_conflict_qualified"
+msgid "The conductor has a special role, such as guest or assistant. Check it in Review."
+msgstr ""
+
+#. Why Review and Fill skip this conductor. Review is a workspace.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_CONFLICT_SPELLINGS
+msgctxt "apply.conductor_conflict_spellings"
+msgid "At least two spellings in your library match this conductor. Choose one in Artist name spellings."
+msgstr ""
+
+#. Why Review and Fill skip this conductor. Review is a workspace.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_CONFLICT_WORKS
+msgctxt "apply.conductor_conflict_works"
+msgid "This recording has at least two linked works. Check the conductor in Review."
+msgstr ""
+
+#. Arguments: changed=number, kept=number
+#. Review. How many songs will gain a conductor and how many will stay as they are.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_COUNTS
+msgctxt "apply.conductor_counts"
+msgid "Conductor · Added {changed} · Left as they are {kept}"
+msgstr ""
+
+#. Fill. Only songs I approved myself is a filter.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_EXCLUDED
+msgctxt "apply.conductor_excluded"
+msgid "Left out by Only songs I approved myself."
+msgstr ""
+
+#. Fill. The approved recording matches the fingerprint.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_FINGERPRINT
+msgctxt "apply.conductor_fingerprint"
+msgid "The audio fingerprint confirms the recording chosen by Full Auto."
+msgstr ""
+
+#. Review and Fill. Missing or outdated research.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_NEEDS_RESEARCH
+msgctxt "apply.conductor_needs_research"
+msgid "Needs research first. No current performance credits for this recording."
+msgstr ""
+
+#. No composition is linked to this recording in MusicBrainz.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_NO_WORK
+msgctxt "apply.conductor_no_work"
+msgid "No linked work."
+msgstr ""
+
+#. Fill. The approved recording matches the album, disc and track.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_POSITION
+msgctxt "apply.conductor_position"
+msgid "The position on the release confirms the recording chosen by Full Auto."
+msgstr ""
+
+#. Review and Fill. The existing name stays.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_PRESENT
+msgctxt "apply.conductor_present"
+msgid "The file already has a conductor."
+msgstr ""
+
+#. Review and Fill. The recording has one unambiguous credit.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_READY
+msgctxt "apply.conductor_ready"
+msgid "One conductor on the approved MusicBrainz recording."
+msgstr ""
+
+#. Followed by the identifier of the approved recording.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_RECORDING
+msgctxt "apply.conductor_recording"
+msgid "MusicBrainz recording"
+msgstr ""
+
+#. Apply and Fill. A lookup confirmed that the approved recording is gone.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_RETIRED
+msgctxt "apply.conductor_retired"
+msgid "MusicBrainz no longer has this recording. Check the song's identification in Review."
+msgstr ""
+
+#. Arguments: n=number
+#. Apply and Fill. Count songs, including different songs with the same recording ID.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_RETIRED_SONGS
+msgctxt "apply.conductor_retired_songs"
+msgid "Songs whose recording is no longer at MusicBrainz: {n}"
+msgstr ""
+
+#. Review and Fill. Research is complete but no conductor was found.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_UNKNOWN
+msgctxt "apply.conductor_unknown"
+msgid "MusicBrainz lists no conductor for this recording."
+msgstr ""
+
+#. Fill. Full Auto is the tool that chose a recording earlier.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_UNPROVEN
+msgctxt "apply.conductor_unproven"
+msgid "Full Auto found the work, but not exactly this recording."
+msgstr ""
+
+#. Review and Fill. No writable conductor field.
+#: src/beatneat/ui/review_messages.py:CONDUCTOR_UNSUPPORTED
+msgctxt "apply.conductor_unsupported"
+msgid "This file does not support a conductor tag."
+msgstr ""
+
 #. The album or disc changed and the old title belonged to the previous disc.
 #: src/beatneat/ui/review_messages.py:DISC_TITLE_CLEARED
 msgctxt "apply.disc_title_cleared"
@@ -8670,6 +8891,12 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:FIELD_ARTIST_SORT
 msgctxt "apply.field_artist_sort"
 msgid "Artist sort"
+msgstr ""
+
+#. The person who directed this recorded performance.
+#: src/beatneat/ui/review_messages.py:FIELD_CONDUCTOR
+msgctxt "apply.field_conductor"
+msgid "Conductor"
 msgstr ""
 
 #. Album date tag.
@@ -26847,19 +27074,19 @@ msgstr ""
 #. Home, Running and next. Action name, finished title or song count.
 #: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_CHECK_FILL
 msgctxt "home.tag_run_check_fill"
-msgid "Checking disc titles, sort names and artist lists"
+msgid "Checking disc titles, sort names, artist lists and conductors"
 msgstr ""
 
 #. Home, Running and next. Action name, finished title or song count.
 #: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_FILL_PREVIEW
 msgctxt "home.tag_run_fill_preview"
-msgid "Disc titles, sort names and artist lists preview"
+msgid "Disc titles, sort names, artist lists and conductors preview"
 msgstr ""
 
 #. Home, Running and next. Action name, finished title or song count.
 #: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_FILL_TAGS
 msgctxt "home.tag_run_fill_tags"
-msgid "Filling disc titles, sort names and artist lists"
+msgid "Filling disc titles, sort names, artist lists and conductors"
 msgstr ""
 
 #. Home, Running and next. Action name, finished title or song count.
@@ -26883,7 +27110,7 @@ msgstr ""
 #. Home, Running and next. Action name, finished title or song count.
 #: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_TAGS_FILLED
 msgctxt "home.tag_run_tags_filled"
-msgid "Disc titles, sort names and artist lists filled"
+msgid "Disc titles, sort names, artist lists and conductors filled"
 msgstr ""
 
 #. Home, Running and next. Action name, finished title or song count.
@@ -28234,6 +28461,20 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:JOINALBUM_CHANGED
 msgctxt "joinalbum.changed"
 msgid "The renamed file changed before its receipt was recorded."
+msgstr ""
+
+#. Arguments: folder=text, picture=text, songs=text
+#. Undo takes the copied cover out of this folder. Songs lists one or more file names.
+#: src/beatneat/ui/review_messages.py:JOINALBUM_COPY
+msgctxt "joinalbum.copy"
+msgid "After this Undo, {songs} will stay in {folder} without {picture}."
+msgstr ""
+
+#. Arguments: folder=text
+#. The original picture still matches the copy that Undo sends to recovery.
+#: src/beatneat/ui/review_messages.py:JOINALBUM_COPY_ORIGINAL
+msgctxt "joinalbum.copy_original"
+msgid "The picture is still in {folder}."
 msgstr ""
 
 #. Folder names in the Rename or Apply preview.
@@ -34843,6 +35084,285 @@ msgctxt "library.wait"
 msgid "Wait for the conflicting active task to finish."
 msgstr ""
 
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_AGAIN
+msgctxt "library.whole_again"
+msgid "Preview again"
+msgstr ""
+
+#. Arguments: n=number
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_ALBUMS
+msgctxt "library.whole_albums"
+msgid "{n} album"
+msgid_plural "{n} albums"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_ALL
+msgctxt "library.whole_all"
+msgid "All songs"
+msgstr ""
+
+#. Arguments: albums=text, songs=text
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_ASK
+msgctxt "library.whole_ask"
+msgid "Rename {songs} in {albums}?"
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_BACK
+msgctxt "library.whole_back"
+msgid "Undo can move an unchanged song back. Without a copy, it cannot recover a lost or damaged song."
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_CHECK
+msgctxt "library.whole_check"
+msgid "Checking the saved names and folders…"
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_COPY
+msgctxt "library.whole_copy"
+msgid "Also keep a copy of every song"
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_EMPTY
+msgctxt "library.whole_empty"
+msgid "No songs to rename."
+msgstr ""
+
+#. Arguments: duration=text
+#. Whole-library Rename. Read time covers the moving songs. Extra copies and checks take longer.
+#: src/beatneat/ui/review_messages.py:WHOLE_ESTIMATE
+msgctxt "library.whole_estimate"
+msgid "At the last measured speed, that read takes {duration}."
+msgstr ""
+
+#. Whole-library Rename. Read time covers the moving songs. Extra copies and checks take longer.
+#: src/beatneat/ui/review_messages.py:WHOLE_EXTRA
+msgctxt "library.whole_extra"
+msgid "Making and checking copies takes extra time."
+msgstr ""
+
+#. Arguments: n=number
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_FALLBACK
+msgctxt "library.whole_fallback"
+msgid "Albums that require copies anyway: {n}"
+msgstr ""
+
+#. Arguments: files=number, size=text
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_FILES
+msgctxt "library.whole_files"
+msgid "Recovery folder · Files: {files} · {size}"
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_HELD
+msgctxt "library.whole_held"
+msgid "Held back"
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_HISTORY
+msgctxt "library.whole_history"
+msgid "Activity keeps the record of this Undo."
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_INVALID
+msgctxt "library.whole_invalid"
+msgid "This preview is incomplete. Preview again before renaming."
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_KEEP
+msgctxt "library.whole_keep"
+msgid "BeatNeat keeps verified copies for Undo. Audio and tags stay the same."
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_MOVE
+msgctxt "library.whole_move"
+msgid "To rename"
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_NEW
+msgctxt "library.whole_new"
+msgid "New path"
+msgstr ""
+
+#. Whole-library Rename. Read time covers the moving songs. Extra copies and checks take longer.
+#: src/beatneat/ui/review_messages.py:WHOLE_NO_ROOM
+msgctxt "library.whole_no_room"
+msgid "Keeping copies of every song is unavailable in this preview."
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_NOCOPY
+msgctxt "library.whole_nocopy"
+msgid "This album moved without a copy. Undo requires the same unchanged files."
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_OLD
+msgctxt "library.whole_old"
+msgid "Current path"
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_OPEN
+msgctxt "library.whole_open"
+msgid "Rename whole library…"
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_PLAYLISTS
+msgctxt "library.whole_playlists"
+msgid "Playlists"
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_PREVIEW
+msgctxt "library.whole_preview"
+msgid "Preview whole-library Rename"
+msgstr ""
+
+#. Arguments: size=text
+#. Whole-library Rename. Read time covers the moving songs. Extra copies and checks take longer.
+#: src/beatneat/ui/review_messages.py:WHOLE_READ
+msgctxt "library.whole_read"
+msgid "Preview skips full song reads. During Rename, one full read of the songs to move covers {size}. The first albums give the read speed for estimating time left."
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_REASON
+msgctxt "library.whole_reason"
+msgid "Details"
+msgstr ""
+
+#. Arguments: n=number
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_REOPEN
+msgctxt "library.whole_reopen"
+msgid "{n} approved song goes back to Review."
+msgid_plural "{n} approved songs go back to Review."
+msgstr[0] ""
+msgstr[1] ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_RESTORE
+msgctxt "library.whole_restore"
+msgid "Move this album back to its earlier paths."
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_RESTORED
+msgctxt "library.whole_restored"
+msgid "The album is back at its earlier paths."
+msgstr ""
+
+#. Arguments: end=number, start=number, total=number
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_ROWS
+msgctxt "library.whole_rows"
+msgid "{start}–{end} of {total}"
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_RUN
+msgctxt "library.whole_run"
+msgid "Rename whole library"
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_SCOPE
+msgctxt "library.whole_scope"
+msgid "Saved pattern and library folders"
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_SHOW
+msgctxt "library.whole_show"
+msgid "Show songs and playlists"
+msgstr ""
+
+#. Arguments: n=number
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_SONGS
+msgctxt "library.whole_songs"
+msgid "{n} song"
+msgid_plural "{n} songs"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_STATUS
+msgctxt "library.whole_status"
+msgid "Status"
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_STOPPED
+msgctxt "library.whole_stopped"
+msgid "Rename stopped. Check Activity for completed albums and Undo."
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_TIP
+msgctxt "library.whole_tip"
+msgid "Preview the saved pattern in every library folder. Selections and filters have no effect."
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_UNAVAILABLE
+msgctxt "library.whole_unavailable"
+msgid "Unavailable"
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_UNCHANGED
+msgctxt "library.whole_unchanged"
+msgid "Already right"
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_UNCHANGED_TAGS
+msgctxt "library.whole_unchanged_tags"
+msgid "Audio and tags"
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_UNDO
+msgctxt "library.whole_undo"
+msgid "Undo this album"
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_VERIFY
+msgctxt "library.whole_verify"
+msgid "Verify the files and refuse any occupied return path."
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_WAIT
+msgctxt "library.whole_wait"
+msgid "Wait for the active task to finish."
+msgstr ""
+
+#. Rename whole library. The preview is read only. Confirm once, then Undo by album.
+#: src/beatneat/ui/review_messages.py:WHOLE_WARNINGS
+msgctxt "library.whole_warnings"
+msgid "Warnings"
+msgstr ""
+
 #. Track context menu. Commands keep their original IDs, permissions and shortcuts.
 #: src/beatneat/ui/review_messages.py:LIBRARY_WHY
 msgctxt "library.why"
@@ -39966,6 +40486,39 @@ msgctxt "release_fill.checking"
 msgid "Checking saved research…"
 msgstr ""
 
+#. Arguments: automatic=number, manual=number, unproven=number
+#. Library, Fill. Proof means that the exact recording was confirmed.
+#: src/beatneat/ui/review_messages.py:FILL_CONDUCTOR_APPROVALS
+msgctxt "release_fill.conductor_approvals"
+msgid "Approved by you {manual} · Full Auto with proof {automatic} · Full Auto without proof {unproven}"
+msgstr ""
+
+#. Arguments: conflict=number, excluded=number, present=number, ready=number, research=number, unknown=number, unsupported=number
+#. Library, Fill. Counts of songs by conductor status. Review is a workspace.
+#: src/beatneat/ui/review_messages.py:FILL_CONDUCTOR_COUNTS
+msgctxt "release_fill.conductor_counts"
+msgid "Conductors to add {ready} · Need research {research} · No known conductor {unknown} · Already present {present} · Check in Review {conflict} · Unsupported {unsupported} · Filtered out {excluded}"
+msgstr ""
+
+#. Library, Fill. Skip conductors from Full Auto approvals.
+#: src/beatneat/ui/review_messages.py:FILL_CONDUCTOR_MANUAL
+msgctxt "release_fill.conductor_manual"
+msgid "Only songs I approved myself"
+msgstr ""
+
+#. Library, Fill. Other fields can still be filled on Full Auto songs.
+#: src/beatneat/ui/review_messages.py:FILL_CONDUCTOR_SCOPE
+msgctxt "release_fill.conductor_scope"
+msgid "This choice affects conductors only."
+msgstr ""
+
+#. Arguments: n=number, ready=number
+#. Library, Fill. A subset of the proposed conductors has no linked musical composition.
+#: src/beatneat/ui/review_messages.py:FILL_CONDUCTOR_WITHOUT_WORK
+msgctxt "release_fill.conductor_without_work"
+msgid "No linked work {n} of {ready}. Some may be songs with an orchestra."
+msgstr ""
+
 #. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_DISC_CHANGED
 msgctxt "release_fill.disc_changed"
@@ -40040,7 +40593,7 @@ msgstr ""
 #. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_OFF
 msgctxt "release_fill.off"
-msgid "In Settings, turn on Fill missing disc titles, Fill missing sort names or Save each song artist separately first."
+msgid "In Settings, turn on Fill missing disc titles, Fill missing sort names, Save each song artist separately or Fill missing conductor first."
 msgstr ""
 
 #. Library, Fill missing fields. Each count refers to songs.
@@ -40059,6 +40612,116 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:FILL_RESEARCH
 msgctxt "release_fill.research"
 msgid "Needs research first."
+msgstr ""
+
+#. Library, Fill. Look up performance credits after a count and consent.
+#: src/beatneat/ui/review_messages.py:FILL_RESEARCH_ACTION
+msgctxt "release_fill.research_action"
+msgid "Research conductors"
+msgstr ""
+
+#. Library, Fill. The count found no missing answers.
+#: src/beatneat/ui/review_messages.py:FILL_RESEARCH_ALL
+msgctxt "release_fill.research_all"
+msgid "No approved recordings need new performance credits."
+msgstr ""
+
+#. Library, Fill. Consent for the counted recordings.
+#: src/beatneat/ui/review_messages.py:FILL_RESEARCH_ASK
+msgctxt "release_fill.research_ask"
+msgid "Look up these recordings at MusicBrainz now? Only recording IDs are sent."
+msgstr ""
+
+#. Library, Fill. Progress during a confirmed lookup.
+#: src/beatneat/ui/review_messages.py:FILL_RESEARCH_BUSY
+msgctxt "release_fill.research_busy"
+msgid "Researching conductors…"
+msgstr ""
+
+#. Library, Fill. Consent in cached-only mode.
+#: src/beatneat/ui/review_messages.py:FILL_RESEARCH_CACHED
+msgctxt "release_fill.research_cached"
+msgid "Your setting keeps automatic lookups to saved answers. This lookup leaves it unchanged."
+msgstr ""
+
+#. Arguments: n=number
+#. Library, Fill. Number of distinct approved recordings.
+#: src/beatneat/ui/review_messages.py:FILL_RESEARCH_COUNT
+msgctxt "release_fill.research_count"
+msgid "Recordings needing research: {n}"
+msgstr ""
+
+#. Arguments: n=number
+#. Library, Fill. Number of recordings refreshed in the last lookup.
+#: src/beatneat/ui/review_messages.py:FILL_RESEARCH_DONE
+msgctxt "release_fill.research_done"
+msgid "Refreshed {n} recording."
+msgid_plural "Refreshed {n} recordings."
+msgstr[0] ""
+msgstr[1] ""
+
+#. Library, Fill. Consent includes public fallback.
+#: src/beatneat/ui/review_messages.py:FILL_RESEARCH_FALLBACK
+msgctxt "release_fill.research_fallback"
+msgid "The public service may answer if the mirror is unavailable."
+msgstr ""
+
+#. Arguments: n=number
+#. Library, Fill. Number of recordings that still need research.
+#: src/beatneat/ui/review_messages.py:FILL_RESEARCH_LEFT
+msgctxt "release_fill.research_left"
+msgid "{n} still needs research."
+msgid_plural "{n} still need research."
+msgstr[0] ""
+msgstr[1] ""
+
+#. Library, Fill. A configured mirror handles the lookup first.
+#: src/beatneat/ui/review_messages.py:FILL_RESEARCH_MIRROR
+msgctxt "release_fill.research_mirror"
+msgid "BeatNeat tries your MusicBrainz mirror first."
+msgstr ""
+
+#. Library, Fill. Online or MusicBrainz access is off.
+#: src/beatneat/ui/review_messages.py:FILL_RESEARCH_OFF
+msgctxt "release_fill.research_off"
+msgid "Turn on online lookups and MusicBrainz in Settings, then count again."
+msgstr ""
+
+#. Library, Fill. After a stop or partial result, start a fresh count.
+#: src/beatneat/ui/review_messages.py:FILL_RESEARCH_PAUSED
+msgctxt "release_fill.research_paused"
+msgid "Choose Research conductors again to count the remaining recordings."
+msgstr ""
+
+#. Library, Fill. A preview is a separate action after research.
+#: src/beatneat/ui/review_messages.py:FILL_RESEARCH_PREVIEW
+msgctxt "release_fill.research_preview"
+msgid "Choose Preview to check the songs."
+msgstr ""
+
+#. Arguments: n=number
+#. Library, Fill. At least two distinct recording IDs are no longer available.
+#: src/beatneat/ui/review_messages.py:FILL_RESEARCH_RETIRED
+msgctxt "release_fill.research_retired"
+msgid "{n} recordings are no longer at MusicBrainz."
+msgstr ""
+
+#. Library, Fill. Exactly one recording ID is no longer available.
+#: src/beatneat/ui/review_messages.py:FILL_RESEARCH_RETIRED_ONE
+msgctxt "release_fill.research_retired_one"
+msgid "One recording is no longer at MusicBrainz."
+msgstr ""
+
+#. Library, Fill. Temporary provider error.
+#: src/beatneat/ui/review_messages.py:FILL_RESEARCH_UNAVAILABLE
+msgctxt "release_fill.research_unavailable"
+msgid "The lookup stopped because the service is unavailable."
+msgstr ""
+
+#. Library, Fill. MusicBrainz work lookups are off.
+#: src/beatneat/ui/review_messages.py:FILL_RESEARCH_WORKS
+msgctxt "release_fill.research_works"
+msgid "Turn on MusicBrainz work lookups in Settings, then count again."
 msgstr ""
 
 #. Library, Fill missing fields. Each count refers to songs.
@@ -40147,7 +40810,7 @@ msgstr ""
 #. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_TITLE
 msgctxt "release_fill.title"
-msgid "Fill missing disc titles, sort names and artist lists"
+msgid "Fill missing disc titles, sort names, artist lists and conductors"
 msgstr ""
 
 #. Library, Fill missing fields. Each count refers to songs.
@@ -42192,6 +42855,12 @@ msgctxt "settings.field.field_policy_cover"
 msgid "Field policy: Cover"
 msgstr ""
 
+#. Optional setting to fill an empty conductor field for an approved recording.
+#: src/beatneat/ui/review_messages.py:FILL_CONDUCTOR_FIELD
+msgctxt "settings.field.fill_missing_conductor"
+msgid "Fill missing conductor"
+msgstr ""
+
 #. Settings field label. The stored setting key and search terms stay in English.
 #: src/beatneat/ui/review_messages.py:SETTINGS_DISC_TITLES
 msgctxt "settings.field.fill_missing_disc_titles"
@@ -42340,6 +43009,12 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_WRITE_DISPLAY_ONLY_SPELLING
 msgctxt "settings.field.write_display_only_spelling"
 msgid "Display-only spellings"
+msgstr ""
+
+#. Below the conductor setting. Apply and Fill are the two commands.
+#: src/beatneat/ui/review_messages.py:FILL_CONDUCTOR_SWITCH
+msgctxt "settings.fill_conductor_switch"
+msgid "Use one confirmed conductor from the approved recording in manual Apply and Fill."
 msgstr ""
 
 #. Separate artists switch. Prefer non-standard artists tag is a Jellyfin option.

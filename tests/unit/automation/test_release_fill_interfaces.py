@@ -38,3 +38,20 @@ def test_the_shared_catalog_explains_the_same_artist_lists_on_every_write_path()
         "review.album.apply.execute",
     ):
         assert "`song_artists`" in catalog[operation], operation
+
+
+def test_the_conductor_filter_and_results_are_visible_on_the_shared_interfaces():
+    from beatneat.automation.service import _CAPABILITIES
+
+    catalog = {item.name: item.summary for item in _CAPABILITIES}
+    assert "conductor_only_manual" in dispatch_arguments()[PREVIEW].all
+    assert "conductor_counts" in catalog[PREVIEW]
+    for operation in (
+        "review.apply.preview",
+        "review.apply.bulk_preview",
+        "review.album.apply.preview",
+        "review.apply.execute",
+        "review.apply.bulk_execute",
+        "review.album.apply.execute",
+    ):
+        assert "`conductors`" in catalog[operation], operation

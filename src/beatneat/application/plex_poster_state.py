@@ -38,14 +38,15 @@ from PIL import Image, UnidentifiedImageError
 
 from beatneat.application.plex_integration import (
     MAX_PLEX_ARTWORK_UPLOAD_BYTES,
+    PlexGoneError,
     PlexIntegrationError,
+    PlexNotFoundError,
 )
 
 MATCH_DISTANCE: Final = 8
 # The most bytes one poster fetch reads (Plex's upload limit: a bigger poster is unreadable,
 # as before 0.8.1).
 MAX_POSTER_FETCH_BYTES: Final = MAX_PLEX_ARTWORK_UPLOAD_BYTES
-_MISSING_HTTP: Final = ("HTTP 404", "HTTP 410")
 _MAX_DECODE_SIDE: Final = 12_000
 _MAX_DECODE_PIXELS: Final = 64_000_000
 # Smaller copies tried after the setting's own copy is still over Plex's limit.
@@ -78,8 +79,7 @@ class PosterFetch:
 def missing_answer(error: BaseException) -> bool:
     """A Plex answer that the image is gone (HTTP 404 or 410)."""
 
-    text = str(error)
-    return isinstance(error, PlexIntegrationError) and any(code in text for code in _MISSING_HTTP)
+    return isinstance(error, (PlexNotFoundError, PlexGoneError))
 
 
 def fingerprint_image(data: bytes) -> tuple[str, int, int] | None:

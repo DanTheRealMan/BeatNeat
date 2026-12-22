@@ -325,6 +325,29 @@ def test_drain_arguments_are_validated() -> None:
         readiness.request_drain(reason="x" * 501)
 
 
+@pytest.mark.parametrize("route", ["/v1/system/drain/cancel", "/v1/operations/system.drain.cancel"])
+def test_only_a_started_exit_marks_a_refused_cancel(tmp_path: Path, route: str) -> None:
+    service = AutomationService.open(AppPaths.from_base(tmp_path / "app"))
+    try:
+        with TestClient(create_api_app(service, api_token=TOKEN)) as client:
+            refused = client.post(route, json={"arguments": {}}, headers=HEADERS)
+            assert refused.status_code == 400
+            assert "X-BeatNeat-Error" not in refused.headers
+
+            readiness, _registry, exits = _drain_setup()
+            service.writer_readiness = readiness
+            service.activity.write_gate = readiness.admit_operation
+            readiness.request_drain(exit_when_drained=True)
+            assert _until(lambda: exits == ["exit"])
+            exiting = client.post(route, json={"arguments": {}}, headers=HEADERS)
+            assert exiting.status_code == 400
+            assert exiting.headers.get("X-BeatNeat-Error") == "writer_exiting"
+            assert isinstance(exiting.json()["detail"], str)
+            assert readiness.document()["drain"]["exiting"]
+    finally:
+        service.close()
+
+
 def test_drain_on_every_interface(tmp_path: Path) -> None:
     service = AutomationService.open(AppPaths.from_base(tmp_path / "app"))
     try:

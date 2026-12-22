@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 
 from beatneat.application import discovery_completeness
 from beatneat.application.artwork_service import (
+    TOO_LARGE_RENDITION,
     ArtworkCandidate,
     ArtworkDiscovery,
     ArtworkDiscoveryService,
@@ -65,7 +66,7 @@ from beatneat.domain.representative_cover import (
     representative_kind_of,
 )
 from beatneat.providers.artwork import ArtworkImageBytes
-from beatneat.providers.http import ProviderHttpError, ProviderResponseError
+from beatneat.providers.http import ProviderHttpError, ProviderResponseSizeError
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -93,9 +94,6 @@ _DATE = re.compile(r"\d{4}(?:-\d{2}(?:-\d{2})?)?")
 _MAX_UPGRADE_CHECKS: Final = 64
 _UPGRADE_LANES: Final = 2
 _MAX_RENDITION_ATTEMPTS: Final = 3
-# 0.7.94 (part A): the remembered failure of an address too large or unsafe to decode (the
-# words of artwork_service._rendition_failure, so a reviewed fetch reports it alike).
-TOO_LARGE_RENDITION: Final = "larger than the image size limit"
 REPRESENTATIVE_PIN_GUIDANCE: Final = (
     "These are representative images that can stand in for the release's front cover. "
     "Inspect the image and pin its exact identity before previewing a write. The journal "
@@ -470,8 +468,8 @@ class RepresentativeCoverOperations:
                 continue
             try:
                 fetched = cast(ArtworkImageBytes, fetch_rendition(provider_key, url))
-            except ProviderResponseError as exc:
-                if remembered is not None and "exceeded" in str(exc).casefold():
+            except ProviderResponseSizeError:
+                if remembered is not None:
                     remembered.record(url, TOO_LARGE_RENDITION)
                 continue
             except (ProviderHttpError, RuntimeError, OSError, ValueError):

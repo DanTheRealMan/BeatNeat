@@ -7,6 +7,10 @@ upsert per chunk of files). The verdict is stored with the sensitivity it was ju
 :meth:`DecodeVerifyStore.rejudge` judges the stored measurements again after the setting changed,
 without decoding anything.
 
+Each full save advances a generation in the same transaction. A rejudge and an overlapping
+decode can therefore distinguish two saves with identical times and measurements. Run credits
+and stream checks added to the same decode keep its generation.
+
 The summary and the lists join the current Library rows (``inventory_records``: available, not
 hidden) on the normalized path and compare their size and modification time, so a file written
 since it was verified counts as *changed since verified*, never as verified.
@@ -71,6 +75,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
+from beatneat.db.data_generations import next_generation
 from beatneat.db.repositories import normalize_path
 from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.domain.audit_currency import saved_verdict_current
@@ -110,6 +115,7 @@ _COLUMNS: Final = (
     "normalized_path, path, size_bytes, modified_time_ns, verify_version, status, rules, "
     "header_wrong, measurement_document, findings_document, verified_at, verify_seconds"
 )
+_SAVE_COLUMNS: Final = _COLUMNS + ", generation"
 # 0.8.64: the versions whose results are current, as SQL (fixed values), and that a row is a result.
 _VERSIONS_SQL: Final = ", ".join(f"'{version}'" for version in CURRENT_VERSIONS)
 _RESULT_SQL: Final = f"v.status <> '{NO_RESULT}'"
@@ -274,7 +280,7 @@ def _result_rows(
     """Review T1008j: the saved result row of each of these normalized paths that has one: its
     fingerprint and the row read (None: a document that cannot be read), read in ``session``."""
 
-    statement = f"SELECT {_COLUMNS} FROM decode_verifications WHERE normalized_path IN"  # nosec B608 # fixed columns
+    statement = f"SELECT {_SAVE_COLUMNS} FROM decode_verifications WHERE normalized_path IN"  # nosec B608 # fixed columns
     return {str(row[0]): (_digest(row), _row(row)) for row in _rows_of(session, statement, keys)}
 
 
@@ -851,7 +857,7 @@ def summary_in(session: Session) -> dict[str, Any]:
 # 0.8.64 (review T1008g): every column a judgement made again reads, and saves against.
 _READ_COLUMNS: Final = (
     "normalized_path, measurement_document, header_wrong, rules, status, findings_document, "
-    "verify_version, size_bytes, modified_time_ns, verified_at"
+    "verify_version, size_bytes, modified_time_ns, generation"
 )
 
 
@@ -868,7 +874,7 @@ class _ReadRow:
     verify_version: str
     size_bytes: int
     modified_time_ns: int
-    verified_at: Any
+    generation: int
 
 
 def _update_if_unchanged(
@@ -884,7 +890,7 @@ def _update_if_unchanged(
             "AND rules = :read_rules AND status = :read_status "
             "AND findings_document = :read_findings AND verify_version = :read_version "
             "AND size_bytes = :read_size AND modified_time_ns = :read_mtime "
-            "AND verified_at IS :read_verified_at"
+            "AND generation = :read_generation"
         ),
         {
             "key": read.normalized_path,
@@ -899,7 +905,7 @@ def _update_if_unchanged(
             "read_version": read.verify_version,
             "read_size": read.size_bytes,
             "read_mtime": read.modified_time_ns,
-            "read_verified_at": read.verified_at,
+            "read_generation": read.generation,
         },
     )
     return bool(int(getattr(result, "rowcount", 0) or 0))
@@ -1489,6 +1495,8 @@ class DecodeVerifyStore:
         now: str,
         credits: Mapping[str, Sequence[str]],
     ) -> None:
+        # One full save per path in this batch. The counter survives pruning and reinsertion.
+        generation = next_generation(session, "decode_full_saves")
         rows: list[Mapping[str, Any]] = [
             {
                 "normalized_path": verification_key(entry.path),
@@ -1505,22 +1513,24 @@ class DecodeVerifyStore:
                 "findings_document": _findings_document(entry.judgement),
                 "verified_at": now,
                 "verify_seconds": entry.measurement.seconds,
+                "generation": generation,
             }
             for entry in entries
         ]
         session.execute(
             text(
-                f"INSERT INTO decode_verifications ({_COLUMNS}) VALUES (:normalized_path, "  # nosec B608 # fixed columns, bound values
+                f"INSERT INTO decode_verifications ({_SAVE_COLUMNS}) VALUES (:normalized_path, "  # nosec B608 # fixed columns, bound values
                 ":path, :size_bytes, :modified_time_ns, :verify_version, :status, :rules, "
                 ":header_wrong, :measurement_document, :findings_document, :verified_at, "
-                ":verify_seconds) ON CONFLICT(normalized_path) DO UPDATE SET "
+                ":verify_seconds, :generation) ON CONFLICT(normalized_path) DO UPDATE SET "
                 "path = excluded.path, size_bytes = excluded.size_bytes, "
                 "modified_time_ns = excluded.modified_time_ns, "
                 "verify_version = excluded.verify_version, status = excluded.status, "
                 "rules = excluded.rules, header_wrong = excluded.header_wrong, "
                 "measurement_document = excluded.measurement_document, "
                 "findings_document = excluded.findings_document, "
-                "verified_at = excluded.verified_at, verify_seconds = excluded.verify_seconds"
+                "verified_at = excluded.verified_at, verify_seconds = excluded.verify_seconds, "
+                "generation = excluded.generation"
             ),
             rows,
         )
@@ -1549,12 +1559,10 @@ class DecodeVerifyStore:
         damaged) are judged again, in transactions of :data:`_REJUDGE_CHUNK` rows: at 310,000
         results with about 6,000 such rows, about a second instead of 45 s.
 
-        0.8.64 (reviews T1008f, T1008g): a row is saved only while it is exactly the row that was
-        read (every column). The one change allowed meanwhile is the stream check alone's: with
-        the sensitivity, the header finding, the file identity, the version, the time and the
-        decode part of the measurement all as read, the decode part is judged again and the
-        stream's findings join it. Anything else (a full check, another sensitivity saved) is
-        left as it is; the next judgement takes it.
+        The row must still have the full decode generation read before judging. A run credit
+        or a stream check added meanwhile can stay with that decode if the sensitivity,
+        header finding, file identity, version and decode measurements are unchanged. A new
+        full save always waits for the next judgement, even if the clock did not advance.
 
         Review T1008h: each transaction saves only while ``sensitivity`` is the one chosen in it;
         once another is chosen, :class:`SensitivityChanged` (with the rows saved before): the
@@ -1617,14 +1625,14 @@ class DecodeVerifyStore:
             current.verify_version,
             current.size_bytes,
             current.modified_time_ns,
-            current.verified_at,
+            current.generation,
         ) == (
             read.rules,
             bool(read.header_wrong),
             read.verify_version,
             read.size_bytes,
             read.modified_time_ns,
-            read.verified_at,
+            read.generation,
         )
         if not same_inputs or current.status in SENSITIVITY_FREE:
             return 0

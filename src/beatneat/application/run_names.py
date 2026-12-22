@@ -78,16 +78,25 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
     "plex.playlists.tags.read": RunKind("Reading BPM, key and mood tags", "files", "scan", False),
     "library.mood.batch.measure": RunKind("Measuring mood", "tracks", "chart", False),
     "library.tempo_key.batch.execute": RunKind("Writing BPM and key tags", "files", "apply", True),
-    # 0.8.58's large tag edits (the tag editor's Unlimited batches), planned and written in chunks.
+    "library.rename.batch.preview": RunKind(
+        "Checking names in the whole library",
+        "steps",
+        "scan",
+        False,
+        title="Whole-library Rename preview",
+    ),
+    "library.rename.batch.execute": RunKind(
+        "Renaming the whole library", "albums", "apply", True, title="Rename whole library"
+    ),
     "library.tags.batch.preview": RunKind(
         "Planning a tag edit", "tracks", "scan", False, title="Tag edit preview"
     ),
     "library.tags.release.preview": RunKind(
-        "Checking disc titles, sort names and artist lists",
+        "Checking disc titles, sort names, artist lists and conductors",
         "songs",
         "scan",
         False,
-        title="Disc titles, sort names and artist lists preview",
+        title="Disc titles, sort names, artist lists and conductors preview",
     ),
     "library.tags.undo": RunKind(
         "Undoing a tag edit", "songs", "undo", True, title="Tag edit undone"
@@ -392,6 +401,9 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
         "Running Full Auto", "files", "spark", True, title="Full Auto"
     ),
     "library.recovery.restore.execute": RunKind("Restoring removed files", "files", "undo", True),
+    "library.conductor_research.run": RunKind(
+        "Researching conductor credits", "recordings", "search", False
+    ),
     "library.ai_research_report.run": RunKind(
         "Asking AI for research reports", "tracks", "assistant", False
     ),
@@ -412,11 +424,11 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
 
 # Fill uses the same confirmed batch writer as an ordinary tag edit.
 _FILL: Final = RunKind(
-    "Filling disc titles, sort names and artist lists",
+    "Filling disc titles, sort names, artist lists and conductors",
     "songs",
     "apply",
     True,
-    title="Disc titles, sort names and artist lists filled",
+    title="Disc titles, sort names, artist lists and conductors filled",
 )
 DISPLAY_KINDS: Final = (*RUN_KINDS.values(), _FILL)
 

@@ -157,7 +157,16 @@ _STEPS: Final = {
 STEP_WORDS: Final = {key: label.text for key, label in _STEPS.items()}
 # The journals whose rows fold their verified steps ("Journal: N verified steps").
 STEP_JOURNALS: Final = frozenset(
-    {"file", "bulk", "artwork", "filename", "recovery", "plex_nfo", "album_cover_file"}
+    {
+        "file",
+        "bulk",
+        "artwork",
+        "filename",
+        "recovery",
+        "plex_nfo",
+        "album_cover_file",
+        "album_move_recovery",
+    }
 )
 # 0.8.59: the journals whose rows read their details when first opened: those with steps, and
 # Audio leveling and Format conversion runs (their files, each with its tool's own Undo).
@@ -168,6 +177,7 @@ ALWAYS_SHOW_JOURNAL: Final = msg.ACTIVITY_FEED_ALWAYS.text
 UNDO_ITEM_LIMIT: Final = 200
 # The journal tab ``open_journal`` names for a row's journal.
 JOURNAL_TABS: Final[dict[str, str]] = {
+    "album_move_recovery": "recovery_attention",
     "file": "file",
     "bulk": "bulk",
     "artwork": "artwork",
@@ -221,6 +231,7 @@ class InterruptedSummary:
     detail: str
     can_settle: bool
     can_review: bool
+    can_check: bool = True
 
 
 def local_time(moment: datetime) -> str:
@@ -2012,6 +2023,7 @@ class ActivityWorkspace(QWidget):
         self.interrupted_title.setText(summary.sentence)
         self.interrupted_text.setText(summary.detail)
         self.settle_button.setVisible(summary.can_settle)
+        self.check_button.setVisible(summary.can_check)
         self.review_button.setVisible(summary.can_review)
         self.interrupted_banner.show()
 

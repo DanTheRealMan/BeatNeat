@@ -188,6 +188,21 @@ class RecordedArtistSpellings:
         return self._entries[spelling_key]
 
 
+def recorded_artist_names(
+    session: Session, artist_id: str, canonical_key: str, credit_key: str
+) -> tuple[AuthorityEntry, ...]:
+    """Read all spellings of an ID, plus explicit overrides without an ID for either name."""
+    rows = session.execute(
+        text(
+            "SELECT * FROM artist_name_authority WHERE musicbrainz_artist_id = :artist "
+            "OR (musicbrainz_artist_id IS NULL AND source = 'user_override' "
+            "AND spelling_key IN (:canonical, :credit))"
+        ),
+        {"artist": artist_id, "canonical": canonical_key, "credit": credit_key},
+    )
+    return tuple(_entry(row) for row in rows.mappings())
+
+
 class ArtistNameAuthorityStore:
     """Read and change the canonical spellings; overrides always win over recorded ones."""
 

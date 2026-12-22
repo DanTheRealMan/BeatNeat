@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from PySide6.QtWidgets import QApplication
 from tests.albums_fixtures import SeedTrack, seed_tracks
+from tests.ui.progress_wait import wait_for_progress
 from tests.unit.automation.test_v0861_missing_albums import (
     ARTIST,
     ARTIST_ID,
@@ -313,7 +314,7 @@ def test_a_long_report_fills_a_batch_per_turn(qtbot: Any, service: Any) -> None:
 
     page._fill_rows = timed  # type: ignore[method-assign]
     page.audit()
-    qtbot.waitUntil(lambda: not page.busy and not page.filling, timeout=30_000)
+    wait_for_progress(qtbot, lambda: not page.busy and not page.filling, lambda: len(spans))
     assert page.table.rowCount() == 5_000
     assert len(spans) == -(-5_000 // FILL_BATCH)
     assert sorted(spans)[len(spans) * 9 // 10] < 0.05, spans

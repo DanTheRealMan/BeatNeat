@@ -593,6 +593,11 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
   audit from Tools is saved with `ToolAuditRepository` (`app_settings` `ui-tool-audits-v1`,
   interface state); a tool the read has no state for shows "No run history" (0.8.36).
   `ToolsWiring.open_tool_window` opens a tool's existing window or Library action.
+- Each tool result and saved Library check-up result carries a revision for that save.
+  A deep check-up snapshots the tool before counting and checks its revision again under
+  the SQLite writer lock. A projection must also yield to an exact audit saved meanwhile.
+  A save for an unrelated tool leaves the observed revision intact. Older documents gain
+  revisions as their tools are checked again.
 - The check-up's `cover_only` count still measures small covers. The inventory read returns
   missing covers and unread tags separately. **Show tracks** opens Library's **No cover**
   filter. Conversion badges compare the latest completed operation run with the FLAC preset
@@ -938,6 +943,16 @@ the engine from a GUI timer.
 <details>
 <summary><strong>Deferred startup work</strong></summary>
 
+- The startup screen reads its three choices from `startup-screen.json` before opening
+  SQLite. `UserSettingsRepository.save` advances `startup-screen-sequence-v1` in
+  `app_settings` in the same transaction as the settings. Only a committed save can
+  publish its hint. Each writer holds `startup-screen.lock` while comparing and replacing
+  the file. It checks the active database's sequence and choices in one read. The timestamp
+  is diagnostic. A repeated sequence cannot displace a newer choice.
+- After a restore, the startup worker reconciles the file with the active database even
+  when the sequence went back or the backup predates numbered saves. The first settings
+  save assigns number one. A malformed counter prevents publication without preventing a
+  settings save. If the hint is busy, retries are bounded.
 - `MainWindow(defer_startup_work=True)` (only `ui/app.py` passes it; tests keep the synchronous
   start) moves startup reads off the GUI thread:
   - `_reload_review_queue_in_background` (at start, on a visit to Review, and after a save that
@@ -1692,7 +1707,8 @@ sentinel from a daemon thread so the worker exits if its parent is killed.
   runs `cancel_server_drain`: `not_read_only` when the window holds the lease now; `wrong_server`
   when `writer.holder_record` names another holder; then `_reach_server` and
   `DrainClient.cancel()`. Answers: `cancelled` / `not_draining` (the response's `cancelled`),
-  `exiting` (HTTP 400 whose detail says "already exiting", from `WriterReadiness.cancel_drain`),
+  `exiting` (HTTP 400 with `X-BeatNeat-Error: writer_exiting`, or the older server’s
+  exit message only when this header is absent),
   `refused`, `unreachable`. The result goes to `drainCancelNotice` (`CancelDrainOutcome.title`,
   `.warning`).
 - The two runners never overlap: the button asks nothing while a take-over waits (it would strand

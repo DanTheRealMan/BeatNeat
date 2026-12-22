@@ -264,4 +264,7 @@ def agreement(file: File) -> str | None:
         (row["sha256"] or b"").hex(),
         (row["audio_sha256"] or b"").hex(),
     ]
+    # Generation zero is an untouched pre-upgrade row. Preserve its existing single-file token.
+    if row["generation"]:
+        values.append(row["generation"])
     return str(file.id) + "-" + hashlib.sha256(json.dumps(values).encode()).hexdigest()

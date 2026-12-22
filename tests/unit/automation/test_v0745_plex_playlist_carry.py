@@ -18,7 +18,11 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import pytest
 
-from beatneat.application.plex_integration import PlexClient, PlexIntegrationError
+from beatneat.application.plex_integration import (
+    PlexClient,
+    PlexIntegrationError,
+    PlexNotFoundError,
+)
 from beatneat.automation.service import AutomationService
 from beatneat.config import AppPaths, UserSettings
 from beatneat.db.plex_playlist_carry_repository import PlexPlaylistCarryStore
@@ -118,7 +122,7 @@ class FakePlex:
         if parts[0] == "playlists":
             playlist = self.playlists.get(parts[1])
             if playlist is None:
-                raise PlexIntegrationError("Plex rejected the request with HTTP 404.")
+                raise PlexNotFoundError("Plex rejected the request with HTTP 404.")
             entries = playlist["entries"]
             if method == "GET" and parts[2:] == ["items"]:
                 start = int(headers.get("X-Plex-Container-Start", "0"))
@@ -526,6 +530,40 @@ def test_manual_run_names_successors_and_dismisses(setup: Any) -> None:
     assert result["counts"]["carried"] == 1 and result["dismissed_count"] == 1
     assert plex.keys("10") == ["9", "2"]  # "2" is the stale dismissed entry; Plex drops it later
     assert service.invoke("plex.playlists.carry.list", {})["open_count"] == 0
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (PlexNotFoundError("Playlist removed."), "ABANDONED"),
+        (PlexIntegrationError("No response, expected HTTP 404."), "FAILED"),
+    ],
+)
+def test_only_a_missing_playlist_abandons_the_carry(
+    setup: Any, monkeypatch: pytest.MonkeyPatch, error: PlexIntegrationError, expected: str
+) -> None:
+    service, library, plex = setup
+    source = _file(library, "a.mp3")
+    plex.add_track("1", "/music/a.mp3")
+    plex.add_playlist("10", "Static", ["1"])
+    with service._plex_playlists().scope([source], operation_kind="review.apply") as carry:
+        source.rename(library / "b.mp3")
+        carry.moved(source, library / "b.mp3")
+    plex.purge("1")
+    plex.add_track("2", "/music/b.mp3")
+
+    def fail(_client: PlexClient, _key: str) -> None:
+        raise error
+
+    with monkeypatch.context() as patch:
+        patch.setattr(PlexClient, "list_playlist_items", fail)
+        service._plex_playlists().apply(record_missing=True)
+
+    assert [item["state"] for item in _carries(service)] == [expected]
+    assert plex.writes() == []
+    if expected == "FAILED":
+        assert service._plex_playlists().apply(record_missing=True)["counts"]["carried"] == 1
+        assert plex.keys("10") == ["2"]
 
 
 def test_successor_not_in_plex_yet_fails_retryably_on_manual_runs(setup: Any) -> None:

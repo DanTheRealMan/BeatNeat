@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Final, Literal
 from uuid import uuid4
 
 from beatneat import platform_paths
-from beatneat.application import exact_files, navidrome_moves
+from beatneat.application import exact_files, filesystem_safety, navidrome_moves
 from beatneat.application.album_handover import folder_cover
 from beatneat.application.album_name_parts import (
     AlbumYear,
@@ -45,7 +45,12 @@ from beatneat.application.companion_files import (
     require_published_album_identity,
     same_stem_media,
 )
-from beatneat.application.folder_image_owners import plan_folder_images, returning_cover_notes
+from beatneat.application.folder_image_owners import (
+    RecoveredCover,
+    plan_folder_images,
+    recovered_cover_notes,
+    returning_cover_notes,
+)
 from beatneat.application.folder_rest import FolderRestService
 from beatneat.application.folder_rest_plan import (
     MAX_FILES,
@@ -79,6 +84,7 @@ from beatneat.application.metadata_mutation import (
     _path_identity_from_open_handle,
     capture_file_identity,
     capture_source_identity,
+    checked_source_status,
 )
 from beatneat.application.mutation_plan import (
     CompanionFolderDeparture,
@@ -121,6 +127,8 @@ from beatneat.domain.path_limits import bounded_operation_name, bounded_plain_na
 from beatneat.domain.scope import ScanRoot
 
 if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
     from beatneat.application.playlist_file_updates import PlaylistEdit, PlaylistProblem
 
 
@@ -151,6 +159,70 @@ class FilenameRenameError(RuntimeError):
             "files_restored": self.code == "filename_rename_rolled_back",
             "recovery_required": self.code == "filename_rename_recovery_required",
         }
+
+
+@dataclass(frozen=True, slots=True)
+class QuickSource(SourceIdentity):
+    """A preview-only observation. An empty hash cannot describe a journaled source."""
+
+    volume: int
+    file_id: int
+    changed: int | None
+    links: int
+
+    def for_move(self) -> QuickSource:
+        """The writer proves moving bytes by a held read or a verified backup."""
+        return replace(self, changed=None)
+
+    def __post_init__(self) -> None:
+        if (
+            self.sha256_hex != ""
+            or not self.path.is_absolute()
+            or ".." in self.path.parts
+            or self.size_bytes < 0
+            or self.modified_time_ns < 0
+        ):
+            raise ValueError("A quick Rename observation requires an absolute path and file times.")
+
+
+def quick_source(path: Path) -> QuickSource:
+    """Keep the extra change time for songs that vote on a folder but stay put."""
+
+    path = path.absolute()
+    named = checked_source_status(path)
+    changed: int | None = None
+    try:
+        fd = filesystem_safety.open_for_change(path, delete=False, share_delete=False)
+    except OSError:
+        # Some drives supply attributes but no readable handle. A copy still needs a full
+        # verified source before intent. The move transaction requires its own held handle.
+        observed = named
+    else:
+        try:
+            observed = os.fstat(fd)
+            if (
+                not exact_files.readable_version(path, observed)
+                or exact_files.version(named) != exact_files.version(observed)
+                or (named.st_ino and observed.st_ino and not exact_files.same_id(named, observed))
+            ):
+                raise FilenameRenameError(f"{path.name} changed while checking its identity.")
+            if os.name == "nt":
+                with suppress(OSError):
+                    changed = filesystem_safety.windows_file_change_time(fd)
+        finally:
+            os.close(fd)
+    if os.name != "nt":
+        changed = observed.st_ctime_ns
+    return QuickSource(
+        path,
+        observed.st_size,
+        observed.st_mtime_ns,
+        "",
+        observed.st_dev,
+        observed.st_ino,
+        changed,
+        observed.st_nlink,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,7 +334,12 @@ class FilenameRenameReceipt:
     companion_backup_paths: tuple[Path, ...] = ()
     lyrics_notes: tuple[str, ...] = ()
     left_lyrics: frozenset[str] = frozenset()
-    folder_image_notes: tuple[str, ...] = ()
+    plain_image_notes: tuple[str, ...] = ()
+    recovered_covers: tuple[RecoveredCover, ...] = ()
+
+    @property
+    def folder_image_notes(self) -> tuple[str, ...]:
+        return self.plain_image_notes + tuple(note.message for note in self.recovered_covers)
 
     @property
     def restored_companions(self) -> tuple[CompanionMove, ...]:
@@ -281,6 +358,15 @@ class FilenameRenameService:
         self._full_auto_intake = full_auto_intake
         self._events = FilenameRenameEventStore(session_factory)
         self._folder_rest = FolderRestService(session_factory)
+
+    def _capture_song(self, source: Path) -> SourceIdentity:
+        return capture_source_identity(source)
+
+    def _picture_paths(
+        self, folder: Path, paths: tuple[Path, ...], cover_history: dict[Path, bool]
+    ) -> tuple[Path, ...]:
+        """A selection sees the current folder. A batch can plan earlier departures."""
+        return paths
 
     def preview(
         self,
@@ -509,7 +595,12 @@ class FilenameRenameService:
         # (``InventoryRepository._retire_unavailable_occupant``); a destination another current
         # record holds is skipped here, so execute never refuses a planned move.
         list_folder = cache(folder_paths)
-        check_history = _moving_cover_folders(prepared, list_folder)
+
+        @cache
+        def picture_paths(folder: Path) -> tuple[Path, ...]:
+            return self._picture_paths(folder, list_folder(folder), cover_history)
+
+        check_history = _moving_cover_folders(prepared, picture_paths)
         occupants: dict[str, InventoryRecord | None] = {}
         with self._session_factory() as session:
             inventory = InventoryRepository(session)
@@ -610,7 +701,7 @@ class FilenameRenameService:
             album_keys[source] = _album_key(record)
             members_list.append(
                 FilenameRenameMember(
-                    source=capture_source_identity(source),
+                    source=self._capture_song(source),
                     target_path=target,
                     library_root=_root,
                     companions=companions,
@@ -620,7 +711,7 @@ class FilenameRenameService:
         members, folder_skips = _with_folder_companions(
             members_list,
             album_keys,
-            list_folder,
+            picture_paths,
             copy_images=settings.copy_shared_album_images and not defer_album_copies,
             intake_folders=settings.intake_folders,
             full_auto_intake=self._full_auto_intake and settings.intake_full_auto,
@@ -731,6 +822,7 @@ class FilenameRenameService:
         backing_up: Callable[[], None] | None = None,
         applied: Sequence[str] = (),
         before_intent: Callable[[], None] | None = None,
+        on_intent: Callable[[Session, str], None] | None = None,
     ) -> FilenameRenameReceipt:
         """Run one confirmed plan. 0.8.64: ``backing_up`` is called just before the first backup
         is made (the desktop's recovery reservation: a rename refused before it left no copy).
@@ -740,6 +832,7 @@ class FilenameRenameService:
 
         operation_id = uuid4().hex
         with running(operation_id):
+            _require_full_sources(plan)
             if confirmation_id != plan.plan_id:
                 raise FilenameRenameError(_NEW_PREVIEW)
             with self._folder_rest.along_with(
@@ -758,6 +851,7 @@ class FilenameRenameService:
                     backing_up=backing_up,
                     applied=applied,
                     before_intent=before_intent,
+                    on_intent=on_intent,
                 )
 
     def _execute(
@@ -770,6 +864,7 @@ class FilenameRenameService:
         backing_up: Callable[[], None] | None,
         applied: Sequence[str],
         before_intent: Callable[[], None] | None,
+        on_intent: Callable[[Session, str], None] | None,
     ) -> FilenameRenameReceipt:
         from beatneat.application.filename_playlist_recovery import (
             commit_filename_playlists,
@@ -830,12 +925,23 @@ class FilenameRenameService:
         ):
             if before_intent is not None:
                 before_intent()
-            checkpoint = self._events.append(
-                operation_id=operation_id,
-                transaction_kind="filename_apply",
-                event_type="INTENT_RECORDED",
-                payload=payload,
-            )
+            if on_intent is None:
+                checkpoint = self._events.append(
+                    operation_id=operation_id,
+                    transaction_kind="filename_apply",
+                    event_type="INTENT_RECORDED",
+                    payload=payload,
+                )
+            else:
+                with self._session_factory.begin() as session:
+                    checkpoint = self._events.append_in_session(
+                        session,
+                        operation_id=operation_id,
+                        transaction_kind="filename_apply",
+                        event_type="INTENT_RECORDED",
+                        payload=payload,
+                    )
+                    on_intent(session, operation_id)
         completed: list[CompletedMove] = []
         playlist_swaps: tuple[PlaylistSwap, ...] = ()
         playlists_started = False
@@ -1288,8 +1394,14 @@ class FilenameRenameService:
         receipt = self.committed_receipt(operation_id)
         if "COMMITTED" in self._events.undo_heads(operation_id):
             raise FilenameRenameError("This Rename has already been undone.")
-        receipt = replace(receipt, folder_image_notes=_check_returning_covers(receipt.plan))
         moves = receipt.plan.companion_moves
+        receipt = replace(
+            receipt,
+            plain_image_notes=_check_returning_covers(receipt.plan),
+            recovered_covers=recovered_cover_notes(
+                {member.source.path: member.target_path for member in receipt.plan.members}, moves
+            ),
+        )
         if not any(isinstance(move, ExportMove) for move in moves):
             return receipt
         try:
@@ -1298,12 +1410,19 @@ class FilenameRenameService:
             raise FilenameRenameError(str(exc)) from exc
         return replace(receipt, left_lyrics=frozenset(left), lyrics_notes=tuple(left.values()))
 
-    def committed_receipt(self, operation_id: str) -> FilenameRenameReceipt:
-        """Reconstruct one committed Apply receipt for History preview or Undo."""
+    def committed_receipt(
+        self, operation_id: str, *, undo_of: str | None = None
+    ) -> FilenameRenameReceipt:
+        """Read a committed Rename, or the specific Undo the desktop asked the server to run."""
 
         events = self._events.load_transaction(operation_id)
         if not events or events[-1].event_type != "COMMITTED":
             raise FilenameRenameError("Filename Undo requires a committed rename transaction.")
+        if (
+            events[-1].transaction_kind != ("filename_undo" if undo_of else "filename_apply")
+            or events[-1].parent_operation_id != undo_of
+        ):
+            raise FilenameRenameError("The Rename receipt does not match the requested operation.")
         payload = events[-1].payload
         plan = _deserialize_plan(_required_text(payload, "plan_document"))
         backup_paths = tuple(Path(value) for value in _required_text_list(payload, "backup_paths"))
@@ -1314,7 +1433,8 @@ class FilenameRenameService:
         )
         if len(backup_paths) != len(plan.members) or (
             plan.companion_moves
-            and (backup_paths, companion_backups) != _backup_paths(plan, operation_id)
+            # Undo records the original Rename's backups under its own transaction ID.
+            and (backup_paths, companion_backups) != _backup_paths(plan, undo_of or operation_id)
         ):
             raise FilenameRenameError("Filename transaction backup evidence is incomplete.")
         return FilenameRenameReceipt(
@@ -1325,7 +1445,11 @@ class FilenameRenameService:
         list_folder = cache(folder_paths)
         exports = export_lookup(self._session_factory)
         for member in plan.members:
-            if not _matches(member.source.path, member.source):
+            if isinstance(member.source, QuickSource):
+                matches = quick_source(member.source.path).for_move() == member.source
+            else:
+                matches = _matches(member.source.path, member.source)
+            if not matches:
                 raise FilenameRenameError(
                     f"The source changed after preview: {member.source.path.name}"
                 )
@@ -1727,11 +1851,11 @@ def _with_folder_companions(
         targets = Counter(key(item) for _folder, items in going for item in items)
         covers = {key(item) for _folder, items in going for item in items if item.shared_folder}
         for folder, items in going:
-            if any(
+            if folder not in reasons and any(
                 targets[key(item)] > 1 and (key is _companion_name or key(item) in covers)
                 for item in items
             ):
-                reasons.setdefault(folder, "Multiple companion files would use the same name.")
+                reasons[folder] = "Multiple companion files would use the same name."
                 duplicate_names.add(folder)
         going = [(folder, items) for folder, items in going if folder not in reasons]
 
@@ -2241,7 +2365,14 @@ def _deserialize_plan(document: str) -> FilenameRenamePlan:
     return plan
 
 
-def _validate_plan(plan: FilenameRenamePlan) -> None:
+def _require_full_sources(plan: FilenameRenamePlan) -> None:
+    if any(isinstance(item.source, QuickSource) for item in plan.moves):
+        raise FilenameRenameError("A quick preview cannot authorize a filename transaction.")
+
+
+def _validate_plan(plan: FilenameRenamePlan, *, preview_only: bool = False) -> None:
+    if not preview_only:
+        _require_full_sources(plan)
     if not 1 <= len(plan.members) <= 256:
         raise FilenameRenameError("Filename plans require 1-256 changed files.")
     expected = _calculate_plan_id(
@@ -2456,6 +2587,22 @@ def _require_journal_room(plan: FilenameRenamePlan) -> None:
     from beatneat.db.filename_rename_repository import CHECKPOINT_LIMIT
 
     payload = _event_payload(plan, *_backup_paths(plan, "0" * 32), fields_set=True)
+    if any(isinstance(member.source, QuickSource) for member in plan.members):
+        # Size the eventual copy receipt. Its compact form can reproduce an exact source,
+        # but not the preview-only file IDs and link counts. An invalid digest of the
+        # right length keeps this estimate unusable as evidence. Never change the plan.
+        document = json.loads(str(payload["plan_document"]))
+        for member in document["members"]:
+            source = member["source"]
+            member["source"] = {
+                "path": source["path"],
+                "size_bytes": source["size_bytes"],
+                "modified_time_ns": source["modified_time_ns"],
+                "sha256_hex": "?" * 64,
+            }
+        payload["plan_document"] = json.dumps(
+            document, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+        )
     payload[FOLLOWS_APPLY] = ["0" * 32] * len(plan.members)
     try:
         stored(payload)

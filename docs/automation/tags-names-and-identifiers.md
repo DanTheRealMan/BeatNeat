@@ -135,10 +135,36 @@ operation runs with one confirmation and one Undo:
 The confirmation lasts as long as `operation_run_retention_days` keeps the preview run.
 
 <a id="artist-names-0746"></a>
-## Fill missing disc titles, sort names and artist lists
+## Research conductors
+
+Call `library.conductor_research.run` with `{"whole_library":true}` or the same
+`tracks` as the Fill preview. Add `"conductor_only_manual":true` to exclude automatic
+approvals. This counts approved recordings in the database, including pending manual
+approvals. No file opens or provider requests are needed. The HTTP route is
+`POST /v1/library/conductor-research/run`. The MCP tool is `library_conductor_research_run`.
+For the terminal, save the scope in `scope.json` and run
+`uv run beatneat automation call library.conductor_research.run --input-file scope.json`.
+
+Show the person the returned `message` and `missing` count. Only with their consent,
+repeat the same call with the returned `confirmation_id`. If it is absent, stop.
+Only the latest count for the same selection and manual-only choice is valid. Its ID
+expires in one hour and is spent when the run starts, even if no lookup succeeds.
+The separate `retired` count covers recording IDs that returned HTTP 404 or 410.
+BeatNeat skips these IDs while the answer is cached. Check their identification in Review.
+The lookup sends the missing recording IDs to MusicBrainz, using the configured mirror
+and fallback. It respects disabled lookups. Explicit consent works with **When cached**
+and leaves automatic research unchanged.
+
+For a large lookup, submit the confirmed arguments with `operations.runs.submit` and
+use `operations.runs.cancel` to stop. Check `refreshed` and `remaining` on completion.
+After a stop or outage, count again and ask about the remaining recordings. The saved
+answers can now inform a separate Apply or Fill preview. Research never changes tags.
+
+<a id="fill-missing-disc-titles-sort-names-and-artist-lists"></a>
+## Fill missing disc titles, sort names, artist lists and conductors
 
 For finished songs, enable any combination of `fill_missing_disc_titles`,
-`fill_missing_sort_names` and `fill_missing_song_artists`. Each starts off. The Tag editor
+`fill_missing_sort_names`, `fill_missing_song_artists` and `fill_missing_conductor`. Each starts off. The Tag editor
 setting and its selection limit are independent. Check each `song_artists` preview for
 the ordered names or a reason. Fill can add a list only when the saved recording credit
 matches the Artist and ordered artist IDs in the file. It never changes those IDs.
@@ -160,6 +186,37 @@ applied approval for the album. It only proposes additions to empty fields. Chec
 `needs_research_count`, `fields_changed` and `backup_note`. Use `library.tags.batch.items`
 to inspect each page of changes, songs left out and unchanged songs. Use the `preview_id` as
 the paging ID if there are no changes. Rows include the song path, reasons and any field notes.
+
+**Conductors.** The optional boolean `conductor_only_manual` defaults to false. With
+`fill_missing_conductor` enabled, send `{"whole_library":true,"conductor_only_manual":true}`
+to restrict conductor additions to songs you approved yourself. Other fields keep their
+usual scope. The confirmation includes this choice. Check each row’s `conductor` and
+`notes.conductor` where present. Only a `ready` conductor can add a `changes` entry,
+with `field` set to `conductor`, an empty `before` list and one name in `after`.
+
+When `status` is `conflict`, the optional `conflict` code can explain why.
+`conductors`, `spellings`, `qualified`, `partial`, `medley` and `works` distinguish
+multiple conductors, competing spellings, a special role, a partial credit, a medley
+and multiple linked works. The last two both need Review. For a conductor in a
+different field, the `reason` names the field, such as `TXXX:CONDUCTOR`, `PERFORMER`
+or `APEv2`. The existing credit stays in place. `duplicate_conductor` means the same
+person was credited twice. An `exact_values` approval specifies the tags directly.
+
+Read the preview’s `conductor_counts` as follows.
+
+| Keys | What they count |
+|---|---|
+| `ready`, `without_work` | Proposed additions. The second count is the subset without a linked work, which can include songs with an orchestra. |
+| `needs_research`, `unknown` | Missing or out-of-date evidence, or a current recording with no known conductor, respectively. |
+| `retired` | Songs whose approved recording is no longer at MusicBrainz. Research counts distinct recordings instead. |
+| `present`, `conflict`, `unsupported`, `excluded` | A name already present, a case for Review, an unsupported format or a proven automatic approval skipped by the manual-only choice. |
+| `manual`, `full_auto`, `unproven` | The first two count approvals and can overlap the status counts. An uncertain automatic match counts only as `unproven`, even though its row keeps the `conflict` status. |
+
+For a Full Auto approval, the row’s `proof` shows how the exact recording was confirmed.
+It can be `fingerprint` for an unambiguous strong AcoustID match or `position` for the
+recording at the approved disc and track. Position uses the album and track before
+Apply and requires the release year or release ID to match. A missing disc number
+requires a one-disc edition. A conflicting MusicBrainz ID rules out position proof.
 
 Show the backup choice and obtain confirmation before sending the preview's `confirmation_id`
 to `library.tags.batch.apply`. Both runs support Stop and Continue. After an interruption,

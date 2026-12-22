@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import stat
 import sys
 from collections.abc import Callable, Iterator
@@ -569,7 +570,12 @@ def _merge_write_ahead_log(database: Path) -> None:
         wal.unlink(missing_ok=True)
         shm.unlink(missing_ok=True)
     except sqlite_library.error_types(OSError) as exc:
-        if "malformed" in str(exc) or "not a database" in str(exc):
+        code = getattr(exc, "sqlite_errorcode", None)
+        if (
+            isinstance(exc, sqlite_library.database_error_types())
+            and isinstance(code, int)
+            and code & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+        ):
             raise DatabaseMaintenanceError(
                 "The current database is damaged, so no rescue copy of it can be made."
             ) from exc

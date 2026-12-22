@@ -469,6 +469,7 @@ A small store of named documents: the settings, the named settings profiles, sav
 
 | Key | What it holds |
 |---|---|
+| `album-move-keep-v1-<operation_id>` | The most recent confirmation for leaving one stopped move or Undo in place. Digests bind the choice to the operation, issue time, plan, last event and file locations. It expires in ten minutes and is consumed before locations are checked again. |
 | `user-settings-v1` | The settings: every setting's value, validated, as one JSON document. Credentials appear only as references to the credential store. |
 | `home-sections-explicit-legacy-order` | A marker (`true`) that you chose Home's former section order yourself, so the newer default order is not applied over it. |
 | `plex-verification-v1` | When the saved Plex connection was last verified, with a one-way digest of its non-secret settings; removed when they change. |
@@ -482,11 +483,12 @@ A small store of named documents: the settings, the named settings profiles, sav
 | `plex-post-scan-sweep-v1` | The highest Plex track identifier the post-scan sweep has checked. |
 | `playlist-catch-up-receipts-v1` | Where the receipt of each catch-up of playlists is kept (its operation and the receipt in the recovery folder), so Activity and Undo find it the same way. Past 1,000 the oldest finished ones go (one whose receipt is gone too); one that can still be undone, or whose receipt can't be read just then, is kept, up to 2,000 in all. |
 | `database-identity-v1` | A random identifier made once for this database (migration 0160). Genres over time keeps its remembered reads under it as well as the file, so another database put at the same path never shows the first one's figures. Copies of the database keep it. |
-| `library-checkup-v1-<check>` | One Library check-up check's last completed result: how many it found, its summary, its scope and the change generation it covered. |
+| `library-checkup-v1-<check>` | One Library check-up result with its count, summary, scope, change generation and a revision identifying that save. |
+| `startup-screen-sequence-v1` | The order of committed startup screen choices. An older hint cannot replace the latest choice. |
 | `ui-table-layouts-v1` | Each table's column widths, sort column and direction, and which columns you resized. |
 | `ui-guided-tour-v1` | Where the guided tour stopped, and whether to offer it again. |
 | `ui-assistant-privacy-v1` | The provider and privacy level whose privacy choice you confirmed for the Assistant, and when. |
-| `ui-tool-audits-v1` | The last check of each tool run from Tools: when, how many findings and the one-line summary its badge shows. |
+| `ui-tool-audits-v1` | The last check of each tool run from Tools with its time, count, badge summary and a separate revision for each saved result. |
 | `ui-albums-view-v1` | The Albums view's choices: tracks or albums, grid or list, tile size, filter, sort and the details panel. |
 | `ui-review-split-v1` | Review's divider between the queue and the proposal, as the queue's share of the width. |
 | `ui-review-why-v1` | Whether Review's Why this proposal panel is open. |

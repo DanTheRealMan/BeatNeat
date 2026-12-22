@@ -447,6 +447,8 @@ banner:
 - **The server is already exiting**: its batch had finished and it has started to exit, so the
   drain can no longer be cancelled. The next change you make then takes the lease (startup recovery
   first), and the server stays stopped until you start it again.
+- **Drain not cancelled** means the server refused the request or could not confirm its state.
+  Older servers can also show this warning while exiting. The window stays read-only.
 
 **Ok** (Enter, Escape) closes the notice without asking anything.
 

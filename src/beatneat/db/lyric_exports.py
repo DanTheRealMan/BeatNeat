@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import column, select, table, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -125,6 +126,39 @@ _HAS_ACTIVE = text("""
         n.operation_id=e.operation_id AND n.event_index>e.event_index)
     LIMIT 1
 """)
+
+
+def active_export_targets(session: Session, songs: Sequence[Path] | None = None) -> set[str]:
+    """Read the current names that named() tracks, even if the files are gone.
+
+    Read once for the whole Library. At confirmation the target index covers both names
+    of each song in the album. A MOVED event changes the target but keeps the old owner path.
+    """
+    events = table(
+        "lyric_export_events",
+        column("target_path"),
+        column("operation_id"),
+        column("event_index"),
+        column("phase"),
+    )
+    later = events.alias("later")
+    query = (
+        select(events.c.target_path)
+        .distinct()
+        .where(
+            events.c.phase.in_(_ACTIVE),
+            ~select(later.c.event_index)
+            .where(
+                later.c.operation_id == events.c.operation_id,
+                later.c.event_index > events.c.event_index,
+            )
+            .exists(),
+        )
+    )
+    if songs is not None:
+        targets = [str(song.with_suffix(ext)) for song in songs for ext in (".txt", ".lrc")]
+        query = query.where(events.c.target_path.in_(targets))
+    return set(session.scalars(query))
 
 
 def undone_for_rename(session: Session, export_id: str, rename_id: str, path: Path) -> bool:

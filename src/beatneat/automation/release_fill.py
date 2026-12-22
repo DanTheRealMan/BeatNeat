@@ -26,6 +26,7 @@ from beatneat.application.backup_policy import (
     release_after_write,
     requires_review_backup,
 )
+from beatneat.application.conductor import conductor_preview
 from beatneat.application.failure_detail import detail_of
 from beatneat.application.file_projection import FileProjectionService
 from beatneat.application.filesystem_safety import file_in_use, wait_for_tag_access
@@ -72,6 +73,7 @@ from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.db.inventory_scope import scope_expressions
 from beatneat.db.models import FileTransactionEventModel, InventoryRecordModel
 from beatneat.db.repositories import InventoryRepository, ProviderCacheRepository, RootRepository
+from beatneat.domain.conductor import ConductorPlan
 from beatneat.domain.library import InventoryFilter
 from beatneat.domain.scope import ScanRoot
 
@@ -85,6 +87,7 @@ class ReleasePreviewRequest(BaseModel):
     )
     whole_library: bool = Field(default=False, strict=True)
     navidrome_write_now: bool = Field(default=False, strict=True)
+    conductor_only_manual: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def _scope(self) -> Self:
@@ -101,6 +104,8 @@ def arguments_for_submit(
     """Freeze only Library IDs and paths, never accepting a caller's patch or saved plan."""
     request = ReleasePreviewRequest.model_validate(values)
     choice = release_fill.options(settings)
+    if request.conductor_only_manual and not choice.get("conductor"):
+        raise ValueError("Turn on Fill missing conductor to choose only your approvals.")
     selection = uuid4().hex
     now = datetime.now(UTC)
     expires = now + timedelta(days=settings.operation_run_retention_days)
@@ -139,6 +144,11 @@ def arguments_for_submit(
     return {
         "_tag_selection": {"id": selection, "count": count},
         "_release_options": choice,
+        **(
+            {"conductor_only_manual": request.conductor_only_manual}
+            if choice.get("conductor")
+            else {}
+        ),
         "whole_library": request.whole_library,
         "navidrome_write_now": request.navidrome_write_now,
     }
@@ -230,6 +240,8 @@ def plan_chunk(
     tracks: Sequence[TagTrackReference],
     settings: UserSettings,
     room: PreviewRoom | None = None,
+    *,
+    only_manual: bool = False,
 ) -> dict[str, Any]:
     """Recheck the source on both sides of the native readers before showing a change."""
     writes: list[dict[str, Any]] = []
@@ -240,7 +252,26 @@ def plan_chunk(
         records = InventoryRepository(session).get_by_ids([item.inventory_id for item in tracks])
         roots = RootRepository(session).list_roots()
         album_changes: set[int] = set()
-        decisions = release_fill.decisions(session, records, album_changes=album_changes)
+        exact_values: set[int] = set()
+        decisions = release_fill.decisions(
+            session,
+            records,
+            album_changes=album_changes,
+            exact_values=exact_values if settings.fill_missing_conductor else None,
+        )
+        other_fields = release_fill.other_fields_enabled(settings)
+        usable: set[str] = set()
+        retired: set[str] = set()
+        if settings.fill_missing_conductor:
+            from beatneat.db.conductor_research import retired_recordings
+
+            identities = {
+                recording
+                for decision in decisions.values()
+                if (recording := release_fill.approved_recording(decision))
+            }
+            usable = release_fill.usable_conductor_recordings(session, identities)
+            retired = retired_recordings(session, identities - usable)
         for item in tracks:
             if room and room.limit:
                 break
@@ -250,28 +281,50 @@ def plan_chunk(
                 release_fill.require_no_pending_approval(record)
                 root = _root(record, roots, settings)
                 if item.inventory_id in album_changes:
+                    notes = {"file": release_fill.ALBUM_CHANGED}
+                    if settings.fill_missing_conductor:
+                        conflict = ConductorPlan("conflict")
+                        row["conductor"] = conductor_preview(conflict)
+                        notes["conductor"] = conflict.reason
                     left.append(
                         {
                             **row,
                             "reason": release_fill.ALBUM_CHANGED,
-                            "notes": {"file": release_fill.ALBUM_CHANGED},
+                            "notes": notes,
                             "status": "changed",
                         }
                     )
                     continue
                 decision = decisions.get(item.inventory_id)
                 seen = None
-                if decision is not None:
+                if decision is not None and (
+                    other_fields or release_fill.approved_recording(decision) in usable
+                ):
                     seen = _require_readable_song(record.path)
                     if (seen.st_size, seen.st_mtime_ns) != (
                         record.size_bytes,
                         record.modified_time_ns,
                     ):
                         raise ValueError("The song changed since scanning. Scan it again.")
-                fill = release_fill.plan(session, settings, record, decision)
+                fill = (
+                    release_fill.plan(
+                        session,
+                        settings,
+                        record,
+                        decision,
+                        only_manual=only_manual,
+                        usable_conductors=usable,
+                        retired_conductors=retired,
+                        exact_values=record.id in exact_values,
+                    )
+                    if settings.fill_missing_conductor
+                    else release_fill.plan(session, settings, record, decision)
+                )
                 row.update(notes=fill.notes, needs_research=fill.needs_research)
                 if fill.song_artists:
                     row["song_artists"] = song_artist_preview(fill.song_artists)
+                if fill.conductor:
+                    row["conductor"] = conductor_preview(fill.conductor)
                 patch = fill.patch
                 if patch is None or decision is None or seen is None:
                     group = unchanged if fill.status == "unchanged" else left
@@ -295,6 +348,7 @@ def plan_chunk(
                         artist=_journal_label(record.artist, "Unknown artist"),
                         tag_patch=patch,
                         keep_artist_list_version=keep_artist_list_version(record.path, settings),
+                        conductor=fill.conductor_write,
                         song_artists=fill.song_artists
                         if fill.song_artists and fill.song_artists.values
                         else None,
@@ -325,6 +379,10 @@ def plan_chunk(
                     }
                 )
             except (OSError, ValueError, ID3WriteError, MetadataMutationError) as error:
+                if settings.fill_missing_conductor:
+                    # A file refusal after planning must not count as a proposed addition.
+                    row.pop("conductor", None)
+                    row.get("notes", {}).pop("conductor", None)
                 left.append(_readable_refusal(row, error))
     return {"writes": writes, "left_out": left, "unchanged": unchanged}
 
@@ -645,6 +703,7 @@ def write_song(
     _require_writer(batch, epoch)
     settings = batch.service._settings()
     batch._require_apply_settings(header, settings)
+    only_manual = header.get("conductor_only_manual", False)
     manifest = deserialize_mutation_manifest(str(item["manifest"]))
     patch = manifest.managed_values.tag_patch
     if (
@@ -713,10 +772,16 @@ def write_song(
                 decision = release_fill.decisions(session, records).get(write.inventory_id)
                 if decision is None or decision.id != item["approval"]:
                     raise ValueError("The approved release changed. Preview again.")
-                checked = release_fill.plan(session, settings, record, decision)
+                checked = release_fill.plan(
+                    session, settings, record, decision, only_manual=only_manual
+                )
                 artists = checked.song_artists
+                conductor = checked.conductor
                 if (
                     checked.patch != patch
+                    or (conductor_preview(conductor) if conductor else None)
+                    != item.get("conductor")
+                    or checked.conductor_write != manifest.managed_values.conductor
                     or (song_artist_preview(artists) if artists else None)
                     != item.get("song_artists")
                     or (artists if artists and artists.values else None)
@@ -726,7 +791,13 @@ def write_song(
                 _require_current_source(manifest, record)
                 _require_write_ready(manifest, {}, patch, settings)
             _require_writer(batch, epoch)
-            batch.editor._bind([write], settings, expires, release_approval=item["approval"])
+            batch.editor._bind(
+                [write],
+                settings,
+                expires,
+                release_approval=item["approval"],
+                conductor_only_manual=only_manual,
+            )
         except (OSError, ValueError, ID3WriteError, MetadataMutationError) as error:
             if not manifest.library_root.is_dir():
                 raise _Pause(_SOURCE_PAUSE) from error

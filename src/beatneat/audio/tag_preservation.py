@@ -173,6 +173,11 @@ class WriteScope:
     keep_malformed: bool = False
 
     def manages(self, item: TagItem, *, tag_system: str = "") -> bool:
+        if "conductor" in self.fields:
+            from beatneat.audio.conductor import conductor_key
+
+            if conductor_key(item.key):
+                return True
         if "song_artists" in self.fields:
             from beatneat.audio.song_artists import artist_list_key
 
@@ -328,6 +333,8 @@ def metadata_scope(
         fields.update(sorts.fields())
     if (artists := getattr(values, "song_artists", None)) is not None and artists.changes():
         fields.add("song_artists")
+    if (performance := getattr(values, "conductor", None)) is not None and performance.value:
+        fields.add("conductor")
     if (plan := getattr(values, "sort_names", None)) is not None and plan.previous:
         from beatneat.domain.sort_names import sort_belongs_to_old_artist
 

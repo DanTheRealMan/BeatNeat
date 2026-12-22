@@ -49,7 +49,7 @@ def test_local_fill_work_and_queue_use_the_exact_display_name_and_unit():
     manager._states.update(current=run, queued=queued)
     assert run.progress_document()["unit_name"] == "songs"
     progress = manager.local_progress()
-    assert progress.job == "Filling disc titles, sort names and artist lists"
+    assert progress.job == "Filling disc titles, sort names, artist lists and conductors"
     (next_job,) = progress.upcoming
     assert _waiting(asdict(next_job)) == next_job
     assert (next_job.name, next_job.unit) == (progress.job, "songs")

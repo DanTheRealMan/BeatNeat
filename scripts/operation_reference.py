@@ -387,6 +387,7 @@ AREAS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "library.content_mismatch",
             "library.content_classes",
             "library.content_speech",
+            "library.conductor_research",
             # 0.8.37 part AI.
             "library.ai_research_report",
             "library.ai_evidence",

@@ -114,9 +114,13 @@ live process holds the writer lease:
 | Start finds | What happens | Reported |
 |---|---|---|
 | No restore scheduled | Nothing | `database_restore.startup.status` `none` |
-| A restore, no other live writer | The current database is kept as `inventory-before-restore-<time>.sqlite3` in the data folder (its WAL moved aside), the staged copy replaces it, then the server opens it | `applied`, `rescue_backup`, `restored_sha256`; stderr |
+| A restore, no other live writer | After merging its write-ahead log, BeatNeat saves the current database as `inventory-before-restore-<time>.sqlite3` in the data folder. It rechecks the current database before replacing it with the staged copy. | `applied`, `rescue_backup`, `restored_sha256`; stderr |
 | A restore, another live process holds the writer lease (a desktop, another server) | Nothing is replaced; the restore stays scheduled | `postponed`, `holder`; stderr |
 | A staged copy that no longer validates | The current database is kept | `failed`, `error`; stderr |
+
+If the write-ahead log cannot be merged, the restore stops. BeatNeat reports damage only when
+SQLite returns `SQLITE_CORRUPT` or `SQLITE_NOTADB`, including their extended codes. Other errors
+can mean that the file is open elsewhere or cannot be written.
 
 `system.activity` and `GET /v1/status/busy` report `database_restore`: `scheduled` (the plan file
 now: `sha256`, `schema_revision`, where it `applies`) and `startup` (above; `null` in a process

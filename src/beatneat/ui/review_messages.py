@@ -517,6 +517,16 @@ FIELD_TITLE = Message(
     "Title",
     "Tag label for the song title.",
 )
+FILL_CONDUCTOR_FIELD = Message(
+    "settings.field.fill_missing_conductor",
+    "Fill missing conductor",
+    "Optional setting to fill an empty conductor field for an approved recording.",
+)
+FILL_CONDUCTOR_SWITCH = Message(
+    "settings.fill_conductor_switch",
+    "Use one confirmed conductor from the approved recording in manual Apply and Fill.",
+    "Below the conductor setting. Apply and Fill are the two commands.",
+)
 FILL_SONG_ARTISTS_FIELD = Message(
     "settings.field.fill_missing_song_artists",
     "Save each song artist separately",
@@ -553,6 +563,135 @@ FIELD_ALBUM_ARTIST_SORT = Message(
     "apply.field_album_artist_sort",
     "Album artist sort",
     "A player's alphabetical filing name for the album artist.",
+)
+FIELD_CONDUCTOR = Message(
+    "apply.field_conductor",
+    "Conductor",
+    "The person who directed this recorded performance.",
+)
+CONDUCTOR_READY = Message(
+    "apply.conductor_ready",
+    "One conductor on the approved MusicBrainz recording.",
+    "Review and Fill. The recording has one unambiguous credit.",
+)
+CONDUCTOR_RETIRED = Message(
+    "apply.conductor_retired",
+    "MusicBrainz no longer has this recording. Check the song's identification in Review.",
+    "Apply and Fill. A lookup confirmed that the approved recording is gone.",
+)
+CONDUCTOR_RETIRED_SONGS = Message(
+    "apply.conductor_retired_songs",
+    "Songs whose recording is no longer at MusicBrainz: {n}",
+    "Apply and Fill. Count songs, including different songs with the same recording ID.",
+    fields={"n": "number"},
+)
+CONDUCTOR_NEEDS_RESEARCH = Message(
+    "apply.conductor_needs_research",
+    "Needs research first. No current performance credits for this recording.",
+    "Review and Fill. Missing or outdated research.",
+)
+CONDUCTOR_UNKNOWN = Message(
+    "apply.conductor_unknown",
+    "MusicBrainz lists no conductor for this recording.",
+    "Review and Fill. Research is complete but no conductor was found.",
+)
+CONDUCTOR_PRESENT = Message(
+    "apply.conductor_present",
+    "The file already has a conductor.",
+    "Review and Fill. The existing name stays.",
+)
+CONDUCTOR_CONFLICT = Message(
+    "apply.conductor_conflict",
+    "Check the recording and conductor credits in Review.",
+    "The credit is uncertain. Review is the name of the workspace.",
+)
+CONDUCTOR_CONFLICT_CONDUCTORS = Message(
+    "apply.conductor_conflict_conductors",
+    "At least two conductors are credited on this recording. Check it in Review.",
+    "Why Review and Fill skip this conductor. Review is a workspace.",
+)
+CONDUCTOR_CONFLICT_DUPLICATE_CONDUCTOR = Message(
+    "apply.conductor_conflict_duplicate_conductor",
+    "MusicBrainz credits the same conductor more than once. Check the recording in Review.",
+    "Review and Fill. The same artist has several conductor credits on one recording.",
+)
+CONDUCTOR_CONFLICT_EXACT_VALUES = Message(
+    "apply.conductor_conflict_exact_values",
+    "This approval specifies exact tag values. It cannot supply a conductor.",
+    "Review and Fill. The approval covers specific tags only, without identifying a performance.",
+)
+CONDUCTOR_CONFLICT_FIELD = Message(
+    "apply.conductor_conflict_field",
+    "The file already has a conductor in another field ({field}).",
+    "Review and Fill. Keep the technical field name unchanged.",
+    fields={"field": "text"},
+)
+CONDUCTOR_CONFLICT_MEDLEY = Message(
+    "apply.conductor_conflict_medley",
+    "This recording is a medley. Check the conductor in Review.",
+    "Why Review and Fill skip this conductor. Review is a workspace.",
+)
+CONDUCTOR_CONFLICT_PARTIAL = Message(
+    "apply.conductor_conflict_partial",
+    "The credit may cover only part of the recording. Check it in Review.",
+    "Why Review and Fill skip this conductor. Review is a workspace.",
+)
+CONDUCTOR_CONFLICT_QUALIFIED = Message(
+    "apply.conductor_conflict_qualified",
+    "The conductor has a special role, such as guest or assistant. Check it in Review.",
+    "Why Review and Fill skip this conductor. Review is a workspace.",
+)
+CONDUCTOR_CONFLICT_SPELLINGS = Message(
+    "apply.conductor_conflict_spellings",
+    "At least two spellings in your library match this conductor. "
+    "Choose one in Artist name spellings.",
+    "Why Review and Fill skip this conductor. Review is a workspace.",
+)
+CONDUCTOR_CONFLICT_WORKS = Message(
+    "apply.conductor_conflict_works",
+    "This recording has at least two linked works. Check the conductor in Review.",
+    "Why Review and Fill skip this conductor. Review is a workspace.",
+)
+CONDUCTOR_UNSUPPORTED = Message(
+    "apply.conductor_unsupported",
+    "This file does not support a conductor tag.",
+    "Review and Fill. No writable conductor field.",
+)
+CONDUCTOR_EXCLUDED = Message(
+    "apply.conductor_excluded",
+    "Left out by Only songs I approved myself.",
+    "Fill. Only songs I approved myself is a filter.",
+)
+CONDUCTOR_UNPROVEN = Message(
+    "apply.conductor_unproven",
+    "Full Auto found the work, but not exactly this recording.",
+    "Fill. Full Auto is the tool that chose a recording earlier.",
+)
+CONDUCTOR_FINGERPRINT = Message(
+    "apply.conductor_fingerprint",
+    "The audio fingerprint confirms the recording chosen by Full Auto.",
+    "Fill. The approved recording matches the fingerprint.",
+)
+CONDUCTOR_POSITION = Message(
+    "apply.conductor_position",
+    "The position on the release confirms the recording chosen by Full Auto.",
+    "Fill. The approved recording matches the album, disc and track.",
+)
+CONDUCTOR_NO_WORK = Message(
+    "apply.conductor_no_work",
+    "No linked work.",
+    "No composition is linked to this recording in MusicBrainz.",
+)
+CONDUCTOR_RECORDING = Message(
+    "apply.conductor_recording",
+    "MusicBrainz recording",
+    "Followed by the identifier of the approved recording.",
+)
+CONDUCTOR_COUNTS = Message(
+    "apply.conductor_counts",
+    "Conductor · Added {changed} · Left as they are {kept}",
+    "Review. How many songs will gain a conductor and how many will stay as they are.",
+    fields={"changed": "number", "kept": "number"},
 )
 FIELD_SONG_ARTISTS = Message(
     "apply.field_song_artists",
@@ -3528,22 +3667,22 @@ HOME_TAG_RUN_LETTERS_REPAIRED = Message(
 )
 HOME_TAG_RUN_CHECK_FILL = Message(
     "home.tag_run_check_fill",
-    "Checking disc titles, sort names and artist lists",
+    "Checking disc titles, sort names, artist lists and conductors",
     "Home, Running and next. Action name, finished title or song count.",
 )
 HOME_TAG_RUN_FILL_PREVIEW = Message(
     "home.tag_run_fill_preview",
-    "Disc titles, sort names and artist lists preview",
+    "Disc titles, sort names, artist lists and conductors preview",
     "Home, Running and next. Action name, finished title or song count.",
 )
 HOME_TAG_RUN_FILL_TAGS = Message(
     "home.tag_run_fill_tags",
-    "Filling disc titles, sort names and artist lists",
+    "Filling disc titles, sort names, artist lists and conductors",
     "Home, Running and next. Action name, finished title or song count.",
 )
 HOME_TAG_RUN_TAGS_FILLED = Message(
     "home.tag_run_tags_filled",
-    "Disc titles, sort names and artist lists filled",
+    "Disc titles, sort names, artist lists and conductors filled",
     "Home, Running and next. Action name, finished title or song count.",
 )
 HOME_TAG_RUN_SONGS = Message(
@@ -56852,6 +56991,18 @@ NAMING_PROFILE_ERROR = Message(
 )
 
 # Album folders and files left behind by Rename. The source documents stay in English.
+JOINALBUM_COPY = Message(
+    "joinalbum.copy",
+    "After this Undo, {songs} will stay in {folder} without {picture}.",
+    "Undo takes the copied cover out of this folder. Songs lists one or more file names.",
+    fields={"songs": "text", "folder": "text", "picture": "text"},
+)
+JOINALBUM_COPY_ORIGINAL = Message(
+    "joinalbum.copy_original",
+    "The picture is still in {folder}.",
+    "The original picture still matches the copy that Undo sends to recovery.",
+    fields={"folder": "text"},
+)
 JOINALBUM_YEAR = Message(
     "joinalbum.year",
     '"{album}" gets the year {year}: {count} of {total} songs say {stated_year}.',
@@ -57854,6 +58005,69 @@ RECOVERY_KEEP_BOTH = Message(
     "activity.check.keep_both",
     "Keep both copies",
     "Stop cleanup retries, leaving both copies of the original file.",
+)
+RECOVERY_ALBUM_KEEP = Message(
+    "activity.album.keep",
+    "Leave these files as they are",
+    "For one interrupted album move or Undo. Record a decision without moving any file.",
+)
+RECOVERY_ALBUM_EXPLAIN = Message(
+    "activity.album.explain",
+    "Check every file before you confirm. This closes the recovery entry and records your"
+    " decision in History. BeatNeat will leave every file where it is.",
+    "Explain the decision before the person confirms an interrupted album move or Undo.",
+)
+RECOVERY_ALBUM_SAFE = Message(
+    "activity.album.safe",
+    "Restart BeatNeat outside Safe Mode to record a decision in History.",
+    "Explain why this action is unavailable in Safe Mode.",
+)
+RECOVERY_ALBUM_FILES = Message(
+    "activity.album.files",
+    "Where the album files are now",
+    "Accessible name of a read-only list of file locations.",
+)
+RECOVERY_ALBUM_ORIGINAL = Message(
+    "activity.album.original",
+    "Original name · {path}",
+    "Path before this album move or Undo.",
+    fields={"path": "text"},
+)
+RECOVERY_ALBUM_PLANNED = Message(
+    "activity.album.planned",
+    "Planned name · {path}",
+    "Intended path of this file after the interrupted move or Undo.",
+    fields={"path": "text"},
+)
+RECOVERY_ALBUM_NOTE = Message(
+    "activity.album.note",
+    "Note for History (optional, up to 500 characters)",
+    "Optional note recorded alongside the decision.",
+)
+RECOVERY_ALBUM_CHECKED = Message(
+    "activity.album.checked",
+    "I checked these files and leave them where they are.",
+    "Checkbox confirming the statement recorded in the journal.",
+)
+RECOVERY_ALBUM_READING = Message(
+    "activity.album.reading",
+    "Checking where the files are…",
+    "Reading the locations for this album move or Undo.",
+)
+RECOVERY_ALBUM_SAVING = Message(
+    "activity.album.saving",
+    "Recording your decision…",
+    "The person confirmed. Wait for History to record the decision.",
+)
+RECOVERY_ALBUM_INVALID = Message(
+    "activity.album.invalid",
+    "BeatNeat couldn't verify this reply. Close this window and refresh Recovery attention.",
+    "An unexpected reply cannot be used for a confirmation or to report success.",
+)
+RECOVERY_ALBUM_KEPT = Message(
+    "activity.album.kept",
+    "Decision recorded in History. No files changed.",
+    "One interrupted album move or Undo was closed at the person's request.",
 )
 RECOVERY_ATTENTION = Message(
     "activity.check.attention",
@@ -60089,7 +60303,7 @@ M3U_SAME_NAME = Message(
 
 FILL_TITLE = Message(
     "release_fill.title",
-    "Fill missing disc titles, sort names and artist lists",
+    "Fill missing disc titles, sort names, artist lists and conductors",
     "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_INTRO = Message(
@@ -60099,9 +60313,139 @@ FILL_INTRO = Message(
 )
 FILL_OFF = Message(
     "release_fill.off",
-    "In Settings, turn on Fill missing disc titles, Fill missing sort names or "
-    "Save each song artist separately first.",
+    "In Settings, turn on Fill missing disc titles, Fill missing sort names, "
+    "Save each song artist separately or Fill missing conductor first.",
     "Library, Fill missing fields. Each count refers to songs.",
+)
+FILL_RESEARCH_ACTION = Message(
+    "release_fill.research_action",
+    "Research conductors",
+    "Library, Fill. Look up performance credits after a count and consent.",
+)
+FILL_RESEARCH_ALL = Message(
+    "release_fill.research_all",
+    "No approved recordings need new performance credits.",
+    "Library, Fill. The count found no missing answers.",
+)
+FILL_RESEARCH_ASK = Message(
+    "release_fill.research_ask",
+    "Look up these recordings at MusicBrainz now? Only recording IDs are sent.",
+    "Library, Fill. Consent for the counted recordings.",
+)
+FILL_RESEARCH_BUSY = Message(
+    "release_fill.research_busy",
+    "Researching conductors…",
+    "Library, Fill. Progress during a confirmed lookup.",
+)
+FILL_RESEARCH_CACHED = Message(
+    "release_fill.research_cached",
+    "Your setting keeps automatic lookups to saved answers. This lookup leaves it unchanged.",
+    "Library, Fill. Consent in cached-only mode.",
+)
+FILL_RESEARCH_COUNT = Message(
+    "release_fill.research_count",
+    "Recordings needing research: {n}",
+    "Library, Fill. Number of distinct approved recordings.",
+    fields={"n": "number"},
+)
+FILL_RESEARCH_DONE = Message(
+    "release_fill.research_done",
+    "Refreshed {n} recording.",
+    "Library, Fill. Number of recordings refreshed in the last lookup.",
+    plural="Refreshed {n} recordings.",
+    fields={"n": "number"},
+)
+FILL_RESEARCH_LEFT = Message(
+    "release_fill.research_left",
+    "{n} still needs research.",
+    "Library, Fill. Number of recordings that still need research.",
+    plural="{n} still need research.",
+    fields={"n": "number"},
+)
+FILL_RESEARCH_PREVIEW = Message(
+    "release_fill.research_preview",
+    "Choose Preview to check the songs.",
+    "Library, Fill. A preview is a separate action after research.",
+)
+FILL_RESEARCH_FALLBACK = Message(
+    "release_fill.research_fallback",
+    "The public service may answer if the mirror is unavailable.",
+    "Library, Fill. Consent includes public fallback.",
+)
+FILL_RESEARCH_MIRROR = Message(
+    "release_fill.research_mirror",
+    "BeatNeat tries your MusicBrainz mirror first.",
+    "Library, Fill. A configured mirror handles the lookup first.",
+)
+FILL_RESEARCH_OFF = Message(
+    "release_fill.research_off",
+    "Turn on online lookups and MusicBrainz in Settings, then count again.",
+    "Library, Fill. Online or MusicBrainz access is off.",
+)
+FILL_RESEARCH_PAUSED = Message(
+    "release_fill.research_paused",
+    "Choose Research conductors again to count the remaining recordings.",
+    "Library, Fill. After a stop or partial result, start a fresh count.",
+)
+FILL_RESEARCH_RETIRED = Message(
+    "release_fill.research_retired",
+    "{n} recordings are no longer at MusicBrainz.",
+    "Library, Fill. At least two distinct recording IDs are no longer available.",
+    fields={"n": "number"},
+)
+FILL_RESEARCH_RETIRED_ONE = Message(
+    "release_fill.research_retired_one",
+    "One recording is no longer at MusicBrainz.",
+    "Library, Fill. Exactly one recording ID is no longer available.",
+)
+FILL_RESEARCH_UNAVAILABLE = Message(
+    "release_fill.research_unavailable",
+    "The lookup stopped because the service is unavailable.",
+    "Library, Fill. Temporary provider error.",
+)
+FILL_RESEARCH_WORKS = Message(
+    "release_fill.research_works",
+    "Turn on MusicBrainz work lookups in Settings, then count again.",
+    "Library, Fill. MusicBrainz work lookups are off.",
+)
+FILL_CONDUCTOR_MANUAL = Message(
+    "release_fill.conductor_manual",
+    "Only songs I approved myself",
+    "Library, Fill. Skip conductors from Full Auto approvals.",
+)
+FILL_CONDUCTOR_SCOPE = Message(
+    "release_fill.conductor_scope",
+    "This choice affects conductors only.",
+    "Library, Fill. Other fields can still be filled on Full Auto songs.",
+)
+FILL_CONDUCTOR_COUNTS = Message(
+    "release_fill.conductor_counts",
+    "Conductors to add {ready} · Need research {research} · No known conductor {unknown} · "
+    "Already present {present} · Check in Review {conflict} · Unsupported {unsupported} · "
+    "Filtered out {excluded}",
+    "Library, Fill. Counts of songs by conductor status. Review is a workspace.",
+    fields={
+        "ready": "number",
+        "research": "number",
+        "unknown": "number",
+        "present": "number",
+        "conflict": "number",
+        "unsupported": "number",
+        "excluded": "number",
+    },
+)
+FILL_CONDUCTOR_APPROVALS = Message(
+    "release_fill.conductor_approvals",
+    "Approved by you {manual} · Full Auto with proof {automatic} · "
+    "Full Auto without proof {unproven}",
+    "Library, Fill. Proof means that the exact recording was confirmed.",
+    fields={"manual": "number", "automatic": "number", "unproven": "number"},
+)
+FILL_CONDUCTOR_WITHOUT_WORK = Message(
+    "release_fill.conductor_without_work",
+    "No linked work {n} of {ready}. Some may be songs with an orchestra.",
+    "Library, Fill. A subset of the proposed conductors has no linked musical composition.",
+    fields={"n": "number", "ready": "number"},
 )
 FILL_SELECTION = Message(
     "release_fill.selection",
@@ -60488,4 +60832,240 @@ LOCAL_LYRICS_FAILED = Message(
     "local_lyrics.failed",
     "Could not verify this copy. Check the song and try again.",
     "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+
+# Whole-library Rename
+WHOLE_OPEN = Message(
+    "library.whole_open",
+    "Rename whole library…",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_TIP = Message(
+    "library.whole_tip",
+    "Preview the saved pattern in every library folder. Selections and filters have no effect.",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_PREVIEW = Message(
+    "library.whole_preview",
+    "Preview whole-library Rename",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_RUN = Message(
+    "library.whole_run",
+    "Rename whole library",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_AGAIN = Message(
+    "library.whole_again",
+    "Preview again",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_COPY = Message(
+    "library.whole_copy",
+    "Also keep a copy of every song",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_BACK = Message(
+    "library.whole_back",
+    "Undo can move an unchanged song back. Without a copy, it cannot recover a lost or "
+    "damaged song.",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_KEEP = Message(
+    "library.whole_keep",
+    "BeatNeat keeps verified copies for Undo. Audio and tags stay the same.",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_FALLBACK = Message(
+    "library.whole_fallback",
+    "Albums that require copies anyway: {n}",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+    fields={"n": "number"},
+)
+WHOLE_FILES = Message(
+    "library.whole_files",
+    "Recovery folder · Files: {files} · {size}",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+    fields={"files": "number", "size": "text"},
+)
+WHOLE_ALL = Message(
+    "library.whole_all",
+    "All songs",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_MOVE = Message(
+    "library.whole_move",
+    "To rename",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_UNCHANGED = Message(
+    "library.whole_unchanged",
+    "Already right",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_HELD = Message(
+    "library.whole_held",
+    "Held back",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_UNAVAILABLE = Message(
+    "library.whole_unavailable",
+    "Unavailable",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_PLAYLISTS = Message(
+    "library.whole_playlists",
+    "Playlists",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_WARNINGS = Message(
+    "library.whole_warnings",
+    "Warnings",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_OLD = Message(
+    "library.whole_old",
+    "Current path",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_NEW = Message(
+    "library.whole_new",
+    "New path",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_REASON = Message(
+    "library.whole_reason",
+    "Details",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_STATUS = Message(
+    "library.whole_status",
+    "Status",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_SHOW = Message(
+    "library.whole_show",
+    "Show songs and playlists",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_SCOPE = Message(
+    "library.whole_scope",
+    "Saved pattern and library folders",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_ASK = Message(
+    "library.whole_ask",
+    "Rename {songs} in {albums}?",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+    fields={"songs": "text", "albums": "text"},
+)
+WHOLE_ROWS = Message(
+    "library.whole_rows",
+    "{start}\u2013{end} of {total}",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+    fields={"start": "number", "end": "number", "total": "number"},
+)
+WHOLE_CHECK = Message(
+    "library.whole_check",
+    "Checking the saved names and folders…",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_EMPTY = Message(
+    "library.whole_empty",
+    "No songs to rename.",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_INVALID = Message(
+    "library.whole_invalid",
+    "This preview is incomplete. Preview again before renaming.",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_WAIT = Message(
+    "library.whole_wait",
+    "Wait for the active task to finish.",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_STOPPED = Message(
+    "library.whole_stopped",
+    "Rename stopped. Check Activity for completed albums and Undo.",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_UNDO = Message(
+    "library.whole_undo",
+    "Undo this album",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_RESTORE = Message(
+    "library.whole_restore",
+    "Move this album back to its earlier paths.",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_NOCOPY = Message(
+    "library.whole_nocopy",
+    "This album moved without a copy. Undo requires the same unchanged files.",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_VERIFY = Message(
+    "library.whole_verify",
+    "Verify the files and refuse any occupied return path.",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_UNCHANGED_TAGS = Message(
+    "library.whole_unchanged_tags",
+    "Audio and tags",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_HISTORY = Message(
+    "library.whole_history",
+    "Activity keeps the record of this Undo.",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_RESTORED = Message(
+    "library.whole_restored",
+    "The album is back at its earlier paths.",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+)
+WHOLE_REOPEN = Message(
+    "library.whole_reopen",
+    "{n} approved song goes back to Review.",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+    plural="{n} approved songs go back to Review.",
+    fields={"n": "number"},
+)
+WHOLE_SONGS = Message(
+    "library.whole_songs",
+    "{n} song",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+    plural="{n} songs",
+    fields={"n": "number"},
+)
+WHOLE_ALBUMS = Message(
+    "library.whole_albums",
+    "{n} album",
+    "Rename whole library. The preview is read only. Confirm once, then Undo by album.",
+    plural="{n} albums",
+    fields={"n": "number"},
+)
+WHOLE_READ = Message(
+    "library.whole_read",
+    "Preview skips full song reads. During Rename, one full read of the songs to move "
+    "covers {size}. The first albums give the read speed for estimating time left.",
+    "Whole-library Rename. Read time covers the moving songs. Extra copies and checks take longer.",
+    fields={"size": "text"},
+)
+WHOLE_ESTIMATE = Message(
+    "library.whole_estimate",
+    "At the last measured speed, that read takes {duration}.",
+    "Whole-library Rename. Read time covers the moving songs. Extra copies and checks take longer.",
+    fields={"duration": "text"},
+)
+WHOLE_NO_ROOM = Message(
+    "library.whole_no_room",
+    "Keeping copies of every song is unavailable in this preview.",
+    "Whole-library Rename. Read time covers the moving songs. Extra copies and checks take longer.",
+)
+WHOLE_EXTRA = Message(
+    "library.whole_extra",
+    "Making and checking copies takes extra time.",
+    "Whole-library Rename. Read time covers the moving songs. Extra copies and checks take longer.",
 )

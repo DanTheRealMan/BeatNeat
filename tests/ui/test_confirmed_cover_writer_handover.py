@@ -6,7 +6,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.ui.test_verify_0865_plex_apply_probes import _apply_with_a_cover_that_has_to_wait
+from tests.ui.test_verify_0865_plex_apply_probes import (
+    _apply_with_a_cover_that_has_to_wait,
+    _cover_written,
+)
 
 from beatneat.application.saved_covers import saved_cover_for
 from beatneat.audio.media import read_media_embedded_front_cover
@@ -54,13 +57,8 @@ def test_a_waiting_cover_is_written_once_the_desktop_holds_writing_again(
 
         monkeypatch.setattr(MainWindow, "database_writer_state", property(lambda _window: "ready"))
         reopened._database_writer_changed.emit()
-        qtbot.waitUntil(
-            lambda: (
-                (written := read_media_embedded_front_cover(song)) is not None
-                and written.data == expected
-            ),
-            timeout=_WAIT_MS,
-        )
+
+        qtbot.waitUntil(lambda: _cover_written(song, expected), timeout=_WAIT_MS)
         qtbot.waitUntil(lambda: reopened._artwork_mutation_thread is None, timeout=_WAIT_MS)
     finally:
         reopened.close()

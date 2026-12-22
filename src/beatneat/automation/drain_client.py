@@ -50,10 +50,15 @@ from beatneat.loopback_http import open_server
 DEFAULT_URL: Final = "http://127.0.0.1:8765"
 REQUEST_TIMEOUT_SECONDS: Final = 30.0
 POLL_SECONDS: Final = 2.0
+_CANCEL_PATH: Final = "/v1/system/drain/cancel"
 
 
 class DrainClientError(RuntimeError):
     """The server could not be reached or refused the drain request."""
+
+
+class DrainExitStarted(DrainClientError):
+    """The server explicitly reported that its exit had started."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,7 +163,20 @@ class DrainClient:
                 detail = json.loads(exc.read().decode("utf-8")).get("detail")
             except Exception:
                 detail = None
-            raise DrainClientError(f"HTTP {exc.code} from {method} {path}: {detail}") from exc
+            message = f"HTTP {exc.code} from {method} {path}: {detail}"
+            if path == _CANCEL_PATH and exc.code == 400:
+                kind = exc.headers.get("X-BeatNeat-Error") if exc.headers is not None else None
+                # Remove the text fallback once older servers without the header retire.
+                # Match their first clause, never a path or a question about another error.
+                legacy_exit = (
+                    kind is None
+                    and isinstance(detail, str)
+                    and detail.partition(";")[0].removesuffix(".")
+                    == "The server is already exiting"
+                )
+                if kind == "writer_exiting" or legacy_exit:
+                    raise DrainExitStarted(message) from exc
+            raise DrainClientError(message) from exc
         except http.client.RemoteDisconnected:
             # An EOF without a status line during shutdown is still a disconnect. The wait
             # loop checks the last known server process before it reports an exit.
@@ -181,7 +199,7 @@ class DrainClient:
         return result if isinstance(result, dict) else {}
 
     def cancel(self) -> dict[str, Any]:
-        result = self._request("POST", "/v1/system/drain/cancel", {})
+        result = self._request("POST", _CANCEL_PATH, {})
         return result if isinstance(result, dict) else {}
 
     def take_writing(self, *, wait_seconds: float = 0.0) -> dict[str, Any]:

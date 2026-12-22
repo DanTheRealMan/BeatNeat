@@ -24,6 +24,7 @@ from beatneat.audio.id3_writer import (
 from beatneat.audio.media import is_supported_media_path
 from beatneat.domain.album_frames import AlbumFramePlan
 from beatneat.domain.classical_tags import ClassicalTags
+from beatneat.domain.conductor import ConductorPlan
 from beatneat.domain.disc_titles import DiscTitlePlan
 from beatneat.domain.loudness import LoudnessTags
 from beatneat.domain.musical_tag_values import MusicalTagValues
@@ -322,6 +323,13 @@ class MutationManifest:
 
     def __post_init__(self) -> None:
         expected_source_removal = _path_key(self.source.path) != _path_key(self.target_path)
+        if (
+            self.managed_values.conductor is not None
+            and self.managed_values.conductor.value is not None
+            and self.managed_values.tag_patch is None
+            and self.managed_values.conductor.decision_id != self.decision_id
+        ):
+            raise ValueError("The conductor must belong to this approved recording.")
         if self.managed_values.lyrics is not None and (
             self.schema_version != 4 or self.source.path != self.target_path
         ):
@@ -894,6 +902,7 @@ def deserialize_mutation_manifest(document: str) -> MutationManifest:
                 "sort_names",
                 "song_artists",
                 "keep_artist_list_version",
+                "conductor",
                 "musical_tags",
                 "tag_patch",
                 "letter_run_id",
@@ -947,6 +956,8 @@ def deserialize_mutation_manifest(document: str) -> MutationManifest:
             managed_payload["classical_tags"] = ClassicalTags.from_document(
                 managed_payload["classical_tags"]
             )
+        if "conductor" in managed_payload:
+            managed_payload["conductor"] = ConductorPlan.from_document(managed_payload["conductor"])
         if "song_artists" in managed_payload:
             managed_payload["song_artists"] = SongArtistPlan.from_document(
                 managed_payload["song_artists"]
@@ -1052,6 +1063,7 @@ _MANAGED_TEXT_FIELDS: tuple[str, ...] = tuple(
         "sort_names",
         "song_artists",
         "keep_artist_list_version",
+        "conductor",
         "musical_tags",
         "tag_patch",
         "letter_run_id",
@@ -1110,6 +1122,8 @@ def managed_values_document(values: ManagedID3Values, schema_version: int) -> di
         document["song_artists"] = values.song_artists.document()
     if values.keep_artist_list_version:
         document["keep_artist_list_version"] = True
+    if values.conductor is not None:
+        document["conductor"] = values.conductor.document()
     if values.musical_tags is not None:
         document["musical_tags"] = values.musical_tags.document()
     if values.tag_patch is not None:

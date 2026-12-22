@@ -785,6 +785,7 @@ Review.
 | **Composer field** | `credit_model_composer_field` | The tagged composer joins it | The tagged composer joins the file's composers; or the file's composer field stays. |
 | **Work relationships** | `credit_model_work_lookups` | When cached | MusicBrainz's work relationships (composer, lyricist, writer) name the song's composer when cached; or also when requested (at most two per track); or never. |
 | **Classical work tags** | `classical_work_tags` | Off | Include cached MusicBrainz work and numbered movement values in [manual Apply](review-and-apply.md#classical-works-and-movements). |
+| **Fill missing conductor** | `fill_missing_conductor` | Off | [Manual Apply and Fill](review-and-apply.md#fill-missing-conductor) can add one confirmed conductor from the approved MusicBrainz recording. Existing values stay. A numbered movement is optional. Full Auto skips this field. |
 | **Performer length tolerance** | `credit_model_length_tolerance_seconds` | 3 s (1-15 s) | How many seconds the performer's recording may be from the file's length. |
 | **More composers** | `credit_model_composer_names` | Empty | Extra composer names, comma-separated, read like the built-in classical composers (at most 64). |
 | **Classical artist** | `credit_model_classical_artist` | The performer | A classical recording's artist and album artist are its performer or orchestra as released, with the composer in the composer tag; or its composer; or "composer; performer". |

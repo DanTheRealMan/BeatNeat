@@ -235,7 +235,7 @@ The provider cache: one normalized answer per provider and cache key, reused unt
 
 The names a catalog knows for one artist identity: the credited name, the canonical name, the sort name and the aliases, each tied to the artist's stable catalog id. They let BeatNeat recognise two spellings as one artist, and find an artist's id from a known name, but only when exactly one identity carries that name.
 
-- One row per provider, artist id and folded name (unique). A newer answer refreshes the spelling and the time; an older one changes nothing.
+- One row per provider, artist id and folded name (unique). The last spelling in one answer wins. Another answer refreshes it only with a strictly later provider timestamp.
 - Names are folded for matching, so case, `&`, `+` and punctuation do not matter.
 
 | | |

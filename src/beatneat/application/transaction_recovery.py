@@ -56,6 +56,7 @@ from beatneat.application.lossless_conversion import (
     LosslessRecoverySummary,
     recover_interrupted_conversions,
 )
+from beatneat.application.move_without_copy import MoveRecoverySummary, MoveWithoutCopy
 from beatneat.application.pending_file_recovery import remember_unsettled_changes
 from beatneat.application.playlist_recipe_files import PlaylistFileTransactions
 from beatneat.application.plex_nfo_transactions import PlexNfoTransactions
@@ -160,9 +161,14 @@ class TransactionRecoverySummary:
     # 0.9.2: files that stayed when this start moved an album's other files after its songs.
     album_files_left: tuple[str, ...] = ()
     step_failures: tuple[RecoveryStepFailure, ...] = ()
+    # 0.9.6: albums moved without a copy whose move or Undo stopped: examined, still waiting for
+    # a drive, and left for Recovery attention (operation IDs).
+    album_moves_examined: int = 0
+    album_moves_waiting: tuple[str, ...] = ()
+    album_moves_attention: tuple[str, ...] = ()
 
 
-MEDIA_RECOVERY_PARTS = 22
+MEDIA_RECOVERY_PARTS = 23
 
 
 def recover_media_transactions(
@@ -280,6 +286,9 @@ def _recover_media_transactions(
     moved_along: tuple[FolderRestOutcome, ...] = ()
     with checks.part("files that move along with an album", "folder file"):
         moved_along = FolderRestService(session_factory).recover()
+    album_moves = MoveRecoverySummary()
+    with checks.part("albums that stopped while moving", "song"):
+        album_moves = MoveWithoutCopy(session_factory).recover_pending()
     repairs = 0
     with checks.part("interrupted trims and repairs of songs", "song"):
         from beatneat.automation.repair_recovery import recover_repairs
@@ -333,6 +342,9 @@ def _recover_media_transactions(
         file_failures=files.failed,
         album_files_left=tuple(name for outcome in moved_along for name, _why in outcome.stayed),
         step_failures=tuple(checks.failures),
+        album_moves_examined=album_moves.examined,
+        album_moves_waiting=album_moves.waiting,
+        album_moves_attention=album_moves.attention,
     )
 
 
