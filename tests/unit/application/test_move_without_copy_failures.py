@@ -5,7 +5,6 @@ Each test names the review finding it holds. Synthetic files only."""
 from __future__ import annotations
 
 import os
-import shutil
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -369,14 +368,18 @@ def test_final_paths_are_expected_below_the_roots_own_final_path(tmp_path: Path)
 # -- Undo after a later Rename ---------------------------------------------------------------------
 
 
-def _later_rename_and_its_undo(path: Path, data: bytes | None = None) -> None:
-    """A copy-route Rename puts the song in a new file elsewhere; its Undo writes a new file back
-    at this name: the same bytes (or ``data``), another file number and time."""
-    aside = path.with_name("renamed elsewhere.tmp")
-    shutil.copyfile(path, aside)
-    path.unlink()
-    path.write_bytes(aside.read_bytes() if data is None else data)
-    aside.unlink()
+def _later_rename_and_its_undo(path: Path, data: bytes | None = None) -> str:
+    """Simulate a copy-route Undo restoring the bytes under a new file number."""
+    original = files.path_facts(path)
+    assert original is not None
+    # Allocate the replacement while the original still owns its number. After an
+    # unlink, ext4 can immediately give that same inode to the restored file.
+    replacement = path.with_name("restored.tmp")
+    replacement.write_bytes(path.read_bytes() if data is None else data)
+    replacement.replace(path)
+    restored = files.path_facts(path)
+    assert restored is not None and restored.file_id != original.file_id
+    return restored.file_id
 
 
 @pytest.mark.parametrize("project", [False, True])
@@ -523,10 +526,7 @@ def test_undo_after_a_later_rename_and_its_undo_takes_the_song_by_its_bytes(
     song = pairs[0][2]
     stored_move = MoveJournal(library).load(moved.operation_id)
     assert stored_move and set(stored_move.last.details["inventory_ids"]) == {"0", "2"}
-    old_number = files.path_facts(song).file_id  # type: ignore[union-attr]
-    _later_rename_and_its_undo(song)
-    new_number = files.path_facts(song).file_id  # type: ignore[union-attr]
-    assert new_number != old_number
+    new_number = _later_rename_and_its_undo(song)
     assert mover.check_undo(moved.operation_id).ok
     reads: list[str] = []
     real = files.descriptor_digest

@@ -26,6 +26,7 @@ from tests.unit.application.test_move_without_copy import (
 
 from beatneat.application.move_without_copy import MoveWithoutCopy
 from beatneat.db.engine import SessionFactory, create_database, create_session_factory
+from beatneat.db.move_journal import MoveJournal
 from beatneat.filesystem import file_identity as files
 
 _CHILD = r"""
@@ -209,7 +210,15 @@ def test_a_move_whose_process_ended(
         assert _phases(factory, operation_id) == phases
         if ends == "rolled_back":
             assert _tree(root) == before and _ids(pairs) == numbers
-            assert not (root / "The Alders").exists()
+            album = pairs[0][2].parent
+            if place == "rename:1" and not hasattr(root.stat(), "st_birthtime_ns"):
+                # The first move ended before it journaled folder creation. Without
+                # birth times recovery cannot prove the folders are its own to remove.
+                assert MoveJournal(factory).created_folders() == ()
+                assert list(album.parent.iterdir()) == [album]
+                assert not any(album.iterdir())
+            else:
+                assert not album.parent.exists()
         else:
             targets = [target for _kind, _source, target in pairs]
             assert [files.path_facts(target).file_id for target in targets] == numbers  # type: ignore[union-attr]
