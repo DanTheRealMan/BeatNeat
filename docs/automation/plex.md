@@ -171,9 +171,27 @@ The Plex playlist and change receipts stay available.
 
 Preview using `plex.playlists.recipes.preview` and pass its `confirmation_id` with the matching
 `recipe_id` to `plex.playlists.recipes.execute`. Each recipe keeps its latest issued
-confirmation for one hour and accepts it once. A preview that can be affected by unindexed
+confirmation for one hour and accepts it once.
+
+To look at rules before saving them, pass `recipe` (the same document `plex.playlists.recipes.save`
+takes) in place of `recipe_id`. The answer has the same orders and counts with `unsaved: true`,
+`recipe_id: null` and `confirmation_id: null`. To look at unsaved edits of a saved recipe, pass
+both: they are compared with that recipe's playlist or playlist file, and the answer names its
+`recipe_id`. Nothing is stored, so it can never be applied: save the recipe, then preview it by its
+`recipe_id` alone.
+
+A preview that can be affected by unindexed
 musical tags includes the count and the `plex.playlists.tags.read` operation. Use the shared run
-controls to monitor, pause, continue or cancel those reads. **Undo** uses the resulting `change_id`
+controls to monitor, pause, continue or cancel those reads. While a read is queued or running,
+`plex.playlists.tags.read` returns that run instead of starting a second one.
+The program that holds the writer also starts this read in the background when Library songs
+wait for their tags that no read tried in the last week (see
+[Rule-based Plex playlists](../user-guide/plex.md#rule-based-plex-playlists)). That run reads two
+files at a time, waits while other work runs, pauses as `source_unreachable` while the Library's
+folder does not answer, and skips the songs it tried lately. A drain pauses it; nobody waits for
+it to be idle. A read you start reads every waiting song; calling `plex.playlists.tags.read` while
+the background read runs makes that read go on at full speed over every waiting song.
+**Undo** uses the resulting `change_id`
 with `plex.playlists.recipes.undo`. Commands change Plex playlist entries through its API and
 keep an append-only record of prior order and each command intent.
 After Plex acknowledges a deletion, BeatNeat verifies that the complete playlist
@@ -427,7 +445,8 @@ with an `album_artist` difference and a `plex_artist_mismatch` object, and `atte
 `kind: plex_artist_mismatch`. Reasons are `mixed_container`, `container_has_unknown_tracks`,
 `container_membership_unavailable`, `not_an_online_agent_match`, `various_artists_expected`,
 `various_artists_container`, `album_artist_not_authorized`, `unmatch_rejected: ...` and
-`still_unrelated_after_unmatch`.
+`still_unrelated_after_unmatch`. The reason code stays in the `plex_artist_mismatch` object; the
+attention item's `message` says it in plain words.
 
 The result adds `plex_artist_agent_unmatched_count`, `plex_artist_mismatch_count` and
 `plex_artist_mismatch_items` (`artist_rating_key`, `expected_album_artist`, `plex_artist_before`,
@@ -714,6 +733,44 @@ rejected or still leaves selected paths unresolved, then polls and verifies agai
 A targeted failure never aborts unrelated direct updates. The result reports `targeted_scan_count`,
 `library_scan_fallback_count`, `failed_items`, per-track `attention_items`, and the final
 `attention_count`, so desktop, CLI, API, and MCP callers receive the same actionable outcome.
+
+Each attention item has a `message` in plain words (the reason, the file and what to do) and
+`steps`, the steps that can work, in the order to offer them:
+
+| Step | What it means |
+|---|---|
+| `review_tags` | Fix the song's tags in Review. |
+| `keep_plex_artist` | Keep the artist Plex lists it under (`plex.followup.keep_artist`). |
+| `synchronize` | Run `plex.sync.preview` and `plex.sync.execute` again. |
+| `check_now` | The same sync, which looks through the whole Plex music library. |
+| `plex_settings` | Check the Plex music library and folder mapping. |
+
+An artist Plex keeps (`kind` `plex_artist_mismatch`, with `plex_artist`,
+`expected_album_artist` and `other_fields`) offers `review_tags` and `keep_plex_artist`, and
+`synchronize` first only when comparing again can pass. When Plex also differs in other tags
+(`other_fields`), it offers `synchronize` and `review_tags`: keeping Plex's artist answers the
+artist only. The automatic follow-up drops `synchronize` once a comparison came back with the
+same message.
+
+A file Plex has not found (status `not_in_plex`) offers `check_now` and `plex_settings`. With the
+same status, a file Plex lists more than one item for (`kind` `several_plex_items`) offers
+`synchronize` once the extra item is gone, and an item whose path is another file's (`kind`
+`other_plex_path`) offers `plex_settings` and `synchronize`; the comparison item's `plex_match`
+(`none`, `several` or `other_path`) says which. Any other difference, a cover Plex did not take
+(`poster_not_applied`) and an orphaned album artist offer `synchronize`. The sync's Activity row
+ends with the first file's message.
+
+**The automatic follow-up.** With `plex_sync_mode` `automatic`, the files a write changed are
+synchronized after it; the files Plex still differs on stay in the follow-up of the configured
+Plex library, which the overnight check retries. `plex.followup.get` (`GET /v1/plex/followup`)
+reads it: `needs_you` lists each file with the same `message` and `steps` as its sync, and
+`kept` the artists kept. `plex.followup.keep_artist` (`POST /v1/plex/followup/keep-artist`,
+`paths`) keeps the artist Plex lists a file under: the follow-up, the overnight check and the
+desktop banner stop asking about it while Plex and the tags still name the same two artists
+and nothing else differs (a tag Plex later differs in too asks again).
+Nothing in Plex or the file changes, a sync still lists the difference, and an Activity row
+records the decision. Keep and its Undo are refused when a later BeatNeat version saved the
+follow-up's notes (this version reads them but never overwrites them). `plex.followup.reopen` (`POST /v1/plex/followup/reopen`) is its Undo.
 
 **Progress events.** Execution results include up to 10,000 ordered `progress_events` plus
 `progress_event_count`. Every retained event contains `stage`, `message`, `completed`, `total`,

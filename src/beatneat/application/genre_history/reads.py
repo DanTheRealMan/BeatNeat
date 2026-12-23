@@ -13,6 +13,7 @@ charts) and counts its tracks with the Library's own count, so "Show N tracks" o
 from __future__ import annotations
 
 import logging
+import sqlite3
 import threading
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -78,6 +79,7 @@ from beatneat.application.genre_history.plays import (
 from beatneat.application.library_analytics import _begin_read, junk_genres_in
 from beatneat.application.library_statistics import library_filter
 from beatneat.application.parallel_work import WorkerPool
+from beatneat.db import sqlite_library
 from beatneat.db.analytics_expressions import disc_key
 from beatneat.db.genre_history_expressions import key_value, mood_value, tempo_value
 from beatneat.db.models import InventoryRecordModel
@@ -1547,7 +1549,7 @@ def in_worker(
         except OperationalError as error:
             # The worker cannot open the file this process reads (another account's share, a
             # URI it does not name): the same read here.
-            if "unable to open database file" not in str(error):
+            if not sqlite_library.sqlite_error_is(error, sqlite3.SQLITE_CANTOPEN):
                 raise
             return here()
     finally:

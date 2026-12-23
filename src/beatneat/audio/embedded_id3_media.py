@@ -76,6 +76,54 @@ def _native_technical(info: Any) -> TechnicalMetadata:
     )
 
 
+# The frames a BPM, key or mood text can be in (``musical_tags._snapshot_field``).
+_MUSICAL_FRAME_IDS = (b"TBPM", b"TKEY", b"TMOO", b"TXXX", b"PRIV")
+_MUSICAL_FIELDS = {"TBPM": "bpm", "TKEY": "initial_key", "TMOO": "mood"}
+
+
+def _musical_tag_values(raw: bytes, tags: Any) -> dict[str, tuple[str, ...]]:
+    """0.9.7: the BPM, key and mood texts of the ID3 tag ``raw`` the inspection read and parsed
+    (``tags``), as ``read_musical_tags`` gives them for the file (``tag_preservation.capture``):
+    from the parsed frames when they are plain, else from a snapshot of ``raw`` (no new read)."""
+
+    if not raw or not any(frame in raw for frame in _MUSICAL_FRAME_IDS):
+        return {}
+    plain = _plain_musical_frames(raw, tags)
+    if plain is not None:
+        return plain
+    from beatneat.audio.musical_tags import read_musical_tags
+
+    snapshot = tag_preservation.capture_id3_tag_bytes(raw)
+    return read_musical_tags(Path(), snapshot, include_mood=True)
+
+
+def _plain_musical_frames(raw: bytes, tags: Any) -> dict[str, tuple[str, ...]] | None:
+    """The texts of the parsed frames, or None when the snapshot must decide: an ID3v2.2 tag
+    (the snapshot keeps its frames untranslated), frames the parser kept raw, a private frame,
+    or a musical frame ID in the bytes that was not parsed (unreadable)."""
+
+    version = getattr(tags, "version", None)
+    if tags is None or not version or tuple(version)[:2] < (2, 3):
+        return None
+    if getattr(tags, "unknown_frames", None) or b"PRIV" in raw:
+        return None
+    frames = list(tags.values())
+    parsed = {str(frame.FrameID) for frame in frames}
+    if any(
+        name.encode() in raw and name not in parsed for name in ("TBPM", "TKEY", "TMOO", "TXXX")
+    ):
+        return None
+    found: dict[str, list[str]] = {}
+    for frame in frames:
+        frame_id = str(frame.FrameID)
+        field = _MUSICAL_FIELDS.get(frame_id)
+        if field is None and frame_id == "TXXX" and str(frame.desc).casefold() == "mood":
+            field = "mood"
+        if field is not None:
+            found.setdefault(field, []).extend([str(text) for text in frame.text] or [""])
+    return {field: tuple(values) for field, values in found.items()}
+
+
 class EmbeddedID3Backend:
     """One native layout and loader, with the shared ID3 field and preservation rules."""
 
@@ -129,7 +177,7 @@ class EmbeddedID3Backend:
         from beatneat.audio.tag_editor import read_native_custom_text
 
         try:
-            self.read_raw_tag(Path(path))
+            raw = self.read_raw_tag(Path(path))
             audio = self.load(path, load_v1=False)
             tags, info = audio.tags, audio.info
             return InspectionResult(
@@ -137,6 +185,7 @@ class EmbeddedID3Backend:
                 metadata=EMPTY_ID3_METADATA if tags is None else _metadata_from_tags(tags),
                 technical=self.technical(info),
                 custom_tag_values=read_native_custom_text("id3", tags),
+                musical_tag_values=_musical_tag_values(raw, tags),
             )
         except (ID3WriteError, MutagenError, OSError, TypeError, ValueError, OverflowError) as exc:
             return InspectionResult(

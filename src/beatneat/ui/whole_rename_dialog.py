@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.job_progress import ScopeProgress
 from beatneat.ui import review_messages as words
+from beatneat.ui.action_availability import ask_at_click
 from beatneat.ui.home_decisions import duration_text
 from beatneat.ui.job_controls import JobControlBar
 from beatneat.ui.operation_run_job import OperationCall, OperationRunJob
@@ -266,7 +267,7 @@ class WholeRenameDialog(QDialog):
             self.status.setText(words.WHOLE_WAIT())
             return
         self._reset()
-        if reason := self._blocker():
+        if reason := ask_at_click(self._blocker()):
             self.status.setText(reason)
         else:
             self.status.setText(words.WHOLE_CHECK())
@@ -470,7 +471,7 @@ class WholeRenameDialog(QDialog):
         token = self._approval()
         if not self.confirm.isEnabled() or self._submitted or not token:
             return
-        if reason := self._blocker():
+        if reason := ask_at_click(self._blocker()):
             self.status.setText(reason)
             return
         self._submitted = True

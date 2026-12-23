@@ -96,6 +96,7 @@ from beatneat.ui.playlist_file_confirmation import (
 )
 from beatneat.ui.window_jobs import ITEM_LOOP, JobControls, JobState
 from beatneat.ui.worker_delivery import WorkerLifetime
+from beatneat.ui.write_access_question import WriteRefusal
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
 AUDIT_PAGE = 200
@@ -587,8 +588,9 @@ class DuplicatesHooks:
     open_settings: Callable[[], None]
     play: Callable[[Path], None]
     format_duration: Callable[[float], str]
-    # Why a write may not start now (Safe Mode, another job, read-only), or None.
-    write_refusal: Callable[[], str | None]
+    # Why a write may not start now (Safe Mode, another job, read-only), or None. 0.9.7: at a
+    # click (``ask=True``) a read-only refusal also asks whether to switch to writing.
+    write_refusal: WriteRefusal
     read_only_hint: Callable[[str], str] = read_only_reason
     open_tool: Callable[[str], None] = lambda _key: None
     ensure_removal_location: Callable[[Sequence[Path]], bool] = lambda _paths: True
@@ -2769,7 +2771,7 @@ class DuplicatesController(QObject):
             return
         if len(paths) < 2:
             return
-        if refusal := self._hooks.write_refusal():
+        if refusal := self._hooks.write_refusal("remember this pair", ask=True):
             self._workspace.set_status(msg.DUP_ACTIONS_NOT_SAVED(), error=refusal)
             return
         current = paths[self._step_listen]
@@ -2868,7 +2870,7 @@ class DuplicatesController(QObject):
         if exclusion_id is None:
             self._restore_step()
             return
-        if refusal := self._hooks.write_refusal():
+        if refusal := self._hooks.write_refusal("forget the remembered pair", ask=True):
             self._workspace.set_status(msg.DUP_ACTIONS_NOT_FORGOTTEN(), error=refusal)
             return
 
@@ -2921,7 +2923,7 @@ class DuplicatesController(QObject):
     def _apply_step(self) -> None:
         if not self._step_choices:
             return
-        if refusal := self._hooks.write_refusal():
+        if refusal := self._hooks.write_refusal(ask=True):
             self._workspace.set_status(msg.DUP_ACTIONS_NOTHING(), error=refusal)
             return
         decisions = tuple(self._step_choices.items())
@@ -2989,7 +2991,12 @@ class DuplicatesController(QObject):
         scope = msg.DUP_ACTIONS_DECISIONS(n=len(decisions))
         if not self._hooks.confirm(replace(removal_confirmation(preview), scope=scope)):
             return
-        if self._hooks.write_refusal() or tuple(self._step_choices.items()) != decisions:
+        # Checked again after the confirmation (a click too: it asks if writing moved away).
+        if refusal := self._hooks.write_refusal(ask=True):
+            self._workspace.set_status(msg.DUP_ACTIONS_NOTHING(), error=refusal)
+            return
+        if tuple(self._step_choices.items()) != decisions:
+            self._workspace.set_status(msg.DUP_ACTIONS_CHANGED())
             return
 
         options = playlist_removal_arguments(preview)
@@ -3019,7 +3026,7 @@ class DuplicatesController(QObject):
             or self.pattern_job.can_continue
         ):
             return
-        if refusal := self._hooks.write_refusal():
+        if refusal := self._hooks.write_refusal(ask=True):
             self._workspace.set_status(msg.DUP_ACTIONS_NOTHING(), error=refusal)
             return
 
@@ -3092,7 +3099,7 @@ class DuplicatesController(QObject):
         ) or self._workspace.patterns.has_filters():
             self._workspace.set_status(msg.DUP_ACTIONS_CHANGED())
             return
-        if refusal := self._hooks.write_refusal():
+        if refusal := self._hooks.write_refusal(ask=True):
             self._workspace.set_status(msg.DUP_ACTIONS_NOTHING(), error=refusal)
             return
 
@@ -3149,7 +3156,7 @@ class DuplicatesController(QObject):
         group = self._workspace.selected_group_id()
         if group is None:
             return
-        refusal = self._hooks.write_refusal()
+        refusal = self._hooks.write_refusal(ask=True)
         if refusal:
             self._workspace.set_status(msg.DUP_ACTIONS_NOTHING(), error=refusal)
             return
@@ -3255,7 +3262,7 @@ class DuplicatesController(QObject):
         ):
             self._workspace.set_status(msg.DUP_ACTIONS_PLAN_AGAIN())
             return
-        refusal = self._hooks.write_refusal()
+        refusal = self._hooks.write_refusal(ask=True)
         if refusal:
             self._workspace.set_status(msg.DUP_ACTIONS_NOTHING(), error=refusal)
             return
@@ -3364,7 +3371,7 @@ class DuplicatesController(QObject):
     def restore(self, run_id: str, paths: Sequence[str] = ()) -> None:
         """The removal's Undo: restore the run's copies after one confirmation."""
 
-        refusal = self._hooks.write_refusal()
+        refusal = self._hooks.write_refusal("restore the copies", ask=True)
         if refusal:
             self._workspace.set_status(msg.DUP_RESTORE_NONE(), error=refusal)
             return

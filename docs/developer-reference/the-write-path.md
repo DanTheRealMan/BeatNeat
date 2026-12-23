@@ -149,11 +149,14 @@ same role occurs twice in the source folder. A real destination conflict keeps
 its separate reason for the handover checks. A second clash over a file name
 cannot replace the first reason in the album summary.
 
-When Rename copied a front cover, Undo sends that copy to recovery. If no
-other front cover stays, `recovered_cover_notes` checks the songs still there
-against the departing album on disk, including unscanned songs. The preview and
-result name up to three matches. They name the original folder only after a
-fresh size and SHA-256 match. These notes have no say in the Undo checks.
+When Rename copied a front cover, Undo sends that copy to recovery. When Rename
+moved the cover with the last songs of a folder, Undo moves it back. In both
+cases, if no other front cover stays, `recovered_cover_notes` checks the songs
+still there against the departing album on disk, including unscanned songs. The
+preview and result name up to three matches. For a copy they name the original
+folder only after a fresh size and SHA-256 match. For a moved cover they name
+the folder it goes back to. The album moves of a whole-library Rename give the
+same notes. These notes have no say in the Undo checks.
 If the last songs followed the copy in a later Rename, Full Auto Undo can refuse
 to restore a song beside a shared image until that Rename is undone.
 
@@ -1536,6 +1539,109 @@ retention](database.md).
   figures; what was reserved since it began stays reserved), and
   `BackupControls.warm_recovery_figures` starts a background walk (`warm_recovery_usage`, on its
   own thread) when Review opens and the figures are older than the checks reuse them.
+- Stored figures (0.9.7, `application/recovery_ledger.py`). The figures used to live only in
+  each process, so every restart, deploy or take-over began with none, and the first preview
+  waited for a whole count (about 107 s on a NAS folder of 176,000 files). A process that writes
+  now keeps a ledger: the API and MCP servers and an `automation call` (`cli._keep_recovery_figures`)
+  and the window (`ui/app._run_desktop`, not in Safe Mode). One `app_settings` row per folder
+  (`recovery_usage:<digest>`) holds:
+  - `counted`: the newest count, with wall-clock start and end, files, bytes and the program;
+  - `programs`: per program token, the room its reservations hold since its count, with the
+    first and last reservation time and a sequence number (an older update never replaces a
+    newer one);
+  - `not_counted_since`: when a write was let through without its room stored;
+  - `database`: the database file's volume and file number.
+
+  The rules that keep the limit as safe as before:
+  - Only the program that writes stores anything. While its writer lease does not admit its
+    writes, updates wait in memory (`RecoveryLedger.writing`), and the ledger never takes the
+    lease for them. A store checks the lease first, then opens `BEGIN IMMEDIATE` and checks the
+    live lease row under it (`db/writer_lease.begin_as_writer`). It never takes the lease from
+    inside its own transaction: the guard's take would wait on that very transaction (review
+    fix; the window kept a ledger whether or not it wrote, and locked the database for the
+    whole busy timeout, again and again).
+  - `_reserve` stores an allowed write's room before the check returns. The room holds 15 more
+    writes like it for 60 s, so most writes need no write of their own (`_credit`,
+    `_STORED_HELD`, `_CREDIT_HELD`); a store made while the last one still holds its minute holds
+    four times as many (60 at most), never more than the check's headroom share of a limit. When the room
+    cannot be stored, the row is marked `not_counted_since`; when even that fails, the check
+    refuses with a transient error.
+  - A program that does not write (the window beside a writing server, a writer still
+    recovering) holds the room in memory only, as 0.9.6 did: no store, no take of the lease, no
+    refusal. The window's Rename checks before it hands the rename to the server. When the
+    program takes writing, its ledger stores what waits, or marks the figures, after
+    `on_acquired` has verified the acquisition and before any of its writes is admitted
+    (`WriterLease.before_admitting`, `RecoveryLedger.store_waiting_now`). The hooks go to the
+    acquiring thread only, with its callback. An acquisition its verification lets go writes
+    nothing. These stores, and the background writer's, wait at most 250 ms for SQLite's writer
+    slot (a hook may run inside a write's guard or on the heartbeat). What can be neither stored
+    nor marked stays in memory, is logged, and the background writer tries again; no write is
+    held back or refused because of it (review fix, round 4: holding writes back made a write
+    that opens with `BEGIN IMMEDIATE` wait on its own lock while the database stayed locked).
+    The leftover risk: should the program then crash, the next writer reads figures missing
+    that room. The headroom and the count after every start cover it, as for files added by
+    hand.
+  - Before a program lets writing go (a hand-over, `lease.stop()`, its closing flush), it gives
+    back the room held beyond its writes (`WriterLease.before_releasing`,
+    `give_back_held_room`); room known stored before is no longer taken as stored. A crash
+    leaves at most that held room, counted by the next program until its own count.
+  - Speed (a deliberate exception to the 1.3x rule for one function): a write's recovery check
+    in the writing program now stores its room about once per 60 writes in a fast burst (one
+    synchronous commit). Back-to-back checks with nothing written between them (the review's
+    speed probes) keep their median, but their mean rises from about 0.2 ms to 0.4-1.4 ms. The
+    write path as a whole stays within 1.3x. Per file, 200 synthetic MP3s in a local temporary
+    library, each previewed and applied through the real isolated transaction, 0.9.6 against
+    this part running as the automation server (writer lease and stored figures), two runs each:
+
+    | Step (ms per file) | 0.9.6 median | 0.9.7 median | 0.9.6 mean | 0.9.7 mean |
+    | --- | --- | --- | --- | --- |
+    | Preview's recovery check | 2.66-2.71 | 2.79-2.81 | 2.58-2.63 | 2.80-2.84 |
+    | Apply's recovery check | 1.84-1.89 | 1.90-1.94 | 1.82-1.89 | 2.36-2.47 |
+    | Whole preview and Apply | 328-358 | 336-350 | 367-381 | 379-380 |
+  - Writes whose room is not reserved mark the row `not_counted_since` (`_not_counted`). These
+    are the window's checks with the limits off, `walk_every_check`, and a check without
+    figures. While the program writes, the mark is stored before the write starts, or the check
+    refuses (review fix: it was only queued when the database did not answer); a program that
+    does not write keeps it in memory until it takes writing. No count that began before then is
+    read or stored again.
+  - A clock that went back leaves stored times in the future. Such a row is not read, and the
+    next store marks it `not_counted_since` its latest stored time, so no count from before the
+    step is read again, even once the clock has caught up. A program running through the step
+    sees its wall clock jump against the monotonic one (`_follow_clock`): its own wall times move
+    with it, and nothing is known stored.
+  - Figures read only from the store (`stored`) are dropped when the row can no longer be read:
+    the next check waits for a count, as at a start without figures.
+  - A program stores what waits while it still holds the lease (`flush_recovery_ledger(...,
+    closing=True)` before `lease.stop()`), and stops its ledger after. Once its lease is stopped
+    or its ledger closed, it is closing: a write checked then is refused, and room counted
+    without a check is logged as uncounted, never taken as stored.
+  - `_sync_stored_figures` runs at most once a second per folder, and always when a check has
+    no figures, on a refresh or at a warm-up. A process without figures takes the stored ones
+    marked `stored`. A newer count stored by another program replaces its own, with its
+    reservations made since that count began. The room other programs hold since the count
+    began is counted in `reserved()` (`others`).
+  - Figures marked `stored` are never fresh. They answer only within the headroom and the
+    check's maximum age; otherwise the check counts first. `warm_recovery_usage` always counts
+    them again (`reason` `stored`). The API server's start-up count and the window's count do
+    that right after a start.
+  - `BackupRetentionService.execute` and `execute_clear` lower the stored count by what they
+    removed (`count_recovery_removal`). This happens only when the count ended before the removal
+    began, and never for a folder at a drive or share root, where a share's recycle bin may keep
+    the files inside it.
+  - `clear_recovery_usage_cache` renews the program's token, so the room it stored stays
+    counted. A rehearsal stores nothing. A row of another database file (restored, compacted or
+    moved), one with an unreadable document, or one stored in the future (the clock went back) is
+    not read.
+
+  The server's previews (`service._recovery_capacity` with `reserve=False`) answer as the
+  window's checks do (`answer_from_figures`): a preview lets nothing through. A check waiting for
+  a count is listed in `recovery_usage_state` (`waiting_checks`, `status` "Counting the recovery
+  folder: 12,400 files so far"). The window's server previews show it from `GET /v1/status/busy`
+  (`ui/server_review_apply.call_showing_recovery_count`). Tests:
+  `tests/unit/application/test_v097_stored_recovery_figures.py`,
+  `tests/unit/application/test_v097_recovery_figures_beside_the_lease.py` (a writing server and
+  a window that does not write, on one database),
+  `tests/ui/test_v097_server_preview_recovery_count.py`.
 - Tests: `tests/unit/application/test_v0788_recovery_limit.py` (a grid of volumes for the
   invariants, realistic figures, no headroom, tiny and implausible volumes, warnings, refusals,
   the report, the forecast), `tests/unit/automation/test_v0788_recovery_limit_interfaces.py`.

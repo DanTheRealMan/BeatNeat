@@ -6,6 +6,11 @@ button. When something still writes here, a second question names it and offers 
 (nothing has changed yet), and then the hand-over itself, which takes at most about a
 minute and cannot be stopped halfway (the window takes writing back when the server does not
 take it).
+
+0.9.7: **Give writing back** (after Take over writing) has its own confirmation
+(``confirm_give_back``) and two more steps in the progress dialog before the hand-over: starting
+the background server again and waiting for it to answer; Cancel stops waiting (this window keeps
+writing).
 """
 
 from __future__ import annotations
@@ -25,12 +30,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from beatneat.ui.writer_handover import HandoverStage, confirmation_text
+from beatneat.ui.writer_handover import (
+    HANDOVER_TIMEOUT_SECONDS,
+    HandoverStage,
+    confirmation_text,
+)
 
 CONFIRM_TEXT: Final = "Hand writing to the server"
+GIVE_BACK_CONFIRM_TEXT: Final = "Give writing back"
 WAIT_TEXT: Final = "Wait, then hand over"
-ProgressStage = Literal["waiting"] | HandoverStage
+ProgressStage = Literal["starting_server", "server_answering", "waiting"] | HandoverStage
+# The steps that can still stop with nothing changed here (Cancel is offered).
+_CANCELLABLE: Final = frozenset({"starting_server", "server_answering", "waiting"})
 _STAGE_TITLES: Final[dict[str, str]] = {
+    "starting_server": "Starting the background server…",
+    "server_answering": "Waiting for the background server to answer…",
     "waiting": "Waiting until nothing runs in this window…",
     "releasing": "Handing writing to the server…",
     "asking": "Handing writing to the server…",
@@ -38,6 +52,21 @@ _STAGE_TITLES: Final[dict[str, str]] = {
     "starting": "The server is writing now; it checks for interrupted work first…",
     "taking_back": "The server did not take writing; taking it back…",
 }
+
+
+def give_back_text() -> str:
+    """What Give writing back's confirmation says before anything changes (0.9.7)."""
+
+    return (
+        "This window took writing over from the background server (the automation API server), "
+        "which stopped. Give writing back to it?\n\n"
+        "• BeatNeat starts the server again, as it does when this window closes.\n"
+        "• Once it answers, this window waits until nothing runs here, then hands writing to it.\n"
+        "• The server checks for interrupted work first, then writes. This window becomes "
+        "read-only; Take over writing… brings writing back here.\n\n"
+        f"If the server has not taken writing within {round(HANDOVER_TIMEOUT_SECONDS)} seconds "
+        "of the hand-over, this window takes it back and says so."
+    )
 
 
 def work_text(work: Sequence[str]) -> str:
@@ -70,6 +99,30 @@ class WriterHandoverDialogs:
         """True when the user chose to hand writing over (modal)."""
 
         box, accept = cls.build_confirmation(parent)
+        box.exec()
+        return box.clickedButton() is accept
+
+    @staticmethod
+    def build_give_back_confirmation(parent: QWidget | None) -> tuple[QMessageBox, QPushButton]:
+        box = QMessageBox(
+            QMessageBox.Icon.Question,
+            "Give writing back to the background server?",
+            give_back_text(),
+            parent=parent,
+        )
+        box.setObjectName("writerGiveBackConfirmation")
+        accept = box.addButton(GIVE_BACK_CONFIRM_TEXT, QMessageBox.ButtonRole.AcceptRole)
+        accept.setObjectName("writerGiveBackConfirmButton")
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        return box, accept
+
+    @classmethod
+    def confirm_give_back(cls, parent: QWidget | None) -> bool:
+        """True when the user chose to give writing back (modal, 0.9.7)."""
+
+        box, accept = cls.build_give_back_confirmation(parent)
         box.exec()
         return box.clickedButton() is accept
 
@@ -108,10 +161,10 @@ class WriterHandoverProgressDialog(QDialog):
 
     cancel_requested = Signal()
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, title: str = "") -> None:
         super().__init__(parent)
         self.setObjectName("writerHandoverProgress")
-        self.setWindowTitle("Handing writing to the server")
+        self.setWindowTitle(title or "Handing writing to the server")
         self.setModal(False)
         self.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
         self._finished = False
@@ -139,7 +192,7 @@ class WriterHandoverProgressDialog(QDialog):
     def set_progress(self, stage: ProgressStage, text: str) -> None:
         self.stage_label.setText(_STAGE_TITLES.get(stage, stage))
         self.detail_label.setText(text[:1].upper() + text[1:] if text else "")
-        waiting = stage == "waiting"
+        waiting = stage in _CANCELLABLE
         self.cancel_button.setEnabled(waiting)
         self.cancel_button.setToolTip(
             "Stop waiting and keep writing here; nothing has changed yet."

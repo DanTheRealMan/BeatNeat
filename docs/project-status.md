@@ -1,6 +1,6 @@
 # Project status
 
-This page covers BeatNeat 0.9.6,
+This page covers BeatNeat 0.9.7,
 [known limitations](project-status/known-limitations.md) and the work still planned.
 For installation, see the [quick start](user-guide.md#quick-start). For updates, see
 [Upgrading BeatNeat](beatneat-upgrade.md). For earlier versions, see the
@@ -13,6 +13,7 @@ Back to the [documentation index](README.md).
 ## Contents
 
 - [Overview and status at a glance](#overview-and-status-at-a-glance)
+  - [Changes in 0.9.7](#changes-in-097)
   - [Changes in 0.9.6](#changes-in-096)
   - [Changes in 0.9.5](#changes-in-095)
   - [Changes in 0.9.4](#changes-in-094)
@@ -65,8 +66,8 @@ Back to the [documentation index](README.md).
 | Item | Current state |
 |---|---|
 | Latest release | [Available downloads](https://github.com/DanTheRealMan/beatneat/releases) |
-| Current development version | `0.9.6` |
-| Previous tag | `v0.9.5` |
+| Current development version | `0.9.7` |
+| Previous tag | `v0.9.6` |
 | Platform | Windows desktop tested by hand. Linux and macOS have automated checks only. Python wheel and sdist distribution. |
 | Windows installer | The per-user build is unsigned. Get Chromaprint during first run or in Settings. |
 | Guided installer | [Review the installation](user-guide.md#install-with-the-guided-installer), choose external programs and AI apps, and manage add-ons, repairs, updates and rollback. |
@@ -75,7 +76,7 @@ Back to the [documentation index](README.md).
 | Settings-profile schema | `mp3-cleaner-settings-profile-v113` |
 | Deep Research resolver | `42-identification-fixes` |
 | Integrity audit version | `media-structural-v9` |
-| Automation operations | 609 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
+| Automation operations | 612 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
 | SQLite | Minimum 3.37.2; the bundled pysqlite3 0.6.2 (SQLite 3.54.1) is the default library, Python's own `sqlite3` the self-tested fallback |
 | Version history | [`CHANGELOG.md`](../CHANGELOG.md) |
 
@@ -120,6 +121,22 @@ flowchart LR
 > leaving a record of the change without a file to restore. A whole-library Rename
 > has a separate copy choice. Undo of a move without a copy needs the unchanged song.
 > See [backup retention and cleanup](user-guide/activity-undo-and-recovery.md#backup-retention-and-cleanup).
+
+### Changes in 0.9.7
+
+- When Plex wasn't updated for a song, the banner [says why](user-guide/plex.md#when-a-file-still-needs-you)
+  and offers only steps that can work. For an artist Plex keeps, choose Open in Review
+  or **Keep Plex's artist**, which you can undo.
+- In a read-only window, a click that needs writing says which program writes and
+  [asks to switch](user-guide/automation-server.md#when-an-action-needs-writing). Then the
+  action continues with what you clicked. You can also give writing back to the server.
+- [Rule-based playlists](user-guide/plex.md#rule-based-plex-playlists) read BPM, key and
+  mood tags in the background, once, at low priority. Preview works before Save.
+- The last count of the recovery folder is kept, so the first preview after a restart
+  no longer waits for it. Undo moves back a cover that a Rename moved.
+
+No migration: the schema stays at `0197_decode_generation` (165 revisions).
+There are 612 operations and 840 settings. Settings profile v113 is unchanged.
 
 ### Changes in 0.9.6
 
@@ -403,9 +420,10 @@ implemented properties:
   moves songs out with their shared images before the next album comes in. It leaves
   folder swaps involving a shared image to Rename. Rename Undo warns about new songs
   or a cover in another format and returns the original cover if its name is free.
-  Before recovering a copied cover, the preview names up to three songs on the
-  album that would stay behind without one. It reports the original folder only
-  when the picture there still matches. Path history alone cannot establish ownership.
+  Before recovering a copied cover or moving a cover back, the preview names up to
+  three songs on the album that would stay behind without one. For a copy it reports
+  the original folder only when the picture there still matches. Path history alone
+  cannot establish ownership.
 - Windows moves and removals check the open file. In-place tag and picture writes check
   both files, then replace the song in one step. [A competing save](data-safety.md#when-another-program-saves-the-file)
   can still race the replacement or a Recycle Bin call.
@@ -438,6 +456,7 @@ tests and documentation.
 
 ### The roadmap at a glance
 
+- **0.9.7.** [Plex says why, writing from a read-only window and background tag reads](#changes-in-097).
 - **0.9.6.** [Rename the whole library and fill missing conductors](#changes-in-096).
 - **0.9.5.** [Separate song artists and album folder previews](#changes-in-095).
 - **0.9.4.** [Four additions for tags and two parts for album folder names](#changes-in-094).
@@ -524,7 +543,8 @@ Three older ideas stay on the list:
 
 #### German, French and Spanish
 
-- All three translations still await approval. BeatNeat 0.9.6 offers English only.
+- All three translations still await approval. BeatNeat 0.9.7 offers English only.
+  The new texts of 0.9.7 have drafts too.
   Developers can try them in the [language trial](developer/language-trial.md).
   The [offline guide preview](developer/guide-website.md#review-a-language) shows which Help
   sections have a current draft and which still appear in English.
@@ -553,6 +573,11 @@ BeatNeat won't do these unless they are designed anew:
 ### Released milestones
 
 The [changelog](../CHANGELOG.md) lists all changes.
+
+#### 0.9.7
+
+23 December 2026.
+[Changes in 0.9.7](#changes-in-097) and [upgrade details](../CHANGELOG.md#097-2026-12-23).
 
 #### 0.9.6
 
@@ -1035,6 +1060,14 @@ Work under the surface, for contributors.
   that still share the interpreter with the window.
 - Keep coverage, security checks, isolated wheel tests and verification of the exact
   build intact when tuning parallel CI jobs.
+- Bump the cover facts version (`FACTS_VERSION`) for the refused-picture status of an
+  oversized Matroska cover. Until a file changes, its stored facts keep the older status.
+- Replace the remaining wording checks with error kinds: the phrase classification of Deep
+  Research summaries (`research_completion.py`) and the "cancelled" text check in
+  `ui/backup_controls.py`.
+- Lower the recovery folder's stored figures after a restore or Undo out of it. Today they
+  overstate the folder (which is safe) until the next count.
+- Measure the first background read of BPM, key and mood tags on a network share.
 - A covering index for Library state counts remains an option. Weigh the cost of storing
   it and updating it on every state change against the benefit for the header and pages.
 - Large duplicate comparisons can still require many integrity checks, full-file
@@ -1066,6 +1099,15 @@ Work under the surface, for contributors.
   Rename share a playlist. Keep each album's Undo independent.
 - For a whole-library Rename, consider skipping an optional shared image copy and explaining
   why when the folders would hold different albums.
+- Show the recovery folder count a preview waits for in browser Review, as the window does.
+- Keep Review's Gemini research visible in a read-only window and ask to switch to writing,
+  as other controls do. Today it is hidden.
+- Run a menu entry again by itself once the switch to writing it asked for ends. Today you
+  choose it again.
+- Make `plex.sync.execute` say when only files that need you remain. Today it says
+  "accepted".
+- Keep the reasons of more than 2,000 Plex notes across a restart. Today the extra files show
+  a general reason.
 - A cue sheet follows the new file names of its songs. Today it moves along with its album unchanged,
   and the preview says when it names songs that get new file names.
 

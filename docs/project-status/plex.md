@@ -13,7 +13,7 @@
 | Albums | `plex.album_duplicates.audit` / `.consolidate.*` / `.journal` and the split repair inside every sync |
 | Various Artists | VA-tagged albums are filed under one "Various Artists" item (`plex_various_artists_tag_authority` = `enforce`); `plex.various_artists_splits.*` repairs splits |
 | Playlists | Static playlist entries follow renamed, converted, moved and removed files (`plex_playlist_carry`, on; `plex.playlists.carry.*`, `plex.playlists.snapshot`) |
-| Playlist recipes | Open from Library or Review with a fixed selection or a captured filter. Add rules for indexed metadata, pick a field order or reshuffle for a new playlist, and compare the old and proposed order for an existing playlist. Mood rules support confirmed bands and measured ranges with a selectable confidence policy. Confirm the exact preview and restore prior order from append-only history (`plex.playlists.recipes.*`, `plex.playlists.tags.read`) |
+| Playlist recipes | Open from Library or Review with a fixed selection or a captured filter. Add rules for indexed metadata, pick a field order or reshuffle for a new playlist, and compare the old and proposed order for an existing playlist. Mood rules support confirmed bands and measured ranges with a selectable confidence policy. Preview the editor's unsaved rules or edits before Save (never confirmable). Scans read the BPM, key and mood tags of each file they read (WAV and AIFF ID3 chunks included), and the writer reads the songs still waiting in the background at low priority, once, pausing while the Library's folder does not answer. Confirm the exact preview and restore prior order from append-only history (`plex.playlists.recipes.*`, `plex.playlists.tags.read`) |
 | Posters | Missing, unfetchable or much smaller posters are differences; `plex.posters.audit`, `.misidentified.audit` and `.repair.*` |
 | Misfiles | `plex.misfiled.audit`, `plex.misfiled.list` and `plex.check.folder` |
 | Joint credits | `library.joint_credit_ids.*` and the credited-name check |
@@ -52,6 +52,10 @@
   and defers discovery of the renamed paths until after Plex scans those folders. A comparison
   can make one bounded catalog lookup after the scan. Unresolved files appear in Activity and
   on the retry banner.
+- **Files that still need you** (0.9.7). Each such file keeps its own reason and the steps that
+  can work (`plex-attention-<profile>`). An artist Plex keeps offers Open in Review and Keep
+  Plex's artist, with Undo; the overnight check keeps the kept artists
+  (`plex.followup.get`, `plex.followup.keep_artist`, `plex.followup.reopen`).
 - **Former folders.** After a write moved files to other folders, Plex is asked to scan the folders
   they left (`plex_rescan_former_folders`, on; 0.8.37): the desktop's automatic sync,
   `review.apply.execute` and Full Auto (`plex_former_folder_rescan`) request the scans, not

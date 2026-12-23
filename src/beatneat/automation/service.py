@@ -41,6 +41,7 @@ from beatneat.application import (
     discovery_completeness,
     move_warnings,
     phase_timing,
+    plex_attention,
     rule_conflicts,
 )
 from beatneat.application.activity_feed import (  # 0.8.9: history.activity
@@ -325,6 +326,9 @@ from beatneat.application.library_coverage import (
 )
 from beatneat.application.library_export import LibraryExportService
 from beatneat.application.library_processing import (
+    LANE_QUEUE,
+    RECOVERY_EXHAUSTED,
+    RECOVERY_WAIT,
     LibraryProcessingProgress,
     LibraryProcessingResult,
     LibraryProcessingService,
@@ -917,8 +921,12 @@ from beatneat.automation.plex_batch_memory import (
 )
 from beatneat.automation.plex_playlist_recipes import PlexPlaylistRecipes
 from beatneat.automation.plex_playlist_repeats import PlexPlaylistRepeats
+from beatneat.automation.plex_playlist_tag_reads import BACKGROUND_SCHEDULE as PLAYLIST_TAG_SCHEDULE
 from beatneat.automation.plex_playlist_tag_reads import OPERATION as PLAYLIST_TAG_JOB
 from beatneat.automation.plex_playlist_tag_reads import read_playlist_tags
+from beatneat.automation.plex_playlist_tag_reads import (
+    request_full_speed as request_playlist_tags_at_full_speed,
+)
 from beatneat.automation.plugin_runs import (
     PLUGIN_RESULTS,
     PLUGIN_RUN,
@@ -2767,7 +2775,10 @@ _CAPABILITIES = (
         "Plex outage (`plex_unreachable`) paused, resumed or still waiting with the reason and the "
         "volume roots); `recovery_usage` (what the recovery capacity checks know of the recovery "
         "folder under `recovery_usage_check`: the figures, their age from the walk's end, the "
-        "reservations since, a walk in flight, the last background walk); `database_statistics` "
+        "reservations since, a walk in flight, the last background walk, whether the "
+        "figures were read from the database at a start (`stored`), the room other BeatNeat "
+        "programs hold (`other_programs`), and the checks waiting for a count with what they "
+        "say (`waiting_checks`, `status`)); `database_statistics` "
         "(the last refresh of SQLite's query-planner statistics: a bounded `ANALYZE` the first "
         "time, then `PRAGMA optimize`, at the API server's start and after each tranche job); "
         "`provider_limiters` (each shared provider rate limiter's requests, total, average and "
@@ -6552,7 +6563,8 @@ _CAPABILITIES = (
         "are. Arguments: operation_id from a committed Rename. Result: restored_paths, "
         "restored_companion_paths and lyrics_notes. Optional `folder_image_notes` warns of "
         "other songs or a cover in another format beside a returning cover. It also names "
-        "songs that would lose their folder cover when Undo recovers a copy. "
+        "songs that would lose their folder cover when Undo recovers a copy or moves a moved "
+        "cover back, also for an album move of a whole-library Rename. "
         "Safety: read only. Undo checks again.",
     ),
     AutomationCapability(
@@ -6563,7 +6575,7 @@ _CAPABILITIES = (
         "`recovered_companion_copy_paths`, `restored_playlist_paths`, "
         "`folder_image_notes` when a cover goes back beside songs of another album or "
         "a cover in another format, or when songs lose their folder cover as Undo recovers "
-        "a copy, "
+        "a copy or moves a moved cover back (also in a whole-library album move's result), "
         "and `playlist_carry` when "
         "applicable. Safety: writes media (names) and database.",
         mutates_media=True,
@@ -9557,6 +9569,50 @@ _CAPABILITIES = (
         "library's key, title and roots. Safety: read-only; uses the network.",
         uses_network=True,
     ),
+    AutomationCapability(
+        "plex.followup.get",
+        "plex",
+        "Report the automatic Plex follow-up: the files written here whose Plex update still "
+        "waits, and each file that needs you with the reason in the words its sync gave (the "
+        "same words the desktop's Plex wasn't updated banner and Activity show) and the steps "
+        "that can work. Arguments: `limit` (1-1,000, default 500). Result: `status` (`clear`, "
+        "`waiting`, `needs_you`, or `not_automatic` when Plex is not synchronized automatically "
+        "with a complete setup), `waiting_count`, `paused`, `needs_you_count`, `needs_you` (each "
+        "file's `path`, `kind`, `message`, `steps` and, for an artist difference, `plex_artist`, "
+        "`expected_album_artist` and `other_fields`, the other tags Plex differs in; "
+        "`overnight_checks` after failed overnight checks), "
+        "`overnight_needs_you_count`, `kept_count` and `kept` (the Plex artists kept, with "
+        "`kept_at`). Steps: `review_tags` (fix the song's tags in Review), `keep_plex_artist` "
+        "(`plex.followup.keep_artist`), `synchronize` (`plex.sync.preview` and "
+        "`plex.sync.execute` again), `check_now` (the same sync, which looks through the whole "
+        "Plex music library) and `plex_settings` (check the Plex library and folder mapping). "
+        "Safety: read-only; no network.",
+    ),
+    AutomationCapability(
+        "plex.followup.keep_artist",
+        "plex",
+        "Keep the artist Plex lists a file under, for files the follow-up waits on because "
+        "Plex lists them under another artist than their tags and BeatNeat leaves it (a step "
+        "`keep_plex_artist`, offered while nothing else differs): the follow-up, the overnight "
+        "check and the desktop banner stop asking about the artist while Plex and the tags "
+        "still differ the same way; a tag Plex later differs in too asks again. Arguments: "
+        "`paths` (1-1,000 absolute paths). Result: `status` (`kept` or `unchanged`), "
+        "`kept_count`, `kept`, `skipped` (each with a `reason`) and `undo` "
+        "(`plex.followup.reopen` with the kept paths). Safety: writes the database (the "
+        "follow-up and an Activity row); no file, tag or Plex item changes, and a sync still "
+        "reports the difference.",
+        mutates_database=True,
+    ),
+    AutomationCapability(
+        "plex.followup.reopen",
+        "plex",
+        "Undo Keep Plex's artist: forget the kept artist of these files and put them back in "
+        "the follow-up with their reason, so it asks about them again. Arguments: `paths` "
+        "(1-1,000 absolute paths). Result: `status` (`reopened` or `unchanged`), "
+        "`reopened_count`, `reopened` and `skipped`. Safety: writes the database (the "
+        "follow-up and an Activity row); no file, tag or Plex item changes.",
+        mutates_database=True,
+    ),
     # 0.8.64: Plex plays for the Genre explorer, the Library's Plex filter and a track's
     # details (automation/plex_plays_operations).
     AutomationCapability(
@@ -10017,8 +10073,11 @@ _CAPABILITIES = (
         "`scan_wait_extended_count`, `lookup_telemetry`, `stage_seconds`, `elapsed_seconds`, "
         "`playlist_carry` (or null) for the playlist entries it carried, `rename_user_data` (or "
         "null) for the Plex ratings, plays and tags it gave renamed files' new items "
-        "(`plex_rename_user_data_carry`), and attention items "
-        "(`kind` `poster_not_applied` when Plex does not show an uploaded cover). Safety: writes "
+        "(`plex_rename_user_data_carry`), and attention items, each with a plain `message` "
+        "(the reason, the file and what to do) and `steps` that can work (as `plex.followup.get` "
+        "lists them; `kind` `plex_artist_mismatch` with `plex_artist` and "
+        "`expected_album_artist` for an artist Plex keeps, `poster_not_applied` when Plex does "
+        "not show an uploaded cover). Safety: writes "
         "Plex and the database journals; never writes media files; uses the network; best as an "
         "operation run, which stops between tracks. Settings: `plex_refresh_metadata` (off: no "
         "cover is uploaded, not even in the verification's retry), `plex_scan_end_on_activity`, "
@@ -12250,14 +12309,18 @@ _CAPABILITIES = (
         "plex.playlists.recipes.preview",
         "plex",
         "Preview the full prior and proposed order of a playlist recipe. Arguments: "
-        "`recipe_id`. Result: both orders, `match_count` for all confirmed matches, "
-        "`kept_count` for proposed tracks, unindexed count and a confirmation ID when ready. "
+        "`recipe_id` of a saved recipe, or `recipe` with unsaved rules (the editor's current "
+        "rules, before Save), with the `recipe_id` of the saved recipe they edit if any. "
+        "Result: both orders, `match_count` for all confirmed matches, "
+        "`kept_count` for proposed tracks, unindexed count and a confirmation ID when a saved "
+        "recipe is ready. Unsaved rules return `unsaved` and never a confirmation ID: save the "
+        "recipe and preview it again to apply it. "
         "Key-and-energy order also shows musical key, BPM, eligible Energy, a transition "
         "summary, matches left out beyond 500 tracks, and a tag read offer when key or BPM "
         "is unavailable. "
         "File previews include the exact M3U path and expire after 20 minutes. Plex "
         "previews expire after one hour. Safety: reads the target and stores the latest "
-        "confirmation in the app database. "
+        "confirmation in the app database; a preview of unsaved rules stores nothing. "
         "Settings: `plex_playlist_refresh_existing`, `mood_playlist_include_low_confidence`.",
         mutates_database=True,
         uses_network=True,
@@ -12291,7 +12354,13 @@ _CAPABILITIES = (
         "plex.playlists.tags.read",
         "plex",
         "Read current BPM, key and mood tags into the inventory. Arguments: none. Result: a "
-        "resumable operation run that reports its percent, ETA and unavailable tags. "
+        "resumable operation run that reports its percent, ETA and unavailable tags; while a "
+        "read is already queued or running, that run (a background read then goes on at full "
+        "speed over every waiting song). "
+        "The program that writes also starts this read in the background when Library songs "
+        "wait for these tags: it reads two files at a time, waits while other work runs, "
+        "pauses while a Library folder does not answer and skips songs tried in the last week. "
+        "A read started here reads every waiting song. "
         "Safety: reads file tags and writes only verified inventory facts.",
         mutates_database=True,
     ),
@@ -13145,6 +13214,9 @@ class AutomationService(ReviewAlbumArtistRules):
         # 0.8.64: the overnight measurement of mood, tempo and key (overnight_measure;
         # automation/overnight_measure_operations.py), while this server writes.
         self.overnight_measure_monitor: Any | None = None
+        # 0.9.7: the background read of BPM, key and mood tags no scan has read yet
+        # (automation/playlist_tag_catch_up.py), while this server writes.
+        self.playlist_tag_monitor: Any | None = None
         # 0.8.63: the copy of ratings and plays and the hourly retry of waiting media server
         # changes (automation/jriver_operations.py).
         self.media_server_monitors: tuple[Any, Any] | None = None
@@ -15859,6 +15931,10 @@ class AutomationService(ReviewAlbumArtistRules):
             ),
             "plex.status": self.plex_status,
             "plex.libraries.list": self.list_plex_libraries,
+            # 0.9.7: the automatic Plex follow-up (automation/plex_followup_operations.py).
+            "plex.followup.get": lambda: self.plex_followup(limit=int(values.get("limit", 500))),
+            "plex.followup.keep_artist": lambda: self.keep_plex_followup_artist(paths("paths")),
+            "plex.followup.reopen": lambda: self.reopen_plex_followup_artist(paths("paths")),
             "plex.compare": lambda: self.compare_plex(paths("paths")),
             "plex.misfiled.list": lambda: self.list_plex_misfiled(
                 paths("paths") if values.get("paths") is not None else None,
@@ -16802,7 +16878,8 @@ class AutomationService(ReviewAlbumArtistRules):
             ),
             "plex.playlists.repeats.history": lambda: PlexPlaylistRepeats(self).history(),
             "plex.playlists.recipes.preview": lambda: PlexPlaylistRecipes(self).preview(
-                _required_string(values, "recipe_id"),
+                _optional_text(values.get("recipe_id"), "recipe_id"),
+                recipe=_object(values, "recipe") if "recipe" in values else None,
                 **_run_hooks(controls, "playlist_recipe"),
             ),
             "plex.playlists.recipes.execute": lambda: PlexPlaylistRecipes(self).execute(
@@ -16817,9 +16894,14 @@ class AutomationService(ReviewAlbumArtistRules):
                 **_run_hooks(controls, "playlist_recipe"),
             ),
             "plex.playlists.tags.read": lambda: (
-                self.submit_operation_run(PLAYLIST_TAG_JOB, {})
+                self._playlist_tag_read_run()
                 if controls is None
-                else read_playlist_tags(self, **_run_hooks(controls, "items"))
+                else read_playlist_tags(
+                    self,
+                    background=controls.arguments.get(SCHEDULED_BY) == PLAYLIST_TAG_SCHEDULE,
+                    controls=controls,
+                    **_run_hooks(controls, "items"),
+                )
             ),
             "plex.playlists.duplicate_removals.repair.preview": lambda: (
                 self.preview_duplicate_removal_playlist_repair(
@@ -17475,7 +17557,8 @@ class AutomationService(ReviewAlbumArtistRules):
 
         0.7.78: ``stop_runs`` asks every operation run of either lane to stop at its next safe
         boundary (paused, ``stop_reason`` ``drain``) before the drain waits; without it a run in
-        flight finishes like a synchronous write.
+        flight finishes like a synchronous write. 0.9.7: except the background runs, which every
+        drain pauses so.
         """
 
         readiness = self.writer_readiness
@@ -17491,11 +17574,17 @@ class AutomationService(ReviewAlbumArtistRules):
                 exit_when_drained=exit_when_drained, wait_seconds=0.0, reason=reason
             )
             stopped = self.operation_runs.stop_all_for_drain()
+        else:
+            # 0.9.7: every drain pauses the background runs (the BPM, key and mood tag read) at
+            # their next chunk instead of waiting for them; the next writer's look continues
+            # them. Asked again below for one that started meanwhile.
+            self.operation_runs.stop_all_for_drain(background_only=True)
         writer = readiness.request_drain(
             exit_when_drained=exit_when_drained, wait_seconds=wait_seconds, reason=reason
         )
         if stop_runs:
             return {"writer": writer, "stopped_runs": stopped}
+        self.operation_runs.stop_all_for_drain(background_only=True)
         return {"writer": writer}
 
     def cancel_drain(self) -> dict[str, Any]:
@@ -24374,19 +24463,15 @@ class AutomationService(ReviewAlbumArtistRules):
                     return
                 now = time.monotonic()
                 message = str(update.message)
-                message_folded = message.casefold()
                 telemetry_state: tuple[object, ...] | None = None
-                if "recovery wait active" in message_folded:
-                    signature: tuple[object, ...] = ("provider_recovery_wait", update.stage)
+                if update.kind == RECOVERY_WAIT:
+                    signature: tuple[object, ...] = (RECOVERY_WAIT, update.stage)
                     minimum_interval = 15.0
-                elif "recovery budget exhausted" in message_folded:
-                    signature = ("provider_recovery_exhausted",)
+                elif update.kind == RECOVERY_EXHAUSTED:
+                    signature = (RECOVERY_EXHAUSTED,)
                     minimum_interval = float("inf")
-                elif (
-                    "queued track starts" in message_folded
-                    or "next queued track starts" in message_folded
-                ):
-                    signature = ("provider_lane_queue", update.stage, message)
+                elif update.kind == LANE_QUEUE:
+                    signature = (LANE_QUEUE, update.stage, message)
                     minimum_interval = 15.0
                 elif update.stage_completed is not None and update.stage_total is not None:
                     # Rolling provider lanes can complete many tracks in the same second. The
@@ -46142,13 +46227,26 @@ class AutomationService(ReviewAlbumArtistRules):
                 planned_file_count=planned_file_count,
                 planned_bytes=planned_bytes,
             )
+        if reserve:
+            return assess_recovery_capacity_for(
+                self._settings(),
+                root,
+                planned_file_count=planned_file_count,
+                planned_bytes=planned_bytes,
+                on_reserved=on_reserved,
+                reserve=reserve,
+            )
+        # 0.9.7: a preview lets nothing through (its write checks again), so it answers as the
+        # window's checks do: from the figures it has (stored ones included) while the action
+        # stays the headroom below every limit, else it waits for the background count, which
+        # ``system.activity`` shows ("Counting the recovery folder: 12,400 files so far").
         return assess_recovery_capacity_for(
             self._settings(),
             root,
             planned_file_count=planned_file_count,
             planned_bytes=planned_bytes,
-            on_reserved=on_reserved,
-            reserve=reserve,
+            reserve=False,
+            answer_from_figures=True,
         )
 
     def _batch_capacity(
@@ -46540,6 +46638,40 @@ class AutomationService(ReviewAlbumArtistRules):
 
         return self.operation_runs.pause(run_id)
 
+    def _playlist_tag_read_run(self) -> dict[str, Any]:
+        """``plex.playlists.tags.read`` (0.9.7): one read at a time. A read already queued or
+        running (the background read of ``automation/playlist_tag_catch_up`` included) is
+        returned to follow instead of starting a second one over the same songs; a background
+        read goes on at full speed from then on, over every waiting song
+        (``plex_playlist_tag_reads.request_full_speed``).
+
+        Only the program that writes follows, starts or speeds up a read: the desktop window,
+        the MCP server and ``automation call`` send it to the writer when they do not write, and
+        a program that does not write is refused here, before any database write (so it never
+        takes the writer lease nor waits for it)."""
+
+        if not self.derived_writes_allowed():
+            raise WriterLeaseUnavailableError(
+                "writer_lease_unavailable: another BeatNeat program writes to the database and "
+                "runs the BPM, key and mood tag read. Choose Read BPM, key and mood tags in that "
+                "program, or send plex.playlists.tags.read to its automation server."
+            )
+        for listed in self.list_operation_runs(
+            operation=PLAYLIST_TAG_JOB, status="queued,running", limit=5
+        )["runs"]:
+            run_id = str(listed["run_id"])
+            # A run left queued or running by a program that ended (or lost the writer) is
+            # marked interrupted first (only by the writer), and a run nobody executes is never
+            # followed: its effective status is not queued or running.
+            self.operation_runs.reconcile_stale_runs((run_id,))
+            document = self.get_operation_run(run_id)
+            if document.get("status") in {"queued", "running"}:
+                arguments = document.get("arguments")
+                if isinstance(arguments, dict) and arguments.get(SCHEDULED_BY):
+                    request_playlist_tags_at_full_speed(self, run_id)
+                return document
+        return self.submit_operation_run(PLAYLIST_TAG_JOB, {})
+
     def resume_operation_run(
         self, run_id: str, *, arguments: dict[str, object] | None = None
     ) -> dict[str, Any]:
@@ -46905,6 +47037,24 @@ class AutomationService(ReviewAlbumArtistRules):
             "last_check_at": status["last_check_at"],
             "notice": status["notice"],
         }
+
+    def plex_followup(self, *, limit: int = 500) -> dict[str, Any]:
+        """``plex.followup.get``: what the automatic Plex follow-up waits for and why."""
+        from beatneat.automation.plex_followup_operations import PlexFollowUpOperations
+
+        return PlexFollowUpOperations(self).get(limit=limit)
+
+    def keep_plex_followup_artist(self, paths: Sequence[Path]) -> dict[str, Any]:
+        """``plex.followup.keep_artist``: keep the artist Plex lists these files under."""
+        from beatneat.automation.plex_followup_operations import PlexFollowUpOperations
+
+        return PlexFollowUpOperations(self).keep_artist(paths)
+
+    def reopen_plex_followup_artist(self, paths: Sequence[Path]) -> dict[str, Any]:
+        """``plex.followup.reopen``: the Undo of Keep Plex's artist."""
+        from beatneat.automation.plex_followup_operations import PlexFollowUpOperations
+
+        return PlexFollowUpOperations(self).reopen(paths)
 
     def plex_status(self) -> dict[str, Any]:
         from beatneat.application.plex_health import TRACKER
@@ -49530,6 +49680,7 @@ class AutomationService(ReviewAlbumArtistRules):
             else set()
         )
         pending_skipped: set[str] = set()
+        ambiguous_paths: set[str] = set()
         miss_prefix = _plex_cache_configuration_digest(plex_configuration_signature(settings)) + "|"
 
         def report_lookup(completed: int, total: int | None, strategy: str) -> None:
@@ -49626,6 +49777,15 @@ class AutomationService(ReviewAlbumArtistRules):
                     if self._plex_catalog_misses.get(miss_prefix + _plex_miss_key(path), 0.0) > now
                 }
             catalog_miss_memo_hits = len(known_missing)
+            title_fallback: dict[str, Any] = (
+                {"allow_title_fallback": True} if allow_title_fallback else {}
+            )
+            # 0.9.7: the paths more than one Plex item could be, to say so.
+            ambiguity: dict[str, Any] = (
+                {"ambiguous": ambiguous_paths}
+                if _callable_accepts(client.list_tracks_for_paths, "ambiguous")
+                else {}
+            )
             targeted_titles = {
                 path: title
                 for path, title in unresolved_titles.items()
@@ -49654,7 +49814,8 @@ class AutomationService(ReviewAlbumArtistRules):
                         progress=report_lookup,
                         allow_catalog_fallback=allow_catalog_fallback,
                         distinct_file=distinct_file,
-                        **({"allow_title_fallback": True} if allow_title_fallback else {}),
+                        **ambiguity,
+                        **title_fallback,
                     )
                     if targeted_titles
                     else ()
@@ -49667,6 +49828,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     progress=report_lookup,
                     allow_catalog_fallback=False,
                     distinct_file=distinct_file,
+                    **ambiguity,
                 )
                 if known_missing
                 else ()
@@ -49687,6 +49849,7 @@ class AutomationService(ReviewAlbumArtistRules):
         tracks_by_path = {
             _plex_path_key(track.matched_path or track.file_path): track for track in tracks
         }
+        other_path_keys: set[str] = set()
         for plex_path in mapped.values():
             # A case-folded catalog key is no file identity either (0.7.19).
             candidate_track = tracks_by_path.get(_plex_path_key(plex_path))
@@ -49694,6 +49857,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 plex_path, candidate_track, distinct_file
             ):
                 tracks_by_path.pop(_plex_path_key(plex_path))
+                other_path_keys.add(_plex_path_key(plex_path))
         if allow_catalog_fallback and targeted_titles and not _cancel_requested(is_cancelled):
             # Every targeted path went through index, title and full catalog lookups.
             expires_at = time.monotonic() + _PLEX_CATALOG_MISS_SECONDS
@@ -49752,6 +49916,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 folder_art_performance = {"failed": True, "message": str(exc) or type(exc).__name__}
         comparisons: list[dict[str, Any]] = []
         reported = 0
+        ambiguous_keys = {_plex_path_key(path) for path in ambiguous_paths}
         # A song whose original release is a soundtrack or compilation keeps "Various Artists"
         # as its Plex album owner, so Plex shows the real multi-artist album (0.7.8).
         with self.session_factory() as session:
@@ -49877,6 +50042,16 @@ class AutomationService(ReviewAlbumArtistRules):
                     **poster_missing_argument,
                 )
             item: dict[str, Any] = document(comparison)
+            if comparison.status == "not_in_plex":
+                # 0.9.7: why Plex has no item for this file: none, more than one, or one whose
+                # path is another file's (``plex_attention`` words each).
+                item["plex_match"] = (
+                    "other_path"
+                    if matched_track is not None or _plex_path_key(plex_path) in other_path_keys
+                    else "several"
+                    if _plex_path_key(plex_path) in ambiguous_keys
+                    else "none"
+                )
             item["expected"] = media_expected
             item["effective_expected"] = effective_expected
             item["empty_field_policy"] = settings.plex_empty_field_policy
@@ -51947,6 +52122,8 @@ class AutomationService(ReviewAlbumArtistRules):
                 f"{album_container_merge_count} duplicate album container(s) merged; "
                 f"{remaining.get('different', 0) + remaining.get('not_in_plex', 0)} "
                 "track(s) still differ or are missing."
+                # 0.9.7: the row says why, for the first file that still needs you.
+                + plex_attention.first_reason(attention_items)
             ),
             operation_id=operation_id,
         )
@@ -53709,10 +53886,16 @@ class AutomationService(ReviewAlbumArtistRules):
         return latest
 
     @staticmethod
-    def _plex_attention_items(verification: dict[str, Any]) -> list[dict[str, str]]:
-        """Return per-track recovery guidance after all bounded verification has finished."""
+    def _plex_attention_items(verification: dict[str, Any]) -> list[dict[str, Any]]:
+        """Return per-track recovery guidance after all bounded verification has finished.
 
-        attention: list[dict[str, str]] = []
+        0.9.7: each item's ``message`` says the reason in plain words, which file and what to do,
+        and ``steps`` lists the steps that can work, in the order to offer them
+        (``application/plex_attention``); an artist difference adds ``plex_artist`` and
+        ``expected_album_artist``.
+        """
+
+        attention: list[dict[str, Any]] = []
         for item in cast(list[dict[str, Any]], verification["items"]):
             status = str(item.get("status", ""))
             if status == "synchronized":
@@ -53723,39 +53906,46 @@ class AutomationService(ReviewAlbumArtistRules):
             if isinstance(mismatch, dict):
                 differences = item.get("differences")
                 other_fields = sorted(
-                    str(field).replace("_", " ")
+                    str(field)
                     for field in (differences if isinstance(differences, dict) else {})
                     if field != "album_artist"
+                )
+                message, artist_steps = plex_attention.artist_mismatch(
+                    filename,
+                    mismatch.get("plex_artist"),
+                    mismatch.get("expected_album_artist"),
+                    mismatch.get("reason"),
+                    other_fields,
                 )
                 attention.append(
                     {
                         "path": source_path,
                         "status": status,
-                        "kind": "plex_artist_mismatch",
-                        "message": (
-                            f"Plex lists {filename} under the artist "
-                            f"\u201c{mismatch.get('plex_artist')}\u201d instead of "
-                            f"\u201c{mismatch.get('expected_album_artist')}\u201d "
-                            f"({mismatch.get('reason')}). "
-                            + (
-                                f"Plex also differs in {', '.join(other_fields)}; "
-                                if other_fields
-                                else "The track fields are synchronized; "
-                            )
-                            + "fix the artist in Plex (Unmatch or Fix Match) or review the tags."
-                        ),
+                        "kind": plex_attention.ARTIST_MISMATCH,
+                        "message": message,
+                        "steps": list(artist_steps),
+                        "plex_artist": str(mismatch.get("plex_artist") or ""),
+                        "expected_album_artist": str(mismatch.get("expected_album_artist") or ""),
+                        # Other tags Plex still differs in (Keep answers only the artist).
+                        "other_fields": other_fields,
                         "match_strategy": str(item.get("match_strategy") or "unmatched"),
                     }
                 )
                 continue
             kind: str | None = None
-            if status == "not_in_plex":
-                message = (
-                    f"No unique Plex item matched {filename} after targeted-path retries and "
-                    "bounded refresh verification. Verify the selected Plex music library and "
-                    "Windows/server root mapping, then retry."
-                )
+            steps = plex_attention.RETRY_STEPS
+            if status == "not_in_plex" and item.get("plex_match") == "several":
+                kind = plex_attention.SEVERAL_IN_PLEX
+                message = plex_attention.several_items_message(filename)
+            elif status == "not_in_plex" and item.get("plex_match") == "other_path":
+                kind = plex_attention.OTHER_PLEX_PATH
+                message = plex_attention.other_path_message(filename)
+                steps = plex_attention.OTHER_PATH_STEPS
+            elif status == "not_in_plex":
+                message = plex_attention.not_found_message(filename)
+                steps = plex_attention.NOT_FOUND_STEPS
             elif _has_orphaned_plex_album_artist(item):
+                kind = plex_attention.ORPHANED_ALBUM_ARTIST
                 message = _orphaned_plex_album_artist_message(source_path)
             else:
                 differences = item.get("differences", {})
@@ -53764,9 +53954,8 @@ class AutomationService(ReviewAlbumArtistRules):
                     if isinstance(differences, dict)
                     else "metadata"
                 )
-                message = (
-                    f"Plex still reports different {field_names or 'metadata'} for {filename} "
-                    "after convergence retries. Retry synchronization or inspect the Plex item."
+                message = plex_attention.still_different_message(
+                    filename, field_names or "metadata"
                 )
                 if (
                     isinstance(differences, dict)
@@ -53775,18 +53964,16 @@ class AutomationService(ReviewAlbumArtistRules):
                 ):
                     # 0.8.1: the upload did not take (the poster answers 404, is
                     # another image, or is much smaller): the poster step failed.
-                    kind = "poster_not_applied"
-                    message = (
-                        f"Plex does not show {filename}'s cover after upload "
-                        f"({item.get('artwork_content_status')}). "
-                        f"Preview the Plex poster repair for this album's rating key to "
-                        f"retry it."
+                    kind = plex_attention.POSTER_NOT_APPLIED
+                    message = plex_attention.poster_not_applied_message(
+                        filename, item.get("artwork_content_status")
                     )
             attention.append(
                 {
                     "path": source_path,
                     "status": status,
                     "message": message,
+                    "steps": list(steps),
                     "match_strategy": str(item.get("match_strategy") or "unmatched"),
                     **({"kind": kind} if kind else {}),
                 }
@@ -54366,6 +54553,20 @@ class AutomationService(ReviewAlbumArtistRules):
                 first_delay_seconds=max(60.0, self.update_check_start_delay_seconds),
             )
             self.overnight_measure_monitor.start()
+        if self.playlist_tag_monitor is None:
+            # 0.9.7: songs whose BPM, key and mood tags no scan has read yet are read in the
+            # background; never while the server drains or does not write.
+            from beatneat.automation import playlist_tag_catch_up
+
+            self.playlist_tag_monitor = playlist_tag_catch_up.start_monitor(
+                lambda: self,
+                transport="schedule",
+                paused=self._update_checks_paused,
+                report=report,
+                first_delay_seconds=max(
+                    playlist_tag_catch_up.FIRST_DELAY_SECONDS, self.update_check_start_delay_seconds
+                ),
+            )
         if self.accuracy_report_monitor is None:
             # 0.8.58: the monthly accuracy report, a read-only operation run; a refit is only
             # ever suggested.
@@ -54412,6 +54613,9 @@ class AutomationService(ReviewAlbumArtistRules):
         overnight = self.overnight_measure_monitor
         if overnight is not None:
             stopped = overnight.stop(timeout=timeout) and stopped
+        playlist_tags = self.playlist_tag_monitor
+        if playlist_tags is not None:
+            stopped = playlist_tags.stop(timeout=timeout) and stopped
         accuracy = self.accuracy_report_monitor
         if accuracy is not None:
             stopped = accuracy.stop(timeout=timeout) and stopped
@@ -54602,7 +54806,8 @@ class AutomationService(ReviewAlbumArtistRules):
             monitor = LibraryStatisticsMonitor(
                 self.library_statistics,
                 can_write=self._writes_accepted_for_runs,
-                busy=lambda: self.activity.writes_in_flight() > 0,
+                # 0.9.7: not the background tag read, which never holds a snapshot back.
+                busy=lambda: self.activity.writes_in_flight(include_background=False) > 0,
                 report=report,
                 start_delay_seconds=(
                     LIBRARY_STATISTICS_START_DELAY_SECONDS

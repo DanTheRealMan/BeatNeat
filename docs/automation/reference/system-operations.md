@@ -119,15 +119,18 @@ integrity check.
   the runs a storage outage (`source_unreachable`) or a Plex outage (`plex_unreachable`) paused,
   resumed or still waiting with the reason and the volume roots); `recovery_usage` (what the
   recovery capacity checks know of the recovery folder under `recovery_usage_check`: the figures,
-  their age from the walk's end, the reservations since, a walk in flight, the last background
-  walk); `database_statistics` (the last refresh of SQLite's query-planner statistics: a bounded
-  `ANALYZE` the first time, then `PRAGMA optimize`, at the API server's start and after each tranche
-  job); `provider_limiters` (each shared provider rate limiter's requests, total, average and
-  longest wait and queue by caller (`research`, `discovery`, `interactive`, `other`), the research
-  share, and `slow_down`: `current_requests_per_second`, `slowed`, `recovering`, `slowed_until`,
-  `slowed_remaining_seconds`, `status_503_count`, `status_503_counted_toward_breaker`, the
-  MusicBrainz limiter's slow-down after HTTP 503 answers); `database_restore` (`scheduled`: a
-  restore scheduled for the next start; `startup`: what the last start applied).
+  their age from the walk's end, the reservations since, a walk in flight, the last background walk,
+  whether the figures were read from the database at a start (`stored`), the room other BeatNeat
+  programs hold (`other_programs`), and the checks waiting for a count with what they say
+  (`waiting_checks`, `status`)); `database_statistics` (the last refresh of SQLite's query-planner
+  statistics: a bounded `ANALYZE` the first time, then `PRAGMA optimize`, at the API server's start
+  and after each tranche job); `provider_limiters` (each shared provider rate limiter's requests,
+  total, average and longest wait and queue by caller (`research`, `discovery`, `interactive`,
+  `other`), the research share, and `slow_down`: `current_requests_per_second`, `slowed`,
+  `recovering`, `slowed_until`, `slowed_remaining_seconds`, `status_503_count`,
+  `status_503_counted_toward_breaker`, the MusicBrainz limiter's slow-down after HTTP 503 answers);
+  `database_restore` (`scheduled`: a restore scheduled for the next start; `startup`: what the last
+  start applied).
 - **Safety:** read-only; never waits for a write or a lock a write holds.
 - **Settings:** `research_lane_concurrent`, `provider_rate_research_share`,
   `musicbrainz_503_backoff`, `recovery_usage_check`, `recovery_usage_refresh_minutes`,

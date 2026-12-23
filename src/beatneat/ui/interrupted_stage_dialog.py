@@ -337,7 +337,9 @@ class InterruptedStageDialog(QDialog):
         if self._window.maintenance_controller._blocked(self.status.setText):
             return
         refused = getattr(self._window, "writer_lease_controller", None)
-        if refused is not None and refused.change_refused(self.status.setText):
+        if refused is not None and refused.change_refused(
+            self.status.setText, action="clear these copies", ask=True
+        ):
             return
         destination = str(preview.get("requested_destination") or "recycle_bin")
         confirmation = str(preview["confirmation_id"])

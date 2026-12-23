@@ -1211,6 +1211,7 @@ def _run_automation(args: argparse.Namespace) -> int:
                     )
                     if call_writer.start():
                         service.writer_lease = call_writer
+                        _keep_recovery_figures(service, "call")  # 0.9.7
                 forwarded = call_server(service, args.operation, arguments, call_writer)
                 if forwarded is not None:
                     payload = forwarded
@@ -1273,6 +1274,9 @@ def _run_automation(args: argparse.Namespace) -> int:
             # 0.8.4 part C: the library statistics snapshots (the first look of each day, after
             # a completed scan, after a burst of applies), written only while this server writes.
             _start_library_statistics(service, "automation api")
+            # 0.9.7: the recovery folder's figures are kept in the database (a restart, a deploy
+            # or a take-over starts with them); stored before the shutdown below.
+            _keep_recovery_figures(service, "server")
             # 0.8.63: the recovery folder's start-up count, so the first write's check finds its
             # figures (stopped by a drain, a deploy and the shutdown below).
             recovery_count = _start_recovery_count(service)
@@ -1374,9 +1378,11 @@ def _run_automation(args: argparse.Namespace) -> int:
                 # 0.8.63 (T1005 finding 11): a bounded wait for the count's own walk to end.
                 recovery_count.close(wait_seconds=_RECOVERY_COUNT_CLOSE_SECONDS)
                 playlist_checks.close(wait_seconds=_RECOVERY_COUNT_CLOSE_SECONDS)
+                _flush_recovery_figures()  # 0.9.7: while this server still writes
                 # 0.8.35 (part QD): the worker processes end with the server.
                 shutdown_worker_pool()
                 lease.stop()
+                _stop_keeping_recovery_figures()
             return 0
         if args.automation_command == "mcp":
             from beatneat.automation.mcp_server import create_mcp_server
@@ -1387,6 +1393,7 @@ def _run_automation(args: argparse.Namespace) -> int:
                 print("automation mcp: only loopback hosts are permitted", file=sys.stderr)
                 return 2
             lease = _start_writer_lease(service, MCP_SERVER_KIND, "automation mcp")
+            _keep_recovery_figures(service, "mcp")  # 0.9.7
             # 0.7.78: operation runs execute in the background (their flusher and retention).
             # 0.7.92: it never resumes the runs a drain paused on its own (a stdio MCP server
             # lives only as long as its client); operations.runs.resume does.
@@ -1419,10 +1426,13 @@ def _run_automation(args: argparse.Namespace) -> int:
                 gc.unfreeze()
                 service.stop_review_index_maintenance()
                 _stop_library_statistics(service)
+                _flush_recovery_figures()  # 0.9.7: while this server still writes
                 shutdown_worker_pool()
                 lease.stop()
+                _stop_keeping_recovery_figures()
             return 0
     finally:
+        _flush_recovery_figures()  # 0.9.7: while a call's writer still holds the lease
         try:
             service.close()
         finally:
@@ -1431,6 +1441,7 @@ def _run_automation(args: argparse.Namespace) -> int:
                 # reopens the engine, so close its last connection as well.
                 call_writer.stop()
                 service.engine.dispose()
+            _stop_keeping_recovery_figures()
         # 0.7.47: stop the playback engine (and delete its Qt objects) before Python exits.
         from beatneat.audio.playback import close_shared_engine
 
@@ -1498,6 +1509,41 @@ def _start_library_statistics(service: Any, label: str) -> None:
 
 # 0.8.63 (T1005 finding 11): how long the API server's shutdown waits for its start-up count.
 _RECOVERY_COUNT_CLOSE_SECONDS = 3.0
+
+
+def _keep_recovery_figures(service: Any, by: str) -> None:
+    """0.9.7: keep the recovery folder's figures in this program's database
+    (``application/recovery_ledger``): each count, and the room every allowed write holds."""
+
+    factory = getattr(service, "session_factory", None)
+    if factory is None:
+        return
+    from beatneat.application.recovery_ledger import use_recovery_ledger
+
+    try:
+        use_recovery_ledger(factory, by=by)
+    except Exception as error:  # the figures then live in this process only, as before
+        print(f"automation {by}: recovery figures are not kept: {error}", file=sys.stderr)
+
+
+def _flush_recovery_figures() -> None:
+    """0.9.7: store what is waiting of the recovery figures (a bounded wait), while this
+    program still holds writing (a program that does not write stores nothing)."""
+
+    module = sys.modules.get("beatneat.application.recovery_ledger")
+    if module is not None:
+        with suppress(Exception):
+            module.flush_recovery_ledger(module.CLOSE_WAIT_SECONDS, closing=True)
+
+
+def _stop_keeping_recovery_figures() -> None:
+    """0.9.7: store nothing more, once the lease is released (review fix: a write that ends
+    after this finds its room refused or marked as not counted, never taken as stored)."""
+
+    module = sys.modules.get("beatneat.application.recovery_ledger")
+    if module is not None:
+        with suppress(Exception):
+            module.stop_using_recovery_ledger()
 
 
 def _start_recovery_count(service: Any) -> Any:
@@ -1830,8 +1876,10 @@ def _exit_drained_process(lease: Any, service: Any) -> None:
     import os
 
     try:
+        _flush_recovery_figures()
         if lease is not None:
             lease.stop()
+        _stop_keeping_recovery_figures()
     finally:
         try:
             if service is not None:

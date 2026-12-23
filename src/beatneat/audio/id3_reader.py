@@ -84,6 +84,12 @@ class InspectionResult:
         default_factory=dict, compare=False, repr=False
     )
     custom_tag_identity: tuple[int, int] | None = field(default=None, compare=False, repr=False)
+    # 0.9.7: an embedded ID3 chunk's BPM, key and mood texts (``musical_tags.read_musical_tags``
+    # of the tag the inspection read: WAV, AIFF, DSF, DFF), so the scan's playlist facts need no
+    # second open. None for the other formats. Transient: never persisted, never compared.
+    musical_tag_values: dict[str, tuple[str, ...]] | None = field(
+        default=None, compare=False, repr=False
+    )
     # 0.8.64: every read the inspection needed finished without an I/O error (the tag read and
     # the technical reads), so what it says is about the file. Only the MP3 reader says so; a
     # tag it refuses (a format error) skips the technical read, so that is not complete either.
@@ -132,6 +138,12 @@ class EmbeddedArtworkPreview:
     data: bytes
     mime_type: str
     description: str
+
+
+class EmbeddedPictureRefused(ValueError):
+    """The tag holds a picture that is not previewed: empty, over the size limit, or of a type
+    its bytes contradict. Callers tell it from an unreadable tag by this kind, never by the
+    wording."""
 
 
 # 0.7.27: non-standard spellings of image/jpeg that taggers write in APIC frames, compared after
@@ -248,14 +260,16 @@ def _front_cover_from_tags(tags: Any, *, maximum_bytes: int) -> EmbeddedArtworkP
     image = next((frame for frame in images if int(frame.type) == 3), images[0])
     data = bytes(image.data)
     if not data or len(data) > maximum_bytes:
-        raise ValueError("Embedded artwork is empty or exceeds the 25 MB preview limit.")
+        raise EmbeddedPictureRefused(
+            "Embedded artwork is empty or exceeds the 25 MB preview limit."
+        )
     mime_type = str(image.mime).strip().casefold()
     # 0.7.27: a tagger's alias of image/jpeg is image/jpeg, and the cover is reported (and so
     # re-embedded) as image/jpeg.
     mime_type = _IMAGE_MIME_ALIASES.get(mime_type, mime_type)
     expected_type = _image_type_from_signature(data)
     if mime_type not in {"image/jpeg", "image/png", "image/webp"} or mime_type != expected_type:
-        raise ValueError("Embedded artwork type does not match its image signature.")
+        raise EmbeddedPictureRefused("Embedded artwork type does not match its image signature.")
     return EmbeddedArtworkPreview(
         data=data,
         mime_type=mime_type,

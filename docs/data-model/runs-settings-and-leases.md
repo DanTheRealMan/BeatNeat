@@ -453,7 +453,7 @@ A small store of named documents: the settings, the named settings profiles, sav
 
 | | |
 |---|---|
-| **Written by** | [Settings and profiles](how-data-is-used.md#settings-and-profiles), [Library and saved views](how-data-is-used.md#library-and-saved-views), [Home and Analytics](how-data-is-used.md#home-and-analytics), [Scan](how-data-is-used.md#scan), [Full Auto](how-data-is-used.md#full-auto), [Library check-up](how-data-is-used.md#library-check-up), [Plex sync](how-data-is-used.md#plex-sync), [Identification](how-data-is-used.md#identification), [Review](how-data-is-used.md#review) |
+| **Written by** | [Settings and profiles](how-data-is-used.md#settings-and-profiles), [Library and saved views](how-data-is-used.md#library-and-saved-views), [Home and Analytics](how-data-is-used.md#home-and-analytics), [Scan](how-data-is-used.md#scan), [Full Auto](how-data-is-used.md#full-auto), [Library check-up](how-data-is-used.md#library-check-up), [Plex sync](how-data-is-used.md#plex-sync), [Identification](how-data-is-used.md#identification), [Review](how-data-is-used.md#review), [Database retention](how-data-is-used.md#database-retention) |
 | **Read by** | [Settings and profiles](how-data-is-used.md#settings-and-profiles), [Library and saved views](how-data-is-used.md#library-and-saved-views), [Home and Analytics](how-data-is-used.md#home-and-analytics), [Scan](how-data-is-used.md#scan), [Full Auto](how-data-is-used.md#full-auto), [Library check-up](how-data-is-used.md#library-check-up), [Plex sync](how-data-is-used.md#plex-sync), [Identification](how-data-is-used.md#identification), [Review](how-data-is-used.md#review), [Covers](how-data-is-used.md#covers), [Database retention](how-data-is-used.md#database-retention) |
 | **Kept** | Each document is replaced when it changes. A row is removed only when what it holds goes: a deleted saved view, the baseline marker when no profile is chosen, or the Plex verification when the Plex settings change. Named profiles are kept. |
 
@@ -481,6 +481,8 @@ A small store of named documents: the settings, the named settings profiles, sav
 | `library-processing-checkpoint-v1` | The scope and progress of a desktop Process to Approval batch, so it can continue after a restart. |
 | `reviewed-cover-retries-v1` | The pending cover-only retries of reviewed covers Full Auto could not fetch at the write. |
 | `plex-post-scan-sweep-v1` | The highest Plex track identifier the post-scan sweep has checked. |
+| `plex-followup-<profile>` | The automatic Plex follow-up of one configured Plex library: the files whose Plex update waits, is paused or did not finish, and the overnight check's attempts. It names paths only and carries no preview or confirmation. |
+| `plex-attention-<profile>` | Beside the follow-up: why each file it could not finish still needs you (its sync's own words and the steps that can work) and the files whose Plex artist you chose to keep, which the follow-up stops asking about. |
 | `playlist-catch-up-receipts-v1` | Where the receipt of each catch-up of playlists is kept (its operation and the receipt in the recovery folder), so Activity and Undo find it the same way. Past 1,000 the oldest finished ones go (one whose receipt is gone too); one that can still be undone, or whose receipt can't be read just then, is kept, up to 2,000 in all. |
 | `database-identity-v1` | A random identifier made once for this database (migration 0160). Genres over time keeps its remembered reads under it as well as the file, so another database put at the same path never shows the first one's figures. Copies of the database keep it. |
 | `library-checkup-v1-<check>` | One Library check-up result with its count, summary, scope, change generation and a revision identifying that save. |
@@ -497,6 +499,7 @@ A small store of named documents: the settings, the named settings profiles, sav
 | `ui-activity-journal-v1` | Activity's Always show the journal choice. |
 | `ui-help-panel-v1` | Help's width once you dragged its edge. |
 | `ui-home-v1` | Home's remembered choices: the Library quality fold and the paused runs dismissed from Running and next. |
+| `recovery_usage:<digest>` | One recovery folder's figures, kept across restarts (0.9.7): its newest count (when it began and ended, its files and bytes, which program counted it), the room each running program holds there for its writes since, when a write was last let through without its room counted, and the database file it belongs to. A program reads it when it starts and counts the folder again. The digest comes from the folder's spelling. |
 
 **Keys, indexes and triggers**
 

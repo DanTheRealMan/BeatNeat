@@ -178,7 +178,9 @@ def test_the_server_retries_only_as_writer_and_escalates_only_the_failed_file(
         writer_lease=lease,
         _update_checks_paused=lambda: False,
         activity=SimpleNamespace(
-            activities_in_flight=lambda: 0, track=lambda *_a, **_k: nullcontext()
+            # 0.9.7: asked without the background tag read (include_background=False).
+            activities_in_flight=lambda **_options: 0,
+            track=lambda *_a, **_k: nullcontext(),
         ),
         preview_plex_sync=preview,
         execute_plex_sync=execute,

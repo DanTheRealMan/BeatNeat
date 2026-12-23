@@ -279,7 +279,8 @@ a retired key.
 - **Arguments:** `operation_id`. operation_id from a committed Rename.
 - **Result:** restored_paths, restored_companion_paths and lyrics_notes. Optional
   `folder_image_notes` warns of other songs or a cover in another format beside a returning cover.
-  It also names songs that would lose their folder cover when Undo recovers a copy.
+  It also names songs that would lose their folder cover when Undo recovers a copy or moves a moved
+  cover back, also for an album move of a whole-library Rename.
 - **Safety:** read only. Undo checks again.
 - **Effect:** preview.
 - **Interfaces:** MCP `library_rename_undo_preview` · HTTP `POST
@@ -295,8 +296,9 @@ a retired key.
 - **Arguments:** `operation_id`. `operation_id`.
 - **Result:** restored paths, `restored_companion_paths`, `recovered_companion_copy_paths`,
   `restored_playlist_paths`, `folder_image_notes` when a cover goes back beside songs of another
-  album or a cover in another format, or when songs lose their folder cover as Undo recovers a copy,
-  and `playlist_carry` when applicable.
+  album or a cover in another format, or when songs lose their folder cover as Undo recovers a copy
+  or moves a moved cover back (also in a whole-library album move's result), and `playlist_carry`
+  when applicable.
 - **Safety:** writes media (names) and database.
 - **Effect:** writes media and database; an execute echoes its preview's `operation_id`.
 - **Interfaces:** MCP `library_rename_undo` · HTTP `POST /v1/library/rename/undo/{operation_id}` ·

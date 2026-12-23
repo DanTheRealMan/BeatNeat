@@ -36,6 +36,8 @@ server as the writer.
 
 from __future__ import annotations
 
+import functools
+import logging
 import os
 import socket
 import threading
@@ -59,6 +61,7 @@ from beatneat.process_alive import process_is_running, process_started_at
 
 LEASE_TTL = timedelta(seconds=90)
 HEARTBEAT_SECONDS = 20.0
+_LOG = logging.getLogger(__name__)
 _RETRY_SECONDS = 10.0
 _WRITE_VERBS = ("INSERT", "UPDATE", "DELETE", "REPLACE")
 _LEASE_HOLDER_SQL = "SELECT holder, kind, process_id, heartbeat_at FROM writer_leases WHERE id = 1"
@@ -177,6 +180,18 @@ class WriterLease:
         self.on_acquired: Callable[[bool], None] | None = None
         self.admit: Callable[[], None] | None = None
         self.before_acquire: Callable[[], str | None] | None = None
+        # 0.9.7: bookkeeping a write keeps beside its own (the recovery folder's stored figures).
+        # ``before_admitting`` hooks run on every new acquisition, in the acquiring thread only,
+        # with its writes exempt, after ``on_acquired`` has verified it (a lease it released is
+        # not admitted, and nothing is written) and before any other write is admitted.
+        # ``before_releasing`` hooks run while the lease is still held, before it is released
+        # (a hand-over) or stopped, once this acquisition was verified (one released by its
+        # verification writes nothing). A hook must never wait long (it may run inside a write's
+        # guard or on the heartbeat): its failure is logged, never raised, and never holds any
+        # write back.
+        self.before_admitting: list[Callable[[], None]] = []
+        self.before_releasing: list[Callable[[], None]] = []
+        self._verified = False
         self._acquisition_refusal: str | None = None
         self._publishing = False
         self._starting = False
@@ -212,6 +227,40 @@ class WriterLease:
             return False
         return True
 
+    def admits_this_thread(self) -> bool:
+        """0.9.7: whether a write on this thread would pass the guard now without taking the
+        lease: held, and this thread's writes exempt (a writer's start-up recovery) or admitted
+        (``writes_admitted``). Only cached state is read."""
+
+        if self.held and getattr(self._local, "exempt", False):
+            return True
+        return self.writes_admitted()
+
+    def _run_hooks(self, hooks: tuple[Callable[[], None], ...] | list[Callable[[], None]]) -> None:
+        """0.9.7: run bookkeeping hooks, this thread's writes exempt (``before_admitting``)."""
+
+        for hook in tuple(hooks):
+            try:
+                with self.exempt():
+                    hook()
+            except Exception:
+                _LOG.warning("writer lease bookkeeping hook failed", exc_info=True)
+
+    def _admit_acquisition(
+        self,
+        callback: Callable[[bool], None] | None,
+        hooks: tuple[Callable[[], None], ...],
+        at_start: bool,
+    ) -> None:
+        """0.9.7: a new acquisition, on the thread that made it (``_publishing`` holds ordinary
+        writes back): ``on_acquired`` verifies it and starts recovery, then the bookkeeping hooks
+        run while the lease is still held (see ``before_admitting``)."""
+
+        if callback is not None:
+            callback(at_start)
+        if hooks and self.held:
+            self._run_hooks(hooks)
+
     def acquisition_identity(self) -> UUID | None:
         """The published acquisition, or the one this thread is recovering before publication.
 
@@ -245,6 +294,8 @@ class WriterLease:
         if callback is not None:
             try:
                 callback(self._starting)
+                if self.held:
+                    self._verified = True  # 0.9.7: let go after this, it gives back first
             finally:
                 with self._lock:
                     self._publishing = False
@@ -322,13 +373,20 @@ class WriterLease:
                 # expected with the claims above); either way this process is not the writer.
                 self.held = False
                 return False, None
-            callback = None
+            callback: Callable[[bool], None] | None = None
             if not still_held:
                 self.acquired_count += 1
                 self._acquisition_identity = uuid4()
                 callback = self.on_acquired
+                # 0.9.7: the bookkeeping hooks go to this thread only, with the callback (a
+                # refused acquire on another thread never runs them, nor admits writes).
+                hooks = tuple(self.before_admitting)
+                self._verified = callback is None and not hooks
+                if hooks:
+                    callback = functools.partial(self._admit_acquisition, callback, hooks)
                 # The row is live, but ordinary writes wait until the acquisition
-                # callback has verified the handoff and admitted its recovery.
+                # callback has verified the handoff and admitted its recovery (0.9.7: and
+                # the bookkeeping hooks have run).
                 self._publishing = callback is not None
             self.held = True
             self.other_holder = None
@@ -365,8 +423,11 @@ class WriterLease:
             self.held = bool(renewed)
             return self.held
 
-    def release(self) -> None:
+    def release(self, *, hooks: bool = True) -> None:
+        if hooks and self.held and self._verified:
+            self._run_hooks(self.before_releasing)  # 0.9.7: while still held
         with self._lock:
+            self._verified = False
             try:
                 with self._lease_operation(), self._engine.begin() as connection:
                     connection.execute(
@@ -419,6 +480,9 @@ class WriterLease:
         return acquired
 
     def stop(self) -> None:
+        if self.held and self._verified:
+            # 0.9.7: while still held and guarded (``release`` below runs without the guard).
+            self._run_hooks(self.before_releasing)
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=5)
@@ -426,7 +490,7 @@ class WriterLease:
             event.remove(self._engine, "before_cursor_execute", self._guard)
         if _STARTED.get(self._engine) is self:
             del _STARTED[self._engine]
-        self.release()
+        self.release(hooks=False)
 
     def _heartbeat_loop(self) -> None:
         while not self._stop.wait(self._heartbeat_seconds):
@@ -538,6 +602,27 @@ def try_preview_write(connection: Connection) -> bool:
     row = connection.execute(text(_LEASE_HOLDER_SQL)).first()
     record = _live_lease_record(None if row is None else tuple(row), now=lease._now())
     return record is not None and record.holder == lease.holder and lease.writes_admitted()
+
+
+def begin_as_writer(connection: Connection) -> bool:
+    """0.9.7: open ``connection``'s write transaction only for this engine's current writer, for
+    bookkeeping a write keeps beside its own (the recovery folder's stored figures).
+
+    Never takes the lease: a program that does not write must not, and a lease taken from inside
+    this transaction would wait on it. Waits for SQLite's writer slot as any write does, then
+    checks the live lease row under it, so a hand-over cannot slip between the check and the
+    write. False: this program is not writing now. The caller owns the transaction either way.
+    """
+
+    lease = started_lease(connection.engine)
+    if lease is None or not lease.admits_this_thread():
+        return False
+    if getattr(connection.connection.dbapi_connection, "in_transaction", False):
+        return False
+    connection.exec_driver_sql("BEGIN IMMEDIATE")
+    row = connection.execute(text(_LEASE_HOLDER_SQL)).first()
+    record = _live_lease_record(None if row is None else tuple(row), now=lease._now())
+    return record is not None and record.holder == lease.holder and lease.admits_this_thread()
 
 
 def live_holder(database_path: Path, *, now: datetime | None = None) -> str | None:

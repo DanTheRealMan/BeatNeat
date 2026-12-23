@@ -12,10 +12,14 @@ from beatneat.application.release_corroboration import review_release_corroborat
 from beatneat.ui import review_messages as words
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.service_task import Progress, TaskRunner
+from beatneat.ui.write_access_question import SameClick
 
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
     from beatneat.ui.review_why_panel import ReviewWhyPanel
+
+
+_ACTION = "save the Wikidata check"
 
 
 class ReviewWikidataController(QObject):
@@ -66,12 +70,20 @@ class ReviewWikidataController(QObject):
     def _available(self) -> bool:
         return self._eligible() and self._window.database_writer_state == "ready"
 
+    def _asks(self) -> bool:
+        """0.9.7 (owner ruling): only read-only: the lookup stays clickable and asks."""
+
+        lease = self._window.writer_lease_controller
+        return lease.read_only_reason_for(_ACTION) is not None
+
     @Slot()
     def _refresh(self) -> None:
         eligible = self._eligible()
         available = eligible and self._window.database_writer_state == "ready"
         self._panel.wikidata_release_actions.setVisible(eligible)
-        self._panel.wikidata_release_lookup.setEnabled(available and not self._runner.busy)
+        self._panel.wikidata_release_lookup.setEnabled(
+            (available or (eligible and self._asks())) and not self._runner.busy
+        )
         if eligible and not available:
             self._show(words.WIKIDATA_READONLY(), read_only=True)
         elif self._showing_read_only:
@@ -86,6 +98,16 @@ class ReviewWikidataController(QObject):
     @Slot()
     def _lookup(self) -> None:
         candidate_id = self._candidate_id
+        if (
+            self._eligible()
+            and candidate_id is not None
+            and not self._runner.busy
+            and self._window.writer_lease_controller.ask_to_write(
+                _ACTION,
+                retry=SameClick(self._lookup, lambda: self._candidate_id, words.WHY_WIKIDATA()),
+            )
+        ):
+            return
         if not self._available() or candidate_id is None or self._runner.busy:
             return
         factory = self._window._session_factory

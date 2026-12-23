@@ -94,7 +94,7 @@ def test_undoing_duplicate_playlist_repair_only_changes_plex(
     window = QWidget()
     qtbot.addWidget(window)
     dialog = maintenance.DuplicateMaintenanceDialog(
-        window, repair_playlists=True, write_refusal=lambda: None
+        window, repair_playlists=True, write_refusal=lambda *_a, **_k: None
     )
     dialog._succeeded("execute", {"undo": {"available": True, "operation_id": "saved"}})
     dialog._undo()

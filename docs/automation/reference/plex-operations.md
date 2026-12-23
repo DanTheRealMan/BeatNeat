@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Playback operations](playback-operations.md) · Next: [Media server operations](media-server-operations.md)
 
-The 94 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 97 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -15,6 +15,9 @@ The 94 operations of this area, generated from the code like the rest of the [op
 | [`plex.nfo.check`](#op-plex-nfo-check) | read-only | yes | — | Compare current Plex metadata with one committed music sidecar after a Plex refresh. |
 | [`plex.status`](#op-plex-status) | read-only | yes | — | Test the configured Plex server without changing its library policy. |
 | [`plex.libraries.list`](#op-plex-libraries-list) | read-only | yes | — | Discover the Plex music libraries and their server-local root folders. |
+| [`plex.followup.get`](#op-plex-followup-get) | read-only |  | — | Report the automatic Plex follow-up: the files written here whose Plex update still waits, and each file that needs you with the reason in the words its sync gave (the same words the desktop's Plex wasn't updated banner and Activity show) and the steps that can work. |
+| [`plex.followup.keep_artist`](#op-plex-followup-keep_artist) | writes database |  | — | Keep the artist Plex lists a file under, for files the follow-up waits on because Plex lists them under another artist than their tags and BeatNeat leaves it (a step `keep_plex_artist`, offered while nothing else differs): the follow-up, the overnight check and the desktop banner stop asking about the artist while Plex and the tags still differ the same way; a tag Plex later differs in too asks again. |
+| [`plex.followup.reopen`](#op-plex-followup-reopen) | writes database |  | — | Undo Keep Plex's artist: forget the kept artist of these files and put them back in the follow-up with their reason, so it asks about them again. |
 | [`plex.plays.read`](#op-plex-plays-read) | writes database | yes | — | Read the plays of the configured Plex music library now, in the background: every track's play count, last played time and rating for the token's account (pages of 1,000), the server's play history of every account in the Plex Home (after the first read, the plays of the last 30 days again and the newer ones) and the server's accounts. |
 | [`plex.plays.status`](#op-plex-plays-status) | read-only |  | — | Report the last read of Plex plays and what runs now. |
 | [`plex.plays.pause`](#op-plex-plays-pause) | controls the server |  | — | Pause the full Plex plays read running in this program after the current page. |
@@ -207,6 +210,56 @@ The 94 operations of this area, generated from the code like the rest of the [op
 - **Effect:** read-only; uses the network.
 - **Interfaces:** MCP `plex_list_libraries` · HTTP `GET /v1/plex/libraries` · terminal `automation
   call plex.libraries.list`.
+
+</details>
+
+<a id="op-plex-followup-get"></a>
+<details>
+<summary><code>plex.followup.get</code>: Report the automatic Plex follow-up: the files written here whose Plex update still waits, and each file that needs you with the reason in the words its sync gave (the same words the desktop's Plex wasn't updated banner and Activity show) and the steps that can work.</summary>
+
+- **Arguments:** *`limit`*. `limit` (1-1,000, default 500).
+- **Result:** `status` (`clear`, `waiting`, `needs_you`, or `not_automatic` when Plex is not
+  synchronized automatically with a complete setup), `waiting_count`, `paused`, `needs_you_count`,
+  `needs_you` (each file's `path`, `kind`, `message`, `steps` and, for an artist difference,
+  `plex_artist`, `expected_album_artist` and `other_fields`, the other tags Plex differs in;
+  `overnight_checks` after failed overnight checks), `overnight_needs_you_count`, `kept_count` and
+  `kept` (the Plex artists kept, with `kept_at`). Steps: `review_tags` (fix the song's tags in
+  Review), `keep_plex_artist` (`plex.followup.keep_artist`), `synchronize` (`plex.sync.preview` and
+  `plex.sync.execute` again), `check_now` (the same sync, which looks through the whole Plex music
+  library) and `plex_settings` (check the Plex library and folder mapping).
+- **Safety:** read-only; no network.
+- **Effect:** read-only.
+- **Interfaces:** MCP `plex_followup_get` · HTTP `GET /v1/plex/followup` · terminal `automation call
+  plex.followup.get`.
+
+</details>
+
+<a id="op-plex-followup-keep_artist"></a>
+<details>
+<summary><code>plex.followup.keep_artist</code>: Keep the artist Plex lists a file under, for files the follow-up waits on because Plex lists them under another artist than their tags and BeatNeat leaves it (a step <code>keep_plex_artist</code>, offered while nothing else differs): the follow-up, the overnight check and the desktop banner stop asking about the artist while Plex and the tags still differ the same way; a tag Plex later differs in too asks again.</summary>
+
+- **Arguments:** `paths`. `paths` (1-1,000 absolute paths).
+- **Result:** `status` (`kept` or `unchanged`), `kept_count`, `kept`, `skipped` (each with a
+  `reason`) and `undo` (`plex.followup.reopen` with the kept paths).
+- **Safety:** writes the database (the follow-up and an Activity row); no file, tag or Plex item
+  changes, and a sync still reports the difference.
+- **Effect:** writes database.
+- **Interfaces:** MCP `plex_followup_keep_artist` · HTTP `POST /v1/plex/followup/keep-artist` ·
+  terminal `automation call plex.followup.keep_artist`.
+
+</details>
+
+<a id="op-plex-followup-reopen"></a>
+<details>
+<summary><code>plex.followup.reopen</code>: Undo Keep Plex's artist: forget the kept artist of these files and put them back in the follow-up with their reason, so it asks about them again.</summary>
+
+- **Arguments:** `paths`. `paths` (1-1,000 absolute paths).
+- **Result:** `status` (`reopened` or `unchanged`), `reopened_count`, `reopened` and `skipped`.
+- **Safety:** writes the database (the follow-up and an Activity row); no file, tag or Plex item
+  changes.
+- **Effect:** writes database.
+- **Interfaces:** MCP `plex_followup_reopen` · HTTP `POST /v1/plex/followup/reopen` · terminal
+  `automation call plex.followup.reopen`.
 
 </details>
 
@@ -777,7 +830,10 @@ included.
   `scan_wait_extended_count`, `lookup_telemetry`, `stage_seconds`, `elapsed_seconds`,
   `playlist_carry` (or null) for the playlist entries it carried, `rename_user_data` (or null) for
   the Plex ratings, plays and tags it gave renamed files' new items (`plex_rename_user_data_carry`),
-  and attention items (`kind` `poster_not_applied` when Plex does not show an uploaded cover).
+  and attention items, each with a plain `message` (the reason, the file and what to do) and `steps`
+  that can work (as `plex.followup.get` lists them; `kind` `plex_artist_mismatch` with `plex_artist`
+  and `expected_album_artist` for an artist Plex keeps, `poster_not_applied` when Plex does not show
+  an uploaded cover).
 - **Safety:** writes Plex and the database journals; never writes media files; uses the network;
   best as an operation run, which stops between tracks.
 - **Settings:** `plex_refresh_metadata` (off: no cover is uploaded, not even in the verification's
@@ -1802,13 +1858,17 @@ copy; `lossy`: the best retained lossy copy; `same_class`) and the action: `repl
 <details>
 <summary><code>plex.playlists.recipes.preview</code>: Preview the full prior and proposed order of a playlist recipe.</summary>
 
-- **Arguments:** `recipe_id`. `recipe_id`.
+- **Arguments:** *`recipe`*, *`recipe_id`*. `recipe_id` of a saved recipe, or `recipe` with unsaved
+  rules (the editor's current rules, before Save), with the `recipe_id` of the saved recipe they
+  edit if any.
 - **Result:** both orders, `match_count` for all confirmed matches, `kept_count` for proposed
-  tracks, unindexed count and a confirmation ID when ready. Key-and-energy order also shows musical
-  key, BPM, eligible Energy, a transition summary, matches left out beyond 500 tracks, and a tag
-  read offer when key or BPM is unavailable. File previews include the exact M3U path and expire
-  after 20 minutes. Plex previews expire after one hour.
-- **Safety:** reads the target and stores the latest confirmation in the app database.
+  tracks, unindexed count and a confirmation ID when a saved recipe is ready. Unsaved rules return
+  `unsaved` and never a confirmation ID: save the recipe and preview it again to apply it.
+  Key-and-energy order also shows musical key, BPM, eligible Energy, a transition summary, matches
+  left out beyond 500 tracks, and a tag read offer when key or BPM is unavailable. File previews
+  include the exact M3U path and expire after 20 minutes. Plex previews expire after one hour.
+- **Safety:** reads the target and stores the latest confirmation in the app database; a preview of
+  unsaved rules stores nothing.
 - **Settings:** `plex_playlist_refresh_existing`, `mood_playlist_include_low_confidence`.
 - **Effect:** writes database; uses the network.
 - **Interfaces:** MCP `plex_playlists_recipes_preview` · HTTP `POST
@@ -1852,7 +1912,12 @@ copy; `lossy`: the best retained lossy copy; `same_class`) and the action: `repl
 <summary><code>plex.playlists.tags.read</code>: Read current BPM, key and mood tags into the inventory.</summary>
 
 - **Arguments:** none. none.
-- **Result:** a resumable operation run that reports its percent, ETA and unavailable tags.
+- **Result:** a resumable operation run that reports its percent, ETA and unavailable tags; while a
+  read is already queued or running, that run (a background read then goes on at full speed over
+  every waiting song). The program that writes also starts this read in the background when Library
+  songs wait for these tags: it reads two files at a time, waits while other work runs, pauses while
+  a Library folder does not answer and skips songs tried in the last week. A read started here reads
+  every waiting song.
 - **Safety:** reads file tags and writes only verified inventory facts.
 - **Effect:** writes database.
 - **Interfaces:** MCP `plex_playlists_tags_read` · HTTP `POST /v1/plex/playlists/tags/read` ·

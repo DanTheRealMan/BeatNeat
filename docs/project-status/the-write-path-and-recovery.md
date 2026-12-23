@@ -349,7 +349,9 @@
   without figures, past the hard maximum age and before a refusal the folder is walked first; age
   counts from the walk's end; `system.activity` reports `recovery_usage`. The walk skips folders
   other writers remove, walks one root at a time, retries network errors and falls back to its last
-  figures.
+  figures. Since 0.9.7 the figures are kept in the database across restarts (each count, and every
+  allowed write's room before the write starts); after a start they answer only within the headroom
+  while the folder is counted again, and a server preview waiting for that count says so.
 - **Replacement copies.** `needs_good_copy` also searches managed recovery and the recycle bins
   (QNAP `@Recycle`, Synology `#recycle`, Samba `.recycle` and Windows `$RECYCLE.BIN`, whose renamed
   files are indexed by the name their `$I` record keeps) for a good copy of a damaged source

@@ -116,7 +116,7 @@ from beatneat.db.engine import SessionFactory
 from beatneat.messages import current_catalog, display_date, using_catalog, viewing_draft
 from beatneat.ui import review_messages as labels
 from beatneat.ui import tool_run_labels as display
-from beatneat.ui.action_availability import report_blocker, set_action_blocker
+from beatneat.ui.action_availability import ask_at_click, report_blocker, set_action_blocker
 from beatneat.ui.action_icons import install_menu_painting, mark_write_action, set_action_icon
 from beatneat.ui.audit_controls import AuditRun
 from beatneat.ui.background_workers import ScanCancellationToken
@@ -1499,6 +1499,8 @@ class ToolRunPage(QWidget):
             return
         audit_blocker = getattr(adapter, "audit_blocker", None)
         if callable(audit_blocker) and (reason := audit_blocker()):
+            if not continuing:
+                ask_at_click(reason)  # 0.9.7: a read-only refusal at the click also asks
             self._set_message(reason, "danger")
             return
         factory = (
@@ -2012,7 +2014,8 @@ class ToolRunPage(QWidget):
 
     def _blocked_write(self, paths: Sequence[Path]) -> bool:
         blocker = getattr(self.adapter, "write_blocker", None)
-        reason = blocker(paths) if callable(blocker) else None
+        # 0.9.7 (owner ruling): at the click, a read-only refusal also asks to switch.
+        reason = ask_at_click(blocker(paths)) if callable(blocker) else None
         if reason:
             self._set_message(str(reason), "danger")
         return bool(reason)

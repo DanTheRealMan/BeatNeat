@@ -47,6 +47,7 @@ from beatneat.automation.desktop_server import (
 from beatneat.db.duplicate_recovery_repository import DuplicateRecoveryEventStore
 from beatneat.ui import review_messages as msg
 from beatneat.ui import thread_lifetime
+from beatneat.ui.action_availability import ask_at_click
 from beatneat.ui.background_workers import FilePreflightWorker, ScanCancellationToken
 from beatneat.ui.durable_job import DurableJob, checkpoint_store
 from beatneat.ui.playlist_file_confirmation import (
@@ -228,7 +229,8 @@ class LibraryDeleteController(JobController):
         self._server, self._paused_run_id = paused if paused is not None else (None, None)
         menu = self._window.track_menu_controller
         blocker = menu.server_change_blocker if self._using_server else menu.change_blocker
-        if reason := blocker("files"):
+        # 0.9.7: Continue is a click; a read-only refusal also asks to switch.
+        if reason := ask_at_click(blocker("files")):
             self._library_delete_left = paths
             self._window.status_label.setText(reason)
             return False
@@ -334,6 +336,9 @@ class LibraryDeleteController(JobController):
         if reason := self._window.track_menu_controller.server_change_blocker("files"):
             self._clear_library_delete_context()
             self._window.status_label.setText(reason)
+            self._window.writer_lease_controller.ask_to_write(
+                "remove songs", retry=lambda: self.start_recoverable_library_delete(paths)
+            )
             return
         remote = self._window.database_writer_state != "ready"
         if not remote and not self._window.backup_controls.ensure_removal_location(paths):
@@ -800,6 +805,12 @@ class LibraryDeleteController(JobController):
             return
         if reason := window.track_menu_controller.server_change_blocker("files"):
             window.status_label.setText(reason)
+            window.writer_lease_controller.ask_to_write(
+                "restore removed songs",
+                retry=lambda: self.undo_library_removal(
+                    operation_ids, duplicate_copies=duplicate_copies
+                ),
+            )
             return
         self._restore_operations = operation_ids
         self._restoring_duplicates = duplicate_copies

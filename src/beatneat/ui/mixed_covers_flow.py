@@ -462,7 +462,11 @@ def window_host(window: MainWindow) -> MixedCoversHost:
 
     def blocker(paths: Sequence[Path]) -> str | None:
         if window.database_writer_state != "ready":
-            return window.writer_lease_controller.review_read_only_hint("write the covers")
+            # Only at the flow's write steps (clicks): read-only only also asks (0.9.7).
+            lease = window.writer_lease_controller
+            if lease.read_only_reason_for("write the covers") is not None:
+                lease.ask_to_write("write the covers")
+            return lease.review_read_only_hint("write the covers")
         return window.reviewer_decisions_controller.cover_only_write_blocker(paths)
 
     return MixedCoversHost(

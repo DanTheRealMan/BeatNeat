@@ -30,6 +30,11 @@ déplacer les derniers morceaux dans ce dossier, annulez d’abord ce déplaceme
 qu’ils gardent leur pochette. Le Mode automatique peut aussi vous demander de le faire
 avant d’annuler « Appliquer ».
 
+Si « Renommer » a déplacé la pochette avec les derniers morceaux de l’album,
+l’annulation remet la pochette à sa place. L’aperçu indique jusqu’à trois morceaux
+de l’album arrivés plus tard qui resteraient sans pochette. Il précise aussi où
+l’image retourne.
+
 **Quand deux albums ont besoin du même dossier.** Supposons que les morceaux de
 *Coastlines* se trouvent dans le dossier *Piers*. « Renommer » et « Application par lot »
 peuvent les déplacer avec leur pochette et mettre les morceaux de *Piers* à leur place.

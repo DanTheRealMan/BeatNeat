@@ -153,3 +153,31 @@ def test_other_local_and_deployment_drains_are_never_taken_over_or_cancelled():
         assert not server.writer.draining
     finally:
         server.writer.stop_drain_monitor()
+
+
+def test_stop_without_pause_still_pauses_the_background_read():
+    """0.9.7 review: Stop or Restart from the status menu never waits for the background BPM,
+    key and mood tag read: it pauses at its next chunk, the other runs finish as before."""
+
+    server = _server()
+    background = _RunState(
+        run_id="tags",
+        operation="plex.playlists.tags.read",
+        spec=RUN_SPECS["plex.playlists.tags.read"],
+        lane=None,
+        transport="schedule",
+        arguments={"_scheduled_by": "playlist_tag_catch_up"},
+        items=[],
+        segment=3,
+        submitted_at="",
+        status="running",
+        activity_id="active",
+    )
+    run = _run("one")
+    server.runs._states.update(tags=background, one=run)
+    try:
+        server.stop.request(restart=False, pause=False)
+        assert background.control == "drain" and run.control is None
+    finally:
+        server.runs._states.clear()
+        server.writer.stop_drain_monitor()

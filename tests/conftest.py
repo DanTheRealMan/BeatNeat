@@ -569,6 +569,17 @@ def forget_remembered_reads() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def forget_recovery_ledger() -> Iterator[None]:
+    """0.9.7: a simulated launch that kept the recovery folder's figures in its database
+    (``application/recovery_ledger``) keeps them no more once its test ends."""
+
+    yield
+    from beatneat.application.recovery_ledger import forget_recovery_ledger as forget
+
+    forget()
+
+
+@pytest.fixture(autouse=True)
 def frame_trim_holds_files(monkeypatch: pytest.MonkeyPatch) -> None:
     """0.8.64: a final frame repair releases a full copy of the original only where the file it
     relies on can be held (``filesystem_safety.files_can_be_held``: Windows). Its release logic

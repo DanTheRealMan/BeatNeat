@@ -16,8 +16,8 @@ anything changes. BeatNeat verifies a backup before changing file contents. When
 your whole library, you choose whether to keep a copy of every song that moves. Use the
 desktop app, or just ask your AI agent.
 
-[New in 0.9.6](CHANGELOG.md#096-2026-12-21) · Preview file and folder names across your
-whole library and fill missing conductors from saved recording credits.
+[New in 0.9.7](CHANGELOG.md#097-2026-12-23) · See why Plex wasn't updated for a song, and
+switch a read-only window to writing right where you clicked.
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE.md)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
@@ -52,7 +52,7 @@ five spellings of one artist, missing covers, file names that disagree with thei
 same song in three folders. BeatNeat cleans that up, carefully, and it is built from the ground
 up to work with AI.
 
-- 🤖 **It's AI-forward.** All 609 of its operations are open to AI agents through an MCP server,
+- 🤖 **It's AI-forward.** All 612 of its operations are open to AI agents through an MCP server,
   the command line and a local HTTP API, with the same previews, confirmations and Undo as the
   app. Connect Claude, Codex or ChatGPT in one step and look after your library from a chat,
   without opening the window. [See how](#run-it-from-your-ai-agent).

@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import time
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
@@ -41,6 +42,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
 from beatneat.application.duplicate_recycle import is_network_path
+from beatneat.application.recovery_capacity import count_recovery_removal
 from beatneat.db.engine import SessionFactory
 from beatneat.db.models import ArtworkTransactionEventModel, FileTransactionEventModel
 from beatneat.db.pending_file_recovery import open_group_members
@@ -931,6 +933,7 @@ class BackupRetentionService:
 
         if destination not in {"recycle_bin", "permanent"}:
             raise ValueError("Unknown backup-prune destination.")
+        started = time.time()
         try:
             rescanned = _revalidate_entries(plan.backup_root, plan.entries)
         except BackupRetentionError as exc:
@@ -956,6 +959,10 @@ class BackupRetentionService:
             _recycle_revalidated_entries(plan.backup_root, rescanned, progress_callback=report)
         else:
             _delete_revalidated_entries(rescanned, progress_callback=report)
+        # 0.9.7: the stored recovery figures count what left the folder.
+        count_recovery_removal(
+            plan.backup_root, plan.file_count, plan.total_bytes, started_wall=started
+        )
         return BackupRetentionResult(
             operation_count=plan.operation_count,
             file_count=plan.file_count,
@@ -980,6 +987,7 @@ class BackupRetentionService:
 
         if destination not in {"recycle_bin", "permanent"}:
             raise ValueError("Unknown backup-clear destination.")
+        started = time.time()
         rescanned = _revalidate_entries(plan.backup_root, plan.entries)
         if not rescanned:
             return BackupClearResult(0, 0, 0, destination)
@@ -1003,6 +1011,13 @@ class BackupRetentionService:
         done = {path for path in handled}
         cleared = [entry for entry, _current in rescanned if entry.path in done]
         left = [entry for entry, _current in rescanned if entry.path not in done]
+        # 0.9.7: the stored recovery figures count what left the folder.
+        count_recovery_removal(
+            plan.backup_root,
+            sum(entry.file_count for entry in cleared),
+            sum(entry.total_bytes for entry in cleared),
+            started_wall=started,
+        )
         if not left:
             return BackupClearResult(
                 operation_count=plan.operation_count,

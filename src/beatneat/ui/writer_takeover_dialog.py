@@ -57,6 +57,28 @@ def confirmation_message(route: TakeoverRoute, check: ServerCheck, access: Drain
     return f"{route.message}\n\n{heading}\n{lines}\n\n{idle_choice_text(access)}"
 
 
+def switch_details(
+    route: TakeoverRoute,
+    check: ServerCheck,
+    access: DrainAccess,
+    *,
+    waits: bool,
+    wait: str,
+    now: str,
+) -> str:
+    """0.9.7: the question at a click says what this confirmation says (the route's text and
+    what the server is doing); with work in flight, the two ways to switch by its buttons'
+    names (``wait``, ``now``)."""
+
+    activity = check.activity
+    heading = "The server has work in flight:" if waits else "The server has no work in flight:"
+    lines = "\n".join(f"• {line}" for line in activity.lines(check.observed_at))
+    text = f"{route.message}\n\n{heading}\n{lines}"
+    if not waits:
+        return text
+    return f"{text}\n\n{idle_choice_text(access, wait=wait, now=now)}"
+
+
 class WriterTakeoverDialog:
     """Builds and runs the take-over confirmation (tests replace ``confirm``)."""
 
@@ -121,8 +143,14 @@ class WriterTakeoverProgressDialog(QDialog):
         self.detail_label.setObjectName("writerTakeoverDetail")
         self.detail_label.setWordWrap(True)
         self.detail_label.setMinimumWidth(460)
+        # 0.9.7: the action a click asked for, which starts once this window writes.
+        self.then_label = QLabel("")
+        self.then_label.setObjectName("writerTakeoverThen")
+        self.then_label.setWordWrap(True)
+        self.then_label.setVisible(False)
         layout.addWidget(self.stage_label)
         layout.addWidget(self.detail_label)
+        layout.addWidget(self.then_label)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         self.drain_now_button = QPushButton(DRAIN_NOW_TEXT)
@@ -148,6 +176,12 @@ class WriterTakeoverProgressDialog(QDialog):
         self.stage_label.setText(_STAGE_TITLES.get(stage, stage))
         self.detail_label.setText(text[:1].upper() + text[1:] if text else "")
         self.drain_now_button.setVisible(stage == "waiting_for_idle" and self._drain_now_offered)
+
+    def set_then(self, text: str) -> None:
+        """What starts once this window writes (0.9.7; empty: nothing)."""
+
+        self.then_label.setText(text)
+        self.then_label.setVisible(bool(text))
 
     def finish(self) -> None:
         """The take-over ended: close (only this or "Stop" ends it)."""

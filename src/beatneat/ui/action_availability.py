@@ -98,9 +98,39 @@ def server_read_only_reason(action: str) -> str:
     return read_only_reason(action, offer=WriterOffer.TAKE_OVER)
 
 
+class ReadOnlyReason(str):
+    """Why a control can't act now, when the only reason is that this window is read-only
+    (0.9.7, owner ruling): the control stays clickable, and its click asks to switch this
+    window to writing (``ask``, for ``action``)."""
+
+    action: str
+    ask: Callable[[], object] | None
+
+    def __new__(
+        cls, text: str, action: str, ask: Callable[[], object] | None = None
+    ) -> "ReadOnlyReason":
+        reason = super().__new__(cls, text)
+        reason.action = action
+        reason.ask = ask
+        return reason
+
+
+def ask_at_click(reason: str | None) -> str | None:
+    """``reason`` refused a click: when it is only that this window is read-only, ask whether
+    to switch to writing (0.9.7). ``reason`` back, for the caller to show."""
+
+    if isinstance(reason, ReadOnlyReason) and reason.ask is not None:
+        ask, reason.ask = reason.ask, None  # one click asks once, however often it is shown
+        ask()
+    return reason
+
+
 def report_blocker(reason: str, show: Callable[[str], object]) -> bool:
+    """Show why a click can't act (at the click: a read-only reason also asks, 0.9.7)."""
+
     if reason:
         show(reason)
+        ask_at_click(reason)
         return True
     return False
 
@@ -115,4 +145,5 @@ def set_action_blocker(control: QWidget | QAction, reason: str, *, enabled: bool
     elif isinstance(original, str):
         control.setToolTip(original)
         control.setProperty("unblockedToolTip", None)
-    control.setEnabled(enabled and not reason)
+    # 0.9.7 (owner ruling): only read-only: clickable; the click reports it, and asks.
+    control.setEnabled(enabled and (not reason or isinstance(reason, ReadOnlyReason)))

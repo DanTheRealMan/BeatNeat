@@ -642,7 +642,7 @@ def _mock_writer(window: MainWindow, patch: pytest.MonkeyPatch, server: _RepairS
     patch.setattr(MainWindow, "database_writer_state", property(lambda _window: "read_only"))
     patch.setattr(lease, "tool_server_holder", lambda: holder)
     patch.setattr(lease, "tool_server_connected", lambda: True)
-    patch.setattr(lease, "change_refused", lambda _show: True)
+    patch.setattr(lease, "change_refused", lambda _show, **_options: True)
 
     def connect(*, expected_holder: LeaseHolder | None = None) -> _RepairServer | None:
         assert expected_holder == holder

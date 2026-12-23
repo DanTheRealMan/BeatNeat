@@ -62,6 +62,7 @@ from beatneat.audio.id3_reader import (
     EMPTY_ID3_METADATA,
     EMPTY_TECHNICAL_METADATA,
     EmbeddedArtworkPreview,
+    EmbeddedPictureRefused,
     ID3Metadata,
     InspectionResult,
     TechnicalMetadata,
@@ -971,7 +972,7 @@ def read_matroska_front_cover(
     if cover is None:
         return None
     if cover.data_size > maximum_bytes:
-        raise ValueError("The embedded cover is larger than the preview limit.")
+        raise EmbeddedPictureRefused("The embedded cover is larger than the preview limit.")
     data = cover.data
     if not data:
         with Path(path).open("rb") as stream:

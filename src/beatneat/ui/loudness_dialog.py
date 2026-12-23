@@ -35,6 +35,7 @@ from beatneat.ui import review_messages as words
 from beatneat.ui.audio_progress import run_line, time_left_text
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
 from beatneat.ui.service_task import TaskRunner
+from beatneat.ui.write_access_question import GONE, SameClick
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -89,9 +90,13 @@ class LoudnessDialog(QDialog):
         parent: QWidget,
         service_factory: Callable[[], AutomationService],
         on_change: Callable[[], None],
+        write_blocked: Callable[[str, Callable[[], None]], bool] | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("loudnessTagsDialog")
+        # 0.9.7: while another program writes, the check and the preview still run (they write
+        # nothing); Write and Undo ask whether to switch this window to writing first.
+        self._write_blocked = write_blocked
         self.setWindowTitle(words.AUDIO_GAIN_TITLE())
         self.setAccessibleName(words.AUDIO_GAIN_TITLE())
         self.resize(920, 570)
@@ -261,6 +266,14 @@ class LoudnessDialog(QDialog):
         confirmation = self._preview.get("confirmation_id")
         if not isinstance(confirmation, str) or not self._preview.get("executable"):
             return
+        if self._write_blocked is not None and self._write_blocked(
+            # 0.9.7 review: once this window writes, only the preview that was clicked.
+            "write loudness tags",
+            SameClick(
+                self._write, self._clicked_preview, self.write_button.text().replace("&", "")
+            ),
+        ):
+            return
         count = len(self._preview.get("items") or [])
         answer = QMessageBox.question(
             self,
@@ -278,8 +291,21 @@ class LoudnessDialog(QDialog):
                 resume_id=resume_id,
             )
 
+    def _clicked_preview(self) -> object:
+        """The preview a Write click wrote (``GONE`` once this window closed)."""
+
+        return self._preview.get("confirmation_id") if self.isVisible() else GONE
+
+    def _clicked_receipt(self) -> object:
+        return (self._receipts[-1] if self._receipts else None) if self.isVisible() else GONE
+
     def _undo(self) -> None:
         if not self._receipts:
+            return
+        if self._write_blocked is not None and self._write_blocked(
+            "undo the loudness tags",
+            SameClick(self._undo, self._clicked_receipt, self.undo_button.text().replace("&", "")),
+        ):
             return
         operation, operation_id = self._receipts[-1]
         answer = QMessageBox.question(

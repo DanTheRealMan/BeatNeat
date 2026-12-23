@@ -48,6 +48,7 @@ import io
 import json
 import logging
 import secrets
+import sqlite3
 import threading
 import time
 from collections import OrderedDict
@@ -90,6 +91,7 @@ from beatneat.automation.lanes import LaneUnavailableError
 from beatneat.automation.runs import BROWSER_APPLY, OUTCOME_MESSAGES
 from beatneat.automation.writer_readiness import PreviewWriterIdentity, WriterReadiness
 from beatneat.config import UserSettings
+from beatneat.db import sqlite_library
 from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.db.writer_lease import WriterLeaseUnavailableError
 from beatneat.domain.pipeline import ReviewState
@@ -1631,7 +1633,9 @@ def create_browser_review_app(runtime: BrowserReviewRuntime) -> ReviewGuard:
             except LaneUnavailableError:
                 return _refused(_busy())
             except OperationalError as error:
-                if "locked" not in str(error).casefold() and "busy" not in str(error).casefold():
+                if not sqlite_library.sqlite_error_is(
+                    error, sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED
+                ):
                     if request.url.path.startswith(("/review/api/apply/", "/review/api/jobs/")):
                         _LOG.warning("browser Review database read failed")
                     else:

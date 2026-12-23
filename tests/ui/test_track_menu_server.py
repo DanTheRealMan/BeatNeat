@@ -453,6 +453,7 @@ def test_track_menus_across_selections_with_writable_or_unrelated_holder(
         monkeypatch.setattr(window.plex_sync_controller, "plex_setup_blocker", lambda: None)
         window.library_actions_controller.update_library_actions()
         audit = {}
+        clickable = 0
         for name, workspace, table in (
             ("library", Workspace.LIBRARY, window.library_page.inventory_table),
             ("review", Workspace.REVIEW, window.review_page.review_table),
@@ -476,17 +477,22 @@ def test_track_menus_across_selections_with_writable_or_unrelated_holder(
                     if count == "none" and row["id"] != "plex_playlists":
                         assert not row["enabled"] and row["reason"] == "Select at least one track."
                     elif read_only and row["changes"] in {"records", "files"}:
-                        assert not row["enabled"]
                         assert (
                             "Try again when the other process finishes." in row["reason"]
                             or row["reason"] == "Select one track for this."
                         )
+                        # 0.9.7 (owner ruling): blocked only because this window is
+                        # read-only, an item stays clickable; its click asks to switch.
+                        if row["reason"] == "Select one track for this.":
+                            assert not row["enabled"]
+                        clickable += row["enabled"]
                     elif count == "none":
                         assert row["enabled"]
                         assert (
                             row["reason"]
                             == f"Use the current {name.title()} filter as playlist rules."
                         )
+        assert clickable > 0 or not read_only
         if output := os.environ.get("MP3_TEST_TRACK_MENU_CAPTURE_DIR"):
             capture = Path(output)
             capture.mkdir(parents=True, exist_ok=True)

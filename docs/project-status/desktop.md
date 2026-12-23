@@ -49,6 +49,15 @@
     running batch finishes first; the server stays stopped), then takes the lease with recovery;
     only the holder's own process is drained (connection file `pid`, busy document
     `process.pid`).
+- **A click that needs writing asks** (0.9.7): while the window is read-only, an action that
+  needs writing says why at the click (which program writes) and asks "Switch this window to
+  writing?"; Yes runs Take over writing and then the action again, No changes nothing. Fingerprint
+  look-alikes, Read cover facts, Loudness tags, the MusicBrainz check and Research open
+  read-only; only their write buttons ask.
+- **Give writing back** (0.9.7, the **Writing here** chip menu and Settings' **Who writes** row,
+  after Take over writing): starts the drained server again as the close does, waits until it
+  answers and hands writing to it. The close starts that server on a background thread and says
+  so at once.
 - **Hand writing to the server…** (the **Writing here** chip menu, Settings' **Who writes** row).
   - Offered while this window writes and a read-only automation API server on this computer
     answers; it waits for the window's own work (or cancels), lets go of the lease, asks the

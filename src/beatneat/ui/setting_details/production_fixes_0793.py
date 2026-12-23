@@ -150,7 +150,11 @@ DETAILS: dict[str, SettingDetails] = {
                 "every refusal. The desktop's checks before a write never walk the folder "
                 "themselves: figures up to a day old answer within the headroom while a "
                 "background walk refreshes them, and without figures or near a limit they wait "
-                "for that walk, whose Cancel ends the wait, not the walk.",
+                "for that walk, whose Cancel ends the wait, not the walk. The figures are kept "
+                "in the library's database: after a restart, an update or a take-over of "
+                "writing, a check answers from them (only within the headroom) while the folder "
+                "is counted again in the background, and a preview on the automation server "
+                "says when it waits for that count.",
             ),
             choice(
                 "walk_when_stale",
@@ -199,8 +203,10 @@ DETAILS: dict[str, SettingDetails] = {
             "maximum age: with Refresh in the background a write in that window can pass Maximum "
             "recovery files or Maximum recovery space by what they added (a soft overshoot of the "
             "cap, never of the disk's free space, which every check reads live). Walk the folder "
-            "for every check counts them at once. Machine-local: never exported in a settings "
-            "profile."
+            "for every check counts them at once. Figures kept from before a restart answer only "
+            "within the headroom until the folder has been counted again, and every write's "
+            "backup is stored with them before the write starts. Machine-local: never exported "
+            "in a settings profile."
         ),
     ),
     "recovery_usage_refresh_minutes": SettingDetails(

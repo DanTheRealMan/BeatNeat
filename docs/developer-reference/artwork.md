@@ -817,7 +817,8 @@ What each track's embedded picture is, per inventory record.
   `facts_from_picture`: SHA-256 of the bytes, size from the image header
   (`plex_poster_state.image_size`), one decode for the dHash (`plex_poster_state
   .fingerprint_image`, the Plex poster checks' and reviewed-cover evidence's hash). A picture the
-  reader refuses (empty, over 25 MB, a type its bytes contradict) or whose header does not read
+  reader refuses (`audio/id3_reader.EmbeddedPictureRefused`, raised by every format's reader:
+  empty, over the size limit, a type its bytes contradict) or whose header does not read
   (or claims a side over 1,000,000 px) is `picture_unreadable`; a tag that does not parse is
   `tag_unreadable`; a file that cannot be opened raises `OSError` (mutagen's wrapped `IOError`
   too) and nothing is stored. `file_identity` / `changed_between` compare size, time and file id

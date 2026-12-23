@@ -61,6 +61,10 @@ class LocalStopController:
             try:
                 if pause:
                     self._runs.stop_all_for_drain(requested=self._requested)
+                else:
+                    # 0.9.7: the background runs pause at their next chunk; the stop never
+                    # waits for them (the next writer's look continues them).
+                    self._runs.stop_all_for_drain(background_only=True)
             except Exception:
                 self._writer.cancel_drain(local=request)
                 self._current = None

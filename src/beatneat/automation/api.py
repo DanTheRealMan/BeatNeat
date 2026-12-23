@@ -1813,6 +1813,13 @@ def _plex_sync_arguments(request: PlexSyncPreviewRequest) -> dict[str, Any]:
     return arguments
 
 
+class PlexFollowUpPathsRequest(BaseModel):
+    """``plex.followup.keep_artist`` and ``plex.followup.reopen``: files of the follow-up."""
+
+    model_config = ConfigDict(extra="forbid")
+    paths: list[Path] = Field(min_length=1, max_length=1_000)
+
+
 class PlexMisfiledRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     paths: list[Path] | None = Field(default=None, min_length=1, max_length=100_000)
@@ -3359,6 +3366,17 @@ class PlexRecipeSaveRequest(BaseModel):
 
 class PlexRecipeRequest(BaseModel):
     recipe_id: str
+
+
+class PlexRecipePreviewRequest(BaseModel):
+    """0.9.7: a saved recipe's ``recipe_id``, the unsaved ``recipe`` (nothing is saved), or
+    both: unsaved edits of that saved recipe."""
+
+    model_config = ConfigDict(extra="forbid")
+    recipe_id: str | None = None
+    recipe: PlaylistRecipeInput | None = Field(
+        default=None, description="Unsaved rules to preview before Save (never confirmable)."
+    )
 
 
 class PlexRecipeExecuteRequest(PlexRecipeRequest):
@@ -7625,6 +7643,25 @@ def create_api_app(
     def plex_libraries() -> dict[str, Any]:
         return service.list_plex_libraries()
 
+    # 0.9.7: the automatic Plex follow-up, why each file still needs you, and Keep Plex's artist.
+    @app.get("/v1/plex/followup", tags=["plex"], dependencies=[secured])
+    def plex_followup(limit: Annotated[int, Query(ge=1, le=1_000)] = 500) -> dict[str, Any]:
+        """Read-only: what the automatic Plex follow-up waits for, and why."""
+
+        return _refusals_as_400(lambda: service.plex_followup(limit=limit))
+
+    @app.post("/v1/plex/followup/keep-artist", tags=["plex"], dependencies=[secured])
+    def plex_followup_keep_artist(request: PlexFollowUpPathsRequest) -> dict[str, Any]:
+        """Keep the artist Plex lists these files under; nothing in Plex or the files changes."""
+
+        return _refusals_as_400(lambda: service.keep_plex_followup_artist(request.paths))
+
+    @app.post("/v1/plex/followup/reopen", tags=["plex"], dependencies=[secured])
+    def plex_followup_reopen(request: PlexFollowUpPathsRequest) -> dict[str, Any]:
+        """Undo Keep Plex's artist: the follow-up asks about these files again."""
+
+        return _refusals_as_400(lambda: service.reopen_plex_followup_artist(request.paths))
+
     # 0.8.64: Plex plays for the Genre explorer.
     @app.post("/v1/plex/plays/read", tags=["plex"], dependencies=[secured])
     def plex_plays_read(request: PlexPlaysReadRequest | None = None) -> dict[str, Any]:
@@ -9514,7 +9551,7 @@ def create_api_app(
         return service.invoke("plex.playlists.recipes.delete", _operation_arguments(request))
 
     @app.post("/v1/plex/playlists/recipes/preview", tags=["plex"], dependencies=[secured])
-    def plex_playlists_recipes_preview(request: PlexRecipeRequest) -> dict[str, Any]:
+    def plex_playlists_recipes_preview(request: PlexRecipePreviewRequest) -> dict[str, Any]:
         """Preview both orders and, when selected, the key, tempo and Energy transitions."""
         return service.invoke("plex.playlists.recipes.preview", _operation_arguments(request))
 

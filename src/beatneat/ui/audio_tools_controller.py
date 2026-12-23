@@ -53,6 +53,7 @@ from beatneat.ui.repair_cleanup_controller import check_repair_cleanups
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_server_service import ToolServerService, ToolService
 from beatneat.ui.window_jobs import ITEM_LOOP, JobController, JobControls, WindowJob
+from beatneat.ui.write_access_question import SameClick
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
 
 if TYPE_CHECKING:
@@ -212,7 +213,14 @@ class AudioToolsController(JobController):
             return
         paths = tuple(Path(record.path) for record in records)
         if self._window.track_menu_controller.run_selected_on_server(
-            "library.integrity_audit", paths
+            "library.integrity_audit",
+            paths,
+            action="check the audio",
+            retry=SameClick(
+                self.audit_selected_audio,
+                self._window.library_actions_controller.selected_inventory_paths,
+                "Check audio",
+            ),
         ):
             return
         self._start_integrity_audit(records)
@@ -274,7 +282,15 @@ class AudioToolsController(JobController):
             return
         lease = window.writer_lease_controller
         holder = lease.tool_server_holder()
-        if holder is None and lease.change_refused(window._show_audio_integrity_status):
+        if holder is None and lease.change_refused(
+            window._show_audio_integrity_status,
+            action="repair final frames",
+            retry=SameClick(
+                self.repair_selected_truncated_frames,
+                self._window.library_actions_controller.selected_inventory_paths,
+                "Repair final frames",
+            ),
+        ):
             return
         actions = window.library_actions_controller
         count = actions.inventory_selection_count()
@@ -365,7 +381,9 @@ class AudioToolsController(JobController):
             if window.library_actions_controller.selected_inventory_paths() != prepared.requested:
                 window._show_audio_integrity_status(words.AUDIO_AUDIT_SELECTION_CHANGED())
                 return
-        elif lease.change_refused(window._show_audio_integrity_status):
+        elif lease.change_refused(
+            window._show_audio_integrity_status, action="repair final frames", ask=True
+        ):
             return
         self._frame_phase = "execute"
         preview_id = str(preview["preview_id"])
@@ -431,7 +449,15 @@ class AudioToolsController(JobController):
             return
         lease = window.writer_lease_controller
         holder = lease.tool_server_holder()
-        if holder is None and lease.change_refused(self._lossless_status):
+        if holder is None and lease.change_refused(
+            self._lossless_status,
+            action="repair audio",
+            retry=SameClick(
+                lambda: self._start_lossless_repair(kind),
+                self._window.library_actions_controller.selected_inventory_paths,
+                "Repair audio",
+            ),
+        ):
             return
         actions = window.library_actions_controller
         count = actions.inventory_selection_count()
@@ -631,7 +657,9 @@ class AudioToolsController(JobController):
         ):
             self._lossless_status(words.AUDIO_AUDIT_SELECTION_CHANGED())
             return False
-        return prepared.holder is not None or not lease.change_refused(self._lossless_status)
+        return prepared.holder is not None or not lease.change_refused(
+            self._lossless_status, action="repair audio", ask=True
+        )
 
     @Slot(object)
     def _on_frame_repair_finished(self, value: object) -> None:

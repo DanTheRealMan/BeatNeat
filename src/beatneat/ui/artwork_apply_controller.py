@@ -1742,6 +1742,9 @@ class ArtworkApplyController(JobController):
         menu = self._window.track_menu_controller
         if reason := menu.server_change_blocker("files"):
             self._window.review_page.cover_art_metadata_status.setText(reason)
+            self._window.writer_lease_controller.ask_to_write(
+                "undo the cover change", retry=self.undo_last_artwork_change
+            )
             return
         holder = self._window.writer_lease_controller.tool_server_holder()
         companions = CompanionCreationService(self._window._session_factory).undo_paths(

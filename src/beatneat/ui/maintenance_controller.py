@@ -777,6 +777,9 @@ class MaintenanceController(JobController):
             return False
         self._window.status_label.setText(reason)
         self._window.settings_controls.database_maintenance_status.setText(reason)
+        if restore:
+            # 0.9.7: while another program writes, the click asks whether to switch.
+            self._window.writer_lease_controller.ask_to_write("restore the database")
         return True
 
     def _blocked(self, status: Callable[[str], None] | None = None) -> bool:

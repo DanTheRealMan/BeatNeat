@@ -176,6 +176,8 @@ def test_the_recorded_restart_passes_the_command_and_the_token(
     starts = _record_starts(window)
 
     window.close()
+    # 0.9.7: the server starts on a background thread; the closed window waits for it later.
+    assert window.writer_lease_controller.wait_for_server_restart(10)
 
     [(command, options)] = starts.calls
     assert command.command[:2] == (sys.executable, "-c")
@@ -212,6 +214,7 @@ def test_a_failed_restart_is_a_banner_at_the_next_start(
     window = _take_over(qtbot, tmp_path, monkeypatch)
     _record_starts(window, RestartResult(False, reason="it exited at once (code 3)."))
     window.close()
+    assert window.writer_lease_controller.wait_for_server_restart(10)
     failure_file = tmp_path / "server-restart-failed.json"
     assert failure_file.is_file()
 

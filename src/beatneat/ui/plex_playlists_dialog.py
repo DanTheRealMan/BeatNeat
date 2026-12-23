@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -152,6 +153,73 @@ def _playlist_note(original: str) -> str:
         if original == message.text:
             return message()
     return original
+
+
+class _WarningRow(QWidget):
+    """0.9.7: a warning with its button beside it, or under the text when the row is too
+    narrow for both, so the button stays on screen in a narrow window. The row never asks for
+    more width than the button and a short line of text."""
+
+    _TEXT_MIN = 160
+    _TEXT_BESIDE = 280
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(10, 6, 10, 6)
+        self._grid.setColumnStretch(1, 1)
+        self._parts: tuple[QLabel, QLabel, QPushButton] | None = None
+        self._beside: bool | None = None
+
+    def set_parts(self, icon: QLabel, text: QLabel, button: QPushButton) -> None:
+        self._parts = icon, text, button
+        self._grid.addWidget(icon, 0, 0, Qt.AlignmentFlag.AlignTop)
+        self._grid.addWidget(text, 0, 1)
+        self._place(beside=True)
+
+    @property
+    def button_beside(self) -> bool:
+        return bool(self._beside)
+
+    def _fixed_width(self) -> int:
+        if self._parts is None:
+            return 0
+        icon, _text, _button = self._parts
+        margins = self._grid.contentsMargins()
+        spacing = max(0, self._grid.horizontalSpacing())
+        return margins.left() + margins.right() + icon.sizeHint().width() + spacing
+
+    def _place(self, *, beside: bool) -> None:
+        if self._parts is None or beside == self._beside:
+            return
+        self._beside = beside
+        button = self._parts[2]
+        self._grid.removeWidget(button)
+        if beside:
+            self._grid.addWidget(button, 0, 2, Qt.AlignmentFlag.AlignVCenter)
+        else:
+            self._grid.addWidget(button, 1, 1, Qt.AlignmentFlag.AlignLeft)
+        self.updateGeometry()
+
+    def minimumSizeHint(self) -> QSize:
+        hint = super().minimumSizeHint()
+        if self._parts is None:
+            return hint
+        button = self._parts[2].sizeHint().width()
+        return QSize(self._fixed_width() + max(self._TEXT_MIN, button), hint.height())
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        if self._parts is not None:
+            spacing = max(0, self._grid.horizontalSpacing())
+            needed = (
+                self._fixed_width()
+                + self._TEXT_BESIDE
+                + spacing
+                + self._parts[2].sizeHint().width()
+            )
+            self._place(beside=event.size().width() >= needed)
+        super().resizeEvent(event)
 
 
 class _PlaylistStatus(QLabel):
@@ -470,19 +538,19 @@ class PlexPlaylistsDialog(QDialog):
         content.addWidget(editor_scroll)
 
         comparison = QVBoxLayout()
-        self.warning = QWidget(self)
+        # 0.9.7: the button moves under the text when the row is narrow (_WarningRow).
+        self.warning = _WarningRow(self)
         self.warning.setObjectName("plexPlaylistWarning")
-        warning_row = QHBoxLayout(self.warning)
-        warning_row.setContentsMargins(10, 6, 10, 6)
         self.warning_icon = self._label("")
         self.warning_icon.setAccessibleName(words.RECIPE_EDITOR_WARNING())
-        warning_row.addWidget(self.warning_icon)
         self.warning_text = self._label("")
         self.warning_text.setAccessibleName(words.RECIPE_EDITOR_READ_NOTE())
-        warning_row.addWidget(self.warning_text, 1)
-        self.read_button = self._button(
-            warning_row, words.RECIPE_EDITOR_READ_BUTTON(), self._start_read
+        self.read_button = QPushButton(
+            words.RECIPE_EDITOR_READ_BUTTON(), self.warning, autoDefault=False
         )
+        self.read_button.setMinimumHeight(24)
+        self.read_button.clicked.connect(self._start_read)
+        self.warning.set_parts(self.warning_icon, self.warning_text, self.read_button)
         self.warning.hide()
         comparison.addWidget(self.warning)
         self.change_summary = self._label("")
@@ -799,13 +867,19 @@ class PlexPlaylistsDialog(QDialog):
 
         def work(progress: Progress) -> tuple[ToolService, Document]:
             service = saved or factory()
+            unsaved_preview = phase == "preview" and "recipe" in args
             if not isinstance(service, ToolServerService):
                 permits_write = getattr(service, "derived_writes_allowed", None)
-                if phase != "list" and callable(permits_write) and not permits_write():
+                if (
+                    phase != "list"
+                    and not unsaved_preview
+                    and callable(permits_write)
+                    and not permits_write()
+                ):
                     raise ValueError(catalog.render(words.RECIPE_EDITOR_WRITER_CHANGED))
                 service.operation_runs.background = True
             if (
-                phase == "save"
+                (phase == "save" or unsaved_preview)
                 and not args["recipe"].get("rule")
                 and not args["recipe"].get("track_ids")
             ):
@@ -1021,12 +1095,28 @@ class PlexPlaylistsDialog(QDialog):
         if reason := self._blocker():
             self.status.setText(reason)
             return
+        data = self._recipe_document()
+        if data is None:
+            return
+        self._invoke(
+            "save",
+            _OPERATIONS + "save",
+            {
+                "recipe": data,
+                "recipe_id": self.recipe.currentData(),
+            },
+        )
+
+    def _recipe_document(self) -> Document | None:
+        """The editor's current recipe (None: a field is invalid, said in the status line);
+        Save stores it and (0.9.7) Preview shows it before Save."""
+
         data: Document = {"name": self.name.text()}
         if self.target.currentData() == _FILE_TARGET:
             file_path = self.file_target.text().strip()
             if not Path(file_path).is_absolute() or Path(file_path).suffix.lower() != ".m3u":
                 self.status.setText(words.RECIPE_EDITOR_ABSOLUTE())
-                return
+                return None
             data["file_path"] = file_path
         else:
             data["playlist_key"] = self.target.currentData()
@@ -1070,7 +1160,7 @@ class PlexPlaylistsDialog(QDialog):
                 metadata = self.metadata_rules.rules()
             except ValueError as error:
                 self.status.setText(str(error))
-                return
+                return None
             if metadata:
                 data["rule"]["metadata"] = metadata
             for axis, (minimum, maximum) in self.range_fields.items():
@@ -1082,19 +1172,12 @@ class PlexPlaylistsDialog(QDialog):
                     self.status.setText(
                         words.RECIPE_PREVIEW_BOUNDS(axis=_AXES[axis]() if viewing_draft() else axis)
                     )
-                    return
+                    return None
                 del data["rule"][axis]
                 data["rule"][f"{axis}_range"] = bounds.model_dump(mode="json")
         else:
             data["track_ids"] = list(self._draft_ids)
-        self._invoke(
-            "save",
-            _OPERATIONS + "save",
-            {
-                "recipe": data,
-                "recipe_id": self.recipe.currentData(),
-            },
-        )
+        return data
 
     @property
     def _from_m3u(self) -> bool:
@@ -1166,7 +1249,18 @@ class PlexPlaylistsDialog(QDialog):
         if reason := self._blocker():
             self.status.setText(reason)
             return
-        self._invoke("preview", _OPERATIONS + "preview", {"recipe_id": self.recipe.currentData()})
+        recipe_id = self.recipe.currentData()
+        if recipe_id and not self._dirty:
+            self._invoke("preview", _OPERATIONS + "preview", {"recipe_id": recipe_id})
+            return
+        # 0.9.7: the unsaved rules, previewed as they are (as edits of the saved recipe when
+        # there is one); nothing is saved.
+        data = self._recipe_document()
+        if data is not None:
+            arguments: Document = {"recipe": data}
+            if recipe_id:
+                arguments["recipe_id"] = recipe_id
+            self._invoke("preview", _OPERATIONS + "preview", arguments)
 
     def _preview_delete(self) -> None:
         if report_blocker(self._playlist_busy_reason(), self.status.setText):
@@ -1717,7 +1811,10 @@ class PlexPlaylistsDialog(QDialog):
             # The attention style (amber is only for controls that change files).
             self.warning_icon.setPixmap(state_glyph_pixmap("warning", QColor(tokens["text2"]), 18))
             if unindexed:
-                text = words.RECIPE_PREVIEW_UNREAD(n=unindexed)
+                # 0.9.7: the warning names the button beside it.
+                text = words.RECIPE_PREVIEW_UNREAD(
+                    n=unindexed, button=words.RECIPE_EDITOR_READ_BUTTON()
+                )
             else:
                 text = words.RECIPE_PREVIEW_MISSING_ORDER(n=missing_order_tags)
             self.warning_text.setText(text)
@@ -1730,6 +1827,9 @@ class PlexPlaylistsDialog(QDialog):
             self.status.setText(f"{result['file_path']}\n{_playlist_note(result['note'])}")
         else:
             self.status.clear()
+        if result.get("unsaved"):
+            # 0.9.7: a preview of unsaved rules can't be applied: Save, then Preview again.
+            self.status.setText(words.RECIPE_EDITOR_UNSAVED_PREVIEW())
 
     def _layout_orders(self) -> None:
         measured = self._preview.get("order_summary") is not None
@@ -1915,7 +2015,7 @@ class PlexPlaylistsDialog(QDialog):
             reason,
             enabled=bool(self.m3u.source and self.m3u.name.text().strip())
             if m3u
-            else bool(self.recipe.currentData()) and not self._dirty,
+            else bool(self.recipe.currentData() or self.name.text().strip()),
         )
         blocked = self.m3u.blocked if m3u and self._preview else ""
         self.create_reason.setText(blocked)

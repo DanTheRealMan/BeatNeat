@@ -71,7 +71,7 @@ from beatneat.domain.why import WhyDocument, WhyReviewReason, WhySource
 from beatneat.messages import display_date, display_number, viewing_draft
 from beatneat.providers.lastfm_top_tags import lastfm_tags_attribution_ready
 from beatneat.ui import review_messages as review_text
-from beatneat.ui.action_availability import waits_for
+from beatneat.ui.action_availability import set_action_blocker, waits_for
 from beatneat.ui.desktop_writer import review_status_words
 from beatneat.ui.join_status import display_cue
 from beatneat.ui.recognition_evidence import AUDD_EVIDENCE_LABEL, recognition_evidence_text
@@ -104,6 +104,7 @@ from beatneat.ui.window_text import (
     format_duration_mentions,
     safe_status_error,
 )
+from beatneat.ui.write_access_question import SameClick
 
 if TYPE_CHECKING:
     from beatneat.db.recognition_repository import RecognitionEvidence
@@ -133,6 +134,9 @@ def _written_proposal_hint(item: ReviewQueueItem) -> str:
     if not item.apply_undone:
         return "Applied"
     return "Undone · This proposal is closed. Choose More > Research again for a fresh check."
+
+
+_ACOUSTID = "contribute to AcoustID"
 
 
 class ReviewSelectionController(WindowController):
@@ -463,11 +467,17 @@ class ReviewSelectionController(WindowController):
         album_action.setEnabled(selected == 1)
         action = self._window.review_page.acoustid_contribution_action
         action.setVisible(self._window._user_settings.acoustid_contributions_enabled)
-        action.setEnabled(
-            selected == 1
-            and not self._window._safe_mode
-            and self._window.database_writer_state == "ready"
+        writes = self._window.database_writer_state == "ready"
+        read_only = (
+            None if writes else self._window.writer_lease_controller.read_only_reason_for(_ACOUSTID)
         )
+        enabled = (
+            selected == 1 and not self._window._safe_mode and (writes or read_only is not None)
+        )
+        # 0.9.7 (owner ruling): only read-only: clickable, the click asks, and it says why.
+        why = read_only if enabled and read_only is not None else ""
+        set_action_blocker(action, why, enabled=enabled)
+        action.setStatusTip(why)
 
     @Slot()
     def open_album_review(self, first_of_several: bool = False) -> None:
@@ -487,7 +497,8 @@ class ReviewSelectionController(WindowController):
         def approve_blocker(tracks: tuple[Path, ...]) -> str | None:
             if queue.review_refresh_holds():
                 return REVIEW_REFRESH_HOLD_TEXT
-            return window.reviewer_decisions_controller.review_decision_blocker(tracks)
+            # Only at the album dialog's clicks (approve, preview, apply): it asks.
+            return window.reviewer_decisions_controller.review_decision_blocker(tracks, ask=True)
 
         def write_blocker(tracks: tuple[Path, ...]) -> str | None:
             return approve_blocker(tracks) or (
@@ -761,6 +772,20 @@ class ReviewSelectionController(WindowController):
     @Slot()
     def open_acoustid_contribution(self) -> None:
         window = self._window
+        page = window.review_page
+        if (
+            window._user_settings.acoustid_contributions_enabled
+            and not window._safe_mode
+            and window.writer_lease_controller.ask_to_write(
+                _ACOUSTID,
+                retry=SameClick(
+                    self.open_acoustid_contribution,
+                    window.library_actions_controller.selected_review_paths,
+                    page.acoustid_contribution_action.text().replace("&", ""),
+                ),
+            )
+        ):
+            return
         if (
             not window._user_settings.acoustid_contributions_enabled
             or window._safe_mode

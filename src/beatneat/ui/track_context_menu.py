@@ -62,6 +62,7 @@ from beatneat.ui.action_icons import (
     install_menu_painting,
     mark_write_action,
 )
+from beatneat.ui.write_access_question import ReadOnlyReason
 
 
 class TrackGroup(IntEnum):
@@ -222,14 +223,22 @@ def mirror(
 
 # A provider of the reason changes are refused now (``None``: they may run), per kind.
 Blocker = Callable[[Changes], str | None]
+# 0.9.7 (owner ruling): asks whether to switch this window to writing for ``action`` (True when
+# it asked; False when this window may write by now).
+Ask = Callable[[str], bool]
 
 
 def _no_blocker(_changes: Changes) -> str | None:
     return None
 
 
-def item_state(item: TrackMenuItem, count: int, blocker: Blocker) -> tuple[bool, str]:
-    """Whether the item may run for ``count`` tracks, and its tooltip (why, when it may not)."""
+def item_state(
+    item: TrackMenuItem, count: int, blocker: Blocker, *, asks: bool = False
+) -> tuple[bool, str]:
+    """Whether the item may run for ``count`` tracks, and its tooltip (why, when it may not).
+
+    0.9.7 (owner ruling): with ``asks``, an item whose only reason is that this window is
+    read-only (a ``ReadOnlyReason``) stays enabled; its click asks to switch to writing."""
 
     if count == 0 and item.requires_selection:
         return False, words.LIBRARY_MENU_SOME()
@@ -238,6 +247,8 @@ def item_state(item: TrackMenuItem, count: int, blocker: Blocker) -> tuple[bool,
     if item.changes != "nothing":
         refused = (item.writer_blocker or blocker)(item.changes)
         if refused:
+            if asks and isinstance(refused, ReadOnlyReason):
+                return item.enabled, refused
             return False, refused
     tooltip = item.tooltip
     if not item.enabled and not tooltip:
@@ -251,8 +262,10 @@ def build_track_menu(
     *,
     blocker: Blocker | None = None,
     status: Callable[[str], None] | None = None,
+    ask: Ask | None = None,
 ) -> QMenu:
-    """The menu for one selection: its groups in order, a line between groups."""
+    """The menu for one selection: its groups in order, a line between groups (``ask``: an item
+    blocked only because this window is read-only asks at its click, 0.9.7)."""
 
     refuse = blocker or _no_blocker
     menu = QMenu(parent)
@@ -275,15 +288,15 @@ def build_track_menu(
             submenu.menuAction().setObjectName(f"{ACTION_PREFIX}{item.key}")
             submenu.menuAction().setProperty("trackGroup", item.group.name.lower())
             submenu.menuAction().setProperty("changes", item.changes)
-            enabled, tooltip = item_state(item, spec.count, refuse)
+            enabled, tooltip = item_state(item, spec.count, refuse, asks=ask is not None)
             submenu.setEnabled(enabled)
             if tooltip:
                 submenu.menuAction().setToolTip(tooltip)
                 submenu.menuAction().setStatusTip(tooltip)
             for child in item.children:
-                _add_action(submenu, child, spec.count, refuse)
+                _add_action(submenu, child, spec.count, refuse, ask)
             continue
-        _add_action(menu, item, spec.count, refuse)
+        _add_action(menu, item, spec.count, refuse, ask)
     if status is not None:
 
         def hovered(action: QAction) -> None:
@@ -331,7 +344,9 @@ def item_icon(item: TrackMenuItem) -> QIcon:
     return action_icon(key) if key is not None else QIcon()
 
 
-def _add_action(menu: QMenu, item: TrackMenuItem, count: int, refuse: Blocker) -> QAction:
+def _add_action(
+    menu: QMenu, item: TrackMenuItem, count: int, refuse: Blocker, ask: Ask | None = None
+) -> QAction:
     words = item.text.replace("&", "&&")
     if item.shortcut:
         # After a tab, Qt shows the words as the item's key; nothing is bound here.
@@ -341,11 +356,19 @@ def _add_action(menu: QMenu, item: TrackMenuItem, count: int, refuse: Blocker) -
     action.setProperty("trackGroup", item.group.name.lower())
     action.setProperty("changes", item.changes)
     _mark(action, item)
-    enabled, tooltip = item_state(item, count, refuse)
+    enabled, tooltip = item_state(item, count, refuse, asks=ask is not None)
     action.setEnabled(enabled)
     if tooltip:
         action.setToolTip(tooltip)
         action.setStatusTip(tooltip)
+    if ask is not None and isinstance(tooltip, ReadOnlyReason):
+        # 0.9.7: the click asks (only); once this window writes, the item is clicked again.
+        def asked(_checked: bool = False, run: Callable[[], object] = item.trigger) -> None:
+            if not ask(tooltip.action):
+                run()
+
+        action.triggered.connect(asked)
+        return action
     action.triggered.connect(lambda _checked=False, run=item.trigger: run())
     return action
 
@@ -401,6 +424,7 @@ class TrackMenuInstaller(QObject):
         *,
         blocker: Blocker | None = None,
         status: Callable[[str], None] | None = None,
+        ask: Ask | None = None,
     ) -> None:
         super().__init__(widget)
         self.setObjectName(f"{widget.objectName() or 'list'}TrackMenu")
@@ -408,6 +432,7 @@ class TrackMenuInstaller(QObject):
         self._provider = provider
         self._blocker = blocker
         self._status = status
+        self._ask = ask
         self.menu: QMenu | None = None
         # What the last menu was built from (tests and the tour read it).
         self.spec: TrackMenuSpec | None = None
@@ -472,7 +497,9 @@ class TrackMenuInstaller(QObject):
         self.spec = spec
         if self.menu is not None and shiboken6.isValid(self.menu):
             self.menu.deleteLater()
-        self.menu = build_track_menu(spec, self._widget, blocker=self._blocker, status=self._status)
+        self.menu = build_track_menu(
+            spec, self._widget, blocker=self._blocker, status=self._status, ask=self._ask
+        )
         return self.menu
 
     def open_at(self, global_position: QPoint) -> QMenu | None:
@@ -488,10 +515,11 @@ def install_track_menu(
     *,
     blocker: Blocker | None = None,
     status: Callable[[str], None] | None = None,
+    ask: Ask | None = None,
 ) -> TrackMenuInstaller:
     """Give ``widget`` the track menu; ``provider`` says what it holds for the selection now."""
 
-    return TrackMenuInstaller(widget, provider, blocker=blocker, status=status)
+    return TrackMenuInstaller(widget, provider, blocker=blocker, status=status, ask=ask)
 
 
 __all__ = [

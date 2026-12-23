@@ -2266,6 +2266,8 @@ class SettingsControls(WindowController):
             lambda: self._window.hand_writing_to_server(),
             lambda: self._window.take_over_writing(),
             lambda: self._window.writer_lease_controller.check_writer_server(),
+            # 0.9.7: Give writing back, after Take over writing.
+            give_back=lambda: self._window.writer_lease_controller.give_writing_back(),
         )
         self.writer_handover_row.add_rows(form)
         # 0.8.62 (T0913): Review in a browser (ui/browser_review_settings.py).

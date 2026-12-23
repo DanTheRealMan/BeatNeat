@@ -30,6 +30,11 @@ te indica dónde está. Si usaste «Renombrar» más tarde para mover las últim
 a esa carpeta, deshaz primero ese cambio para que conserven su carátula. El Modo
 automático también puede pedirte que deshagas ese cambio antes de deshacer «Aplicar».
 
+Si el cambio de nombre movió la carátula con las últimas canciones del álbum, al
+deshacerlo la carátula vuelve a su sitio. La vista previa muestra hasta tres canciones
+del álbum que llegaron después y quedarían sin carátula. También indica adónde vuelve
+la imagen.
+
 **Cuando dos álbumes necesitan la misma carpeta.** Supongamos que las canciones de
 *Coastlines* están en la carpeta *Piers*. «Renombrar» y «Aplicar lote» pueden sacarlas
 de allí con su carátula y poner en su lugar las canciones de *Piers*. Si otra carátula

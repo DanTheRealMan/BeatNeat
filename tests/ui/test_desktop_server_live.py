@@ -221,16 +221,15 @@ def test_read_only_desktop_syncs_checks_and_applies_and_undoes_through_http(
             assert not desktop_writes
             assert writer.holder_record is not None and writer.holder_record.holder == lease.holder
 
-            def forbidden_specialty(*_args, **_kwargs):
-                pytest.fail("An unrouted tool opened with a read-only desktop.")
-
-            monkeypatch.setattr(window.tools_wiring, "show_research_page", forbidden_specialty)
-            window.tools_wiring.open_tool_window("research")
-            assert window.status_label.text() == (
-                "This window is read-only while the automation server writes. "
-                "Take over writing to run this tool."
+            # 0.9.7: Research opens read-only beside the server (its runs go to the server);
+            # it no longer refuses to open with a status line.
+            opened: list[str] = []
+            monkeypatch.setattr(
+                window.tools_wiring, "show_research_page", lambda *_args: opened.append("x")
             )
-            assert "Take over writing" in window.status_label.text()
+            window.tools_wiring.open_tool_window("research")
+            assert opened == ["x"]
+            assert "Take over writing to run this tool" not in window.status_label.text()
         finally:
             if window is not None:
                 window.close()

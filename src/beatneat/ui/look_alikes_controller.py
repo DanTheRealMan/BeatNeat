@@ -98,6 +98,7 @@ from beatneat.ui.window_text import (
     format_duration_mentions,
     safe_status_error,
 )
+from beatneat.ui.write_access_question import SameClick
 from beatneat.ui.write_confirmation import confirm_write
 
 if TYPE_CHECKING:
@@ -679,15 +680,27 @@ class LookAlikesController(JobController):
         self._window._playback_surface = "duplicates"
         self._window._desktop_playback().switch_copy(path, members)
 
-    def _duplicate_write_refusal(self) -> str | None:
-        """Why a duplicate removal may not start now (None: it may)."""
+    def _duplicate_write_refusal(
+        self,
+        action: str = "remove copies",
+        *,
+        ask: bool,
+        retry: Callable[[], None] | None = None,
+    ) -> str | None:
+        """Why a duplicate write may not start now (None: it may). 0.9.7 (owner ruling): at a
+        click (``ask``) a read-only refusal also asks whether to switch this window to writing
+        (``retry``: what starts again once it writes); a check that only reads the reason
+        passes ``ask=False``. A duplicate write runs only in this window (never on the
+        automation server), so it asks while the server writes too."""
 
         if self._window._safe_mode:
             return "Safe Mode does not permit media-file changes."
         if blocking := self._window._blocking_job_key(ignore_identification=True):
             return waits_for(blocking)
         refused: list[str] = []
-        self._window.writer_lease_controller.change_refused(refused.append, action="remove copies")
+        self._window.writer_lease_controller.change_refused(
+            refused.append, action=action, ask=ask, retry=retry
+        )
         return next(iter(refused), None)
 
     def _open_duplicate_tool(self, key: str) -> None:
@@ -1117,7 +1130,7 @@ class LookAlikesController(JobController):
     @Slot()
     def _apply_removal_preview(self) -> None:
         preview = self._removal_preview
-        if preview is None or not self._removal_preview_current(preview):
+        if preview is None or not self._removal_preview_current(preview, asked=True):
             return
         answer = QMessageBox.question(
             self._window,
@@ -1131,11 +1144,14 @@ class LookAlikesController(JobController):
         if answer != QMessageBox.StandardButton.Yes:
             self._clear_removal_preview()
             preview.declined()
-        elif self._removal_preview_current(preview):
+        elif self._removal_preview_current(preview, asked=True):
             self._clear_removal_preview()
             preview.confirmed()
 
-    def _removal_preview_current(self, preview: _RemovalPreview) -> bool:
+    def _removal_preview_current(self, preview: _RemovalPreview, *, asked: bool = False) -> bool:
+        """Whether the previewed removal may start now. ``asked``: the user clicked it, so a
+        refusal while another program writes also asks whether to switch this window to
+        writing (0.9.7); the preview stays, and starts again once this window writes."""
         if self._look_alikes_runner.busy:
             self._clear_removal_preview()
             self.set_duplicate_operation_status("Wait for the current audit and preview again.")
@@ -1146,7 +1162,14 @@ class LookAlikesController(JobController):
                 "Recovery options changed. Preview the removal again."
             )
             return False
-        if reason := self._duplicate_write_refusal():
+        if reason := self._duplicate_write_refusal(
+            ask=asked,
+            retry=SameClick(
+                self._apply_removal_preview, lambda: self._removal_preview, "Remove copies"
+            )
+            if asked
+            else None,
+        ):
             self.set_duplicate_operation_status(reason)
             return False
         return True

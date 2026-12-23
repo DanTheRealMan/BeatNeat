@@ -321,6 +321,10 @@ def test_full_auto_provider_lane_waits_and_retries_after_mid_window_cooldown(
     assert processor.paths == [path]
     assert sleep_calls == [1.0]
     assert any("recovery wait active" in item.message for item in progress)
+    # 0.9.7: readers go by the kind, never by these words.
+    assert {item.kind for item in progress if "recovery wait active" in item.message} == {
+        "provider_recovery_wait"
+    }
 
 
 def test_full_auto_provider_lane_uses_independent_sources_after_bounded_recovery_wait(
@@ -365,6 +369,9 @@ def test_full_auto_provider_lane_uses_independent_sources_after_bounded_recovery
     assert processor.paths == [path]
     assert sleep_calls == [1.0, 1.0]
     assert any("recovery budget exhausted" in item.message for item in progress)
+    assert {item.kind for item in progress if "recovery budget exhausted" in item.message} == {
+        "provider_recovery_exhausted"
+    }
     wait_messages = [item.message for item in progress if "recovery wait active" in item.message]
     assert wait_messages
     assert all("at most 2s" in message or "at most 1s" in message for message in wait_messages)

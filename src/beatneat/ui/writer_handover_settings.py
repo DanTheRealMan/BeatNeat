@@ -4,8 +4,9 @@ Beside the take-over's times, a row says who writes the library database now (th
 automation server, another process) and offers **Hand writing to the server…** (this window
 writes beside a read-only automation server, ``ui/writer_handover.py``) and **Take over
 writing…** (this window is read-only beside the automation server, ``ui/writer_takeover.py``).
-It holds no setting; the window's writer controller (``ui/writer_lease_controller.py``) keeps it
-current.
+0.9.7: **Give writing back** (this window took writing over, and the server it stopped is not
+running) starts that server again and hands writing to it. It holds no setting; the window's
+writer controller (``ui/writer_lease_controller.py``) keeps it current.
 """
 
 from __future__ import annotations
@@ -32,6 +33,8 @@ class WriterHandoverRow:
         hand_over: Callable[[], object],
         take_over: Callable[[], object],
         check_server: Callable[[], object],
+        *,
+        give_back: Callable[[], object] = lambda: None,
     ) -> None:
         self.actions = QWidget()
         self.actions.setObjectName("writerHandoverActions")
@@ -44,7 +47,14 @@ class WriterHandoverRow:
         self.status.setWordWrap(True)
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         set_search_terms(
-            self.status, "writing", "writer", "hand over", "take over", "server", "read-only"
+            self.status,
+            "writing",
+            "writer",
+            "hand over",
+            "take over",
+            "give back",
+            "server",
+            "read-only",
         )
         layout.addWidget(self.status, 1)
         self.hand_over_button = QPushButton(HAND_OVER_TEXT)
@@ -68,15 +78,30 @@ class WriterHandoverRow:
         )
         self.take_over_button.clicked.connect(take_over)
         layout.addWidget(self.take_over_button)
+        self.give_back_button = QPushButton("Give writing back")
+        self.give_back_button.setObjectName("giveWritingBackSettingsButton")
+        self.give_back_button.setToolTip(
+            "Start the background server this window took writing from again, and let it write "
+            "(offered after Take over writing, while that server is stopped)."
+        )
+        self.give_back_button.clicked.connect(give_back)
+        layout.addWidget(self.give_back_button)
         self.show_state(WRITING_HERE, can_hand_over=False, can_take_over=False)
 
     def add_rows(self, form: QFormLayout) -> None:
         form.addRow(ROW_LABEL, self.actions)
 
     def show_state(
-        self, text: str, *, can_hand_over: bool, can_take_over: bool, can_check: bool = False
+        self,
+        text: str,
+        *,
+        can_hand_over: bool,
+        can_take_over: bool,
+        can_check: bool = False,
+        can_give_back: bool = False,
     ) -> None:
         self.status.setText(text)
         self.hand_over_button.setVisible(can_hand_over)
         self.take_over_button.setVisible(can_take_over)
         self.check_button.setVisible(can_check)
+        self.give_back_button.setVisible(can_give_back)

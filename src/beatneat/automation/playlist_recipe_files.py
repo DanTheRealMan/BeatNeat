@@ -155,6 +155,11 @@ class FilePlaylistRecipes:
             },
         )
 
+    def look(self, recipe: SavedPlaylistRecipe) -> dict[str, Any]:
+        """0.9.7: the preview of unsaved rules: the same report, nothing stored."""
+
+        return self._plan(recipe)[2]
+
     def preview(self, recipe: SavedPlaylistRecipe, begin_write: BeginWrite) -> dict[str, Any]:
         plan, _data, report = self._plan(recipe)
         if plan is None or report["status"] != "ready":

@@ -432,7 +432,7 @@ class ToolWriteRoute:
         cls, lease: WriterLeaseController | None, show: Callable[[str], None]
     ) -> ToolWriteRoute | None:
         holder = lease.tool_server_holder() if lease is not None else None
-        if holder is None and lease is not None and lease.change_refused(show):
+        if holder is None and lease is not None and lease.change_refused(show, ask=True):
             return None
         return cls(lease, holder)
 
@@ -458,7 +458,7 @@ class ToolWriteRoute:
         if self.lease is None:
             return True
         if self.holder is None:
-            return not self.lease.change_refused(show)
+            return not self.lease.change_refused(show, ask=True)
         if self.lease.tool_server_holder() != self.holder:
             show("The database writer changed. Preview again.")
             return False

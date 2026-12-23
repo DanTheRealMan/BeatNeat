@@ -62,11 +62,13 @@ class _Shell:
 class _Lease:
     def __init__(self, refusal: str | None) -> None:
         self.refusal = refusal
+        self.asked: list[dict[str, Any]] = []
 
-    def change_refused(self, show: Any) -> bool:
+    def change_refused(self, show: Any, **options: Any) -> bool:
         if self.refusal is None:
             return False
         show("Not started · " + self.refusal)
+        self.asked.append(options)  # 0.9.7: the click asks whether to switch to writing
         return True
 
 
@@ -149,6 +151,8 @@ def test_a_read_only_window_refuses_both_choices(qtbot: Any) -> None:
     refused = window.banners.banner("problem:The repair cleanup did not start")
     assert refused is not None and "another program holds the writer" in refused.text()
     assert window.banners.banner(REPAIR_CLEANUP_KEY) is not None
+    lease = window.writer_lease_controller
+    assert [options.get("ask") for options in lease.asked] == [True, True]
 
 
 def _surface_window(checks: list[str]) -> SimpleNamespace:

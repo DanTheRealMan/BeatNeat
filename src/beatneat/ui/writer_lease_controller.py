@@ -28,14 +28,17 @@ ended. Closing the window waits for a hand-over that has started.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from time import monotonic_ns
+from time import monotonic, monotonic_ns, sleep
 from typing import TYPE_CHECKING, Final
 
+import shiboken6
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
@@ -50,6 +53,7 @@ from beatneat.automation.desktop_server import (
     local_api_holder,
 )
 from beatneat.automation.server_restart import (
+    RestartCommand,
     RestartResult,
     manual_start_hint,
     record_failure,
@@ -77,6 +81,18 @@ from beatneat.ui.home_recovery import ServerRecovery, failed_checks_line, server
 from beatneat.ui.repair_cleanup_controller import check_repair_cleanups
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.window_controller import WindowController
+from beatneat.ui.write_access_question import (
+    GONE,
+    NOW_QUIET_TEXT,
+    NOW_RUNNING_TEXT,
+    WAIT_SWITCH_TEXT,
+    ReadOnlyReason,
+    SameClick,
+    WriteAccessAsk,
+    WriteAccessDialogs,
+    ask_at_click,
+    read_targets,
+)
 from beatneat.ui.writer_handover import (
     HAND_OVER_TEXT,
     HANDOVER_STAGES,
@@ -109,7 +125,12 @@ from beatneat.ui.writer_takeover import (
     take_over_from_server,
     takeover_route,
 )
-from beatneat.ui.writer_takeover_dialog import WriterTakeoverDialog, WriterTakeoverProgressDialog
+from beatneat.ui.writer_takeover_dialog import (
+    TakeoverChoice,
+    WriterTakeoverDialog,
+    WriterTakeoverProgressDialog,
+    switch_details,
+)
 
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
@@ -119,6 +140,8 @@ if TYPE_CHECKING:
 # 0.7.80: the two background tasks of "Take over writing…" (the status read, then the take-over).
 _TAKEOVER_CHECK = "writer_takeover_check"
 _MANUAL_CHECK = "writer_status_only"
+# 0.9.7: the status read before the question at a click (one box: it names the server's work).
+_ASK_CHECK = "writer_status_before_question"
 _REVIEW_OUTCOMES = {
     label.text: label
     for label in (
@@ -164,6 +187,53 @@ _WORK_INPUT: Final = frozenset(
         QEvent.Type.Wheel,
     }
 )
+# 0.9.7: Give writing back (start the server this window drained, then hand writing to it):
+# how long the started server has to answer, and how often the window looks for it meanwhile.
+GIVE_BACK_TEXT: Final = "Give writing back"
+GIVE_BACK_ANSWER_SECONDS: Final = 90.0
+GIVE_BACK_POLL_SECONDS: Final = 0.5
+_GIVE_BACK_RUN = "writer_give_back"
+GIVING_BACK_CHIP: Final = "Giving back…"
+GIVE_BACK_DETAIL: Final = (
+    "This window writes the library database. It took writing over from the background server, "
+    f"which is stopped; {GIVE_BACK_TEXT} starts it again and lets it write."
+)
+# 0.9.7: what the closing window says at once when it starts the server it drained again.
+CLOSING_HANDBACK_TEXT: Final = "Closing: handing writing back to the background server…"
+
+
+@dataclass(frozen=True, slots=True)
+class _PendingWrite:
+    """0.9.7: the action that asked to switch this window to writing; it starts again once a
+    take-over has made this window write (``None``: the user starts it again)."""
+
+    action: str
+    retry: Callable[[], None] | None
+    # What was clicked (``SameClick.targets`` read at the click), compared before the retry.
+    clicked: object = None
+
+    @property
+    def button(self) -> str:
+        retry = self.retry
+        return retry.button if isinstance(retry, SameClick) else self.action
+
+
+def _pending(action: str, retry: Callable[[], None] | None) -> _PendingWrite:
+    owner = getattr(retry, "__self__", None)
+    if (
+        retry is not None
+        and not isinstance(retry, SameClick)
+        and isinstance(owner, QWidget)
+        and owner.isWindow()
+    ):
+        # A dialog's own button: it starts again only while that dialog is still open.
+        retry = SameClick(retry, partial(_open_window, owner), action)
+    clicked = read_targets(retry.targets) if isinstance(retry, SameClick) else None
+    return _PendingWrite(action, retry, clicked)
+
+
+def _open_window(window: QWidget) -> object:
+    return window.isVisible()  # RuntimeError (``GONE``) once it was deleted
 
 
 class WriterLeaseController(WindowController):
@@ -242,6 +312,40 @@ class WriterLeaseController(WindowController):
         self._handover_target: WaitingServerFound | None = None
         self._handover_dialog: WriterHandoverProgressDialog | None = None
         self._handover_progress = ""
+        # 0.9.7 (owner ruling 21 Dec 2026): a click that needs writing while this window is
+        # read-only asks whether to switch to writing (ui/write_access_question.py); the action
+        # that asked starts again once a take-over made this window write (tests replace the
+        # dialogs).
+        self.write_access_dialogs: type[WriteAccessDialogs] = WriteAccessDialogs
+        self._write_question: QMessageBox | None = None
+        self._after_takeover: _PendingWrite | None = None
+        # 0.9.7: the click whose question waits for the server's status read.
+        self._asking: _PendingWrite | None = None
+        # 0.9.7 review: a click asks once, even when two checks of that click ask.
+        self._asked_this_event = False
+        # 0.9.7: Give writing back: the server this window drained is started again and, once
+        # it answers, writing is handed to it (the hand-over below).
+        self._give_back_runner = TaskRunner(self._window)
+        self._give_back_runner.succeeded.connect(self._on_give_back_found)
+        self._give_back_runner.failed.connect(self._on_give_back_failed)
+        self._give_back_runner.progress.connect(self._on_give_back_progress)
+        self._give_back_stop = False
+        self._give_back_lock = threading.Lock()
+        # 0.9.7 review: the close during a give-back's start (its worker records a failure for
+        # the next start), the start's result, and the end of the start (the close waits).
+        self._give_back_closing = False
+        self._give_back_start_result: RestartResult | None = None
+        self._give_back_start_done = threading.Event()
+        self._give_back_start_done.set()
+        # The drained server until the give-back's worker starts it (the close starts it else).
+        self._give_back_drained: DrainedServer | None = None
+        # The server a running give-back starts (kept for the close when its start fails).
+        self._give_back_target: DrainedServer | None = None
+        self._give_back_dialog: WriterHandoverProgressDialog | None = None
+        self._give_back_progress = ""
+        self.give_back_answer_seconds = GIVE_BACK_ANSWER_SECONDS
+        # 0.9.7: the closing window's start of the drained server (begin_close_handback).
+        self._restart_thread: threading.Thread | None = None
 
     def shutdown(self) -> None:
         """The window is closing: start the automation API server it drained again."""
@@ -259,15 +363,104 @@ class WriterLeaseController(WindowController):
         application = QApplication.instance()
         if application is not None:
             application.removeEventFilter(self)
+        # 0.9.7: a Give writing back that waits for its server ends (the close below starts the
+        # server it had not started yet); an open question at a click is answered No.
+        with self._give_back_lock:
+            self._give_back_stop = True
+            self._give_back_closing = True
+            waiting, self._give_back_drained = self._give_back_drained, None
+            ended = self._give_back_start_result
+        target, self._give_back_target = self._give_back_target, None
+        self._give_back_runner.discard()
+        self._close_give_back_dialog()
+        if waiting is not None and self.drained_server is None:
+            self.drained_server = waiting  # its worker had not started it yet
+        elif (
+            ended is not None
+            and not ended.started
+            and target is not None
+            and self.drained_server is None
+        ):
+            # Its start failed before the close and the window had not said so yet: the close
+            # starts it once more (and records a failure for the next start).
+            self.drained_server = target
+        # A start still running records its own failure for the next start (its worker); the
+        # app waits for it (``wait_for_server_restart``).
+        self._after_takeover = None
+        self._asking = None
+        question, self._write_question = self._write_question, None
+        if question is not None:
+            with suppress(RuntimeError):
+                question.close()
+        self.begin_close_handback()
+
+    def begin_close_handback(self) -> bool:
+        """The close is allowed: start the server this window drained again (0.8.20).
+
+        0.9.7: the window says at once that it hands writing back, and the server starts on a
+        background thread (its start and the check that it did not exit at once took about two
+        seconds on the GUI thread, with no sign of life); ``wait_for_server_restart`` waits for
+        it after the window has gone. True when a start began."""
+
         drained, self.drained_server = self.drained_server, None
-        if drained is not None:
-            self.restart_drained_server(drained)
+        if drained is None:
+            return False
+        command = self._restart_command(drained, on_close=True)
+        if command is None:
+            return False
+        status = self._window.status_label
+        status.setText(CLOSING_HANDBACK_TEXT)
+        with suppress(RuntimeError):
+            status.repaint()  # shown now: the close goes on in this same event
+        data_dir = self._data_dir()
+        playback_token = self._playback_token(drained)
+        thread = threading.Thread(
+            target=self._start_drained,
+            args=(drained, command, playback_token, data_dir),
+            name="beatneat-server-restart",
+        )
+        thread.start()
+        self._restart_thread = thread
+        return True
 
-    def restart_drained_server(self, drained: DrainedServer) -> RestartResult | None:
-        """Start ``drained`` again (``restart_drained_server_on_close``); ``None`` when it was
-        not started (left stopped by the setting, still running, or its command is unknown)."""
+    def wait_for_server_restart(self, timeout: float | None = None) -> bool:
+        """Wait for the start ``begin_close_handback`` began, and for a Give writing back's
+        start the close interrupted (after the event loop, so a failure is recorded for the
+        next start); True when none runs any more."""
 
-        if self._window._user_settings.restart_drained_server_on_close != "restart":
+        deadline = None if timeout is None else monotonic() + timeout
+        thread = self._restart_thread
+        if thread is not None:
+            thread.join(timeout)
+            if thread.is_alive():
+                return False
+        # 0.9.7 review: a Give writing back whose start was running when the window closed.
+        left = None if deadline is None else max(0.0, deadline - monotonic())
+        return self._give_back_start_done.wait(left)
+
+    def restart_drained_server(
+        self, drained: DrainedServer, *, on_close: bool = True
+    ) -> RestartResult | None:
+        """Start ``drained`` again; ``None`` when it was not started (left stopped by the
+        setting, still running, or its command is unknown). ``on_close``: the window closes
+        (``restart_drained_server_on_close`` applies, and a failure is recorded for the next
+        start); otherwise Give writing back asked for it (0.9.7)."""
+
+        command = self._restart_command(drained, on_close=on_close)
+        if command is None:
+            return None
+        return self._start_drained(
+            drained,
+            command,
+            self._playback_token(drained),
+            self._data_dir() if on_close else None,
+        )
+
+    def _restart_command(self, drained: DrainedServer, *, on_close: bool) -> RestartCommand | None:
+        """Whether ``drained`` is to be started (GUI thread): its command line, else ``None``
+        with the reason recorded (and, at a close, how to start it by hand)."""
+
+        if on_close and self._window._user_settings.restart_drained_server_on_close != "restart":
             diagnostic_event("server_restart", outcome="left", reason="setting")
             return None
         process_id = drained.holder.process_id
@@ -288,13 +481,24 @@ class WriterLeaseController(WindowController):
             return None
         command = drained.command
         if command is None:
-            self._ask_to_start_by_hand(drained)
+            if on_close:
+                self._ask_to_start_by_hand(drained)
             diagnostic_event("server_restart", outcome="unknown_command")
             return None
+        return command
+
+    def _start_drained(
+        self,
+        drained: DrainedServer,
+        command: RestartCommand,
+        playback_token: str | None,
+        data_dir: Path | None,
+    ) -> RestartResult:
+        """Start the server (any thread: it touches no widget). A failure is recorded in
+        ``data_dir`` for the next start (``None``: Give writing back says so at once)."""
+
         result = self.start_server(
-            command,
-            token=drained.target.token,
-            playback_token=self._playback_token(drained),
+            command, token=drained.target.token, playback_token=playback_token
         )
         if result.started:
             diagnostic_event(
@@ -304,7 +508,6 @@ class WriterLeaseController(WindowController):
                 command=command.display(),
             )
         else:
-            data_dir = self._data_dir()
             if data_dir is not None:
                 record_failure(data_dir, reason=result.reason, command=command.display())
             diagnostic_event(
@@ -455,7 +658,12 @@ class WriterLeaseController(WindowController):
         self._window.banners.write_refused(message)
 
     def change_refused(
-        self, show: Callable[[str], None], *, action: str = "make this change"
+        self,
+        show: Callable[[str], None],
+        *,
+        action: str = "make this change",
+        ask: bool = False,
+        retry: Callable[[], None] | None = None,
     ) -> bool:
         """Refuse a change whose first step is not a database write while read-only (0.7.80).
 
@@ -464,6 +672,10 @@ class WriterLeaseController(WindowController):
         it, backup pruning records nothing and Clear All moves files even when its activity
         record is refused, so they ask first (``DesktopWriter.check_change``: a free lease is
         taken, as a write would take it).
+
+        0.9.7: at a click (``ask``, or a ``retry`` to start again), a refusal while another
+        program writes also asks whether to switch this window to writing (``ask_to_write``).
+        A check that only reads the reason (a button's state) passes neither.
         """
 
         writer = self._database_writer
@@ -479,7 +691,335 @@ class WriterLeaseController(WindowController):
             else refusal
         )
         show("Not started · " + reason)
+        if ask or retry is not None:
+            self.ask_to_write(action, retry=retry)
         return True
+
+    # ---- 0.9.7 (owner ruling 21 Dec 2026): ask at the click (ui/write_access_question.py) -----
+    def ask_to_write(self, action: str, *, retry: Callable[[], None] | None = None) -> bool:
+        """``action`` needs writing and another program writes: say why at the click and ask
+        whether to switch this window to writing, in one box. Where the background server can
+        be drained, its status is read first (as Take over writing reads it): with no work in
+        flight, Yes takes over at once; with work in flight, the box offers to switch once the
+        server is idle or now. The drain, the exit and the lease are Take over writing's,
+        unchanged. Once this window writes, ``retry`` starts again (a ``SameClick`` only on what
+        was clicked); No changes nothing. Where this window cannot take writing over, the box
+        says who writes and how writing is freed. True when the click was answered (a box, a
+        status read before it, or a take-over the action joins)."""
+
+        writer = self._database_writer
+        if (
+            writer is None
+            or self._closing
+            or self._window.database_writer_state != "read_only"
+            or installation_changed()
+        ):
+            return False
+        self._ask(_pending(action, retry))
+        return True
+
+    def _ask(self, pending: _PendingWrite) -> None:
+        if self._asked_this_event:
+            # The same click again (a blocker that asked, then the dialog showing its reason):
+            # one click asks once.
+            return
+        self._asked_this_event = True
+        QTimer.singleShot(0, self, self._end_click_event)
+        runner = self._writer_takeover_runner
+        if runner.busy and runner.phase in {_TAKEOVER_CHECK, _TAKEOVER_RUN}:
+            self._join_take_over(pending)
+            return
+        if runner.busy:
+            # "Check the server", or the status read for an earlier click: the question opens
+            # once it has answered (0.9.7 review: Yes no longer meets a busy take-over).
+            earlier, self._asking = self._asking, pending
+            text = (
+                "reading what the background server is doing; the question opens once it has "
+                "answered"
+            )
+            if earlier is not None:
+                text += f" (only for your last click: {earlier.action} will not ask)"
+            self._add_status(text)
+            return
+        question = self._write_question
+        if question is not None:
+            with suppress(RuntimeError):
+                # The open box comes forward; this click's action did not start (review: say
+                # so, after the click's own reason).
+                question.raise_()
+                question.activateWindow()
+                self._add_status(f"{pending.action} did not start: answer the open question first")
+                return
+            self._write_question = None
+        route = self.writer_takeover_route()
+        if (
+            route is not None
+            and route.available
+            and route.holder is not None
+            and not self._drain_cancel_runner.busy
+            and self._start_writer_check(route.holder, phase=_ASK_CHECK)
+        ):
+            # The reason the click showed stays; the box follows in a moment (the chip says
+            # that the server is being checked).
+            self._asking = pending
+            return
+        self._open_write_question(pending, None)
+
+    def _add_status(self, text: str) -> None:
+        """After the reason the click showed (kept), what happens next."""
+
+        status = self._window.status_label
+        current = status.text()
+        if not current:
+            status.setText(f"Not started · {text}")
+        elif text not in current:
+            status.setText(f"{current} · {text}")
+
+    def _end_click_event(self) -> None:
+        self._asked_this_event = False
+
+    def _join_take_over(self, pending: _PendingWrite) -> None:
+        """A click that needs writing while a take-over runs: its action follows the take-over
+        (0.9.7 review: says so, and that only the last click continues)."""
+
+        earlier = self._after_takeover
+        if pending.retry is None:
+            then = f"start {pending.action} again here once this window writes"
+            if earlier is not None:
+                then += f"; {earlier.action} continues"
+        else:
+            self._after_takeover = pending
+            then = f"{pending.action} continues once this window writes"
+            if earlier is not None:
+                then = (
+                    f"only your last click continues once this window writes: {pending.action}"
+                    + ("" if earlier.action == pending.action else f" ({earlier.action} does not)")
+                )
+        self._window.status_label.setText("Taking over writing · " + then)
+        dialog = self._writer_takeover_dialog
+        if dialog is not None:
+            continues = self._after_takeover
+            dialog.set_then(
+                "" if continues is None else f"Then: {continues.action} (where you clicked)."
+            )
+            with suppress(RuntimeError):
+                dialog.raise_()
+
+    def _open_write_question(
+        self, pending: _PendingWrite, check: ServerCheck | None, *, failure: str = ""
+    ) -> None:
+        """The one box at the click (``check``: the server's status, read just before)."""
+
+        writer = self._database_writer
+        state = self._window.database_writer_state
+        if writer is None or state == "ready":
+            # Writing came here meanwhile (the server stopped by itself): the action starts.
+            self._after_takeover = pending
+            self._continue_after_takeover()
+            return
+        if state != "read_only":
+            self._window.status_label.setText(
+                f"Not started · {pending.action}: " + self.database_refusal_label()
+            )
+            return
+        record = getattr(writer, "holder_record", None)
+        holder = record if isinstance(record, LeaseHolder) else None
+        route = self.writer_takeover_route()
+        access = self._window.writer_takeover_access
+        can_switch = bool(
+            check is not None
+            and route is not None
+            and route.available
+            and holder is not None
+            and holder.holder == check.holder.holder
+            and not self._drain_cancel_runner.busy
+        )
+        waits = running = False
+        details = ""
+        if can_switch and check is not None and route is not None:
+            idle = check.activity.idle_seconds(check.observed_at)
+            # Work in flight: an operation runs, or the take-over's idle wait would not pass yet.
+            waits = idle is None or idle < access.idle_seconds
+            running = check.activity.busy
+            details = switch_details(
+                route,
+                check,
+                access,
+                waits=waits,
+                wait=WAIT_SWITCH_TEXT,
+                now=NOW_RUNNING_TEXT if running else NOW_QUIET_TEXT,
+            )
+        ask = WriteAccessAsk(
+            pending.action,
+            holder,
+            self.writer_offer(),
+            can_switch=can_switch,
+            continues=pending.retry is not None,
+            details=details,
+            waits=waits,
+            running=running,
+            unreadable="" if can_switch else failure,
+        )
+
+        def answered(choice: TakeoverChoice | None) -> None:
+            self._write_question = None
+            if self._closing:
+                return
+            if choice is not None and check is not None:
+                self._switch_to_writing(pending, check, choice)
+            elif ask.can_switch:
+                self._window.status_label.setText(
+                    "Not started · this window stays read-only; nothing changed"
+                )
+
+        self._write_question = self.write_access_dialogs.ask(self._window, ask, answered)
+
+    def _switch_to_writing(
+        self, pending: _PendingWrite, check: ServerCheck, choice: TakeoverChoice
+    ) -> None:
+        """The box's answer: Take over writing's drain and lease (``choice``: once the server
+        is idle, or now), then ``_continue_after_takeover``."""
+
+        self._after_takeover = pending
+        writer = self._database_writer
+        state = self._window.database_writer_state
+        if state == "ready":
+            # Writing came here meanwhile (the server stopped by itself).
+            self._continue_after_takeover()
+            return
+        if installation_changed():
+            self._after_takeover = None
+            self._offer_installation_restart()
+            return
+        runner = self._writer_takeover_runner
+        if runner.busy and runner.phase in {_TAKEOVER_CHECK, _TAKEOVER_RUN}:
+            self._after_takeover = None
+            self._join_take_over(pending)
+            return
+        record = None if writer is None else writer.holder_record
+        if (
+            writer is None
+            or state != "read_only"
+            or runner.busy
+            or record is None
+            or record.holder != check.holder.holder
+        ):
+            # Another program writes now, or the server is being checked: nothing was asked.
+            self._after_takeover = None
+            self.show_database_writer_state()
+            self._window.status_label.setText(
+                f"Not started · what writes changed while the question was open; click "
+                f"{pending.button} again"
+            )
+            return
+        if not self._start_take_over_run(writer, check, choice):
+            self._drop_pending_write()
+
+    def _continue_after_takeover(self) -> None:
+        """This window writes now: start the action that asked again (it checks everything
+        again and asks its own confirmations), or say how to start it."""
+
+        pending, self._after_takeover = self._after_takeover, None
+        if pending is None or self._closing:
+            return
+        if self._window.database_writer_state != "ready":
+            self._say_not_started(pending)
+            return
+        action = pending.action[:1].upper() + pending.action[1:]
+        if pending.retry is None:
+            self._window.status_label.setText(f"This window writes now · {action} again here")
+            return
+        self._window.status_label.setText(f"This window writes now · continuing: {action}")
+        QTimer.singleShot(0, self, partial(self._run_pending, pending))
+
+    def _run_pending(self, pending: _PendingWrite) -> None:
+        """Start the action again, only on what was clicked (0.9.7 review): a selection that
+        changed while the window switched, or a window that closed, runs nothing."""
+
+        retry = pending.retry
+        if retry is None or self._closing:
+            return
+        status = self._window.status_label
+        if isinstance(retry, SameClick):
+            now = read_targets(retry.targets)
+            closed = pending.clicked is True and now is False  # a dialog that was open
+            if pending.clicked is GONE or now is GONE or closed:
+                status.setText(
+                    f"Not started · the window you clicked {retry.button} in has closed; open it "
+                    f"and click {retry.button} again"
+                )
+                return
+            if now != pending.clicked:
+                status.setText(
+                    "Not started · what you clicked changed while this window switched to "
+                    f"writing; click {retry.button} again"
+                )
+                return
+        owner = getattr(retry, "__self__", None)
+        if isinstance(owner, QObject) and not shiboken6.isValid(owner):
+            status.setText(
+                f"Not started · the window you clicked in has closed; open it and {pending.action} "
+                "again"
+            )
+            return
+        retry()
+
+    def _drop_pending_write(self) -> None:
+        """A take-over ended without writing here: the action that asked does not start, and
+        the window says so (0.9.7 review: never silently)."""
+
+        pending, self._after_takeover = self._after_takeover, None
+        if pending is not None:
+            # After the take-over's own words (set by the caller in this same event).
+            QTimer.singleShot(0, self, partial(self._say_not_started, pending))
+
+    def _say_not_started(self, pending: _PendingWrite) -> None:
+        if self._closing:
+            return
+        status = self._window.status_label
+        note = f"{pending.action} did not start"
+        text = status.text()
+        if note not in text:
+            status.setText(f"{text} · {note}" if text else f"Not started · {note}")
+
+    @property
+    def write_continues(self) -> str | None:
+        """The action that starts again once a take-over makes this window write (tests)."""
+
+        pending = self._after_takeover
+        return None if pending is None else pending.action
+
+    def refuse_unrouted(
+        self,
+        action: str,
+        *,
+        show: Callable[[str], None] | None = None,
+        retry: Callable[[], None] | None = None,
+    ) -> bool:
+        """A change that only this window can make (not routed to the automation server):
+        refuse it while this window may not write, say why (``show``, else the status line) and
+        ask as ``ask_to_write`` does. True when refused."""
+
+        reason = self.unrouted_tool_reason(action)
+        if reason is None:
+            return False
+        (show or self._window.status_label.setText)(reason[:1].upper() + reason[1:])
+        self.ask_to_write(action, retry=retry)
+        return True
+
+    def refuse_without_server(
+        self,
+        action: str,
+        *,
+        show: Callable[[str], None] | None = None,
+        retry: Callable[[], None] | None = None,
+    ) -> bool:
+        """A change that runs here while this window writes, else on the automation server that
+        writes: refuse it (and ask) only when neither can make it now. True when refused."""
+
+        if self.tool_server_holder() is not None:
+            return False
+        return self.refuse_unrouted(action, show=show, retry=retry)
 
     # ---- 0.8.x (unreleased, part X5): Review's decisions and writes in a read-only window -----
     # Example: 14 proposals were approved in a window opened while the
@@ -566,15 +1106,26 @@ class WriterLeaseController(WindowController):
         """Name this window's current writer in the shared read-only sentence."""
         return self._version_refusal() or read_only_reason(action, offer=self.writer_offer())
 
-    def refuse_review_change(self, done: str, verb: str, show: Callable[[str], None]) -> bool:
+    def refuse_review_change(
+        self,
+        done: str,
+        verb: str,
+        show: Callable[[str], None],
+        *,
+        ask: bool = False,
+        retry: Callable[[], None] | None = None,
+    ) -> bool:
         """Before a Review decision or write starts: refuse it, visibly, while this window may
         not write (``DesktopWriter.check_change``: a free lease is taken first, as a write would
-        take it). True when refused."""
+        take it). True when refused. 0.9.7: at a click (``ask`` or ``retry``) it also asks
+        whether to switch this window to writing (``ask_to_write``)."""
 
         writer = self._database_writer
         if writer is None or writer.check_change() is None:
             return False
         self.show_review_refusal(self.review_refusal_text(done, verb), show)
+        if ask or retry is not None:
+            self.ask_to_write(verb, retry=retry)
         return True
 
     def show_review_refusal(self, text: str, show: Callable[[str], None]) -> None:
@@ -656,6 +1207,7 @@ class WriterLeaseController(WindowController):
         initial, self._initial_recovery = self._initial_recovery, False
         if state != "ready":
             # 0.8.15: the read-only banner says so (WindowBanners.follow_writer).
+            self._drop_pending_write()
             return
         # 0.8.64: settings the server saved while this window was read-only (from the browser
         # or an agent) become the window's own and show in Settings, so no later save here puts
@@ -683,6 +1235,9 @@ class WriterLeaseController(WindowController):
             self._window.resume_recovered_jobs(writer.recovered_jobs)
         else:
             self._window.inspect_transaction_recovery_in_background()
+        # 0.9.7: a take-over a click asked for has made this window write: that action starts
+        # again.
+        self._continue_after_takeover()
 
     def tool_server_holder(self) -> LeaseHolder | None:
         writer = self._database_writer
@@ -696,12 +1251,38 @@ class WriterLeaseController(WindowController):
         holder = getattr(writer, "holder_record", None)
         return holder if isinstance(holder, LeaseHolder) and local_api_holder(holder) else None
 
-    def unrouted_tool_reason(self) -> str | None:
+    def unrouted_tool_reason(self, action: str = "run this tool") -> str | None:
         """Say why a tool that still needs the desktop writer cannot start."""
 
         if self._window.database_writer_state == "ready":
             return None
-        return self._review_reason("run this tool")
+        return self.read_only_reason_for(action) or self._review_reason(action)
+
+    def ask_if_read_only(self, reason: str | None, action: str = "") -> str | None:
+        """0.9.7 (owner ruling): ``reason`` refused a click; when it is only that this window is
+        read-only (a ``ReadOnlyReason``), ask whether to switch to writing. ``reason`` back."""
+
+        if isinstance(reason, ReadOnlyReason) and action:
+            reason.ask = None  # asked here, by the action's own name: not again when shown
+            self.ask_to_write(action)
+            return reason
+        return ask_at_click(reason)
+
+    def read_only_reason_for(self, action: str) -> ReadOnlyReason | None:
+        """0.9.7 (owner ruling): when the only reason a control can't act is that this window is
+        read-only, that reason (a ``ReadOnlyReason``): the control stays clickable and its
+        click asks to switch (``ask_to_write``). ``None`` for every other reason."""
+
+        if (
+            self._window.database_writer_state != "read_only"
+            or self._database_writer is None
+            or self._closing
+            or self._transition_reason(action)
+        ):
+            return None
+        return ReadOnlyReason(
+            self.read_only_change_reason(action), action, partial(self.ask_to_write, action)
+        )
 
     def probe_tool_server(self) -> None:
         """Check the candidate writer before offering routed menu actions."""
@@ -862,7 +1443,8 @@ class WriterLeaseController(WindowController):
         taking_over = (
             state == "read_only"
             and self._writer_takeover_runner.busy
-            and self._writer_takeover_runner.phase != _MANUAL_CHECK
+            # 0.9.7: the status read before the question at a click takes nothing over yet.
+            and self._writer_takeover_runner.phase not in {_MANUAL_CHECK, _ASK_CHECK}
         )
         detail = server_refusal or ("" if writer is None else writer.refusal() or "")
         handing_over = self.handover_active
@@ -903,6 +1485,13 @@ class WriterLeaseController(WindowController):
             self._window.top_bar.set_writer_state(
                 WRITING_HERE_CHIP, tone="warning", detail=server_refusal
             )
+        elif self.giving_back:
+            # 0.9.7: Give writing back starts the server again and waits for it to answer.
+            self._window.top_bar.set_writer_state(
+                GIVING_BACK_CHIP,
+                tone="accent",
+                detail=f"Giving writing back: {self._give_back_progress or 'working'}.",
+            )
         elif self.handover_server is not None:
             # 0.8.59: this window writes beside a read-only automation server.
             self._window.top_bar.set_writer_state(
@@ -912,6 +1501,14 @@ class WriterLeaseController(WindowController):
                 f"computer runs read-only beside it; {HAND_OVER_TEXT} (this chip's menu) lets "
                 "the server write instead.",
                 can_hand_over=True,
+            )
+        elif self.give_back_offered:
+            # 0.9.7: this window took writing over and the server is stopped.
+            self._window.top_bar.set_writer_state(
+                WRITING_HERE_CHIP,
+                tone="neutral",
+                detail=GIVE_BACK_DETAIL,
+                can_give_back=True,
             )
         else:
             self._window.top_bar.set_writer_state(None)
@@ -964,6 +1561,10 @@ class WriterLeaseController(WindowController):
         offer = self.writer_offer()
         if self.handover_active:
             text = f"Handing writing to the server: {self._handover_progress or 'working'}."
+        elif self.giving_back:
+            text = f"Giving writing back: {self._give_back_progress or 'working'}."
+        elif self.give_back_offered and self.handover_server is None:
+            text = GIVE_BACK_DETAIL
         elif writer is None or state == "ready":
             text = self._handover_refusal or (
                 "This window writes the library database. The automation server on this "
@@ -991,6 +1592,10 @@ class WriterLeaseController(WindowController):
             and offer is WriterOffer.CHECK
             and not self.handover_active
             and not self._writer_takeover_runner.busy,
+            can_give_back=self.give_back_offered
+            and self.handover_server is None
+            and not self.handover_active
+            and not self.giving_back,
         )
 
     def probe_handover_server(self) -> None:
@@ -1081,6 +1686,11 @@ class WriterLeaseController(WindowController):
                 "Hand-over cancelled · nothing changed; this window keeps writing"
             )
             return
+        self._begin_handover(server)
+
+    def _begin_handover(self, server: WaitingServerFound) -> None:
+        """Wait for this window's work (with its progress window), then hand over."""
+
         self._handover_target = server
         self._handover_probe_timer.stop()
         self._handover_probe.discard()
@@ -1090,6 +1700,313 @@ class WriterLeaseController(WindowController):
         dialog.show()
         self._handover_wait_timer.start()
         self._poll_handover_wait()
+
+    # ---- 0.9.7: Give writing back (start the drained server again, then hand over) ------------
+    @property
+    def give_back_offered(self) -> bool:
+        """This window writes after taking writing over from the server, which is stopped."""
+
+        writer = self._database_writer
+        return (
+            writer is not None
+            and writer.state == "ready"
+            and self.drained_server is not None
+            and not self._window._safe_mode
+            and not installation_changed()
+        )
+
+    @property
+    def giving_back(self) -> bool:
+        """Starting the server again and waiting for it to answer (the hand-over follows)."""
+
+        return self._give_back_runner.busy
+
+    @Slot()
+    def give_writing_back(self) -> None:
+        """Give writing back to the background server this window took it from (0.9.7).
+
+        Confirms first, then starts the server again on a background thread (the path the window
+        runs when it closes: the same command line, folder, log and token; event
+        ``server_restart``), waits until it answers read-only, and hands writing to it as Hand
+        writing to the server does (it waits for this window's work first). Each step shows in
+        a progress window; the end is a banner.
+        """
+
+        if installation_changed():
+            self._offer_installation_restart()
+            return
+        if self.handover_active or self.giving_back:
+            self._window.status_label.setText(
+                "Giving writing back · still working; see its progress window"
+            )
+            return
+        drained = self.drained_server
+        if not self.give_back_offered or drained is None:
+            self.show_database_writer_state()
+            self._window.status_label.setText(
+                "Give writing back is not available · this window did not take writing over "
+                "from the background server, or it is not writing now"
+            )
+            return
+        if self.handover_server is not None:
+            # The server already runs read-only beside this window: hand over to it.
+            self.hand_writing_to_server()
+            return
+        command = self._restart_command(drained, on_close=False)
+        if command is None:
+            self._give_back_not_startable(drained)
+            return
+        if not self.handover_dialogs.confirm_give_back(self._window):
+            self._window.status_label.setText(
+                "Give writing back cancelled · nothing changed; this window keeps writing"
+            )
+            return
+        work = desktop_work_in_progress(self._window)
+        if work and not self.handover_dialogs.ask_wait(self._window, work):
+            self._window.status_label.setText(
+                "Give writing back cancelled · nothing changed; this window keeps writing"
+            )
+            return
+        self._start_give_back(drained, command)
+
+    def _give_back_not_startable(self, drained: DrainedServer) -> None:
+        process_id = drained.holder.process_id
+        if process_id is not None and self.process_exists(process_id):
+            # Its drain was cancelled or it still drains: it never exited.
+            self.drained_server = None
+            self.show_database_writer_state()
+            self.probe_handover_server()
+            text = (
+                "The background server still runs. Once it answers read-only beside this "
+                f"window, {HAND_OVER_TEXT} (the writer chip's menu) hands writing to it."
+            )
+        else:
+            hint = manual_start_hint(drained.published)
+            text = (
+                "The background server did not say how it was started (an older version), so "
+                f"it can't be started from here. Start it with: {hint}. Once it answers, "
+                f"{HAND_OVER_TEXT} hands writing to it."
+            )
+        self._window.status_label.setText("Give writing back not started · " + text)
+        self.show_writer_takeover_notice(
+            "Give writing back not started", text, warning=False, name="writerGiveBackNotice"
+        )
+
+    def _start_give_back(self, drained: DrainedServer, command: RestartCommand) -> None:
+        settings = self._window._user_settings
+        find = self.find_waiting_server
+        playback_token = self._playback_token(drained)
+        answer_seconds = self.give_back_answer_seconds
+        data_dir = self._data_dir()
+        self._give_back_stop = False
+        # Until the worker starts it, the close starts it (``shutdown``); after, nobody else.
+        self._give_back_drained = drained
+        self._give_back_target = drained
+        self._give_back_start_result = None
+        self._give_back_start_done.clear()
+        self.drained_server = None
+
+        def start(progress: Progress) -> RestartResult | None:
+            try:
+                with self._give_back_lock:
+                    if self._give_back_stop or self._give_back_drained is None:
+                        return None
+                    self._give_back_drained = None
+                progress(0, 2, "starting the background server")
+                try:
+                    result = self._start_drained(drained, command, playback_token, None)
+                except Exception as exc:  # said as a start that failed
+                    result = RestartResult(False, reason=f"it failed ({type(exc).__name__}).")
+                with self._give_back_lock:
+                    self._give_back_start_result = result
+                    # 0.9.7 review: the window closed during the start; nobody else says so.
+                    record = self._give_back_closing and not result.started
+                if record and data_dir is not None:
+                    record_failure(data_dir, reason=result.reason, command=command.display())
+                return result
+            finally:
+                self._give_back_start_done.set()
+
+        def start_and_find(progress: Progress) -> object:
+            result = start(progress)
+            if result is None or not result.started:
+                return result
+            progress(1, 2, "waiting for the background server to answer")
+            deadline = monotonic() + answer_seconds
+            while not self._give_back_stop and monotonic() < deadline:
+                found = find(settings)
+                if found is not None:
+                    return found
+                sleep(GIVE_BACK_POLL_SECONDS)
+            return result
+
+        if not self._give_back_runner.start(_GIVE_BACK_RUN, start_and_find):
+            self._give_back_drained = self._give_back_target = None
+            self._give_back_start_done.set()
+            self.drained_server = drained
+            self._window.status_label.setText("Give writing back not started · try again")
+            return
+        self._handover_probe_timer.stop()
+        self._handover_probe.discard()
+        dialog = WriterHandoverProgressDialog(self._window, title=GIVE_BACK_TEXT)
+        dialog.cancel_requested.connect(self.cancel_give_back)
+        dialog.set_progress("starting_server", "starting the background server")
+        self._give_back_dialog = dialog
+        dialog.show()
+        self._give_back_progress = "starting the background server"
+        self.show_database_writer_state()
+        self._window.status_label.setText("Giving writing back · starting the background server")
+
+    @Slot()
+    def cancel_give_back(self) -> None:
+        """Stop waiting for the server: this window keeps writing (a server already started
+        keeps running read-only; Hand writing to the server is offered once it answers)."""
+
+        self._give_back_stop = True
+        self._window.status_label.setText(
+            "Giving writing back · stopping; this window keeps writing"
+        )
+
+    def _close_give_back_dialog(self) -> None:
+        dialog, self._give_back_dialog = self._give_back_dialog, None
+        self._give_back_progress = ""
+        if dialog is not None:
+            dialog.finish()
+            dialog.deleteLater()
+
+    @Slot(str, int, int, str)
+    def _on_give_back_progress(self, _phase: str, done: int, _total: int, text: str) -> None:
+        self._give_back_progress = text
+        if self._give_back_dialog is not None:
+            self._give_back_dialog.set_progress(
+                "starting_server" if done == 0 else "server_answering", text
+            )
+        self.show_database_writer_state()
+        self._window.status_label.setText("Giving writing back · " + text)
+
+    @Slot(str, object)
+    def _on_give_back_found(self, _phase: str, outcome: object) -> None:
+        self._close_give_back_dialog()
+        if self._closing:
+            return
+        stopped = self._give_back_stop
+        if isinstance(outcome, WaitingServerFound | RestartResult) and (
+            isinstance(outcome, WaitingServerFound) or outcome.started
+        ):
+            self._give_back_target = None  # it runs again: nothing left to start
+        if isinstance(outcome, WaitingServerFound):
+            self.show_database_writer_state()
+            if outcome.write_refusal:
+                self._set_handover_server(outcome)
+                self._give_back_ended(
+                    "The background server can't take writing",
+                    f"It started again, but it can't take writing from this window: "
+                    f"{outcome.write_refusal} This window keeps writing.",
+                    warning=True,
+                    outcome="refused",
+                )
+                return
+            if stopped:
+                self._set_handover_server(outcome)
+                self._give_back_ended(
+                    "Give writing back stopped",
+                    "The background server runs again, read-only; this window keeps writing. "
+                    f"{HAND_OVER_TEXT} (the writer chip's menu) hands writing to it.",
+                    warning=False,
+                    outcome="stopped",
+                )
+                return
+            self.handover_server = outcome
+            writer = self._database_writer
+            if writer is None or writer.state != "ready":
+                # 0.9.7 review: this window stopped writing as the server answered.
+                self.show_database_writer_state()
+                self._give_back_ended(
+                    "Give writing back stopped",
+                    "The background server runs again, but this window no longer writes, so "
+                    "nothing was handed over. " + f"Now: {self.database_refusal_label()}.",
+                    warning=False,
+                    outcome="not_writing",
+                )
+                return
+            self._window.status_label.setText(
+                "Giving writing back · the background server answers; handing writing to it"
+            )
+            self._begin_handover(outcome)
+            return
+        if isinstance(outcome, RestartResult) and outcome.started and stopped:
+            self.show_database_writer_state()
+            self.probe_handover_server()
+            self._give_back_ended(
+                "Give writing back stopped",
+                "The background server runs again, read-only; this window keeps writing. Once "
+                f"it answers, {HAND_OVER_TEXT} (the writer chip's menu) hands writing to it.",
+                warning=False,
+                outcome="stopped",
+            )
+            return
+        if isinstance(outcome, RestartResult) and outcome.started:
+            self.show_database_writer_state()
+            self.probe_handover_server()
+            self._give_back_ended(
+                "The background server started",
+                "It started again but has not answered yet, so this window keeps writing. "
+                f"Once it answers, {HAND_OVER_TEXT} (the writer chip's menu) hands writing to it.",
+                warning=False,
+                outcome="not_answering",
+            )
+            return
+        self._restore_give_back(outcome)
+
+    def _restore_drained(self) -> None:
+        """The give-back did not start its server: the close still starts it."""
+
+        with self._give_back_lock:
+            self._give_back_drained = None
+        target, self._give_back_target = self._give_back_target, None
+        if self.drained_server is None and target is not None:
+            self.drained_server = target
+
+    def _restore_give_back(self, outcome: object) -> None:
+        """The server was not started: this window keeps writing and still starts it when it
+        closes."""
+
+        self._restore_drained()
+        self.show_database_writer_state()
+        self.probe_handover_server()  # its timer stopped while the give-back ran
+        if isinstance(outcome, RestartResult):
+            self._give_back_ended(
+                "The background server didn't start",
+                f"It could not be started again: {outcome.reason} This window keeps writing.",
+                warning=True,
+                outcome="start_failed",
+            )
+        else:
+            self._window.status_label.setText(
+                "Give writing back stopped · nothing changed; this window keeps writing"
+            )
+
+    @Slot(str, str)
+    def _on_give_back_failed(self, _phase: str, message: str) -> None:
+        self._close_give_back_dialog()
+        if self._closing:
+            return
+        self._restore_drained()
+        self.show_database_writer_state()
+        self.probe_handover_server()
+        self._give_back_ended(
+            "Give writing back failed",
+            f"Starting the background server failed ({message}). This window keeps writing.",
+            warning=True,
+            outcome="failed",
+        )
+
+    def _give_back_ended(self, title: str, message: str, *, warning: bool, outcome: str) -> None:
+        self._window.status_label.setText(f"{title} · {message}")
+        diagnostic_event("writer_give_back", outcome=outcome)
+        self.show_writer_takeover_notice(
+            title, message, warning=warning, name="writerGiveBackNotice"
+        )
 
     @Slot()
     def _poll_handover_wait(self) -> None:
@@ -1106,7 +2023,7 @@ class WriterLeaseController(WindowController):
                 "hand over"
             )
             return
-        work = desktop_work_in_progress(self._window)
+        work = self._handover_work()
         if work:
             self._show_handover_wait(work)
             return
@@ -1116,7 +2033,7 @@ class WriterLeaseController(WindowController):
         if refusal is not None:
             self._end_handover_wait("Hand-over not started · " + refusal)
             return
-        work = desktop_work_in_progress(self._window)
+        work = self._handover_work()
         if work:
             # Something started meanwhile: keep writing here and wait again.
             writer.end_handover()
@@ -1147,6 +2064,23 @@ class WriterLeaseController(WindowController):
             self._handover_dialog.set_progress("releasing", self._handover_progress)
         self.show_database_writer_state()
         self._window.status_label.setText("Handing writing to the server…")
+
+    def _handover_work(self) -> list[str]:
+        """What the hand-over waits for: this window's work, and (0.9.7) its own background
+        runs (the BPM, key and mood tag read), which are asked to pause at their next chunk as
+        a drain pauses them, so letting writing go never cuts a chunk. The server's look
+        continues them."""
+
+        work = desktop_work_in_progress(self._window)
+        pausing = False
+        for manager in self._window.local_run_managers().managers():
+            manager.stop_all_for_drain(background_only=True)
+            pausing = pausing or manager.live_run_count() > manager.live_run_count(
+                include_background=False
+            )
+        if pausing:
+            work.append(_BACKGROUND_READ_PAUSING)
+        return work
 
     def _show_handover_wait(self, work: list[str]) -> None:
         self._handover_progress = "waiting for " + "; ".join(work)
@@ -1278,7 +2212,7 @@ class WriterLeaseController(WindowController):
             return None
         access = self._window.writer_takeover_access
         return takeover_route(
-            writer.holder_record,
+            getattr(writer, "holder_record", None),
             wait_seconds=access.wait_seconds,
             restart_on_close=access.restart_on_close,
         )
@@ -1325,7 +2259,7 @@ class WriterLeaseController(WindowController):
         ):
             self.show_database_writer_state()
             return
-        self._start_writer_check(route.holder, manual=True)
+        self._start_writer_check(route.holder, phase=_MANUAL_CHECK)
 
     def _finish_manual_check(self, outcome: object) -> None:
         holder, self._checking_server = self._checking_server, None
@@ -1361,20 +2295,26 @@ class WriterLeaseController(WindowController):
         recovery first).
         """
 
+        self._begin_take_over()
+
+    def _begin_take_over(self) -> bool:
+        """``take_over_writing``; True when the server's status read started (0.9.7: the
+        question at a click follows that take-over)."""
+
         if installation_changed():
             self._offer_installation_restart()
-            return
+            return False
         if self._writer_takeover_runner.busy:
             self._window.status_label.setText(
                 "Taking over writing · still waiting for the automation API server"
             )
-            return
+            return False
         if self._drain_cancel_runner.busy:
             self._window.status_label.setText(
                 "Take over writing · still cancelling the server's drain; try again once the "
                 "server has answered"
             )
-            return
+            return False
         writer = self._database_writer
         route = self.writer_takeover_route()
         if writer is None or route is None:
@@ -1384,7 +2324,7 @@ class WriterLeaseController(WindowController):
                 if self._window.database_writer_state == "ready"
                 else "Take over writing is not available · " + self.database_refusal_label()
             )
-            return
+            return False
         holder = route.holder
         if not route.available or holder is None:
             # Answers the click: a box, as before (the banner carries the outcomes of the work).
@@ -1394,10 +2334,10 @@ class WriterLeaseController(WindowController):
             self._window.status_label.setText(
                 "Take over writing is not available · nothing was asked of the lease holder"
             )
-            return
-        self._start_writer_check(holder, manual=False)
+            return False
+        return self._start_writer_check(holder, phase=_TAKEOVER_CHECK)
 
-    def _start_writer_check(self, holder: LeaseHolder, *, manual: bool) -> None:
+    def _start_writer_check(self, holder: LeaseHolder, *, phase: str) -> bool:
         cancellation = TakeoverCancellation()
         access = self._window.writer_takeover_access
         connection_file = connection_file_path(self._window._user_settings)
@@ -1407,24 +2347,28 @@ class WriterLeaseController(WindowController):
                 holder, connection_file=connection_file, cancellation=cancellation, access=access
             )
 
-        phase = _MANUAL_CHECK if manual else _TAKEOVER_CHECK
         if not self._writer_takeover_runner.start(phase, check):
-            self._window.status_label.setText(
-                "Taking over writing · still waiting for the automation API server"
-            )
-            return
+            if phase != _ASK_CHECK:
+                self._window.status_label.setText(
+                    "Taking over writing · still waiting for the automation API server"
+                )
+            return False
         self._window._writer_takeover_cancellation = cancellation
         self._checking_server = holder
-        if manual:
+        if phase == _ASK_CHECK:
+            self.show_database_writer_state()
+            return True
+        if phase == _MANUAL_CHECK:
             self.show_database_writer_state()
             self._window.status_label.setText(words.WRITER_CHECKING())
             self._checking_revision = self._window.status_label.revision
-            return
+            return True
         self._writer_takeover_progress = "reading what the automation API server is doing"
         self.show_database_writer_state()
         self._window.status_label.setText(
             "Take over writing · reading what the automation API server is doing"
         )
+        return True
 
     def _confirm_writer_takeover(self, check: ServerCheck) -> None:
         """The confirmation with the server's activity; then the take-over (wait or now)."""
@@ -1437,6 +2381,10 @@ class WriterLeaseController(WindowController):
                 if writer is not None and writer.state != "ready"
                 else "Take over writing · this window already holds the database writer lease"
             )
+            if writer is not None and writer.state == "ready":
+                self._continue_after_takeover()
+            else:
+                self._drop_pending_write()
             return
         access = self._window.writer_takeover_access
         route = takeover_route(
@@ -1446,10 +2394,21 @@ class WriterLeaseController(WindowController):
         )
         choice = WriterTakeoverDialog.confirm(self._window, route, check, access)
         if choice is None:
+            self._drop_pending_write()
             self._window.status_label.setText(
                 "Take over cancelled · nothing was asked of the server; the window stays read-only"
             )
             return
+        self._start_take_over_run(writer, check, choice)
+
+    def _start_take_over_run(
+        self, writer: DesktopWriter, check: ServerCheck, choice: TakeoverChoice
+    ) -> bool:
+        """The take-over after its confirmation (or the question at a click, 0.9.7): the idle
+        wait (``wait``) or not, the drain, the exit and the lease, in a worker with its
+        progress window. False when it could not start (the action that asked is dropped)."""
+
+        access = self._window.writer_takeover_access
         cancellation = TakeoverCancellation()
 
         def take_over(progress: Progress) -> TakeoverOutcome:
@@ -1466,7 +2425,8 @@ class WriterLeaseController(WindowController):
             )
 
         if not self._writer_takeover_runner.start(_TAKEOVER_RUN, take_over):
-            return
+            self._drop_pending_write()
+            return False
         self._window._writer_takeover_cancellation = cancellation
         first: TakeoverStage = "waiting_for_idle" if choice == "wait" else "draining"
         self._writer_takeover_progress = (
@@ -1478,10 +2438,13 @@ class WriterLeaseController(WindowController):
         dialog.stop_requested.connect(self.stop_writer_takeover)
         dialog.drain_now_requested.connect(self._drain_writer_takeover_now)
         dialog.set_progress(first, self._writer_takeover_progress)
+        if (pending := self._after_takeover) is not None:
+            dialog.set_then(f"Then: {pending.action} (where you clicked).")
         self._writer_takeover_dialog = dialog
         dialog.show()
         self.show_database_writer_state()
         self._window.status_label.setText("Taking over writing · " + self._writer_takeover_progress)
+        return True
 
     @Slot()
     def stop_writer_takeover(self) -> None:
@@ -1538,8 +2501,12 @@ class WriterLeaseController(WindowController):
 
     @Slot(str, object)
     def _on_writer_takeover_finished(self, phase: str, outcome: object) -> None:
+        if phase == _ASK_CHECK:
+            self._finish_ask_check(outcome)
+            return
         if phase == _MANUAL_CHECK:
             self._finish_manual_check(outcome)
+            self._ask_after_check()
             return
         cancellation = self._window._writer_takeover_cancellation
         stopped = cancellation is not None and cancellation.is_cancelled()
@@ -1550,6 +2517,7 @@ class WriterLeaseController(WindowController):
         )
         if phase == _TAKEOVER_CHECK and isinstance(outcome, ServerCheck):
             if stopped:  # "Stop" or the window closing while the status was read
+                self._drop_pending_write()
                 self._window.status_label.setText(
                     "Take over stopped · nothing was asked of the server; the window stays "
                     "read-only"
@@ -1558,10 +2526,12 @@ class WriterLeaseController(WindowController):
             self._confirm_writer_takeover(outcome)
             return
         if not isinstance(outcome, TakeoverOutcome):
+            self._drop_pending_write()
             return
         if outcome.drained is not None:
-            # 0.8.20: started again when this window closes.
+            # 0.8.20: started again when this window closes (0.9.7: or by Give writing back).
             self.drained_server = outcome.drained
+            self.show_database_writer_state()
         if outcome.taken:
             state = self._window.database_writer_state
             if state == "recovering":
@@ -1574,8 +2544,15 @@ class WriterLeaseController(WindowController):
                     "Took over writing · the automation API server has exited; this window holds "
                     "the database writer lease and accepts changes"
                 )
-            # recovery_failed: the writer's own notice says so (_on_database_writer_changed).
+                # 0.9.7: the action that asked to switch starts again.
+                self._continue_after_takeover()
+            else:
+                # recovery_failed: the writer's own notice says so
+                # (_on_database_writer_changed); the action that asked does not start.
+                self._drop_pending_write()
+            # recovering: the action that asked starts once recovery has finished.
             return
+        self._drop_pending_write()
         self._window.status_label.setText("Still read-only · " + outcome.message)
         message = outcome.message
         if outcome.left_draining is not None:
@@ -1592,16 +2569,45 @@ class WriterLeaseController(WindowController):
 
     @Slot(str, str)
     def _on_writer_takeover_failed(self, _phase: str, message: str) -> None:
+        if _phase == _ASK_CHECK:
+            self._finish_ask_check(None, failure=f"reading it failed ({message}).")
+            return
         if _phase == _MANUAL_CHECK:
             self._finish_manual_check(None)
+            self._ask_after_check()
             return
         self._end_writer_takeover(unreadable=_phase == _TAKEOVER_CHECK)
+        self._drop_pending_write()
         self._window.status_label.setText("Still read-only · take over writing failed")
         self.show_writer_takeover_notice(
             "Still read-only",
             f"Take over writing failed ({message}); this window stays read-only.",
             warning=True,
         )
+
+    def _finish_ask_check(self, outcome: object, *, failure: str = "") -> None:
+        """The server's status, read for the question at a click: open the one box."""
+
+        cancellation = self._window._writer_takeover_cancellation
+        stopped = cancellation is not None and cancellation.is_cancelled()
+        check = outcome if isinstance(outcome, ServerCheck) else None
+        self._end_writer_takeover(unreadable=not stopped and check is None)
+        pending, self._asking = self._asking, None
+        if pending is None or stopped or self._closing:
+            return
+        if isinstance(outcome, TakeoverOutcome):
+            failure = outcome.message
+        self._open_write_question(pending, check, failure=failure)
+
+    def _ask_after_check(self) -> None:
+        """ "Check the server" has answered: the click that waited for it asks now."""
+
+        pending, self._asking = self._asking, None
+        if pending is not None and not self._closing:
+            if self._window.database_writer_state == "read_only":
+                self._ask(pending)
+            else:
+                self._open_write_question(pending, None)
 
     def let_server_continue(self, holder: LeaseHolder) -> None:
         """Cancel the drain a take-over left running ("Let the server continue"), in a worker.
@@ -1691,6 +2697,10 @@ class WriterLeaseController(WindowController):
             ),
             cancel_drain_label=CANCEL_DRAIN_TEXT,
         )
+
+
+# 0.9.7: what the hand-over waits for while the window's background tag read pauses.
+_BACKGROUND_READ_PAUSING: Final = "pausing the background read of BPM, key and mood tags"
 
 
 def desktop_work_in_progress(window: MainWindow) -> list[str]:

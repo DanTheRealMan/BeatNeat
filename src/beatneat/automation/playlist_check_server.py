@@ -127,14 +127,15 @@ class ServerPlaylistChecks:
         return reason
 
     def server_busy(self) -> bool:
-        """A write is in flight or an operation run is queued or running here."""
+        """A write is in flight or an operation run is queued or running here (0.9.7: not
+        the background BPM, key and mood tag read, a low-priority read beside the check)."""
 
         activity = getattr(self._service, "activity", None)
         writes = getattr(activity, "writes_in_flight", None)
-        if callable(writes) and writes():
+        if callable(writes) and writes(include_background=False):
             return True
         runs = getattr(getattr(self._service, "operation_runs", None), "live_run_count", None)
-        return bool(callable(runs) and runs())
+        return bool(callable(runs) and runs(include_background=False))
 
     def _check(self, settings: Any, reason: str) -> None:
         with self._lock:

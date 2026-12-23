@@ -135,7 +135,7 @@ def test_activity_uses_the_album_receipt_even_when_it_is_not_the_latest(
     lease = window.writer_lease_controller
     monkeypatch.setattr(lease, "tool_server_holder", lambda: None)
     monkeypatch.setattr(lease, "unrouted_tool_reason", lambda: None)
-    monkeypatch.setattr(lease, "change_refused", lambda *_args: False)
+    monkeypatch.setattr(lease, "change_refused", lambda *_args, **_options: False)
     monkeypatch.setattr(
         controller._undo_runner, "start", lambda phase, work: seen.append((phase, work)) or True
     )

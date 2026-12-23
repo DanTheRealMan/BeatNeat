@@ -424,7 +424,9 @@ def test_playlist_repair_from_duplicates_previews_and_confirms_the_same_plan(
     build_page(window, Workspace.DUPLICATES)
     service = RepairService()
     monkeypatch.setattr(window, "_create_ui_automation_service", lambda: service)
-    monkeypatch.setattr(window.look_alikes_controller, "_duplicate_write_refusal", lambda: None)
+    monkeypatch.setattr(
+        window.look_alikes_controller, "_duplicate_write_refusal", lambda *_a, **_k: None
+    )
     prompts: list[str] = []
 
     def confirm(_parent: QWidget, spec: Any, **_options: object) -> bool:

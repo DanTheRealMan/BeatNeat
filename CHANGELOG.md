@@ -36,6 +36,93 @@ merges them into one `## 0.8.N (date)` entry. Past entries are history and are n
 
 <!-- changelog-archives:end -->
 
+## 0.9.7 (2026-12-23)
+
+**Plex says why a song wasn't updated, a read-only window asks to switch to writing, and
+playlist rules on BPM, key and mood work without a manual step.**
+
+### Plex follow-up
+
+[When a file still needs you](docs/user-guide/plex.md#when-a-file-still-needs-you), the
+"Plex wasn't updated" banner names the song, says why and offers only steps that can work.
+
+- **An artist Plex keeps.** When Plex lists a song under an artist spelled unlike its tags,
+  choose **Open in Review** or **Keep Plex's artist**. Keep changes no file and nothing in
+  Plex and covers only that artist. The message after it offers **Undo**. If another tag
+  differs later, BeatNeat asks again.
+- **Each file's reason.** Activity shows one row per file with its reason. A sync that
+  leaves files needing you no longer reads as a success. A song Plex lists twice, or an
+  item that points to another file, says so.
+- **New operations.** `plex.followup.get`, `plex.followup.keep_artist` and
+  `plex.followup.reopen` work over HTTP, MCP and the terminal.
+
+### Writing from a read-only window
+
+[When an action needs writing](docs/user-guide/automation-server.md#when-an-action-needs-writing)
+in a read-only window, the click says which program writes and asks **Switch this window to
+writing?**
+
+- **One question.** When the server has work in flight, the same box offers to switch when
+  it is idle or now. Yes takes over writing, then continues only with what you clicked.
+  No changes nothing.
+- **Clickable controls.** A button held back only because the window is read-only stays
+  clickable, and its tooltip says why. Fingerprint look-alikes, Read cover facts, Loudness
+  tags, Check matched tracks against MusicBrainz and Research open read-only. Only their
+  write buttons ask.
+- **Give writing back.** [Give writing back](docs/user-guide/automation-server.md#giving-writing-back)
+  hands writing to the background server. Closing after a take-over says so at once and is
+  about 2 seconds faster.
+
+### Playlist rules on BPM, key and mood
+
+- **No manual step.** [Rule-based playlists](docs/user-guide/plex.md#rule-based-plex-playlists)
+  read each song's BPM, key and mood tags once, in the background and at low priority.
+  Pause, continue or cancel the read in Activity. It waits while the Library folder doesn't
+  answer and never holds up other work. **Read BPM, key and mood tags** reads every waiting
+  song at full speed.
+- **More formats.** The tags of WAV, AIFF, MP2 and DSF files are read. Formats without
+  these tags use BeatNeat's own tempo, key and mood measurements.
+- **Preview before Save.** Preview works on unsaved changes and saves nothing. For a saved
+  recipe it compares your edits with its playlist or playlist file. Save, then preview again
+  to apply.
+- **Unreadable songs** are tried again after a week, or sooner when the file changes.
+
+### Recovery and fixes
+
+- **Faster first preview.** The last count of the recovery folder is kept in the library
+  database. After a restart, the first preview or Apply no longer waits for a full count.
+  Near a recovery limit BeatNeat still waits for a fresh count, and a preview through the
+  automation server shows its progress.
+- **Undo of a moved cover.** When a Rename moved a cover with the album's last songs, Undo
+  moves it back. The preview names up to three later songs left without a cover and says
+  where the picture goes.
+- **Errors by kind.** Changes in error wording can no longer turn a cancel into a failure,
+  hide an empty Library in Folder artwork, change Full Auto's waiting messages or make
+  browser Review call a database error "busy". Cover facts call an oversized Matroska cover
+  a refused picture, not an unreadable tag.
+- **Home** loads its run cards faster when there are many runs.
+
+| Measured | 0.9.6 | 0.9.7 |
+|---|---|---|
+| First preview after a restart, 20,000 files in the recovery folder | 0.266 s | 0.0024 s |
+| Home's run cards, 5,000 runs | 26.3 ms | 2.7 ms |
+| Closing the window after a take-over | 2.03 s | 30 to 40 ms |
+| The recovery space check in Apply | 1.0 | 1.25 to 1.35 times as long |
+
+The space check now also records the room each write holds. A whole preview and Apply of
+200 files takes about as long as before.
+
+### Updating
+
+- **Library data.** No migration: the schema stays at `0197_decode_generation`
+  (165 revisions). The catalog has 612 operations and 840 settings. Settings profile v113
+  is unchanged.
+- **Recovery figures.** 0.9.6 stored none, so the first preview or Apply after updating
+  waits for one count of the recovery folder, as before. Later restarts answer from the
+  stored figures.
+- **Languages.** German, French and Spanish drafts of the new messages and Help await native
+  review. BeatNeat 0.9.7 offers English only.
+
 ## 0.9.6 (2026-12-21)
 
 **Preview a Rename across the whole library and fill missing conductors.**

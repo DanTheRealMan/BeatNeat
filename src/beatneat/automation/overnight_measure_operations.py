@@ -353,7 +353,12 @@ class OvernightMeasureMonitor:
         first_delay_seconds: float = 0.0,
         report: Callable[[str], None] | None = None,
         thread_name: str = "mp3-cleaner-overnight-measure",
+        label: str = "overnight measurement",
     ) -> None:
+        """0.9.7: ``label`` names the look in its reports (the background playlist tag read,
+        ``automation/playlist_tag_catch_up``, looks with this monitor too)."""
+
+        self._label = label
         self._tick = tick
         self._paused = paused
         self._poll = max(1.0, float(poll_seconds))
@@ -393,7 +398,7 @@ class OvernightMeasureMonitor:
             outcome = self._tick()
         except Exception as error:  # never let the thread die silently
             self.last_outcome = f"error [{type(error).__name__}]"
-            self._say(f"overnight measurement look failed [{type(error).__name__}]")
+            self._say(f"{self._label} look failed [{type(error).__name__}]")
             return None
         self.ticks += 1
         if outcome is not None:
@@ -401,7 +406,7 @@ class OvernightMeasureMonitor:
             steps = [item for item in outcome.get("steps") or () if isinstance(item, Mapping)]
             if steps:
                 words = ", ".join(f"{item.get('action')} {item.get('kind')}" for item in steps)
-                self._say(f"overnight measurement: {words}")
+                self._say(f"{self._label}: {words}")
         return outcome
 
     def status(self) -> dict[str, Any]:

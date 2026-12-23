@@ -1039,13 +1039,15 @@ def test_a_server_that_is_not_draining_says_so(setup: _Setup) -> None:
 @pytest.mark.parametrize(
     ("status", "kind", "expected"),
     [
-        (400, None, "exiting"),
+        (400, "writer_exiting", "exiting"),
+        # 0.9.7: the text alone no longer counts, even an older server's exact words.
+        (400, None, "refused"),
         (400, "other", "refused"),
         (400, "", "refused"),
         (503, None, "refused"),
     ],
 )
-def test_only_an_older_cancel_without_a_header_can_report_exit_by_text(
+def test_only_the_exit_header_reports_a_started_exit(
     setup: _Setup, status: int, kind: str | None, expected: str
 ) -> None:
     setup.publish()

@@ -4,7 +4,7 @@ BeatNeat hilft Ihnen, Ihre Musiksammlung zu ordnen. Bitte vergleichen Sie die de
 
 Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor den Varianten zeigen, welche Form bei welcher Anzahl erscheint.
 
-## 1. Warnungen und Bestätigungen (1915)
+## 1. Warnungen und Bestätigungen (1921)
 
 ### Zuerst prüfen · mögliche Datenverluste (455)
 
@@ -508,7 +508,7 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 397 | If the sound differs or cannot be compared after an outside edit, listen to the song and approve it again if the proposal fits. | Wenn der Titel nach einer externen Änderung anders klingt oder sich der Ton nicht vergleichen lässt, hören Sie ihn an. Geben Sie ihn erneut frei, wenn der Vorschlag passt. |
 | 2102 | This library was last used by a newer BeatNeat. Open it with that version, or go back with the backup from before the update. | Diese Bibliothek wurde zuletzt mit einer neueren Version von BeatNeat verwendet. Öffnen Sie die Bibliothek mit dieser Version oder nutzen Sie für die Rückkehr die Sicherung, die Sie vor dem Update erstellt haben. |
 
-### Weitere Warnungen und Bestätigungen (1460)
+### Weitere Warnungen und Bestätigungen (1466)
 
 #### Start
 
@@ -862,6 +862,7 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 2203 | Songs whose recording is no longer at MusicBrainz: {n} | Titel, deren Aufnahme bei MusicBrainz fehlt: {n} |
 | 2210 | MusicBrainz credits the same conductor more than once. Check the recording in Review. | MusicBrainz nennt denselben Dirigenten mehrmals. Kontrollieren Sie die Aufnahme in der Überprüfung. |
 | 2211 | This approval specifies exact tag values. It cannot supply a conductor. | Diese Freigabe legt genaue Tag-Werte fest. Der Dirigent lässt sich daraus nicht ableiten. |
+| 2233 | The picture goes back to {folder}. | Das Bild kommt zurück in {folder}. |
 
 #### Bibliothek
 
@@ -1360,7 +1361,7 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 980 | {detail} The rest of change history is unavailable. | {detail} Der übrige Änderungsverlauf ist nicht verfügbar. |
 | 981 | 1 · BPM or key is unavailable for {n} track. Read any still-unread tags, then preview again.<br>2 · BPM or key is unavailable for {n} tracks. Read any still-unread tags, then preview again. | 1 · Bei {n} Titel fehlen BPM oder Tonart. Lesen Sie ausstehende Tags und starten Sie die Vorschau erneut.<br>2 · Bei {n} Titeln fehlen BPM oder Tonart. Lesen Sie ausstehende Tags und starten Sie die Vorschau erneut. |
 | 982 | 1 · {n} track left out by the 500-track limit<br>2 · {n} tracks left out by the 500-track limit | 1 · {n} Titel über dem Limit von 500 weggelassen<br>2 · {n} Titel über dem Limit von 500 weggelassen |
-| 983 | 1 · Unread tags on {n} track could affect this recipe. Read the tags to confirm which tracks belong.<br>2 · Unread tags on {n} tracks could affect this recipe. Read the tags to confirm which tracks belong. | 1 · Ungelesene Tags bei {n} Titel könnten dieses Rezept beeinflussen. Lesen Sie die Tags, um die Auswahl zu prüfen.<br>2 · Ungelesene Tags bei {n} Titeln könnten dieses Rezept beeinflussen. Lesen Sie die Tags, um die Auswahl zu prüfen. |
+| 983 | 1 · The BPM, key and mood tags of {n} track are not read yet, so this recipe cannot list every match. Choose “{button}” to read them.<br>2 · The BPM, key and mood tags of {n} tracks are not read yet, so this recipe cannot list every match. Choose “{button}” to read them. | 1 · Die Tags für BPM, Tonart und Stimmung von {n} Titel sind noch nicht gelesen, daher kann dieses Rezept nicht alle Treffer zeigen. Wählen Sie „{button}“, um sie zu lesen.<br>2 · Die Tags für BPM, Tonart und Stimmung von {n} Titeln sind noch nicht gelesen, daher kann dieses Rezept nicht alle Treffer zeigen. Wählen Sie „{button}“, um sie zu lesen. |
 | 984 | Available when {job} finishes. | Verfügbar nach Abschluss dieses Vorgangs: {job}. |
 | 985 | If the paused batch also included Kodi, continuing sends those changes to Kodi too. | Wenn der pausierte Vorgang auch Kodi betraf, werden beim Fortsetzen auch die Änderungen an Kodi gesendet. |
 | 986 | If Plex is enabled, BeatNeat asks Plex to rescan the affected folders after removal. If Plex rejects a folder scan, BeatNeat can request a full music library scan. | Wenn Plex aktiviert ist, fordert BeatNeat nach dem Entfernen einen neuen Scan der betroffenen Ordner an. Lehnt Plex den Ordnerscan ab, kann BeatNeat einen Scan der gesamten Musikmediathek anfordern. |
@@ -1960,6 +1961,11 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 2100 | Add your music folder first. | Fügen Sie zuerst Ihren Musikordner hinzu. |
 | 2101 | Connect Plex first to use this page. | Verbinden Sie zuerst Plex, um diese Seite zu nutzen. |
 | 2142 | The converted file will leave out the separate artist list (ARTISTS). | Die neue Datei enthält die separate Liste der Interpreten (ARTISTS) nicht. |
+| 2234 | Stop asking about this song while Plex lists it under this artist. No file and nothing in Plex changes. | Fragt nicht mehr nach diesem Titel, solange Plex ihn unter diesem Interpreten führt. Keine Datei und nichts in Plex ändert sich. |
+| 2235 | Keeping Plex's artist needs the database writing role. | Um den Interpreten aus Plex beizubehalten, braucht dieses Fenster den Schreibzugriff auf die Datenbank. |
+| 2236 | This preview shows your unsaved rules. Save the recipe, then preview it again to apply it. | Diese Vorschau zeigt Ihre nicht gespeicherten Regeln. Speichern Sie das Rezept und erstellen Sie die Vorschau erneut, um es anzuwenden. |
+| 2237 | Not started · this song no longer needs you | Nicht gestartet · dieser Titel braucht Sie nicht mehr |
+| 2238 | Not started · Plex's artist is no longer kept for this song | Nicht gestartet · der Interpret aus Plex wird für diesen Titel nicht mehr beibehalten |
 
 #### Einstellungen
 
@@ -2015,7 +2021,7 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 1701 | Close | Schließen |
 | 1702 | Show all {count} notes | Alle {count} Hinweise anzeigen |
 
-## 2. Übrige Texte nach Seite (8871)
+## 2. Übrige Texte nach Seite (8880)
 
 | Seite | Anzahl |
 | --- | ---: |
@@ -2024,7 +2030,7 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | [Bibliothek](../de.po) | 936 |
 | [Duplikate](../de.po) | 851 |
 | [Aktivität](../de.po) | 696 |
-| [Werkzeuge](../de.po) | 2755 |
+| [Werkzeuge](../de.po) | 2764 |
 | [Analysen](../de.po) | 1246 |
 | [Einstellungen](../de.po) | 180 |
 | [Einrichtung](../de.po) | 314 |

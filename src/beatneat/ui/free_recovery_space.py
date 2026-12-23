@@ -522,7 +522,9 @@ class FreeRecoverySpaceDialog(QDialog):
         # Removing backups records nothing in the database, but it waits like every change
         # when another program holds the writer lease.
         refused = getattr(self._window, "writer_lease_controller", None)
-        if refused is not None and refused.change_refused(self.status.setText):
+        if refused is not None and refused.change_refused(
+            self.status.setText, action="free recovery space", ask=True
+        ):
             return
         plan, destination = preview.plan, preview.destination
         self.status.setText("Removing the previewed backups in the background…")

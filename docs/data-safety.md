@@ -910,6 +910,15 @@ album (Apply, Bulk Apply, Full Auto) also manages these frames, for that file on
   `system.take_writing`, which never takes a live lease, and recovers first. The window checks,
   reading without writing, that the server's own process holds it; otherwise it takes the lease
   back within 30 seconds (recovering first) or names the process that took it.
+- 0.9.7: the question at a click that needs writing while read-only ("Switch this window to
+  writing?") is the take-over's confirmation in one box. It reads the server's status first and
+  names its work, offers the take-over's idle wait or Drain now when work is in flight, and has
+  **No** as its default. The drain, exit, lease and recovery checks are those of **Take over
+  writing…**. The action that asked then starts again from the beginning, with all its checks
+  and confirmations, and only on what was clicked (a changed selection or a closed window runs
+  nothing). **Give writing back** starts the drained
+  server the way the close does and then uses the same hand-over as **Hand writing to the
+  server…**.
 - `system.drain` refuses new writes and ends the process only once no write operation is in flight.
   A write is admitted and registered under one lock, so none can start unseen. Writes in flight are
   never interrupted; their transactions and results are unchanged.
@@ -1022,6 +1031,17 @@ It never deletes recovery evidence to make room.
   until a walk that began after it has finished, and a refusal is always decided by a fresh walk.
   Stale figures allow a write only with the headroom below every limit, and never past the hard
   maximum age.
+- Since 0.9.7 the figures survive a restart: each count and each allowed write's backup room are
+  stored in the database (`app_settings`, `recovery_usage:<digest>`), the room before the write
+  starts.
+  - Figures read after a start count as stale until the folder has been counted again (right
+    after the start): they allow a write only with the headroom.
+  - A write let through without its room stored marks the stored figures incomplete, before it
+    starts. A restored or replaced database file, and a clock that went back, are never read.
+  - Only the program that writes stores them, and it never takes writing to do so. A window
+    that does not write keeps its figures in memory.
+  - A server preview answers from the figures as the window's checks do. It lets nothing
+    through: its write checks again.
 - The recovery folder's measurement still refuses a link, a reparse point, a non-regular entry and
   its safety bound. It only skips entries another writer removes meanwhile, and its fallback to the
   last walk keeps every reservation made since (the figures only grow).

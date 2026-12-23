@@ -346,7 +346,10 @@ def test_a_mixed_near_name_container_is_reported_only(library) -> None:  # type:
     (attention,) = result["attention_items"]
     assert attention["kind"] == "plex_artist_mismatch"
     assert "Mama Cass" in attention["message"] and "Cass Elliot" in attention["message"]
-    assert "The track fields are synchronized" in attention["message"]
+    # 0.9.7: only the artist differs; the reason in plain words and what can work.
+    assert "also differs" not in attention["message"]
+    assert "also holds songs tagged with other artists" in attention["message"]
+    assert attention["steps"] == ["review_tags", "keep_plex_artist"]
 
 
 @pytest.mark.parametrize(

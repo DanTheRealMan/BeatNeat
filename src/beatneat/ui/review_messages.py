@@ -26069,6 +26069,12 @@ RECIPE_EDITOR_CHANGES_RULES = Message(
     "Changes saved recipes",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
+RECIPE_EDITOR_UNSAVED_PREVIEW = Message(
+    "recipe.editor.unsaved_preview",
+    "This preview shows your unsaved rules. Save the recipe, then preview it again to apply it.",
+    "Playlist recipe editor text in Tools, after Preview of rules not saved yet. Keep music and "
+    "server names intact.",
+)
 RECIPE_EDITOR_PREVIEW_ORDER = Message(
     "recipe.editor.preview_order",
     "Preview the playlist order before applying it.",
@@ -26644,14 +26650,15 @@ RECIPE_PREVIEW_UNKNOWN = Message(
 )
 RECIPE_PREVIEW_UNREAD = Message(
     "recipe.preview.unread",
-    "Unread tags on {n} track could affect this recipe. Read the tags to confirm which tracks "
-    "belong.",
-    "Playlist editor, progress and preview. Preserve supplied names and values.",
+    "The BPM, key and mood tags of {n} track are not read yet, so this recipe cannot list every "
+    "match. Choose “{button}” to read them.",
+    "Playlist editor, preview warning. {button} is the translated label of the button beside "
+    "this warning. Preserve supplied names and values.",
     plural=(
-        "Unread tags on {n} tracks could affect this recipe. "
-        "Read the tags to confirm which tracks belong."
+        "The BPM, key and mood tags of {n} tracks are not read yet, so this recipe cannot list "
+        "every match. Choose “{button}” to read them."
     ),
-    fields={"n": "number"},
+    fields={"n": "number", "button": "text"},
 )
 RECIPE_PREVIEW_MISSING_ORDER = Message(
     "recipe.preview.missing_order",
@@ -51788,6 +51795,96 @@ SYNC_DIALOG_VERIFIED = Message(
         "failed": "number",
     },
 )
+# 0.9.7: a sync that left files needing you never reads as verified.
+SYNC_DIALOG_NEEDS_YOU = Message(
+    "sync_dialog.needs_you",
+    "Plex Sync finished, but {still} track(s) still need you · {updates} direct update(s) · "
+    "{scans} root scan(s) · {refreshes} artwork refresh(es) · {fallbacks} library fallback "
+    "scan(s) · {failed} request failure(s)",
+    "Plex result. Keep every count, fallback scan, service detail and limited "
+    "verification explicit.",
+    fields={
+        "still": "number",
+        "updates": "number",
+        "scans": "number",
+        "refreshes": "number",
+        "fallbacks": "number",
+        "failed": "number",
+    },
+)
+# 0.9.7: the "Plex wasn't updated" banner says each file's reason and offers what can work.
+SYNC_DIALOG_SEVERAL = Message(
+    "sync_dialog.several",
+    "{n} file still needs you in Plex.",
+    "Plex follow-up banner, before the first file's reason. The reason itself comes "
+    "from the sync and stays as it is.",
+    plural="{n} files still need you in Plex.",
+    fields={"n": "number"},
+)
+SYNC_DIALOG_OPEN_REVIEW = Message(
+    "sync_dialog.open_review",
+    "Open in Review",
+    "Plex follow-up banner button. Opens the song so its tags can be fixed; changes "
+    "nothing by itself.",
+)
+SYNC_DIALOG_OPEN_REVIEW_TIP = Message(
+    "sync_dialog.open_review_tip",
+    "Show this song in Review, where you can fix its artist tags.",
+    "Plex follow-up banner button. Opens the song so its tags can be fixed; changes "
+    "nothing by itself.",
+)
+SYNC_DIALOG_NOT_IN_REVIEW = Message(
+    "sync_dialog.not_in_review",
+    "{name} has no proposal in Review. Use Edit tags or Research album here to change its tags.",
+    "Plex follow-up, after Open in Review. The file name is user data and stays as it is.",
+    fields={"name": "text"},
+)
+SYNC_DIALOG_KEEP_ARTIST = Message(
+    "sync_dialog.keep_artist",
+    "Keep Plex's artist",
+    "Plex follow-up banner button. Records a decision only: no file and nothing in Plex changes.",
+)
+SYNC_DIALOG_KEEP_ARTIST_TIP = Message(
+    "sync_dialog.keep_artist_tip",
+    "Stop asking about this song while Plex lists it under this artist. No file and "
+    "nothing in Plex changes.",
+    "Plex follow-up banner button. Records a decision only: no file and nothing in Plex changes.",
+)
+SYNC_DIALOG_KEPT = Message(
+    "sync_dialog.kept",
+    "Kept Plex's artist",
+    "Plex follow-up, after Keep Plex's artist. Undo asks about the song again.",
+)
+SYNC_DIALOG_KEPT_DETAIL = Message(
+    "sync_dialog.kept_detail",
+    "Plex keeps \u201c{artist}\u201d for {name}. BeatNeat won't ask about it again.",
+    "Plex follow-up, after Keep Plex's artist. Undo asks about the song again. The "
+    "artist and file names are user data and stay as they are.",
+    fields={"artist": "text", "name": "text"},
+)
+SYNC_DIALOG_REOPENED = Message(
+    "sync_dialog.reopened",
+    "BeatNeat asks about the artist of {name} in Plex again.",
+    "Plex follow-up, after Undo of Keep Plex's artist. The file name is user data.",
+    fields={"name": "text"},
+)
+SYNC_DIALOG_KEEP_WRITER = Message(
+    "sync_dialog.keep_writer",
+    "Keeping Plex's artist needs the database writing role.",
+    "Plex follow-up refusal. Nothing was recorded.",
+)
+SYNC_DIALOG_KEEP_GONE = Message(
+    "sync_dialog.keep_gone",
+    "Not started · this song no longer needs you",
+    "Plex follow-up: Keep Plex's artist was clicked for a song that no longer needs you. "
+    "Nothing was recorded.",
+)
+SYNC_DIALOG_REOPEN_GONE = Message(
+    "sync_dialog.reopen_gone",
+    "Not started · Plex's artist is no longer kept for this song",
+    "Plex follow-up: Undo of Keep Plex's artist for a song whose artist is no longer kept. "
+    "Nothing was recorded.",
+)
 SYNC_DIALOG_FORMER = Message(
     "sync_dialog.former",
     "{count} former folder scan(s)",
@@ -57001,6 +57098,12 @@ JOINALBUM_COPY_ORIGINAL = Message(
     "joinalbum.copy_original",
     "The picture is still in {folder}.",
     "The original picture still matches the copy that Undo sends to recovery.",
+    fields={"folder": "text"},
+)
+JOINALBUM_MOVED_BACK = Message(
+    "joinalbum.moved_back",
+    "The picture goes back to {folder}.",
+    "Rename moved the cover with the album. Undo moves it back to its original folder.",
     fields={"folder": "text"},
 )
 JOINALBUM_YEAR = Message(

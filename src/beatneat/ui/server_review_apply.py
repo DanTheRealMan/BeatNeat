@@ -7,7 +7,7 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from PySide6.QtCore import QObject, Signal, Slot
@@ -68,6 +68,67 @@ if TYPE_CHECKING:
 
 # 0.8.65 (no silent refusals): an Apply or Undo asked while one runs on the server.
 SERVER_JOB_WAITS = "Available when the Apply or Undo running on the automation server finishes."
+# 0.9.7: while a preview waits, how often (s) the server is asked whether it counts the recovery
+# folder for it.
+COUNT_POLL_SECONDS = 1.0
+
+
+def server_recovery_count(status: Mapping[str, Any]) -> tuple[int, int] | None:
+    """0.9.7: ``(files, folders)`` counted so far of the recovery folder a capacity check of the
+    automation server waits for (its ``system.activity``), or None when none waits."""
+
+    usage = status.get("recovery_usage")
+    folders = usage.get("folders") if isinstance(usage, Mapping) else None
+    for folder in folders if isinstance(folders, list) else ():
+        if not isinstance(folder, Mapping) or not folder.get("waiting_checks"):
+            continue
+        counted = folder.get("counted_so_far")
+        if not isinstance(counted, Mapping):
+            continue
+        files, listed = counted.get("files"), counted.get("folders")
+        if isinstance(files, int) and isinstance(listed, int):
+            return files, listed
+    return None
+
+
+def call_showing_recovery_count(
+    writer: DesktopServer,
+    operation: str,
+    arguments: Mapping[str, object],
+    progress: Progress | None,
+) -> dict[str, Any]:
+    """0.9.7: ``writer.call`` of a preview; while it waits, the server's count of the recovery
+    folder for its capacity check goes to ``progress`` ("Counting the recovery folder… 12,400
+    files so far · 2,000 folders") instead of a silent wait. The count is asked on a thread of
+    its own, never the GUI thread."""
+
+    if progress is None:
+        return writer.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
+    finished = Event()
+    catalog = current_catalog()
+
+    def watch() -> None:
+        shown: tuple[int, int] | None = None
+        while not finished.wait(COUNT_POLL_SECONDS):
+            try:
+                counted = server_recovery_count(writer.status())
+            except Exception:  # nosec B112 - a status that does not answer only shows nothing new
+                continue
+            if counted is None or counted == shown or finished.is_set():
+                continue
+            shown = counted
+            with using_catalog(catalog):
+                text = words.RECOVERY_COUNT_ACTIVE(
+                    files=words.ACTIVITY_JOBS_SCOPE(n=counted[0]),
+                    folders=words.LIBRARY_FOLDERS_COUNT(n=counted[1]),
+                )
+            progress(0, 0, text)
+
+    Thread(target=watch, name="mp3-cleaner-server-recovery-count", daemon=True).start()
+    try:
+        return writer.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
+    finally:
+        finished.set()
 
 
 @dataclass(frozen=True, slots=True)
@@ -490,8 +551,8 @@ class ServerReviewApply(QObject):
             self._running("Preparing the exact Apply preview.")
             self._task.start(
                 "preview",
-                lambda _progress: self._preview(
-                    self._connect(holder), selections, cover_choice=cover_choice
+                lambda progress: self._preview(
+                    self._connect(holder), selections, cover_choice=cover_choice, progress=progress
                 ),
             )
 
@@ -677,6 +738,7 @@ class ServerReviewApply(QObject):
         approvals: dict[Path, tuple[str, SourceIdentity]] | None = None,
         cover_choice: _CoverChoice | None = None,
         write_now: bool = False,
+        progress: Progress | None = None,
     ) -> ServerApplyPreview:
         paths = tuple(path for path, _candidate in selections)
         bulk = len(selections) > 1
@@ -687,10 +749,11 @@ class ServerReviewApply(QObject):
         )
         if write_now:
             arguments["navidrome_write_now"] = True
-        preview = writer.call(
+        preview = call_showing_recovery_count(
+            writer,
             "review.apply.bulk_preview" if bulk else "review.apply.preview",
             arguments,
-            timeout=LONG_PREVIEW_TIMEOUT_SECONDS,
+            progress,
         )
         if preview.get("writable") is False:
             refusal = preview.get("write_refusal") or {}
@@ -918,8 +981,8 @@ class ServerReviewApply(QObject):
             self._running("Approved. Preparing the exact Apply preview.")
             self._task.start(
                 "preview",
-                lambda _progress: self._preview(
-                    recorded.writer, scope, approvals=recorded.approvals
+                lambda progress: self._preview(
+                    recorded.writer, scope, approvals=recorded.approvals, progress=progress
                 ),
             )
             return
@@ -958,12 +1021,13 @@ class ServerReviewApply(QObject):
                     self._running("Checking the new Apply preview.")
                     self._task.start(
                         "preview",
-                        lambda _progress: self._preview(
+                        lambda progress: self._preview(
                             preview.writer,
                             remaining,
                             approvals=approved,
                             cover_choice=preview.cover_choice,
                             write_now=choice == "write",
+                            progress=progress,
                         ),
                     )
                     return

@@ -1103,6 +1103,8 @@ class TopBar(QFrame):
     stop_takeover_requested = Signal()
     # 0.8.59: hand writing to a read-only automation server (ui/writer_handover.py).
     hand_writing_requested = Signal()
+    # 0.9.7: Give writing back (after Take over writing; ui/writer_lease_controller.py).
+    give_back_requested = Signal()
     # 0.8.61: the Back and Forward buttons.
     back_requested = Signal()
     forward_requested = Signal()
@@ -1176,6 +1178,15 @@ class TopBar(QFrame):
             "(asks for confirmation first)."
         )
         self.hand_writing_action.triggered.connect(self.hand_writing_requested)
+        # 0.9.7: after Take over writing: start the background server again and let it write.
+        self.give_back_action = QAction("Give writing back", self.writer_menu)
+        self.give_back_action.setObjectName("giveWritingBackAction")
+        self.give_back_action.setToolTip(
+            "Start the background server again and let it write instead of this window: once "
+            "nothing runs here, it takes writing and this window becomes read-only (asks for "
+            "confirmation first)."
+        )
+        self.give_back_action.triggered.connect(self.give_back_requested)
         self.check_server_action = QAction(words.WRITER_CHECK_SERVER(), self.writer_menu)
         self.check_server_action.setObjectName("checkWriterServerAction")
         self.check_server_action.setToolTip(words.WRITER_CHECK_HINT())
@@ -1183,6 +1194,7 @@ class TopBar(QFrame):
         self.writer_menu.addAction(self.take_over_writing_action)
         self.writer_menu.addAction(self.stop_takeover_action)
         self.writer_menu.addAction(self.hand_writing_action)
+        self.writer_menu.addAction(self.give_back_action)
         self.writer_chip.hide()
         layout.addWidget(self.writer_chip)
         layout.addStretch(1)
@@ -1238,14 +1250,16 @@ class TopBar(QFrame):
         taking_over: bool = False,
         lock: bool = False,
         can_hand_over: bool = False,
+        can_give_back: bool = False,
     ) -> None:
         """Show why this window may not write (0.7.80); ``None`` hides the chip.
 
         ``can_take_over`` offers "Take over writing…" in the chip's menu; ``taking_over`` offers
         "Stop waiting for the server" instead. ``can_hand_over`` (0.8.59) offers "Hand writing to
-        the server…" (this window writes beside a read-only automation server). A chip with none
-        has no menu. ``lock`` shows the padlock glyph before the words (the neutral read-only
-        chip).
+        the server…" (this window writes beside a read-only automation server); ``can_give_back``
+        (0.9.7) offers "Give writing back" (this window took writing over; the server is
+        stopped). A chip with none has no menu. ``lock`` shows the padlock glyph before the
+        words (the neutral read-only chip).
         """
 
         chip = self.writer_chip
@@ -1253,7 +1267,8 @@ class TopBar(QFrame):
         self.stop_takeover_action.setVisible(taking_over)
         self.hand_writing_action.setVisible(can_hand_over and not taking_over)
         self.check_server_action.setVisible(can_check and not taking_over)
-        if can_check or can_take_over or taking_over or can_hand_over:
+        self.give_back_action.setVisible(can_give_back and not taking_over)
+        if can_check or can_take_over or taking_over or can_hand_over or can_give_back:
             chip.setMenu(self.writer_menu)
         else:
             chip.setMenu(None)  # type: ignore[arg-type]  # the stubs omit Qt's nullptr

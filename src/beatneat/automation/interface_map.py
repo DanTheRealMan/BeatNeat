@@ -129,6 +129,7 @@ ROUTE_OPERATIONS: Final[Mapping[tuple[str, str], str]] = {
     ("POST", "/v1/settings/profiles/preview-load"): "settings.profile.named.preview_load",
     ("POST", "/v1/settings/profiles/load"): "settings.profile.named.load",
     ("GET", "/v1/plex/libraries"): "plex.libraries.list",
+    ("GET", "/v1/plex/followup"): "plex.followup.get",
     ("POST", "/v1/plex/misfiled"): "plex.misfiled.list",
     ("GET", "/v1/library/artist-names/overrides"): "library.artist_names.overrides.list",
     ("POST", "/v1/library/artist-names/overrides"): "library.artist_names.overrides.set",

@@ -154,6 +154,60 @@ Tests: `tests/unit/domain/test_v0744_plex_album_duplicate_rules.py`,
 </details>
 
 <details>
+<summary><strong>The automatic follow-up's notes and kept artists</strong></summary>
+
+`AutomationService._plex_attention_items` gives each attention item a plain `message` and
+`steps` (`application/plex_attention`: `artist_mismatch`, `artist_reason`,
+`not_found_message`, `several_items_message`, `other_path_message`, `still_different_message`,
+`poster_not_applied_message`; a `not_in_plex` comparison item's `plex_match` comes from
+`PlexClient.list_tracks_for_paths(ambiguous=)`); the reason codes stay in
+`plex_artist_mismatch`. `application/plex_followup.followup_notes(result, paths, kept, earlier)`
+turns a sync's result into one `AttentionNote` per file that still needs you (stored as
+`PlexAttentionNote`). An artist difference whose `PlexKeptArtist` names the same two artists
+(`is_kept`) needs nothing, unless Plex also differs in other tags (`kept_remainder`: a
+`different` note for them). An artist difference back in the same words as its `earlier` note
+loses `synchronize` (`after_same_retry`). A request that failed for the whole scope names every
+file. `followup_failures` is its `{path: message}` view; a stored overnight reason is cut at a
+sentence (`sentence_cut`), and the overnight Activity row uses the whole message.
+
+The notes and kept artists live in `plex-attention-<profile>` (`PlexAttentionRepository`, a key
+beside `plex-followup-<profile>`, so a 0.9.6 reader of the follow-up is unaffected).
+`update_with_followup` changes both documents in one transaction under the follow-up's lock.
+Writers: `automation/plex_followup_nightly.save_server_followup_result` and the server's
+overnight `_check_scope` (`replace_notes`), `automation/plex_followup_operations`
+(`plex.followup.get`, `plex.followup.keep_artist`, `plex.followup.reopen`), and the desktop's
+`PlexSyncController` (`_save_followup` with the checkpoint, writing the notes in the same
+transaction only when they or the failed files changed, at most `MAX_STORED_NOTES` (2,000), those
+only a person can settle first; `keep_plex_artist` and `reopen_plex_artist` through
+`keep_artists` and `reopen_artists`). A stored document that is not valid as a whole is read entry by entry
+(`_read_document`: unknown fields ignored, only invalid notes or kept artists skipped), so the
+kept artists survive; damaged JSON is replaced by the next write; a later version's document is
+read but never overwritten (its notes write is skipped and logged, and a Keep or Undo through
+`update_with_followup` is refused as a whole).
+
+Keep and its Undo need the writing role (`_attention_writer_profile`). In a read-only window
+the click asks to switch (`WriterLeaseController.ask_to_write`) and retries the same Keep or
+Undo. When this window writes but the follow-up was read while it was read-only
+(`_checkpoint_owns_writer` false) or a read is under way, the controller reads it again as
+the writer and runs the Keep or Undo after that read (`_after_checkpoint_read`), so a
+switch to writing never acts on the read-only copy. A Keep or Undo clicked while any re-read
+runs (the overnight timer's too) waits for it the same way; one with nothing left to act on
+says so (`SYNC_DIALOG_KEEP_GONE`, `SYNC_DIALOG_REOPEN_GONE`).
+
+The desktop banner (`_show_attention_banner`) shows the first failed file a person must settle
+with its note's own words and the note's steps as at most two actions; `synchronize_failed_automatic`
+and `check_failed_automatic_catalog` compare only `_retryable` files and keep their notes for
+the result; `_settle_failed_automatic` drops the files a later automatic sync no longer reports
+(library identities memoized in `_key`). An automatic sync's "needs attention" notice tells only
+failed requests; its files that still need you have the banner. `_record_attention_activity` writes
+one FAILED Activity row per file (at most `ATTENTION_ACTIVITY_ROWS`, then one row for the rest).
+
+Tests: `tests/unit/automation/test_v097p_plex_attention.py`,
+`tests/ui/test_v097p_plex_attention_banner.py`.
+
+</details>
+
+<details>
 <summary><strong>Playlist entries follow moved files</strong></summary>
 
 `domain/plex_playlist_carry.py` holds the pure rules: `capture_memberships` (each entry of a

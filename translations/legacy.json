@@ -189,8 +189,8 @@
   },
   "src/beatneat/ui/design_system.py": {
     "choice": 6,
-    "literal": 24,
-    "sha256": "cf93e5652cbecbe8ffb3eb9f9ef4091650c28185614dd3a12285830172e44650"
+    "literal": 26,
+    "sha256": "93a582a19f19f716d77c2fbd64119ac8402d8963864ce0d6ffe1edbed563f6bd"
   },
   "src/beatneat/ui/desktop_notifications.py": {
     "literal": 1,
@@ -559,8 +559,8 @@
   },
   "src/beatneat/ui/plex_sync_controller.py": {
     "choice": 1,
-    "literal": 14,
-    "sha256": "938e21832d6d830aeb156b9a970f64fd59d14382efc2465b0e75ccdcfd73bb82"
+    "literal": 15,
+    "sha256": "e0cc904ddc60be0f2c9a7209930a33412fc727dc782500f021a4e3b43714e7df"
   },
   "src/beatneat/ui/plex_sync_form.py": {
     "literal": 2,
@@ -908,17 +908,17 @@
     "sha256": "9924b92200ba74ccfb0a476cc5fdcae1c2e17c583dcdcac366d0c045f8be8250"
   },
   "src/beatneat/ui/writer_handover_dialog.py": {
-    "literal": 4,
-    "sha256": "0b5cd6049b1674326c667f943bae2a1140edacf5f712162d27f3ba40b15ade98"
+    "literal": 3,
+    "sha256": "b677b8234c596680dc2e0cac352ec5c86c38f00cb375cce8c5d6b6ee2f364588"
   },
   "src/beatneat/ui/writer_handover_settings.py": {
-    "literal": 3,
-    "sha256": "08db719c8e936e084d2dd918757986fb55819a9d08b751243dc1628c85d45915"
+    "literal": 5,
+    "sha256": "ab91e0f415fb7bfb675552b77fd12ef723555268b0aec4ede032419e99144042"
   },
   "src/beatneat/ui/writer_lease_controller.py": {
-    "choice": 1,
-    "literal": 41,
-    "sha256": "f190fbda419e960f490c26742eef5f3e018c6a723ef96914aee029d34c2e4c44"
+    "choice": 5,
+    "literal": 63,
+    "sha256": "24e6d42f47da013bf4c1b1c679f6b58a5e0b4453ca7fdfd7fe6bdb592963ec22"
   },
   "src/beatneat/ui/writer_takeover_dialog.py": {
     "literal": 5,

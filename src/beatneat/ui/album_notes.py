@@ -101,7 +101,9 @@ def recovered_cover_note(value: RecoveredCover) -> str:
     if not viewing_draft():
         return value.message
     note = words.JOINALBUM_COPY(songs=value.songs, folder=value.folder, picture=value.picture)
-    if value.original_folder:
+    if value.original_folder and value.moved_back:
+        note += " " + words.JOINALBUM_MOVED_BACK(folder=value.original_folder)
+    elif value.original_folder:
         note += " " + words.JOINALBUM_COPY_ORIGINAL(folder=value.original_folder)
     return note
 

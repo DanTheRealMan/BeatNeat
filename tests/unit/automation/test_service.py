@@ -2300,11 +2300,13 @@ def test_plex_sync_returns_per_track_recovery_when_no_unique_match_converges(
         {
             "path": str(seeded.source_path),
             "status": "not_in_plex",
+            # 0.9.7: the reason in plain words and the steps that can work.
             "message": (
-                f"No unique Plex item matched {seeded.source_path.name} after targeted-path "
-                "retries and bounded refresh verification. Verify the selected Plex music "
-                "library and Windows/server root mapping, then retry."
+                f"Plex has no item for {seeded.source_path.name}, even after scanning its "
+                "folder. Look for it in the whole Plex music library (Check now); if it is "
+                "still missing, check the Plex music library and folder mapping in Settings."
             ),
+            "steps": ["check_now", "plex_settings"],
             "match_strategy": "unmatched",
         }
     ]

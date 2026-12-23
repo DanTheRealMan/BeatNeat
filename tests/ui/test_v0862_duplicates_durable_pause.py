@@ -280,7 +280,7 @@ def test_a_paused_auto_deduplicate_survives_a_restart_and_continue_confirms_the_
             (chosen, destinations, carried)
         ),
     )
-    monkeypatch.setattr(controller, "_duplicate_write_refusal", lambda: None)
+    monkeypatch.setattr(controller, "_duplicate_write_refusal", lambda *_a, **_k: None)
     asked: list[str] = []
     answers = iter([QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes])
 

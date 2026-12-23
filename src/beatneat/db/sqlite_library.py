@@ -821,6 +821,34 @@ def integrity_error_types(*extra: type[BaseException]) -> tuple[type[BaseExcepti
     return (*extra, *_types("IntegrityError"))
 
 
+# SQLite's own sentence for a primary result code, for an error that carries no code: one that
+# SQLite did not raise (a test double, or a wrapper that kept only the text). Both libraries give
+# every error they raise its code (``sqlite_errorcode``). BeatNeat does not control these
+# sentences, so only the whole sentence counts, never a word inside another message.
+_SENTENCES: Final[Mapping[int, frozenset[str]]] = {
+    _python_sqlite3.SQLITE_BUSY: frozenset({"database is locked"}),
+    _python_sqlite3.SQLITE_LOCKED: frozenset(
+        {"database table is locked", "database schema is locked"}
+    ),
+    _python_sqlite3.SQLITE_CANTOPEN: frozenset({"unable to open database file"}),
+}
+
+
+def sqlite_error_is(error: BaseException, *codes: int) -> bool:
+    """Whether ``error``, or the SQLite error it wraps (SQLAlchemy's ``orig``), has one of these
+    primary result codes (``sqlite3.SQLITE_BUSY`` ...). Extended codes count as their primary
+    code. An error without a code is recognized only by SQLite's exact sentence (``_SENTENCES``).
+    """
+
+    orig = getattr(error, "orig", None)
+    found = orig if isinstance(orig, BaseException) else error
+    code = getattr(found, "sqlite_errorcode", None)
+    if isinstance(code, int):
+        return code & 0xFF in codes
+    sentence = str(found).strip().casefold()
+    return any(sentence in _SENTENCES.get(wanted, frozenset()) for wanted in codes)
+
+
 def _types(name: str) -> tuple[type[BaseException], ...]:
     found: list[type[BaseException]] = [getattr(_python_sqlite3, name)]
     active = _ACTIVE[0] if _ACTIVE is not None else None

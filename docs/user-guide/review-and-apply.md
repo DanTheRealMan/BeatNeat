@@ -1886,6 +1886,10 @@ If a later Rename moved the last songs into that folder, undo that Rename first
 to keep the songs with their cover. Full Auto can also ask you to undo the later
 Rename before you undo its Apply.
 
+If the Rename moved the cover with the album's last songs, Undo moves the cover
+back. The preview names up to three songs of the album that arrived later and
+would stay without a cover. It also says where the picture goes back to.
+
 **When two albums need the same folder.** Say the songs of *Coastlines* are in the
 *Piers* folder. Rename and Bulk Apply can move them out with their cover and put
 *Piers* there. If another cover at the destination stops *Coastlines* from leaving,

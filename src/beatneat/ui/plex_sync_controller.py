@@ -49,7 +49,7 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path, PureWindowsPath
 from threading import Lock
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
@@ -68,6 +68,15 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from beatneat.application.plex_attention import (
+    NOT_IN_PLEX,
+    AttentionNote,
+    can_keep,
+    keep_artists,
+    notes_for,
+    reopen_artists,
+    stored_notes,
+)
 from beatneat.application.plex_followup import (
     MAX_NIGHTLY_ATTEMPTS,
     AutomaticTargets,
@@ -76,6 +85,7 @@ from beatneat.application.plex_followup import (
     automatic_plex_profile,
     automatic_targets,
     followup_failures,
+    followup_notes,
     nightly_window,
     plan_nightly_scope,
     restrict_followup_scope,
@@ -91,14 +101,22 @@ from beatneat.automation.desktop_server import (
     DesktopServerUnavailable,
 )
 from beatneat.automation.plex_followup_nightly import probe_nightly_plex
-from beatneat.config import AppPaths
+from beatneat.automation.plex_followup_operations import (
+    keep_activity_message,
+    reopen_activity_message,
+)
+from beatneat.config import AppPaths, UserSettings
 from beatneat.db.engine import database_path_of
 from beatneat.db.plex_followup_repository import (
     MAX_PENDING_PATHS,
+    PlexAttentionDocument,
+    PlexAttentionNote,
+    PlexAttentionRepository,
     PlexAwaitingProjection,
     PlexFollowUpCheckpoint,
     PlexFollowUpRepository,
     PlexFollowUpScope,
+    PlexKeptArtist,
     PlexNightlyRetry,
 )
 from beatneat.db.repositories import RootRepository
@@ -111,6 +129,7 @@ from beatneat.ui import review_messages as msg
 from beatneat.ui import table_widgets, thread_lifetime
 from beatneat.ui.background_workers import MaintenanceWorker, ScanCancellationToken
 from beatneat.ui.job_choices import guard_start
+from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.shell_banners import BannerAction
 from beatneat.ui.table_fit import TableFit
@@ -226,6 +245,97 @@ class _FailedAutomaticSync:
     paths: tuple[Path, ...]
     scan_required: bool
     extras: _AutomaticExtras
+
+    def keeping(self, paths: tuple[Path, ...]) -> _FailedAutomaticSync | None:
+        """The same failure for only these of its paths (0.9.7; None for none)."""
+
+        if not paths:
+            return None
+        chosen = set(paths)
+        extras = self.extras
+        return _FailedAutomaticSync(
+            paths,
+            self.scan_required,
+            replace(
+                extras,
+                pending_discovery=tuple(p for p in extras.pending_discovery if p in chosen),
+                catalog_pending=tuple(p for p in extras.catalog_pending if p in chosen),
+                projections=tuple(entry for entry in extras.projections if entry.path in chosen),
+            ),
+        )
+
+
+# 0.9.7: the steps that compare a file with Plex again.
+_RETRY_STEPS: Final = frozenset({"synchronize", "check_now"})
+# 0.9.7: at most this many Activity rows name each file of one sync that still needs you; one
+# more row counts the rest.
+ATTENTION_ACTIVITY_ROWS: Final = 20
+
+
+def _unfound_sentence(settings: UserSettings, catalog_pending: int, needs_you: bool) -> str:
+    """What looks for the files Plex has not found: the overnight check or Check now."""
+
+    if not catalog_pending:
+        return ""
+    if settings.plex_nightly_followup and not needs_you:
+        return f" The overnight check will look for {catalog_pending:,} unfound file(s)."
+    return f" Use Check now to look for {catalog_pending:,} unfound file(s)."
+
+
+type _FollowUpRead = tuple[
+    PlexFollowUpCheckpoint | None, PlexAttentionDocument | None, dict[Path, str]
+]
+
+
+def _read_followup(session_factory: Any, profile: str) -> _FollowUpRead:
+    """The follow-up, its notes (a damaged notes document is read as none) and its failed
+    files' library identities (worked out here, off the GUI thread)."""
+
+    state = PlexFollowUpRepository(session_factory).load(profile)
+    try:
+        attention = PlexAttentionRepository(session_factory).load(profile)
+    except ValueError as error:
+        diagnostic_event(
+            "plex_automatic_sync", stage="attention_read_failed", kind=type(error).__name__
+        )
+        attention = None
+    failed = () if state is None or state.failed is None else state.failed.paths
+    return state, attention, {path: library_key(path) for path in failed}
+
+
+def _update_attention(
+    session_factory: Any,
+    profile: str,
+    change: Callable[[PlexAttentionDocument], PlexAttentionDocument],
+) -> None:
+    """Keep Plex's artist or its Undo, on the follow-up's worker (one change at a time). An
+    unreadable notes document is replaced (``PlexAttentionRepository.update``); a change that
+    cannot be stored is logged, never a failed follow-up save."""
+
+    try:
+        PlexAttentionRepository(session_factory).update(profile, change)
+    except ValueError as error:
+        diagnostic_event(
+            "plex_automatic_sync", stage="attention_write_failed", kind=type(error).__name__
+        )
+
+
+def _save_followup(
+    session_factory: Any,
+    profile: str,
+    state: PlexFollowUpCheckpoint,
+    notes: Mapping[Path, AttentionNote] | None,
+) -> None:
+    """Save the follow-up, and the notes of its failed files when they changed (``None``: they
+    did not; the kept artists stay)."""
+
+    if notes is None:
+        PlexFollowUpRepository(session_factory).save(profile, state)
+        return
+    failed = () if state.failed is None else state.failed.paths
+    stored: tuple[PlexAttentionNote, ...] = stored_notes(notes, failed)
+    # One transaction for both (one commit on the worker).
+    PlexAttentionRepository(session_factory).save_followup_notes(profile, state, stored)
 
 
 def plex_failure_reason(phase: str | None, error: str) -> str:
@@ -558,6 +668,20 @@ class PlexSyncController(JobController):
         self._automatic_sync_paths: tuple[Path, ...] = ()
         self.history_capture_fence = _HistoryCaptureFence()
         self._failed_automatic: _FailedAutomaticSync | None = None
+        # 0.9.7: why each failed file still needs you (its sync's own words and steps), and the
+        # Plex artists kept for this configured library.
+        self._attention_notes: dict[Path, AttentionNote] = {}
+        self._kept_artists: tuple[PlexKeptArtist, ...] = ()
+        # 0.9.7: a Keep or its Undo waiting for the follow-up to be read as this window's
+        # writer (it was read while the window was read-only, or a read is under way).
+        self._after_checkpoint_read: list[Callable[[], None]] = []
+        # The notes are saved only when they (or the failed files) changed since the last save,
+        # and each path's library identity is worked out once.
+        self._notes_dirty = False
+        self._saved_failed_paths: tuple[Path, ...] | None = None
+        self._path_keys: dict[Path, str] = {}
+        self._failed_keys_of: tuple[Path, ...] | None = None
+        self._failed_keys_set: frozenset[str] = frozenset()
         self._failed_removal_paths: tuple[Path, ...] = ()
         # Synchronize now after a Recycle Bin move whose Plex rescan was not verified.
         self.removal_rescan_job: WindowJob[MaintenanceWorker] = WindowJob(
@@ -583,7 +707,7 @@ class PlexSyncController(JobController):
         self._automatic_timer.timeout.connect(self.start_pending_automatic_plex_sync)
         self._checkpoint_profile: str | None = None
         self._checkpoint_owns_writer = False
-        self._checkpoint_reader: Future[PlexFollowUpCheckpoint | None] | None = None
+        self._checkpoint_reader: Future[_FollowUpRead] | None = None
         self._checkpoint_writes: deque[Future[None]] = deque()
         self._checkpoint_executor: ThreadPoolExecutor | None = None
         self._checkpoint_closed = False
@@ -718,13 +842,18 @@ class PlexSyncController(JobController):
             return
         if self._checkpoint_profile is not None:
             self._failed_automatic = None
+            self._attention_notes = {}
+            self._kept_artists = ()
+            self._notes_dirty = False
+            self._saved_failed_paths = None
         self._checkpoint_profile = profile
         self._checkpoint_owns_writer = owns_writer
         self._nightly_checked = None
         self._nightly_watermark = None
         self._nightly_retries = ()
-        repository = PlexFollowUpRepository(self._window._session_factory)
-        self._checkpoint_reader = self._checkpoint_worker().submit(repository.load, profile)
+        self._checkpoint_reader = self._checkpoint_worker().submit(
+            _read_followup, self._window._session_factory, profile
+        )
         self._checkpoint_timer.start()
 
     @staticmethod
@@ -759,26 +888,40 @@ class PlexSyncController(JobController):
         if reader is None:
             return
         try:
-            state = reader.result()
+            state, attention, keys = reader.result()
         except Exception as error:
             diagnostic_event(
                 "plex_automatic_sync", stage="checkpoint_read_failed", kind=type(error).__name__
             )
             return
-        if state is None or self._checkpoint_profile != self._configured_followup_profile():
+        if self._checkpoint_profile != self._configured_followup_profile():
+            return
+        self._kept_artists = () if attention is None else attention.kept
+        if state is None:
             return
         self._nightly_checked = state.overnight_window
         self._nightly_watermark = state.overnight_watermark
         self._nightly_retries = state.nightly_retries
-        if (failed := state.failed) is not None and self._failed_automatic is None:
+        self._path_keys.update(keys)
+        if (failed := state.failed) is not None:
+            # 0.9.7: each file's own reason, as its sync gave it (kept beside the follow-up).
+            self._notes_dirty = self._notes_dirty or bool(self._attention_notes)
+            self._attention_notes = {
+                **notes_for(attention, failed.paths),
+                **self._attention_notes,
+            }
+        if failed is not None and self._failed_automatic is None:
             self._failed_automatic = _FailedAutomaticSync(
                 failed.paths, failed.scan_required, self._restored_extras(failed)
             )
-            self._show_automatic_problem(
-                "they still need Plex to finish the earlier update. See Activity for details.",
-                len(failed.paths),
-                catalog_pending=len(failed.catalog_pending),
-            )
+            # As stored: the next save need not write the notes again.
+            self._saved_failed_paths = failed.paths
+            if not self._show_attention_banner():
+                self._show_automatic_problem(
+                    "they still need Plex to finish the earlier update.",
+                    len(failed.paths),
+                    catalog_pending=len(failed.catalog_pending),
+                )
         if not self._checkpoint_owns_writer or self._automatic_profile() is None:
             return
         for scope in state.pending:
@@ -812,6 +955,9 @@ class PlexSyncController(JobController):
             self._save_automatic_checkpoint()
             if self._pending_automatic_plex_paths:
                 self._automatic_timer.start(0)
+            waiting, self._after_checkpoint_read = self._after_checkpoint_read, []
+            for run in () if self._checkpoint_closed else waiting:
+                run()
         completed = self._finish_checkpoint_writes()
         if self._checkpoint_reader is None and not self._checkpoint_writes:
             self._checkpoint_timer.stop()
@@ -880,9 +1026,18 @@ class PlexSyncController(JobController):
                 else None
             ),
         )
-        repository = PlexFollowUpRepository(self._window._session_factory)
+        # The notes, when they changed, are validated for the document on the worker (a copy:
+        # the window goes on).
+        failed_paths = None if failed is None else failed.paths
+        notes: dict[Path, AttentionNote] | None = None
+        if self._notes_dirty or failed_paths is not self._saved_failed_paths:
+            notes = dict(self._attention_notes)
+            self._notes_dirty = False
+            self._saved_failed_paths = failed_paths
         self._checkpoint_writes.append(
-            self._checkpoint_worker().submit(repository.save, profile, state)
+            self._checkpoint_worker().submit(
+                _save_followup, self._window._session_factory, profile, state, notes
+            )
         )
         if not self._checkpoint_closed:
             self._checkpoint_timer.start()
@@ -1131,8 +1286,9 @@ class PlexSyncController(JobController):
         writer = window.writer_lease_controller
         if preview.service.use_server:
             return writer.tool_server_holder() is not None
+        # Reached only while this window writes (a refusal here is not a read-only one).
         return window.database_writer_state == "ready" and not writer.change_refused(
-            window.status_label.setText
+            window.status_label.setText, ask=False
         )
 
     def start_plex_sync_worker(
@@ -1185,7 +1341,20 @@ class PlexSyncController(JobController):
             and service is None
             and not via_server
             and self._window.database_writer_state != "ready"
-            and writer.change_refused(self._window.status_label.setText)
+            and writer.change_refused(
+                self._window.status_label.setText,
+                action="synchronize Plex",
+                retry=lambda: self.start_plex_sync_worker(
+                    phase,
+                    paths,
+                    confirmation_id,
+                    roots=roots,
+                    folder_mode=folder_mode,
+                    scan_required=scan_required,
+                    extras=extras,
+                    tool_form=tool_form,
+                ),
+            )
         ):
             return
         holder = service or self._new_sync_service()
@@ -1954,9 +2123,20 @@ class PlexSyncController(JobController):
                 if isinstance(failed_value, int) and not isinstance(failed_value, bool)
                 else 0
             )
+            # 0.9.7: each file that still needs you, in its sync's own words; an artist
+            # difference whose Plex artist was kept needs nothing.
+            notes = (
+                followup_notes(result, compared, self._kept_artists, self._attention_notes)
+                if automatic
+                else {}
+            )
+            still = len(notes) if automatic else attention
             if automatic:
+                self._settle_failed_automatic(compared, notes)
                 if self._failed_automatic is None:
                     self._window.banners.area.remove(AUTOMATIC_SYNC_BANNER_KEY)
+                elif not notes:
+                    self._show_failed_banner()
                 diagnostic_event(
                     "plex_automatic_sync",
                     stage="finished",
@@ -1964,6 +2144,7 @@ class PlexSyncController(JobController):
                     updates=updates,
                     attention=attention,
                     failed=failed,
+                    needs_you=len(notes),
                 )
             self._window.status_label.setText(
                 (
@@ -1972,13 +2153,26 @@ class PlexSyncController(JobController):
                     and not automatic
                     else ""
                 )
-                + msg.SYNC_DIALOG_VERIFIED(
-                    scans=scans,
-                    updates=updates,
-                    refreshes=refreshes,
-                    fallbacks=fallbacks,
-                    attention=attention,
-                    failed=failed,
+                + (
+                    # 0.9.7: never "verified" while a file still needs you.
+                    msg.SYNC_DIALOG_NEEDS_YOU(
+                        still=still,
+                        updates=updates,
+                        scans=scans,
+                        refreshes=refreshes,
+                        fallbacks=fallbacks,
+                        failed=failed,
+                    )
+                    if still or failed
+                    else msg.SYNC_DIALOG_VERIFIED(
+                        scans=scans,
+                        updates=updates,
+                        refreshes=refreshes,
+                        fallbacks=fallbacks,
+                        # An automatic sync's kept Plex artists need nothing.
+                        attention=still if automatic else attention,
+                        failed=failed,
+                    )
                 )
             )
             if automatic and selected is not None:
@@ -2005,23 +2199,14 @@ class PlexSyncController(JobController):
                         f"{self._window.status_label.text()} · "
                         + msg.SYNC_DIALOG_FORMER(count=former_scans)
                     )
-            if automatic and (attention or failed):
-                reported_paths: set[Path] = set()
-                missing_paths: set[Path] = set()
-                for key in ("attention_items", "failed_items"):
-                    records = result.get(key)
-                    if isinstance(records, list):
-                        for record in records:
-                            if isinstance(record, dict) and isinstance(record.get("path"), str):
-                                path = Path(record["path"])
-                                reported_paths.add(path)
-                                if record.get("status") == "not_in_plex":
-                                    missing_paths.add(path)
-                retry = tuple(path for path in compared if path in reported_paths) or compared
+            if automatic and notes:
+                retry = tuple(path for path in compared if path in notes)
+                missing_paths = {path for path, note in notes.items() if note.kind == NOT_IN_PLEX}
                 self._report_automatic_problem(
-                    "Plex still has changes that need attention. See Activity for details.",
+                    "Plex still has changes that need attention.",
                     retry,
                     scan_required,
+                    notes=notes,
                     extras=(
                         replace(
                             extras or _AutomaticExtras(),
@@ -2041,9 +2226,11 @@ class PlexSyncController(JobController):
                         )
                     ),
                 )
-            elif attention or failed:
+            elif failed or (attention and not automatic):
+                # 0.9.7: an automatic sync's files that still need you have the banner above;
+                # its kept Plex artists need nothing, so only failed requests are told here.
                 failure_items = result.get("failed_items", [])
-                attention_items = result.get("attention_items", [])
+                attention_items = [] if automatic else result.get("attention_items", [])
                 detail_items = [
                     *(failure_items if isinstance(failure_items, list) else []),
                     *(attention_items if isinstance(attention_items, list) else []),
@@ -2059,13 +2246,13 @@ class PlexSyncController(JobController):
                 self._window.show_startup_notice(
                     msg.SYNC_DIALOG_ATTENTION(),
                     msg.SYNC_DIALOG_ATTENTION_DETAIL(
-                        updates=updates, attention=attention, failed=failed
+                        updates=updates, attention=still if automatic else attention, failed=failed
                     )
                     + failure_details,
                     warning=True,
                 )
             self._window.history_controller.reload_all_history()
-            if not (failed or attention or close_after):
+            if not (failed or (still if automatic else attention) or close_after):
                 self._window.shell.offer_duplicate_plex_refresh("Plex Sync verified")
         if tool_form is not None and not tool_ready:
             tool_form.show_result(
@@ -2105,7 +2292,7 @@ class PlexSyncController(JobController):
         self._nightly_checked = night
         failed = {
             library_key(path): reason
-            for path, reason in followup_failures(result, compared).items()
+            for path, reason in followup_failures(result, compared, self._kept_artists).items()
         }
         self._nightly_retries = settle_nightly_retries(
             self._nightly_retries,
@@ -2119,7 +2306,9 @@ class PlexSyncController(JobController):
                     operation_kind="plex_sync",
                     event_type="FAILED",
                     source_path=entry.path,
-                    message=f"Plex needs you after three overnight checks. {entry.reason}",
+                    # 0.9.7: the whole reason (the stored one is shortened).
+                    message="Plex needs you after three overnight checks. "
+                    + failed.get(library_key(entry.path), entry.reason),
                 )
 
     def note_write_starting(self) -> None:
@@ -2309,9 +2498,14 @@ class PlexSyncController(JobController):
         setup: bool = False,
         diagnostic: str = "",
         extras: _AutomaticExtras | None = None,
+        notes: Mapping[Path, AttentionNote] | None = None,
     ) -> None:
         """The "Plex wasn't updated" banner, with Synchronize now (and Open Plex settings when
-        the setup is incomplete), and the diagnostic log's line."""
+        the setup is incomplete), and the diagnostic log's line.
+
+        0.9.7: ``notes`` (a sync's files that still need you): one Activity row per file with
+        its own reason, and the banner says the reason and offers what can work
+        (``_show_attention_banner``)."""
 
         earlier = self._failed_automatic
         scope = extras or _AutomaticExtras()
@@ -2337,8 +2531,21 @@ class PlexSyncController(JobController):
                 )[:MAX_PENDING_PATHS],
             )
         self._failed_automatic = _FailedAutomaticSync(paths, scan_required, scope)
+        if notes:
+            self._attention_notes.update(notes)
+            self._notes_dirty = True
         self._save_automatic_checkpoint()
         count = len(paths)
+        if notes:
+            self._record_attention_activity(notes)
+            self._show_failed_banner()
+            diagnostic_event(
+                "plex_automatic_sync",
+                stage="needs_you",
+                path_count=count,
+                kinds=",".join(sorted({note.kind for note in notes.values()})),
+            )
+            return
         message = f"Automatic Plex update needs attention for {count:,} file(s). {reason}"
         if diagnostic:
             message += f" {safe_status_error(diagnostic)}"
@@ -2363,6 +2570,326 @@ class PlexSyncController(JobController):
             path_count=count,
         )
 
+    def _record_attention_activity(self, notes: Mapping[Path, AttentionNote]) -> None:
+        """One Activity row per file that still needs you, with its own reason (0.9.7); past
+        ``ATTENTION_ACTIVITY_ROWS`` one more row counts the rest."""
+
+        items = list(notes.values())
+        shown, rest = items[:ATTENTION_ACTIVITY_ROWS], items[ATTENTION_ACTIVITY_ROWS:]
+        for index, note in enumerate(shown):
+            self._window._record_workflow_activity(
+                operation_kind="plex_sync",
+                event_type="FAILED",
+                source_path=note.path,
+                message=note.message,
+                refresh_views=not rest and index == len(shown) - 1,
+            )
+        if rest:
+            self._window._record_workflow_activity(
+                operation_kind="plex_sync",
+                event_type="FAILED",
+                source_path=f"{len(rest):,} Plex library tracks",
+                message=(
+                    f"{len(rest):,} more file(s) still need you in Plex, such as "
+                    f"{rest[0].path.name}: {rest[0].message}"
+                ),
+            )
+
+    def _settle_failed_automatic(
+        self, compared: tuple[Path, ...], notes: Mapping[Path, AttentionNote]
+    ) -> None:
+        """After an automatic sync: the compared files that no longer need you leave the failed
+        follow-up and their notes go (0.9.7: a fixed tag, a match fixed in Plex, a kept artist
+        no longer bring the banner back)."""
+
+        passed = [path for path in compared if path not in notes]
+        if not passed:
+            return
+        done = {self._key(path) for path in passed}
+        failed = self._failed_automatic
+        if failed is None or done.isdisjoint(self._failed_keys(failed)):
+            # None of them waited in the follow-up (the usual automatic sync): only the notes a
+            # retry kept for them go.
+            gone = [path for path in passed if path in self._attention_notes]
+            for path in gone:
+                del self._attention_notes[path]
+            self._notes_dirty = self._notes_dirty or bool(gone)
+            return
+        key = self._key
+        kept = {path: note for path, note in self._attention_notes.items() if key(path) not in done}
+        if len(kept) != len(self._attention_notes):
+            self._attention_notes = kept
+            self._notes_dirty = True
+        remaining = tuple(path for path in failed.paths if key(path) not in done)
+        if len(remaining) != len(failed.paths):
+            self._failed_automatic = failed.keeping(remaining)
+
+    def _failed_keys(self, failed: _FailedAutomaticSync) -> frozenset[str]:
+        """The library identities of the failed files, worked out again only when they
+        change."""
+
+        if self._failed_keys_of is not failed.paths:
+            known = self._path_keys.get
+            self._failed_keys_set = frozenset(
+                known(path) or self._key(path) for path in failed.paths
+            )
+            self._failed_keys_of = failed.paths
+        return self._failed_keys_set
+
+    def _key(self, path: Path) -> str:
+        """``library_key`` of a follow-up path, worked out once per path (a sync can leave
+        many thousands of failed files, and settles them on the GUI thread)."""
+
+        found = self._path_keys.get(path)
+        if found is None:
+            if len(self._path_keys) >= 2 * MAX_PENDING_PATHS:
+                self._path_keys.clear()
+            found = self._path_keys[path] = library_key(path)
+        return found
+
+    def _show_failed_banner(self) -> None:
+        """The banner for what the failed follow-up still holds (or none)."""
+
+        failed = self._failed_automatic
+        if failed is None:
+            self._window.banners.area.remove(AUTOMATIC_SYNC_BANNER_KEY)
+            return
+        if not self._show_attention_banner():
+            self._show_automatic_problem(
+                "they still need Plex to finish the earlier update.",
+                len(failed.paths),
+                catalog_pending=len(failed.extras.catalog_pending),
+            )
+
+    def _retryable(self, path: Path) -> bool:
+        """Whether comparing a failed file with Plex again can change anything (0.9.7): a file
+        without a note, or one whose note offers Synchronize now or Check now."""
+
+        note = self._attention_notes.get(path)
+        return note is None or bool(_RETRY_STEPS.intersection(note.steps))
+
+    def _show_attention_banner(self) -> bool:
+        """0.9.7: "Plex wasn't updated" with the first file's own reason, and only the actions
+        that can work for it: Open in Review and Keep Plex's artist for an artist difference
+        Plex keeps, Check now for a file Plex has not found, Synchronize now when comparing
+        again can pass. False when no failed file has a note."""
+
+        failed = self._failed_automatic
+        if failed is None:
+            return False
+        # A file only a person can settle first (Review or Keep), then the rest (stops at the
+        # first such file: a follow-up can hold many thousands).
+        first: AttentionNote | None = None
+        for failed_path in failed.paths:
+            note = self._attention_notes.get(failed_path)
+            if note is None:
+                continue
+            if not _RETRY_STEPS.intersection(note.steps):
+                first = note
+                break
+            first = first or note
+        if first is None:
+            return False
+        count = len(failed.paths)
+        text = (
+            first.message if count == 1 else f"{msg.SYNC_DIALOG_SEVERAL(n=count)} {first.message}"
+        )
+        if first.kind == NOT_IN_PLEX:
+            text += _unfound_sentence(
+                self._window._user_settings,
+                len(failed.extras.catalog_pending),
+                any(entry.attempts >= MAX_NIGHTLY_ATTEMPTS for entry in self._nightly_retries),
+            )
+        path = first.path
+        offered = {
+            "review_tags": BannerAction(
+                msg.SYNC_DIALOG_OPEN_REVIEW(),
+                lambda: self.open_attention_in_review(path),
+                name="plexOpenInReviewButton",
+                tooltip=msg.SYNC_DIALOG_OPEN_REVIEW_TIP(),
+            ),
+            "keep_plex_artist": BannerAction(
+                msg.SYNC_DIALOG_KEEP_ARTIST(),
+                lambda: self.keep_plex_artist(path),
+                name="plexKeepArtistButton",
+                tooltip=msg.SYNC_DIALOG_KEEP_ARTIST_TIP(),
+            ),
+            "check_now": BannerAction(
+                msg.SCOPE_CHECK(),
+                self.check_failed_automatic_catalog,
+                name="plexCheckNowButton",
+                tooltip=msg.SCOPE_RETRY(),
+            ),
+            "synchronize": BannerAction(
+                SYNCHRONIZE_NOW_LABEL,
+                self.synchronize_failed_automatic,
+                name="plexSynchronizeNowButton",
+                tooltip="Compare these files with Plex again and update Plex.",
+                dismisses=True,
+            ),
+            "plex_settings": BannerAction(
+                "Open Plex settings",
+                lambda: self._window.navigation_controller.setup_open_settings("plex_enabled"),
+                name="plexOpenSettingsButton",
+                tooltip="Open Settings at the Plex connection.",
+            ),
+        }
+        # The steps that can work for this file, in its sync's order (at most two).
+        actions = [
+            offered[step]
+            for step in first.steps
+            if step in offered and (step != "keep_plex_artist" or can_keep(first))
+        ]
+        self._window.banners.problem(
+            NOT_UPDATED_TITLE,
+            text,
+            tone="warning",
+            key=AUTOMATIC_SYNC_BANNER_KEY,
+            name="plexNotUpdatedBanner",
+            actions=tuple(actions[:2]),
+        )
+        return True
+
+    def open_attention_in_review(self, path: Path) -> None:
+        """Open in Review (0.9.7): the song's proposal when Review has one, else the song in
+        Library, where Edit tags and Research can change its tags. Changes nothing."""
+
+        window = self._window
+        page = window.library_page
+        if window.review_queue_controller.review_paths_in_queue((path.absolute(),)):
+            page.show_paths_in_review((path,))
+            return
+        window.navigation.setCurrentRow(Workspace.LIBRARY)
+        page.show_tracks_in_library((path,), path.name, source="Plex")
+        window.status_label.setText(msg.SYNC_DIALOG_NOT_IN_REVIEW(name=path.name))
+
+    def _attention_writer_profile(self, action: str, retry: Callable[[], None]) -> str | None:
+        profile = self._automatic_profile()
+        if profile is not None and (
+            not self._checkpoint_owns_writer or self._checkpoint_reader is not None
+        ):
+            # 0.9.7: this window writes, but the follow-up was read while it was read-only (a
+            # switch to writing just ended) or a read is under way: read it as the writer
+            # first, then the same Keep or Undo starts on what the writer reads.
+            self._load_automatic_checkpoint()
+            if self._checkpoint_reader is not None:
+                self._after_checkpoint_read.append(retry)
+                return None
+        if profile is None or profile != self._checkpoint_profile:
+            window = self._window
+            window.status_label.setText(msg.SYNC_DIALOG_KEEP_WRITER())
+            if window.database_writer_state == "read_only" and not window._safe_mode:
+                # 0.9.7: while another program writes, the click asks whether to switch to
+                # writing; once this window writes, the same Keep or Undo starts again.
+                window.writer_lease_controller.ask_to_write(action, retry=retry)
+            return None
+        return profile
+
+    def _write_attention(
+        self, profile: str, change: Callable[[PlexAttentionDocument], PlexAttentionDocument]
+    ) -> None:
+        self._checkpoint_writes.append(
+            self._checkpoint_worker().submit(
+                _update_attention, self._window._session_factory, profile, change
+            )
+        )
+        if not self._checkpoint_closed:
+            self._checkpoint_timer.start()
+
+    @Slot()
+    def keep_plex_artist(self, path: Path) -> None:
+        """Keep Plex's artist (0.9.7): the follow-up stops asking about this file while Plex
+        and its tags differ the same way. No file and nothing in Plex changes; the message
+        that follows offers Undo."""
+
+        if self._checkpoint_reader is not None:
+            # 0.9.7: the follow-up is read again (its notes are empty meanwhile): Keep runs
+            # once the read ends, never against the empty copy.
+            self._after_checkpoint_read.append(lambda: self.keep_plex_artist(path))
+            return
+        note = self._attention_notes.get(path)
+        failed = self._failed_automatic
+        if note is None or failed is None or not can_keep(note):
+            self._window.status_label.setText(msg.SYNC_DIALOG_KEEP_GONE())
+            return
+        profile = self._attention_writer_profile(
+            "keep Plex's artist", lambda: self.keep_plex_artist(path)
+        )
+        if profile is None:
+            return
+        now = datetime.now(UTC)
+        document, kept, _skipped = keep_artists(
+            PlexAttentionDocument(kept=self._kept_artists), {path: note}, (path,), now
+        )
+        if not kept:
+            return
+        self._kept_artists = document.kept
+        del self._attention_notes[path]
+        self._notes_dirty = True
+        key = self._key(path)
+        self._failed_automatic = failed.keeping(
+            tuple(item for item in failed.paths if self._key(item) != key)
+        )
+        self._clear_overnight_retries((path,))
+        self._write_attention(
+            profile, lambda stored: keep_artists(stored, {path: note}, (path,), now)[0]
+        )
+        self._save_automatic_checkpoint()
+        self._window._record_workflow_activity(
+            operation_kind="plex_sync",
+            event_type="COMPLETED",
+            source_path=path,
+            message=keep_activity_message((path,), document.kept[-1:]),
+        )
+        self._show_failed_banner()
+        self._window.shell.announce(
+            msg.SYNC_DIALOG_KEPT(),
+            msg.SYNC_DIALOG_KEPT_DETAIL(artist=str(note.plex_artist), name=path.name),
+            view=lambda: self.reopen_plex_artist(path),
+            view_label=msg.RECOVERY_UNDO(),
+        )
+
+    @Slot()
+    def reopen_plex_artist(self, path: Path) -> None:
+        """Undo of Keep Plex's artist (0.9.7): the follow-up asks about the file again."""
+
+        if self._checkpoint_reader is not None:
+            # 0.9.7: the follow-up is read again (its kept artists are empty meanwhile).
+            self._after_checkpoint_read.append(lambda: self.reopen_plex_artist(path))
+            return
+        key = library_key(path)
+        entry = next((item for item in self._kept_artists if library_key(item.path) == key), None)
+        if entry is None:
+            self._window.status_label.setText(msg.SYNC_DIALOG_REOPEN_GONE())
+            return
+        profile = self._attention_writer_profile(
+            "undo Keep Plex's artist", lambda: self.reopen_plex_artist(path)
+        )
+        if profile is None:
+            return
+        document, reopened = reopen_artists(PlexAttentionDocument(kept=self._kept_artists), (path,))
+        self._kept_artists = document.kept
+        for note in reopened:
+            self._attention_notes[note.path] = note
+        self._notes_dirty = True
+        failed = self._failed_automatic
+        again = tuple(note.path for note in reopened)
+        self._failed_automatic = (
+            _FailedAutomaticSync(again, False, _AutomaticExtras())
+            if failed is None
+            else replace(failed, paths=tuple(dict.fromkeys((*failed.paths, *again))))
+        )
+        self._write_attention(profile, lambda stored: reopen_artists(stored, (path,))[0])
+        self._save_automatic_checkpoint()
+        self._window._record_workflow_activity(
+            operation_kind="plex_sync",
+            event_type="COMPLETED",
+            source_path=path,
+            message=reopen_activity_message((path,)),
+        )
+        self._show_failed_banner()
+        self._window.status_label.setText(msg.SYNC_DIALOG_REOPENED(name=path.name))
+
     def _show_automatic_problem(
         self,
         reason: str,
@@ -2378,15 +2905,12 @@ class PlexSyncController(JobController):
             entry for entry in self._nightly_retries if entry.attempts >= MAX_NIGHTLY_ATTEMPTS
         )
         if needs_you:
+            first = self._attention_notes.get(needs_you[0].path)
             text += (
                 f" {len(needs_you):,} file(s) need you after three overnight checks. "
-                f"{needs_you[0].reason}"
+                f"{needs_you[0].reason if first is None else first.message}"
             )
-        if catalog_pending:
-            if self._window._user_settings.plex_nightly_followup and not needs_you:
-                text += f" The overnight check will look for {catalog_pending:,} unfound file(s)."
-            else:
-                text += f" Use Check now to look for {catalog_pending:,} unfound file(s)."
+        text += _unfound_sentence(self._window._user_settings, catalog_pending, bool(needs_you))
         if diagnostic:
             text += f"\n\nDiagnostic: {safe_status_error(diagnostic)}"
         actions = [
@@ -2432,6 +2956,15 @@ class PlexSyncController(JobController):
         if failed is None:
             return
         if self._automatic_profile() is None:
+            if self._window.database_writer_state == "read_only":
+                # 0.9.7: the click says why and asks whether to switch to writing.
+                self._window.status_label.setText(
+                    "Plex Check now not started · this window is read-only"
+                )
+                self._window.writer_lease_controller.ask_to_write(
+                    "check Plex", retry=self.check_failed_automatic_catalog
+                )
+                return
             self._window.status_label.setText("Check the Plex setup and database writing role.")
             return
         if self._automatic_sync_paused:
@@ -2440,7 +2973,17 @@ class PlexSyncController(JobController):
         if self.sync_job.thread is not None or self.automatic_sync_waits():
             self._window.status_label.setText("Plex Check now is blocked by an active update.")
             return
-        self._failed_automatic = None
+        # 0.9.7: an artist Plex keeps waits for Review or Keep Plex's artist.
+        held = failed.keeping(tuple(path for path in failed.paths if not self._retryable(path)))
+        retry = failed.keeping(tuple(path for path in failed.paths if self._retryable(path)))
+        if retry is None:
+            return
+        failed = retry
+        # Their notes stay until the result: one back in the same words is not offered another
+        # comparison (``followup_notes``'s ``earlier``).
+        self._failed_automatic = held
+        if held is not None:
+            self._show_failed_banner()
         self._clear_overnight_retries(failed.paths)
         self.start_plex_sync_worker(
             "preview",
@@ -2463,18 +3006,37 @@ class PlexSyncController(JobController):
 
         if self._window.database_writer_state != "ready" or self._window._safe_mode:
             self._window.status_label.setText("Synchronizing Plex needs the database writing role.")
+            if not self._window._safe_mode:
+                # 0.9.7: while another program writes, the click asks whether to switch.
+                self._window.writer_lease_controller.ask_to_write(
+                    "synchronize Plex", retry=self.synchronize_failed_automatic
+                )
             return
         failed, self._failed_automatic = self._failed_automatic, None
         if failed is None or not failed.paths:
             return
+        # 0.9.7: a file only a person can settle (an artist Plex keeps) waits for Review or
+        # Keep Plex's artist; comparing it again would change nothing.
+        retry = tuple(path for path in failed.paths if self._retryable(path))
+        held = failed.keeping(tuple(path for path in failed.paths if path not in retry))
+        if not retry:
+            self._failed_automatic = held
+            self._show_failed_banner()
+            return
+        failed = cast(_FailedAutomaticSync, failed.keeping(retry))
         gap = automatic_setup_gap(self._window._user_settings)
         if not self._window._user_settings.plex_enabled:
             gap = "Plex is turned off in Settings."
         if gap is not None:
+            self._failed_automatic = held
             self._report_automatic_problem(
                 gap, failed.paths, failed.scan_required, setup=True, extras=failed.extras
             )
             return
+        # Their notes stay until the result (see Check now).
+        self._failed_automatic = held
+        if held is not None:
+            self._show_failed_banner()
         self._clear_overnight_retries(failed.paths)
         self._requeue_automatic(
             failed.paths,

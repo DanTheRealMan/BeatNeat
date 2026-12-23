@@ -234,6 +234,52 @@ def test_hand_writing_waits_for_the_window_s_work_then_the_server_writes(
     )
 
 
+class _BackgroundRead:
+    """One of the window's own run managers, with the background BPM, key and mood tag read
+    running until a drain's pause has ended its chunk (``running`` False)."""
+
+    def __init__(self) -> None:
+        self.running = True
+        self.asked: list[bool] = []
+
+    def stop_all_for_drain(
+        self, *, requested: dict[str, int] | None = None, background_only: bool = False
+    ) -> list[str]:
+        self.asked.append(background_only)
+        return ["synthetic-tag-read"] if self.running else []
+
+    def live_run_count(self, *, include_background: bool = True) -> int:
+        return int(self.running and include_background)
+
+
+def test_hand_writing_pauses_the_window_s_background_tag_read_first(
+    setup: _Setup, qtbot: Any
+) -> None:
+    """0.9.7 final review: the hand-over (and Give writing back) pauses the window's own
+    background tag read at its next chunk, as a drain does, and waits for that before letting
+    writing go: the chunk is kept and the run is paused, not cut and left "running"."""
+
+    window, writer, server = setup.window, setup.writer, setup.server
+    runs = _BackgroundRead()
+    window.local_run_managers().add(runs)  # type: ignore[arg-type]
+
+    window.top_bar.hand_writing_action.trigger()
+
+    assert runs.asked and all(runs.asked), "only the background runs are paused"
+    dialog = window.findChild(WriterHandoverProgressDialog, "writerHandoverProgress")
+    assert dialog is not None
+    assert "background read of BPM, key and mood tags" in dialog.detail_label.text()
+    assert writer.state == "ready" and not writer.handing_over
+    assert not server.lease.held and server.requests == 0
+
+    runs.running = False  # its chunk ended and the pause is recorded
+    qtbot.waitUntil(
+        lambda: window.status_label.text().startswith(HANDED_OVER_TITLE), timeout=_WAIT_MS
+    )
+    assert server.requests == 1 and server.lease.held
+    assert writer.state == "read_only"
+
+
 def test_cancelling_a_question_or_the_wait_changes_nothing(setup: _Setup, qtbot: Any) -> None:
     window, writer, server = setup.window, setup.writer, setup.server
     controller = window.writer_lease_controller

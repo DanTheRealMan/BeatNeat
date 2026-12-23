@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "beatneat"
-version = "0.9.6"
+version = "0.9.7"
 description = "Deep, safe, explainable identification, metadata and artwork cleanup, and library organization for MP3, M4A, FLAC, Ogg Vorbis, APE, MP2 and WMA."
 readme = "README.md"
 requires-python = ">=3.12"

@@ -1344,3 +1344,133 @@ def test_playlist_recipe_rechecks_entries_before_delete_and_verifies_removal(pla
     assert ops.journal.entry(change).state == "UNDO_STARTED"
     plex.playlist_gone = lambda _: True
     assert ops.undo(change)["status"] == "undone"
+
+
+def _database_writes(service: AutomationService) -> tuple[list[str], Any]:
+    """Every INSERT, UPDATE or DELETE the service's engine sends, and the listener to remove."""
+
+    writes: list[str] = []
+
+    def observe(_conn, _cursor, statement, _args, _context, _batch) -> None:
+        verb = statement.lstrip().split(None, 1)[0].casefold() if statement.strip() else ""
+        if verb in {"insert", "update", "delete", "replace"}:
+            writes.append(statement)
+
+    event.listen(service.session_factory.kw["bind"], "before_cursor_execute", observe)
+    return writes, observe
+
+
+def test_preview_of_unsaved_rules_needs_no_saved_recipe_and_saves_nothing(
+    playlist_fixture,
+) -> None:
+    """0.9.7: Preview shows the editor's current rules before Save; it saves nothing and
+    issues no confirmation, so Apply still needs a saved recipe and its own preview."""
+
+    service, plex, _, ids, _ = playlist_fixture
+    ops = PlexPlaylistRecipes(service)
+    draft = {"name": "Unsaved tempo", "rule": {"bpm_min": 120}}
+    writes, observe = _database_writes(service)
+    try:
+        result = ops.preview(recipe=draft)
+    finally:
+        event.remove(service.session_factory.kw["bind"], "before_cursor_execute", observe)
+    assert writes == []
+    assert result["status"] == "ready" and result["unsaved"] is True
+    assert result["confirmation_id"] is None and result["recipe_id"] is None
+    assert result["name"] == "Unsaved tempo" and result["mode"] == "create"
+    assert [row["id"] for row in result["after"]] == [ids[1]]
+    assert result["match_count"] == 1 and result["kept_count"] == 1
+    assert plex.lists == {}
+    assert ops.listing()["recipes"] == []
+    assert service.invoke("plex.playlists.recipes.preview", {"recipe": draft}) == result
+
+    # Unsaved edits of a saved recipe: the preview follows the edits, the saved rules stay.
+    saved = ops.save(draft)
+    edited = ops.preview(saved["recipe_id"], recipe={**draft, "rule": {"bpm_min": 200}})
+    assert edited["after"] == [] and edited["match_count"] == 0
+    assert edited["confirmation_id"] is None and edited["unsaved"] is True
+    assert edited["recipe_id"] == saved["recipe_id"]
+    assert ops.listing()["recipes"] == [saved]
+    with pytest.raises(ValueError, match=r"(?i)preview"):
+        ops.execute(saved["recipe_id"], "1" * 32 + "." + "0" * 64)
+    assert plex.lists == {}
+
+
+def test_preview_takes_a_saved_recipe_unsaved_rules_or_edits_of_a_saved_recipe(
+    playlist_fixture,
+) -> None:
+    service, _, _, _, _ = playlist_fixture
+    ops = PlexPlaylistRecipes(service)
+    saved = ops.save({"name": "Saved tempo", "rule": {"bpm_min": 120}})
+    both = ops.preview(saved["recipe_id"], recipe={"name": "Edited", "rule": {"bpm_min": 120}})
+    assert both["unsaved"] is True and both["confirmation_id"] is None
+    assert both["recipe_id"] == saved["recipe_id"] and both["name"] == "Edited"
+    assert ops.listing()["recipes"] == [saved]
+    with pytest.raises(ValueError, match="saved recipe ID, unsaved rules, or both"):
+        ops.preview()
+    with pytest.raises(ValueError):
+        ops.preview("f" * 32, recipe={"name": "Edits of nothing", "rule": {"bpm_min": 120}})
+    with pytest.raises(ValidationError):
+        ops.preview(recipe={"name": "No rules"})
+
+
+def test_preview_of_unsaved_rules_names_unread_tags_and_never_confirms(playlist_fixture) -> None:
+    service, _, _, ids, _ = playlist_fixture
+    with service.session_factory.begin() as session:
+        session.execute(
+            update(InventoryRecordModel)
+            .where(InventoryRecordModel.id == ids[0])
+            .values(playlist_audio_ready=False)
+        )
+    result = PlexPlaylistRecipes(service).preview(
+        recipe={"name": "Unsaved key", "rule": {"musical_key": "F#m"}}
+    )
+    assert result["status"] == "blocked" and result["unsaved"] is True
+    assert result["unindexed"] == 1 and result["confirmation_id"] is None
+    assert result["read_tags_operation"] == "plex.playlists.tags.read"
+
+
+@pytest.mark.allow_loopback
+def test_preview_of_unsaved_rules_has_cli_http_and_mcp_parity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    seed = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-playlist-draft-parity")
+    operation = "plex.playlists.recipes.preview"
+    arguments: dict[str, Any] = {"recipe": {"name": "Synthetic draft", "rule": {"bpm_min": 1}}}
+    synthetic_token = "playlist-test"
+    headers = {"Authorization": f"Bearer {synthetic_token}"}
+    mapper = PlexPathMapper(str(seed.media_directory), "/synthetic/music")
+    fake = LocalPlex(mapper, [seed.source_path])
+    settings = SimpleNamespace(
+        plex_playlist_refresh_existing=False,
+        mood_playlist_include_low_confidence=True,
+        plex_windows_root=str(seed.media_directory),
+        plex_library_key="11",
+    )
+    monkeypatch.setattr(
+        AutomationService, "_configured_plex", lambda _self: (settings, fake, mapper)
+    )
+
+    async def call_tool(service: AutomationService) -> dict[str, Any]:
+        async with Client(create_mcp_server(service)) as client:
+            result = await client.call_tool("plex_playlists_recipes_preview", arguments)
+        assert not result.is_error
+        return json.loads("".join(getattr(item, "text", "") for item in result.content))
+
+    with closing(AutomationService.open(seed.app_paths)) as service:
+        service.scan(selected_files=[seed.source_path])
+        expected = service.invoke(operation, arguments)
+        assert expected["unsaved"] is True and expected["confirmation_id"] is None
+        with TestClient(create_api_app(service, api_token=synthetic_token)) as client:
+            response = client.post(
+                "/v1/plex/playlists/recipes/preview", json=arguments, headers=headers
+            )
+            assert response.status_code == 200, response.text
+            assert response.json() == expected
+        assert asyncio.run(call_tool(service)) == expected
+
+    monkeypatch.setattr(AppPaths, "from_platform", classmethod(lambda _cls: seed.app_paths))
+    assert main(["automation", "call", operation, "--input", json.dumps(arguments)]) == 0
+    assert json.loads(capsys.readouterr().out) == expected

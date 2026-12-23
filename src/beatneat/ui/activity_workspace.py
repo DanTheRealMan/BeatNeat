@@ -98,6 +98,7 @@ from beatneat.ui.layout_items import layout_widgets
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.widget_paint import widget_painter
 from beatneat.ui.window_text import local_stamp
+from beatneat.ui.write_access_question import ReadOnlyReason
 
 # A bounded snapshot supplies the count. Only the chosen page gets row widgets.
 PAGE_ROWS: Final = 250
@@ -531,14 +532,21 @@ class ActivityRow(QFrame):
             entry
         ):
             reason = undo.entry_blocker(entry) if undo.enabled and undo.entry_blocker else None
-            return ("undo", undo.enabled and not reason, reason or undo.blocked_reason)
+            # 0.9.7 (owner ruling): only read-only: clickable, and the click asks to switch.
+            asks = isinstance(reason, ReadOnlyReason)
+            return ("undo", undo.enabled and (asks or not reason), reason or undo.blocked_reason)
         if entry.batch_undo_operation_id and not entry.batch_undo_blocked:
             # 0.8.65: a stopped Bulk Apply that kept files it wrote can put them all back. When
             # none can be put back (0.8.65 review), the row says why in its words instead. When
             # the process that writes can't be reached (0.8.65 verification), the button is
             # unavailable and says why before anything is read or asked.
             reason = undo.entry_blocker(entry) if undo.enabled and undo.entry_blocker else None
-            return ("batch_undo", undo.enabled and not reason, reason or undo.blocked_reason)
+            asks = isinstance(reason, ReadOnlyReason)
+            return (
+                "batch_undo",
+                undo.enabled and (asks or not reason),
+                reason or undo.blocked_reason,
+            )
         if entry.revoke_paths:
             return ("revoke",)
         if entry.scan_job_id:
@@ -563,7 +571,7 @@ class ActivityRow(QFrame):
             # The same Undo, now enabled or not: the button follows in place.
             self._action_spec = spec
             old.setEnabled(bool(spec[1]))
-            old.setToolTip(self._undo_tooltip(bool(spec[1]), str(spec[2])))
+            old.setToolTip(self._undo_tooltip(bool(spec[1]), spec[2]))
             return
         if old is not None:
             self._line.removeWidget(old)
@@ -578,9 +586,10 @@ class ActivityRow(QFrame):
                 Qt.AlignmentFlag.AlignTop,
             )
 
-    def _undo_tooltip(self, enabled: bool, blocked_reason: str) -> str:
-        if not enabled and blocked_reason:
-            return blocked_reason
+    def _undo_tooltip(self, enabled: bool, blocked_reason: object) -> str:
+        if blocked_reason and (not enabled or isinstance(blocked_reason, ReadOnlyReason)):
+            # 0.9.7: clickable only because this window is read-only: it still says why.
+            return str(blocked_reason)
         if self.entry.undo_operation == SETTLEMENT_PREVIEW:
             return msg.HOME_SETTLE_TIP()
         if self.entry.undo_operation == SETTLEMENT_UNDO:
@@ -611,7 +620,7 @@ class ActivityRow(QFrame):
                 button.setText(msg.HOME_SETTLE())
                 button.setAccessibleName(msg.ACTIVITY_ACTION_SETTLE_NAME(title=self._title))
             button.setEnabled(bool(spec[1]))
-            button.setToolTip(self._undo_tooltip(bool(spec[1]), str(spec[2])))
+            button.setToolTip(self._undo_tooltip(bool(spec[1]), spec[2]))
             button.clicked.connect(lambda: self._callbacks.undo(self.entry))
             return button
         if spec is not None and spec[0] == "batch_undo":
@@ -628,9 +637,11 @@ class ActivityRow(QFrame):
             button.setProperty("actionIcon", "none")
             button.setAccessibleName(msg.ACTIVITY_ACTION_NAMED(action=action, title=self._title))
             button.setEnabled(bool(spec[1]))
+            # 0.9.7: clickable only because this window is read-only: it still says why.
+            reason = spec[2]
             button.setToolTip(
-                str(spec[2])
-                if not spec[1] and spec[2]
+                str(reason)
+                if reason and (not spec[1] or isinstance(reason, ReadOnlyReason))
                 else msg.ACTIVITY_ACTION_UNDO_GROUP()
                 if grouped
                 else msg.ACTIVITY_ACTION_UNDO_BATCH_TIP()

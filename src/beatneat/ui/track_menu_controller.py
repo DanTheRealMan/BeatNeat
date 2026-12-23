@@ -174,7 +174,7 @@ class TrackMenuController(WindowController):
         self, name: str, widget: QWidget, provider: Callable[[], TrackMenuSpec | None]
     ) -> TrackMenuInstaller:
         installer = install_track_menu(
-            widget, provider, blocker=self.change_blocker, status=self._status
+            widget, provider, blocker=self.change_blocker, status=self._status, ask=self._ask
         )
         self.installers[name] = installer
         return installer
@@ -196,7 +196,9 @@ class TrackMenuController(WindowController):
                 return None
             return TrackMenuSpec(name, len(chosen), self.path_items(chosen, source=source))
 
-        return install_track_menu(view, provider, blocker=self.change_blocker, status=self._status)
+        return install_track_menu(
+            view, provider, blocker=self.change_blocker, status=self._status, ask=self._ask
+        )
 
     def attach_dialog(self, dialog: QWidget) -> None:
         """A tool's full window: its results table, when its rows name files."""
@@ -214,7 +216,9 @@ class TrackMenuController(WindowController):
         state = self._window.database_writer_state
         if state == "read_only":
             action = "change files" if changes == "files" else "change records"
-            return self._window.writer_lease_controller.read_only_change_reason(action)
+            lease = self._window.writer_lease_controller
+            # 0.9.7: only read-only: the item stays clickable and its click asks.
+            return lease.read_only_reason_for(action) or lease.read_only_change_reason(action)
         if state == "recovering":
             return words.LIBRARY_RECOVERING()
         if state == "recovery_failed":
@@ -301,13 +305,23 @@ class TrackMenuController(WindowController):
         tooltip = self._server_tooltip(item, words.LIBRARY_SERVER_KEEP())
         return replace(item, writer_blocker=blocker, tooltip=tooltip)
 
-    def run_selected_on_server(self, operation: str, paths: tuple[Path, ...]) -> bool:
-        """Handle a selected-track job if the desktop currently has a read-only writer."""
+    def run_selected_on_server(
+        self,
+        operation: str,
+        paths: tuple[Path, ...],
+        *,
+        action: str = "work on the selected tracks",
+        retry: Callable[[], None] | None = None,
+    ) -> bool:
+        """Handle a selected-track job if the desktop currently has a read-only writer. 0.9.7:
+        when the server cannot run it either, the click asks whether to switch this window to
+        writing (``retry`` starts it again once it writes)."""
 
         if self._window.database_writer_state == "ready":
             return False
         if reason := self.server_change_blocker("records"):
             self._status(reason)
+            self._window.writer_lease_controller.ask_to_write(action, retry=retry)
             return True
         if self._server_runs is None:
             from beatneat.ui.track_server_runs import TrackServerRuns
@@ -407,6 +421,12 @@ class TrackMenuController(WindowController):
 
     def _status(self, text: str) -> None:
         self._window.status_label.setText(text)
+
+    def _ask(self, action: str) -> bool:
+        """0.9.7 (owner ruling): an item blocked only because this window is read-only asks at
+        its click whether to switch to writing (then it is clicked again)."""
+
+        return self._window.writer_lease_controller.ask_to_write(action)
 
     # -- items every list shares ---------------------------------------------------------------
 
@@ -1590,7 +1610,9 @@ class TrackMenuController(WindowController):
             ]
             return TrackMenuSpec("duplicateCopy", 1, items)
 
-        install_track_menu(card, provider, blocker=self.change_blocker, status=self._status)
+        install_track_menu(
+            card, provider, blocker=self.change_blocker, status=self._status, ask=self._ask
+        )
 
     def look_alikes_menu(self) -> TrackMenuSpec | None:
         controller = self._window.duplicates_workspace.look_alikes
@@ -1728,7 +1750,9 @@ class TrackMenuController(WindowController):
                 return None
             return TrackMenuSpec("activity", max(1, len(paths)), items)
 
-        install_track_menu(row, provider, blocker=self.change_blocker, status=self._status)
+        install_track_menu(
+            row, provider, blocker=self.change_blocker, status=self._status, ask=self._ask
+        )
 
     def _review_server_refresh_item(self, entry: ActivityEntry) -> TrackMenuItem | None:
         from beatneat.application.media_server_refresh import media_servers_enabled

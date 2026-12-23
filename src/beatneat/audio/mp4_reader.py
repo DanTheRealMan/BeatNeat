@@ -14,6 +14,7 @@ from beatneat.audio.id3_reader import (
     EMPTY_ID3_METADATA,
     EMPTY_TECHNICAL_METADATA,
     EmbeddedArtworkPreview,
+    EmbeddedPictureRefused,
     ID3Metadata,
     InspectionResult,
     TechnicalMetadata,
@@ -99,10 +100,14 @@ def read_mp4_embedded_front_cover(
         return None
     data = bytes(covers[0])
     if not data or len(data) > maximum_bytes:
-        raise ValueError("Embedded artwork is empty or exceeds the 25 MB preview limit.")
+        raise EmbeddedPictureRefused(
+            "Embedded artwork is empty or exceeds the 25 MB preview limit."
+        )
     mime_type = _image_type_from_signature(data)
     if mime_type is None:
-        raise ValueError("Embedded artwork has an unsupported or invalid image signature.")
+        raise EmbeddedPictureRefused(
+            "Embedded artwork has an unsupported or invalid image signature."
+        )
     return EmbeddedArtworkPreview(data=data, mime_type=mime_type, description="Embedded cover")
 
 

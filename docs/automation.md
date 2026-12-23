@@ -492,7 +492,7 @@ This reference is generated from the code by `scripts/operation_reference.py` (a
 | [Tag and name operations](automation/reference/tag-and-name-operations.md) | 58 |
 | [Audio repair and conversion operations](automation/reference/audio-repair-and-conversion-operations.md) | 43 |
 | [Playback operations](automation/reference/playback-operations.md) | 6 |
-| [Plex operations](automation/reference/plex-operations.md) | 94 |
+| [Plex operations](automation/reference/plex-operations.md) | 97 |
 | [Media server operations](automation/reference/media-server-operations.md) | 33 |
 | [Settings operations](automation/reference/settings-operations.md) | 17 |
 | [Maintenance operations](automation/reference/maintenance-operations.md) | 20 |

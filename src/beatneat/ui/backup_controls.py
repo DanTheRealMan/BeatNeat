@@ -1206,7 +1206,9 @@ class BackupControls(JobController):
             return
         # 0.7.80: pruning removes files and records nothing (see _change_refused).
         if self._window.writer_lease_controller.change_refused(
-            self._window.settings_controls.backup_retention_status.setText
+            self._window.settings_controls.backup_retention_status.setText,
+            action="prune backups",
+            ask=True,
         ):
             return
         if self._cleanup_blocked():
@@ -2044,7 +2046,9 @@ class BackupControls(JobController):
             return
         # 0.7.80: Clear All moves files even when its activity record is refused.
         if self._window.writer_lease_controller.change_refused(
-            self._window.settings_controls.backup_retention_status.setText
+            self._window.settings_controls.backup_retention_status.setText,
+            action="clear all backups",
+            ask=True,
         ):
             return
         if self._cleanup_blocked():

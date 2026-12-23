@@ -165,16 +165,9 @@ class DrainClient:
                 detail = None
             message = f"HTTP {exc.code} from {method} {path}: {detail}"
             if path == _CANCEL_PATH and exc.code == 400:
+                # Servers since 0.9.6 name a started exit in this header; the text never decides.
                 kind = exc.headers.get("X-BeatNeat-Error") if exc.headers is not None else None
-                # Remove the text fallback once older servers without the header retire.
-                # Match their first clause, never a path or a question about another error.
-                legacy_exit = (
-                    kind is None
-                    and isinstance(detail, str)
-                    and detail.partition(";")[0].removesuffix(".")
-                    == "The server is already exiting"
-                )
-                if kind == "writer_exiting" or legacy_exit:
+                if kind == "writer_exiting":
                     raise DrainExitStarted(message) from exc
             raise DrainClientError(message) from exc
         except http.client.RemoteDisconnected:

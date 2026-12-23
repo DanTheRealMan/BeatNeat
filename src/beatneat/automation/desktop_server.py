@@ -847,6 +847,12 @@ class DesktopServer(RunsClient):
             raise DesktopVersionMismatch(self.write_refusal)
         return self._exchange(method, path, body, timeout=timeout)
 
+    def status(self) -> dict[str, Any]:
+        """0.9.7: ``GET /v1/status/busy``: what the server runs now, and its capacity checks'
+        count of the recovery folder (answered without a database read)."""
+
+        return self._exchange("GET", "/v1/status/busy", timeout=min(self._timeout, 5.0))
+
     def _exchange(
         self,
         method: str,

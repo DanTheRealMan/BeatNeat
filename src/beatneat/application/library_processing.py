@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
-from typing import Any, Protocol
+from typing import Any, Final, Literal, Protocol
 
 from sqlalchemy import select
 
@@ -230,9 +230,22 @@ class ArtworkProcessor(Protocol):
     ) -> ArtworkDiscovery: ...
 
 
+# What a waiting update reports, so a reader never interprets the message's wording.
+type WaitKind = Literal[
+    "provider_recovery_wait", "provider_recovery_exhausted", "provider_lane_queue"
+]
+RECOVERY_WAIT: Final[WaitKind] = "provider_recovery_wait"
+RECOVERY_EXHAUSTED: Final[WaitKind] = "provider_recovery_exhausted"
+LANE_QUEUE: Final[WaitKind] = "provider_lane_queue"
+
+
 @dataclass(frozen=True, slots=True)
 class LibraryProcessingProgress:
-    """One bounded, color-independent automated-pipeline progress update."""
+    """One bounded, color-independent automated-pipeline progress update.
+
+    ``kind``: a provider recovery wait, its exhausted budget, or tracks queued for a lane;
+    None for any other update.
+    """
 
     stage: str
     completed: int
@@ -242,6 +255,7 @@ class LibraryProcessingProgress:
     active: bool = False
     stage_completed: int | None = None
     stage_total: int | None = None
+    kind: WaitKind | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -634,6 +648,7 @@ class LibraryProcessingService:
                                     "where no safe proposal can be established."
                                 ),
                                 active=True,
+                                kind=RECOVERY_EXHAUSTED,
                             )
                         bypass_recovery_wait = True
                         break
@@ -651,6 +666,7 @@ class LibraryProcessingService:
                             f"{bounded_wait:.0f}s before independent catalogs continue."
                         ),
                         active=True,
+                        kind=RECOVERY_WAIT,
                     )
                     sleep_seconds = min(1.0, max(0.05, remaining), budget_remaining)
                     time.sleep(sleep_seconds)
@@ -946,6 +962,7 @@ class LibraryProcessingService:
                     "a lane frees."
                 ),
                 active=True,
+                kind=LANE_QUEUE,
             ),
             completion_progress=lambda finished, total: _report(
                 progress,
@@ -1117,6 +1134,7 @@ class LibraryProcessingService:
                 active=True,
                 stage_completed=deep_work_completed,
                 stage_total=deep_work_total,
+                kind=LANE_QUEUE,
             ),
             completion_progress=lambda finished, total: _report(
                 progress,
@@ -2320,6 +2338,7 @@ def _report(
     active: bool = False,
     stage_completed: int | None = None,
     stage_total: int | None = None,
+    kind: WaitKind | None = None,
 ) -> None:
     if callback is not None:
         callback(
@@ -2332,5 +2351,6 @@ def _report(
                 active,
                 stage_completed,
                 stage_total,
+                kind,
             )
         )

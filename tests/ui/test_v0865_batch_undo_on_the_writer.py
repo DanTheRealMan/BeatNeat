@@ -270,9 +270,25 @@ def test_while_another_window_writes_the_button_says_why_before_anything_is_aske
     try:
         button = _batch_button(qtbot, window)
 
-        assert not button.isEnabled()
+        # 0.9.7 (part W): a control held back only because this window is read-only stays
+        # clickable and its tooltip says why. Its click explains who writes in one box
+        # (another window: one OK button, no switch offered) and nothing starts.
+        assert button.isEnabled()
         assert "Close the other window or work there." in button.toolTip()
         assert "Take over writing" not in button.toolTip()
+        asked: list[Any] = []
+
+        def ask(_parent: object, question: Any, answered: Any) -> None:
+            asked.append(question)
+            answered(None)
+
+        window.writer_lease_controller.write_access_dialogs = SimpleNamespace(ask=ask)
+        button.click()
+        QApplication.processEvents()
+
+        assert len(asked) == 1
+        assert not asked[0].can_switch
+        assert "Another BeatNeat window" in asked[0].text
     finally:
         window.close()
         lease.stop()

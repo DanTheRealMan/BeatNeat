@@ -57,7 +57,7 @@ def _open(window: MainWindow, qtbot: Any, service: Comparison) -> None:
         controller._hooks,
         persistent_compare=True,
         service_factory=lambda: service,
-        write_refusal=lambda: None,
+        write_refusal=lambda *_args, **_options: None,
         confirm=lambda _spec: True,
         after_write=lambda: None,
     )

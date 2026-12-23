@@ -29,6 +29,11 @@ später mit „Umbenennen“ in diesen Ordner verschoben, machen Sie zuerst dies
 rückgängig. So bleibt das Cover bei den Titeln. Auch die Vollautomatik kann Sie
 auffordern, zuerst die spätere Umbenennung rückgängig zu machen.
 
+Hat die Umbenennung das Cover mit den letzten Titeln des Albums verschoben, verschiebt
+„Rückgängig machen“ das Cover zurück. Die Vorschau nennt bis zu drei Titel des Albums,
+die später dazugekommen sind und ohne Cover bleiben würden. Sie sehen auch, wohin das
+Bild zurückkehrt.
+
 **Wenn zwei Alben denselben Ordner brauchen.** Angenommen, die Titel von *Coastlines*
 liegen im Ordner *Piers*. „Umbenennen“ und „Stapel anwenden“ können sie mit ihrem
 Cover verschieben und die Titel von *Piers* in den frei gewordenen Ordner legen.

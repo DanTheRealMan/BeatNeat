@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -28,17 +28,24 @@ from beatneat.audio.id3_writer import ManagedID3Values
 
 @dataclass(frozen=True, slots=True)
 class RecoveredCover:
-    """A folder that loses a copied front cover while songs of its album stay."""
+    """A folder that loses a copied or moved front cover while songs of its album stay.
+
+    ``moved_back``: the Rename moved the picture, so Undo moves it back to
+    ``original_folder``; a copy goes to recovery and the original may have changed since.
+    """
 
     folder: str
     songs: str
     picture: str
     original_folder: str | None
+    moved_back: bool = False
 
     @property
     def message(self) -> str:
         note = f"After this Undo, {self.songs} will stay in {self.folder} without {self.picture}."
-        if self.original_folder:
+        if self.original_folder and self.moved_back:
+            note += f" The picture goes back to {self.original_folder}."
+        elif self.original_folder:
             note += f" The picture is still in {self.original_folder}."
         return note
 
@@ -79,11 +86,16 @@ def _original_folder(source: PathIdentity) -> str | None:
 
 
 def recovered_cover_notes(
-    moves: Mapping[Path, Path], companions: tuple[CompanionMove, ...]
+    moves: Mapping[Path, Path], companions: Sequence[CompanionMove]
 ) -> tuple[RecoveredCover, ...]:
-    """Undo sends the created copy to recovery, even when other songs have joined it."""
-    copies = [item for item in companions if item.copy and is_cover(item.target_path)]
-    if not copies:
+    """Undo sends the created copy to recovery, or moves a moved cover back, even when other
+    songs of the album have joined it since."""
+    covers = [
+        item
+        for item in companions
+        if (item.copy or item.shared_folder) and is_cover(item.target_path)
+    ]
+    if not covers:
         return ()
     departing = set(moves.values()) | {item.target_path for item in companions}
     owners = {(old.parent, new.parent): new for old, new in moves.items()}
@@ -93,7 +105,7 @@ def recovered_cover_notes(
         return _remaining_songs(folder, owner, departing)
 
     notes = []
-    for item in copies:
+    for item in covers:
         source, folder = item.source, item.target_path.parent
         owner = owners.get((source.path.parent, folder))
         if owner is None:
@@ -102,10 +114,14 @@ def recovered_cover_notes(
             songs = remaining(folder, owner)
         except (CompanionFileError, MetadataMutationError, OSError, ValueError):
             continue  # These warnings never grant or refuse permission to recover a copy.
-        if songs:
-            notes.append(
-                RecoveredCover(folder.name, songs, item.target_path.name, _original_folder(source))
-            )
+        if not songs:
+            continue
+        if item.copy:
+            original = _original_folder(source)
+            notes.append(RecoveredCover(folder.name, songs, item.target_path.name, original))
+        else:
+            picture, back = item.target_path.name, source.path.parent.name
+            notes.append(RecoveredCover(folder.name, songs, picture, back, moved_back=True))
     return tuple(notes)
 
 

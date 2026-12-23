@@ -35,6 +35,7 @@ from beatneat.ui.job_choices import guard_start
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.window_jobs import ITEM_LOOP, JobController, WindowJob
 from beatneat.ui.window_text import batch_eta_label, safe_status_error
+from beatneat.ui.write_access_question import SameClick
 
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
@@ -106,7 +107,16 @@ class FingerprintController(JobController):
         if not paths:
             self._window.status_label.setText("Select at least one inventory row to fingerprint")
             return
-        if self._window.track_menu_controller.run_selected_on_server("library.fingerprint", paths):
+        if self._window.track_menu_controller.run_selected_on_server(
+            "library.fingerprint",
+            paths,
+            action="fingerprint the selected tracks",
+            retry=SameClick(
+                self.start_fingerprinting_selected,
+                self._window.library_actions_controller.selected_inventory_paths,
+                "Fingerprint",
+            ),
+        ):
             return
         self._window._automatic_fingerprint_cycle = False
         self.start_fingerprinting_paths(paths, automatic=False)

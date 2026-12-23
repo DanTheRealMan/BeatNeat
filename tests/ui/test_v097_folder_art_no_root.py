@@ -1,0 +1,50 @@
+"""Folder artwork shows an empty Library by the error's kind, never by its wording (0.9.7)."""
+
+from __future__ import annotations
+
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from beatneat.application.folder_art import NoLibraryRootError
+from beatneat.automation.service import AutomationService
+from beatneat.config import AppPaths
+from beatneat.ui.tool_adapters_folder_art import FolderArtworkTool
+
+
+def _audit(service: AutomationService, folder: str = "") -> Any:
+    return FolderArtworkTool().audit(
+        service,
+        lambda *_args: None,
+        lambda: False,
+        query={"folder": folder, "recursive": True},
+    )
+
+
+def test_a_library_without_roots_lists_no_folders(tmp_path: Path) -> None:
+    with closing(AutomationService.open(AppPaths.from_base(tmp_path / "app"))) as service:
+        with pytest.raises(NoLibraryRootError):
+            service.audit_folder_art(limit=5_000)
+        assert _audit(service).rows == ()
+
+
+def test_only_the_missing_root_kind_means_an_empty_library(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with closing(AutomationService.open(AppPaths.from_base(tmp_path / "app"))) as service:
+
+        def no_root(**_kwargs: object) -> object:
+            raise NoLibraryRootError("Add a library folder first.")
+
+        def other(**_kwargs: object) -> object:
+            raise ValueError("No available library root is saved; add a scan root or pass roots.")
+
+        monkeypatch.setattr(service, "audit_folder_art", no_root)
+        assert _audit(service).rows == ()
+        with pytest.raises(NoLibraryRootError):
+            _audit(service, str(tmp_path / "Music"))
+        monkeypatch.setattr(service, "audit_folder_art", other)
+        with pytest.raises(ValueError, match="No available library root"):
+            _audit(service)

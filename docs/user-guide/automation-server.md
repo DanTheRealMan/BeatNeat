@@ -375,6 +375,46 @@ When a server (or another desktop window) writes, the window opens read-only:
   how to try again. If the result is unknown, check Activity before you retry. A second window
   that submits a confirmation already used for an Apply sees why it cannot run again.
 
+## When an action needs writing
+
+Some actions run only in this window, for example Genres, writing loudness tags or a removal in
+Fingerprint look-alikes. Others run on the background server, but only once it answers. When you
+click such an action while the window is read-only, one box opens:
+
+- It says why the action is blocked and which program writes now, for example "The background
+  server (process 4242) writes it now, so this window only reads."
+- Before it opens, the window reads what the server is doing. The box names that work and what
+  switching does to the server.
+- It asks **Switch this window to writing?**
+  - When the server has no work in flight: **Yes** takes over writing at once.
+  - When it has work in flight: **Switch when the server is idle** (recommended) lets it finish
+    first. **Switch now** stops it at once; a batch between two of its steps is left half done
+    (recoverable).
+  - **No** is the default. It changes nothing, and the window stays read-only.
+- Once this window writes, the action you clicked continues by itself. It checks everything
+  again and asks its own questions, such as the Apply confirmation.
+- If this window can't take writing over (an AI app's helper or another BeatNeat window writes,
+  the server runs on another computer, or its status can't be read), the box says who writes
+  and how to free writing. It has only **OK**.
+
+The action continues only on what you clicked:
+
+- If you selected other rows, or closed the window you clicked in, while this window took
+  over, nothing starts. The status line says to click again.
+- If you click a second action during the take-over, only your last click continues. The
+  status line and the progress window say which.
+- If the take-over ends without writing here, the status line says that the action did not
+  start.
+
+Buttons and menu items that are blocked only because the window is read-only stay clickable.
+Their tooltip says why; a click asks as above. Anything blocked for another reason (Safe Mode,
+a running job) stays unavailable.
+
+These tools open while the window is read-only and show their results: **Fingerprint
+look-alikes**, **Read cover facts**, **Loudness tags**, **Check matched tracks against
+MusicBrainz** and **Research**. Only their buttons that write wait, and ask as above. Read cover
+facts, the MusicBrainz check and Research run on the server when it writes and answers.
+
 ## Taking over writing from the server
 
 The **Read-only** chip, the notice in **Needs you** and **Who writes** in
@@ -425,6 +465,10 @@ When the local server answers, you can take over writing in a separate step.
    gone, or the server exits at once), the next time BeatNeat starts a banner says so and shows
    the command to start it. A server of an older version does not say how it was started: the
    closing window then tells you how to start it.
+   - The status line says **Closing: handing writing back to the background server…** at once.
+     The window then closes without waiting for the server's start, which goes on in the
+     background.
+8. To give writing back without closing the window, use **Give writing back** (see below).
 
 The window stays read-only and says why when it cannot read the server's status (it then asks
 nothing), cannot find the server (the server publishes `automation-api.json` when its token file is
@@ -459,6 +503,30 @@ banner:
 | **Take-over exit wait** | `desktop_takeover_wait_minutes` | 60 minutes (1-1440): how long the window waits for the drained server to exit |
 
 These settings stay on this computer. Settings profiles neither export nor import them.
+
+### Giving writing back
+
+After **Take over writing…**, the background server is stopped. While it is, the top bar shows
+**Writing here**, and its menu (and **Who writes** in Settings > Automation > Automation access)
+offers **Give writing back**.
+
+1. Choose **Give writing back**. The confirmation says what happens; **Cancel** changes
+   nothing.
+2. If something still runs in this window, the window names it and offers to wait for it, as
+   for [Handing writing to the server](#handing-writing-to-the-server).
+3. A small window shows each step:
+   - **Starting the background server…**: BeatNeat starts it again the same way it does when
+     this window closes (same program, folder, log and token).
+   - **Waiting for the background server to answer…**: up to 90 seconds.
+     **Cancel** stops waiting; this window keeps writing.
+   - Then the hand-over: once nothing runs here, this window lets go of writing and the server
+     takes it. A background read of BPM, key and mood tags pauses after the files it is
+     reading, and the server continues it.
+4. A banner says how it ended. **The server is writing now** means it worked: this window is
+   read-only, and **Take over writing…** brings writing back.
+
+If the server can't be started, or has not answered in time, the window keeps writing and says
+why. A server that started but answers later is offered with **Hand writing to the server…**.
 
 ### Keep the automation server stopped
 
@@ -529,7 +597,9 @@ the top bar shows a **Writing here** chip.
      activity strip to hand over sooner. **Cancel** there changes nothing.
    - **Cancel**: nothing changes.
 4. Once nothing runs here, the window saves the interface positions that wait for their delay and
-   starts no new change. It lets go of writing and asks the server to take it at once.
+   starts no new change. A background read of BPM, key and mood tags pauses first, after the
+   files it is reading; the server continues it. The window lets go of writing and asks the
+   server to take it at once.
 5. The window checks that the server writes now. The server checks for interrupted work first,
    so its first change can wait a moment.
 

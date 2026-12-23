@@ -14,7 +14,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-from beatneat.audio.id3_reader import ID3Metadata
+from beatneat.audio.id3_reader import EmbeddedPictureRefused, ID3Metadata
 from beatneat.audio.id3_writer import (
     ID3WriteError,
     ManagedID3Values,
@@ -95,15 +95,21 @@ def verified_image_type(data: bytes, declared: str | None, *, maximum_bytes: int
     """The MIME type of bounded cover bytes whose declared type (if any) matches the bytes."""
 
     if not data or len(data) > maximum_bytes:
-        raise ValueError("Embedded artwork is empty or exceeds the 25 MB preview limit.")
+        raise EmbeddedPictureRefused(
+            "Embedded artwork is empty or exceeds the 25 MB preview limit."
+        )
     actual = image_type_from_signature(data)
     if actual is None:
-        raise ValueError("Embedded artwork has an unsupported or invalid image signature.")
+        raise EmbeddedPictureRefused(
+            "Embedded artwork has an unsupported or invalid image signature."
+        )
     if declared:
         mime = declared.strip().casefold()
         mime = _IMAGE_MIME_ALIASES.get(mime, mime)
         if mime != actual:
-            raise ValueError("Embedded artwork type does not match its image signature.")
+            raise EmbeddedPictureRefused(
+                "Embedded artwork type does not match its image signature."
+            )
     return actual
 
 

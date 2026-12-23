@@ -537,7 +537,10 @@ class FullAutoController(JobController):
         if server is None:
             lease = self._window.writer_lease_controller
             if lease.refuse_review_change(
-                "Full Auto unavailable", "run Full Auto", self._window.status_label.setText
+                "Full Auto unavailable",
+                "run Full Auto",
+                self._window.status_label.setText,
+                retry=lambda: self._start_full_auto(paths, carried=carried),
             ):
                 self._window.library_page.full_auto_decision_panel.show_blocked(
                     self._window.status_label.text()

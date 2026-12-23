@@ -642,6 +642,9 @@ close first. The window opens and works as usual while a notice waits.
   During a takeover the notice shows progress and **Stop waiting for the server**. A change refused
   while the window is read-only ("Not approved · read-only: …") becomes its first line and brings
   it back after a dismissal. The **Read-only** chip in the top bar stays either way.
+  When you click something that needs writing, a box also says at once why it is blocked and
+  asks **Switch this window to writing?** (see
+  [When an action needs writing](automation-server.md#when-an-action-needs-writing)).
 - **The cache volume is nearly full.** Below 15 % free space on the drive that holds the cache,
   a notice offers **Open cache settings** (Cache retention) and **Show disk space** (Settings >
   Library and scanning > Disk space and cache). Below 5 % it is a failure. The free space is
@@ -654,8 +657,10 @@ close first. The window opens and works as usual while a notice waits.
 - **A crash report from an earlier session**, with **Show crash report**.
 - **Problems from work that ran in the background**: a write, a cover embed or a rename that
   failed or was refused, a take-over or hand-over that left the window read-only, Plex
-  synchronization that needs attention or did not update Plex (with **Synchronize now**), a
-  database restore or size reduction that needs attention at startup, and the findings of a
+  synchronization that needs attention or did not update Plex (with the file's reason and the
+  steps that can work, such as **Synchronize now**, **Open in Review** or **Keep Plex's
+  artist**), a database restore or size reduction that needs attention at startup, and the
+  findings of a
   coverage check (with **Scan these folders**). Each says what happened and what to do, with up to
   two buttons.
 

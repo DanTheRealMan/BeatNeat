@@ -446,7 +446,9 @@ class MakeDatabaseSmallerDialog(QDialog):
             self.status.setText("Making the database smaller is off in Safe Mode.")
             return
         refused = getattr(self._window, "writer_lease_controller", None)
-        if refused is not None and refused.change_refused(self.status.setText):
+        if refused is not None and refused.change_refused(
+            self.status.setText, action="make the database smaller", retry=self.start_compression
+        ):
             return
         self._stop.clear()
         self._pause_requested = False

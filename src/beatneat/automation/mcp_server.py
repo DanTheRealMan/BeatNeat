@@ -2295,6 +2295,36 @@ def create_mcp_server(
         """Discover music libraries and Plex-host-local paths."""
         return service.list_plex_libraries()
 
+    # 0.9.7: the automatic Plex follow-up, why each file still needs you, and Keep Plex's artist.
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    def plex_followup_get(limit: int = 500) -> dict[str, Any]:
+        """What the automatic Plex follow-up still waits for, each file that needs you with
+        the reason and the steps that can work, and the Plex artists kept."""
+
+        return service.plex_followup(limit=limit)
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=False, idempotent_hint=True
+        )
+    )
+    def plex_followup_keep_artist(paths: list[str]) -> dict[str, Any]:
+        """Keep the artist Plex lists these files under (an artist difference BeatNeat leaves):
+        the follow-up stops asking about them. No file and nothing in Plex changes; the undo
+        is plex_followup_reopen."""
+
+        return service.keep_plex_followup_artist([Path(path) for path in paths])
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=False, idempotent_hint=True
+        )
+    )
+    def plex_followup_reopen(paths: list[str]) -> dict[str, Any]:
+        """Undo Keep Plex's artist: the follow-up asks about these files again."""
+
+        return service.reopen_plex_followup_artist([Path(path) for path in paths])
+
     # 0.8.64: Plex plays for the Genre explorer. Review T1011e: it writes the plays cache, and
     # ``again`` may drop cached plays, so it is not read-only.
     @server.tool(
@@ -4230,9 +4260,17 @@ def create_mcp_server(
             read_only_hint=False, destructive_hint=False, idempotent_hint=False
         )
     )
-    def plex_playlists_recipes_preview(recipe_id: str) -> dict[str, Any]:
-        """Preview both orders and, when selected, the key, tempo and Energy transitions."""
-        return service.invoke("plex.playlists.recipes.preview", _present(recipe_id=recipe_id))
+    def plex_playlists_recipes_preview(
+        recipe_id: str | None = None, recipe: PlaylistRecipeInput | None = None
+    ) -> dict[str, Any]:
+        """Preview a saved recipe, or unsaved rules or edits (no confirmation; nothing saved)."""
+        return service.invoke(
+            "plex.playlists.recipes.preview",
+            _present(
+                recipe_id=recipe_id,
+                recipe=None if recipe is None else recipe.model_dump(mode="json"),
+            ),
+        )
 
     @server.tool(
         annotations=ToolAnnotations(

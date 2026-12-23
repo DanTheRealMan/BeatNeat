@@ -30,7 +30,7 @@
     }
   },
   "docs/user-guide/review-and-apply.md": {
-    "words": 26991,
+    "words": 27035,
     "sections": {
       "review.intro": "7a7cd24f2b94d7c88a50b438e90ea2ac5670d0544ee0eb065045b8cb3874bdee",
       "review.reading-a-proposal": "3945e284f66c6d3e97c8f7a5ac5e20fdc1d072eb9074eeb4dfcfac74639987fa",
@@ -63,7 +63,7 @@
       "review.your-own-pattern": "987c4f86cfcdddd3b041ac1386858ff9936e6f22707ee098049ad60863b59645",
       "review.one-album-one-folder": "261aabaa62d702927e59763e001e3428fc572508c5231c43c5a9df06dc87ad56",
       "review.scans-logs-and-playlists": "998ad2436b1a44f730d3c78e8a72f2189c4cf3e7b26e928e3d4d97bde06fc993",
-      "review.long-names-and-taken-names": "adb8234baf7ffe8f533e3e8febaeb9fef7d886912147210849e6dd2240e16647",
+      "review.long-names-and-taken-names": "f2e29c1db12878d5957d051007392a039b0f0aa0cce933ae67180bc32b8c5901",
       "review.long-file-names-and-unreadable-tag-frames": "64c6d8705b7c04b7004c234c062fbb0ec9af18888fcb5055b8db832b1e3e7d13",
       "review.tag-history-and-writes-that-would-lose-data": "86241a0a29eac744f89434038d1f1c368ecbdc45b220742201aee99a847cfb1b",
       "review.credits-and-comment-frames-that-earlier-writes-changed": "12c96c18cc8ac108a97533ef259cada766ccf0fc8134fc7d878afb54ecb470ae",
@@ -77,7 +77,7 @@
     }
   },
   "docs/user-guide/activity-undo-and-recovery.md": {
-    "words": 8189,
+    "words": 8282,
     "sections": {
       "recovery.intro": "fc4a44e31f2afb793abf5900c4be381f978286d57b18774e1f0017f82df02d0b",
       "recovery.when-a-drive-is-unavailable": "24e73a237aff84b1097cf70705092ee9fe962f55acd86b6a07d94dff95f92b08",
@@ -88,9 +88,9 @@
       "recovery.all-journal-entries": "477e95eb097947b3da962608224bbab99fa94bbcb0a00e73a8cf86ced37483a3",
       "recovery.recovery-attention": "3f7f1c19f4d70b77aa4fa2c7bf419778975b51d3de35897574d2a2821e704535",
       "recovery.check-and-resolve": "74b469f1d4e711443bbce65e38aac5cf385878562b1dfeafbba4e3be9a80e160",
-      "recovery.interrupted-writes": "3b4678e1f79a32fd29c1afb6899971be6857d748fe9e147ab3fe86e28f0e12cf",
+      "recovery.interrupted-writes": "ec2a78500770de243f1bb17dca58e390bc7ab9049c5453a726acbc91af7d4640",
       "recovery.backup-retention-and-cleanup": "141320a2812ee2b4b4bd7ed799bd7673d64feecbfbc938aa49853c2e7b5156a8",
-      "recovery.current-backup-usage": "df3eebcd1b01eebb17e51484619fe5645b87f32bd9690227349afc159d646e9c",
+      "recovery.current-backup-usage": "82ac048c18c159ecf345bf80808b3772382025c221c8a960b7b38a52f992a047",
       "recovery.database-size-and-make-the-database-smaller": "92661ec48f3292b05ab21d456143fef02ec0b1fad4ea0cc390f003e2ffa7f186",
       "recovery.checking-a-backup-with-a-library-manifest": "e98ff5eb0cb231ea6e57040b8f65f26124ba007b8fa1001481e9299559758639",
       "recovery.undo-after-a-frames-only-write": "a5da616f96f8ce509d5e9951b18e9470507c712997dfd38d878fad2639cfcbba"

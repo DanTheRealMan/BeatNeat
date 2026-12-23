@@ -22,6 +22,7 @@ from beatneat.audio.flac_media import _crc8, _crc16, flac_audio_payload_digest
 from beatneat.audio.lossless_codec import (
     AudioStreamFacts,
     FfmpegAvailability,
+    LosslessCodecCancelled,
     LosslessCodecError,
     LosslessDecodeError,
     PcmDigest,
@@ -318,7 +319,7 @@ class FakeCodec:
         is_cancelled: Callable[[], bool] | None = None,
     ) -> PcmDigest:
         if is_cancelled is not None and is_cancelled():
-            raise LosslessCodecError("The conversion was cancelled.")
+            raise LosslessCodecCancelled("The conversion was cancelled.")
         if source.name in self.decode_errors | self.encode_errors:
             destination.write_bytes(b"partial")
             raise LosslessDecodeError("Invalid data found when processing input (exit code 1)")

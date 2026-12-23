@@ -45,9 +45,9 @@ En caso contrario, la deja en el estado **Recuperación necesaria**.
     está disponible, el archivo también se deja como está. Cuando la carpeta responda,
     volverá a aparecer la opción de restaurarlo.
   - Si el servidor de automatización tiene el control de la escritura, la operación se
-    ejecuta allí, como las demás acciones de deshacer de Actividad. Si otra ventana tiene
-    el control, el botón está deshabilitado. Pasa el puntero por encima para ver el
-    motivo. Usa la ventana que tiene el control de la escritura.
+    ejecuta allí, como las demás acciones de deshacer de Actividad. Si otro programa tiene
+    el control, el botón sigue disponible y su descripción emergente dice por qué. Un clic
+    indica quién escribe y, si es posible, pregunta si esta ventana debe pasar a escribir.
   - Solo se restauran los archivos que figuraban en la confirmación. Si un archivo
     quedó listo después, tendrá que esperar a la siguiente confirmación.
   - Al terminar, la fila del lote aplicado indica qué se restauró y qué archivos

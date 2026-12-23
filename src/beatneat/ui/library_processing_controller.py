@@ -44,6 +44,7 @@ from beatneat.ui.background_workers import LibraryProcessingWorker, ScanCancella
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.window_jobs import ITEM_LOOP, JobController, JobState, WindowJob
 from beatneat.ui.window_text import batch_eta_label, deep_stage_eta_label, safe_status_error
+from beatneat.ui.write_access_question import SameClick
 
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
@@ -240,7 +241,14 @@ class LibraryProcessingController(JobController):
             return
         if selected_paths:
             if self._window.track_menu_controller.run_selected_on_server(
-                "library.process", selected_paths
+                "library.process",
+                selected_paths,
+                action="process the selected tracks",
+                retry=SameClick(
+                    self.start_automatic_library_processing,
+                    self._window.library_actions_controller.selected_inventory_paths,
+                    "Process",
+                ),
             ):
                 return
             self._window.status_label.setText(

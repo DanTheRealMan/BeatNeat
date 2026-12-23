@@ -1915,3 +1915,9 @@
 2230 other library.whole_read
 2231 other library.whole_estimate
 2232 other library.whole_no_room
+2233 other joinalbum.moved_back
+2234 other sync_dialog.keep_artist_tip
+2235 other sync_dialog.keep_writer
+2236 other recipe.editor.unsaved_preview
+2237 other sync_dialog.keep_gone
+2238 other sync_dialog.reopen_gone

@@ -70,7 +70,7 @@ from beatneat.domain.genre_hierarchy import HIERARCHY_REASON, HIERARCHY_SOURCE
 from beatneat.domain.genre_restore import REASON_LABELS, SOURCE_LABELS
 from beatneat.messages import display_date, display_number, viewing_draft
 from beatneat.ui import review_messages as words
-from beatneat.ui.action_availability import report_blocker, set_action_blocker
+from beatneat.ui.action_availability import ask_at_click, report_blocker, set_action_blocker
 from beatneat.ui.job_choices import guard_start
 from beatneat.ui.job_controls import JobControlBar
 from beatneat.ui.service_task import TaskRunner
@@ -1132,7 +1132,7 @@ class GenresPage(QWidget):
     def _continue_repair(self) -> bool:
         if self._continuation is None:
             return False
-        if reason := self._write_blocker():
+        if reason := ask_at_click(self._write_blocker()):
             self.status_label.setText(reason)
             return False
         confirmation, total, sync = self._continuation

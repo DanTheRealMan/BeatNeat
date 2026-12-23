@@ -21,6 +21,7 @@ from beatneat.ui.list_layout_store import layout_store
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import save_list_preferences
+from beatneat.ui.write_access_question import SameClick
 
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
@@ -102,7 +103,12 @@ class DuplicateExclusionsDialog(QDialog):
 
     def _forget(self) -> None:
         item = self.pairs.currentItem()
-        if item is None or self._window.writer_lease_controller.change_refused(self.status.setText):
+        if item is None or self._window.writer_lease_controller.change_refused(
+            self.status.setText,
+            action="forget this pair",
+            # 0.9.7 review: once this window writes, only the pair clicked, in this window.
+            retry=SameClick(self._forget, self._current_pair, "Forget"),
+        ):
             return
         key = str(item.data(Qt.ItemDataRole.UserRole))
 
@@ -111,6 +117,10 @@ class DuplicateExclusionsDialog(QDialog):
             return service.forget_duplicate_exclusion(exclusion_id=key)
 
         self._runner.start("forget", work)
+
+    def _current_pair(self) -> object:
+        item = self.pairs.currentItem()  # RuntimeError once this window was deleted
+        return None if item is None else item.data(Qt.ItemDataRole.UserRole)
 
     def _succeeded(self, phase: str, value: object) -> None:
         if phase == "forget":

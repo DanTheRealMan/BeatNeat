@@ -152,7 +152,11 @@ class AssistantHooks(WindowController):
         )
         return DuplicateReauditPreview(document)
 
-    def _assistant_write_blocker(self, paths: tuple[Path, ...]) -> str | None:
+    def _assistant_write_blocker(self, paths: tuple[Path, ...], *, ask: bool) -> str | None:
+        """Why the Assistant's change may not be written now. 0.9.7 (owner ruling): at the
+        click that applies it (``ask``) a read-only refusal also asks whether to switch this
+        window to writing; so do the re-checks at its confirmations' clicks."""
+
         window = self._window
         if window._safe_mode:
             return "Safe Mode does not permit media-file changes."
@@ -162,7 +166,9 @@ class AssistantHooks(WindowController):
         if paths and window._background_processing_conflicts(paths):
             return "Wait for the background task working on these files to finish."
         refusal: list[str] = []
-        if window.writer_lease_controller.change_refused(refusal.append):
+        if window.writer_lease_controller.change_refused(
+            refusal.append, action="apply the Assistant's change", ask=ask
+        ):
             return refusal[0]
         return None
 
@@ -179,9 +185,10 @@ class AssistantHooks(WindowController):
             )
 
         def blocker() -> str | None:
-            return self._assistant_write_blocker(paths)
+            # Checked again at the confirming dialog's own click: it asks there too.
+            return self._assistant_write_blocker(paths, ask=True)
 
-        if reason := blocker():
+        if reason := self._assistant_write_blocker(paths, ask=True):
             self._window.assistant_panel.show_banner(reason)
             return False
         if isinstance(preview, GenreRepairPreview):
@@ -209,13 +216,13 @@ class AssistantHooks(WindowController):
                 return "The reviewed cover changed. Prepare a new preview."
             return None
 
-        if reason := self._assistant_write_blocker((preview.path,)):
+        if reason := self._assistant_write_blocker((preview.path,), ask=True):
             self._window.assistant_panel.show_banner(reason)
             return False
         self._window.reviewer_decisions_controller.open_cover_tool(
             paths=(preview.path,),
             anchor=CoverOnlyTrack(preview.path),
-            blocker=lambda paths: self._assistant_write_blocker(tuple(paths)),
+            blocker=lambda paths: self._assistant_write_blocker(tuple(paths), ask=True),
             prepared=(service, preview.document, preview.image),
             prepared_check=prepared_check,
             origin=Workspace(self._window.navigation.currentRow()),

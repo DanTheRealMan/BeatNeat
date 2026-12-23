@@ -231,7 +231,7 @@ def test_read_only_actions_name_the_writer_in_the_same_words(
         assert named_holder in expected and "Take over writing" not in expected
         assert window.track_menu_controller.change_blocker("files") == expected
         assert lease.unrouted_tool_reason() == expected
-        reason = window.look_alikes_controller._duplicate_write_refusal()
+        reason = window.look_alikes_controller._duplicate_write_refusal(ask=False)
         assert reason == "Not started · " + expected
 
 

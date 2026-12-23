@@ -373,6 +373,15 @@ class FilenameRenameController(JobController):
             return
         if reason := self._window.track_menu_controller.server_change_blocker("files"):
             self._set_filename_rename_status(reason)
+            self._window.writer_lease_controller.ask_to_write(
+                "rename files",
+                retry=lambda: self._rename(
+                    selected,
+                    selection_source,
+                    over_long_only=over_long_only,
+                    move_folder_rest=move_folder_rest,
+                ),
+            )
             return
         remote = self._window.database_writer_state != "ready"
         naming_template = self._window._user_settings.naming_template
@@ -912,6 +921,9 @@ class FilenameRenameController(JobController):
             return
         if reason := self._window.track_menu_controller.server_change_blocker("files"):
             self._set_filename_rename_status(reason)
+            self._window.writer_lease_controller.ask_to_write(
+                "undo the rename", retry=lambda: self._undo_filename_change(operation_id)
+            )
             return
         remote = self._window.database_writer_state != "ready"
         holder = self._window.writer_lease_controller.tool_server_holder() if remote else None

@@ -34,6 +34,7 @@ from typing import Any, Final
 from mutagen import MutagenError
 
 from beatneat.application.plex_poster_state import fingerprint_image, image_size
+from beatneat.audio.id3_reader import EmbeddedPictureRefused
 from beatneat.domain.cover_facts import FACTS_VERSION, STATUSES, CoverFacts, CoverFactStatus
 
 MAX_MIME_LENGTH: Final = 64
@@ -169,7 +170,7 @@ def read_cover_facts(
         opening = _opening_failure(error)
         if opening is not None:
             raise opening from error
-        if isinstance(error, ValueError) and "artwork" in str(error).casefold():
+        if isinstance(error, EmbeddedPictureRefused):
             # The reader found a picture and refused it (empty, over 25 MB, or a type its
             # bytes contradict).
             return CoverFacts("picture_unreadable")

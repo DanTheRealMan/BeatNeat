@@ -1189,6 +1189,26 @@ recent figures.
 - The first write after a long idle time does not block on a full walk: a tranche's freeze starts a
   background walk (single flight) when the figures are older than the capacity checks reuse them
   (`recovery_warmup_walks` in the report).
+- Since 0.9.7 the figures are kept in the library's database across restarts, updates and
+  take-overs of writing:
+  - Each count is stored, and so is the backup room of every allowed write, before the write
+    starts.
+  - After a start, a check answers from the stored figures only while it stays the headroom
+    below every limit; nearer a limit it waits for a count. The folder is counted again in the
+    background right after the start, and that count replaces them.
+  - A write let through without its room stored (the limits off in the window, or a walk per
+    check) stops the stored figures from counting as complete until the next count. That mark
+    is stored before the write starts, or the write is refused.
+  - Only the program that writes stores figures. A program that does not write (a window beside
+    the automation server) holds a check's room in memory, as before 0.9.7, and stores it when it
+    takes writing, before its writes start.
+  - If that room can be neither stored nor marked when the program takes writing (the database
+    is busy), it stays in memory and is stored a moment later; no write waits for it. Should the
+    program crash in between, the next program reads figures missing that room. The headroom
+    and the count after every start cover it, as they cover files added to the folder by hand.
+  - A clock that went back never lets a count from before the step answer again.
+  - Backups cleared or pruned by BeatNeat are taken off a stored count that ended before they
+    were removed.
 
 ### Refusals and forecasts
 

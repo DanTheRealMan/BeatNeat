@@ -1685,6 +1685,9 @@ sentinel from a daemon thread so the worker exits if its parent is killed.
   queued Plex update and a carried cover) and `ask_wait`; `_poll_handover_wait` (500 ms) waits,
   flushes the delayed interface saves, calls `DesktopWriter.begin_handover` (every write refused
   with `DesktopHandingOverError`, `before_acquire` refuses the lease) and checks the work again.
+  0.9.7: `_handover_work` also asks the window's own run managers (`local_run_managers()`) to
+  pause their background runs (`stop_all_for_drain(background_only=True)`, the BPM, key and
+  mood tag read) and waits until none is live, so a chunk is never cut by the release.
 - `_handover_runner` (phase `writer_handover`) runs `hand_writing_to_server(writer, server)`:
   `release_for_handover`, `WaitingServer.take_writing(wait_seconds=5)` (no writer binding header),
   `observe_holder` (`WriterLease.observe`, no write) until the server's `pid` holds the lease or
@@ -1692,6 +1695,107 @@ sentinel from a daemon thread so the worker exits if its parent is killed.
   `HandoverOutcome.result`: `handed_over`, `taken_back`, `held_by_other`, `no_writer`; an
   exception becomes `failed_handover` (take back, or say who writes).
 - `closeEvent` waits while `handover_running()`; `shutdown` ends a wait that has not let go yet.
+
+</details>
+
+<details>
+<summary><strong>Asking at the click while read-only (0.9.7)</strong></summary>
+
+- Owner ruling (21 Dec 2026): a click that needs writing while the window is read-only says why
+  and asks "Switch this window to writing?". Never a status line alone.
+- `ui/write_access_question.py`: `WriteAccessAsk` (the action, `LeaseHolder`, `WriterOffer`,
+  `can_switch`, `continues`, and the server's `details`, `waits`, `running`, `unreadable`),
+  `who_writes(holder)` (plain words per holder kind) and `WriteAccessDialogs.ask` (a
+  `writeAccessQuestion` `QMessageBox` opened with `open()`, never blocking; it answers `wait`,
+  `now` or `None`; tests replace `WriterLeaseController.write_access_dialogs`).
+- One box (review point 5). `WriterLeaseController.ask_to_write(action, retry=None)` asks only
+  in state `read_only`. For an API server on this computer it first reads the server's status
+  (`check_server`, phase `_ASK_CHECK`, as the take-over does), then opens the box:
+  - no work in flight (the take-over's idle wait would pass now): Yes and No; Yes is `wait`, so
+    the drain starts at once;
+  - work in flight: `writeAccessWaitButton` ("Switch when the server is idle") and
+    `writeAccessNowButton` ("Switch now: stop the server's running work"), and No;
+  - its details are `switch_details` (the route's text, the server's activity lines and, with
+    work in flight, `idle_choice_text` naming the box's buttons): the same facts as
+    `WriterTakeoverDialog`. No is the default and Escape button, as Cancel is there.
+  - Other holders, or a status that cannot be read, get the explanation with OK only.
+- The answer runs `_start_take_over_run` (the part of `_confirm_writer_takeover` after its
+  confirmation: drain, exit, lease, recovery, all unchanged) after checking that the same
+  process still holds the lease. `_continue_after_takeover` runs `retry` once (a `QTimer` of
+  0 ms, `_run_pending`) when the take-over ends in `ready`. Every other ending drops it and says
+  "<action> did not start" (`_drop_pending_write`, `_say_not_started`).
+- Only on what was clicked (review point 1): a `SameClick(run, targets, button)` retry has its
+  `targets` (the Review rows, the Library selection, the saved pair, the removal preview) read
+  at the click and again in `_run_pending`. A change, or a deleted widget (`GONE`), runs nothing
+  and says "click <button> again". A retry that is a dialog's own method is wrapped the same
+  way (the dialog must still be open).
+- Never silent (review point 4): a click during a take-over joins it (`_join_take_over`: "only
+  your last click continues", also in the progress window's `writerTakeoverThen`); a click while
+  "Check the server" runs waits in `_asking` and asks once it has answered.
+- Clickable while only read-only (review point 6): `ReadOnlyReason` (`ui/action_availability.py`)
+  is a `str` that knows its action and how to ask. `read_only_reason_for` returns it from
+  `TrackMenuController.change_blocker` and `unrouted_tool_reason`. `set_action_blocker` and
+  `item_state(..., asks=True)` keep such a control enabled; `report_blocker`, `ask_at_click`,
+  `tool_run`'s write check and the track menu's `ask` hook ask at its click. Activity Undo, the
+  Review AcoustID and Wikidata buttons follow it. Any other reason still disables. Such a
+  control keeps the read-only reason in its tooltip (Activity's Undo and Bulk Apply Undo, the
+  AcoustID entry's tooltip and status tip); Wikidata shows it in its status line.
+- Entry points: `change_refused(..., ask=... | retry=...)`, `refuse_review_change(...)`,
+  `refuse_unrouted` / `refuse_without_server`, `run_selected_on_server`, the
+  `server_change_blocker` click sites, and the helpers that forward `ask`: the Duplicates page's
+  `write_refusal` hook (`WriteRefusal`), `review_decision_blocker`, `_assistant_write_blocker`.
+- One click, one box (second review): `ask_at_click` and `ask_if_read_only` clear
+  `ReadOnlyReason.ask` once asked, and `_ask` ignores a repeat in the same event, so a blocker
+  that asks by the action's name and a dialog that then shows the reason ask once. A click while
+  the box is open says "<action> did not start: answer the open question first". Dialogs that
+  write through this window's own service (Review > Look up lyrics, Library > Lyrics) get
+  `ReviewerDecisionsController.local_write_blocker(action)`, which asks at Save.
+- Audits in `tests/ui/test_v097_write_access_question.py`, with no allow-list for clicks:
+  every call of `change_refused`, `refuse_review_change` or a helper that forwards its own `ask`
+  or `retry` (found by walking `src/beatneat/ui`, with the hook and attribute names it is passed
+  under) passes `ask` or `retry`; and a function that shows a read-only reason (from
+  `change_blocker`, `server_change_blocker`, `unrouted_tool_reason` or a helper returning one)
+  also asks, unless nobody clicked there (a timer, a tooltip); a blocker handed to a dialog
+  (a lambda or function that reads such a reason) is followed into that class; and `ask=False`
+  to a refusal helper appears only where nobody clicked (a queued Apply, a worker's answer).
+  A function that shows words saying an action needs the writing role (a literal, or a
+  `review_messages` message whose text says so, such as Plex's Keep artist refusal) also asks.
+- The five tools that used to refuse to open (`_UNROUTED_TOOLS`, removed) open read-only: the
+  look-alikes removal asks in `LookAlikesController._removal_preview_current(asked=True)`;
+  `LoudnessDialog(write_blocked=...)`, `MusicBrainzRecheckDialog(start_blocked=...)` and
+  `CoverFactsDialog(start_blocked=...)` ask before a write; Research asks through
+  `run_selected_on_server`.
+
+</details>
+
+<details>
+<summary><strong>Give writing back and the close (0.9.7)</strong></summary>
+
+- `WriterLeaseController.give_back_offered`: this window writes and `drained_server` (the server a
+  take-over drained) is known. The chip shows "Writing here" with `giveWritingBackAction`
+  (`TopBar.give_back_requested`); Settings' row shows `giveWritingBackSettingsButton`. When a
+  read-only server already answers (`handover_server`), the 0.8.59 action is shown instead.
+- `give_writing_back`: `handover_dialogs.confirm_give_back`, `ask_wait` for this window's work,
+  then `_give_back_runner` (phase `writer_give_back`): `_start_drained` (the close's start,
+  `start_server`, diagnostic event `server_restart`), then `find_waiting_server` every 0.5 s for
+  `give_back_answer_seconds` (90). A found server goes to `_begin_handover` (the 0.8.59 wait and
+  hand-over). Progress shows in `WriterHandoverProgressDialog` (stages `starting_server`,
+  `server_answering`; Cancel stops waiting). Endings are a `writerGiveBackNotice` banner and the
+  diagnostic event `writer_give_back`.
+- `_give_back_drained` (under `_give_back_lock`) is the drained server the worker has not started
+  yet: `shutdown` gives it back to `drained_server`, so the close starts it exactly once. A start
+  that fails restores `drained_server`.
+- A close during the give-back's start (review point 3): `shutdown` sets `_give_back_closing`;
+  the worker records a failed start with `record_failure` (the next start's banner), and
+  `wait_for_server_restart` also waits for `_give_back_start_done`. A start that had already
+  failed before the close, not yet said, goes back to `drained_server` (the close tries once
+  more). A give-back that ends as this window stopped writing says so (`not_writing`).
+- Close: `MainWindow.closeEvent` calls `begin_close_handback` once the close is allowed. It shows
+  `CLOSING_HANDBACK_TEXT` (repainted at once) and runs `_start_drained` on the thread
+  `beatneat-server-restart`. `launch_app` waits for it after `writer.stop` (`wait_for_server_restart`,
+  `SERVER_RESTART_WAIT_SECONDS`), so a failed start is still recorded for the next start. Measured
+  in the synthetic harness: the GUI thread's close went from 2.03 s (about 2.0 s of it the start's
+  early-exit check) to 0.03-0.04 s.
 
 </details>
 
@@ -1707,8 +1811,7 @@ sentinel from a daemon thread so the worker exits if its parent is killed.
   runs `cancel_server_drain`: `not_read_only` when the window holds the lease now; `wrong_server`
   when `writer.holder_record` names another holder; then `_reach_server` and
   `DrainClient.cancel()`. Answers: `cancelled` / `not_draining` (the response's `cancelled`),
-  `exiting` (HTTP 400 with `X-BeatNeat-Error: writer_exiting`, or the older server’s
-  exit message only when this header is absent),
+  `exiting` (HTTP 400 with `X-BeatNeat-Error: writer_exiting`; the text alone never counts),
   `refused`, `unreachable`. The result goes to `drainCancelNotice` (`CancelDrainOutcome.title`,
   `.warning`).
 - The two runners never overlap: the button asks nothing while a take-over waits (it would strand

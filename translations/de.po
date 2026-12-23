@@ -27448,6 +27448,12 @@ msgctxt "joinalbum.long_edition"
 msgid "The edition is longer than 40 characters, so it is left out."
 msgstr "Die Ausgabe ist länger als 40 Zeichen und entfällt daher."
 
+#. Rename moved the cover with the album. Undo moves it back to its original folder.
+#: src/beatneat/ui/review_messages.py:JOINALBUM_MOVED_BACK
+msgctxt "joinalbum.moved_back"
+msgid "The picture goes back to {folder}."
+msgstr "Das Bild kommt zurück in {folder}."
+
 #. Leave both parts out of the new folder name to avoid a clash.
 #: src/beatneat/ui/review_messages.py:JOINALBUM_OMIT_BOTH
 msgctxt "joinalbum.omit_both"
@@ -37520,6 +37526,12 @@ msgctxt "recipe.editor.undo_prompt"
 msgid "Undo change…"
 msgstr "Rückgängig…"
 
+#. Playlist recipe editor text in Tools, after Preview of rules not saved yet. Keep music and server names intact.
+#: src/beatneat/ui/review_messages.py:RECIPE_EDITOR_UNSAVED_PREVIEW
+msgctxt "recipe.editor.unsaved_preview"
+msgid "This preview shows your unsaved rules. Save the recipe, then preview it again to apply it."
+msgstr "Diese Vorschau zeigt Ihre nicht gespeicherten Regeln. Speichern Sie das Rezept und erstellen Sie die Vorschau erneut, um es anzuwenden."
+
 #. Playlist recipe editor text in Tools. Keep music and server names intact.
 #: src/beatneat/ui/review_messages.py:RECIPE_EDITOR_VERIFIED
 msgctxt "recipe.editor.verified"
@@ -38220,13 +38232,13 @@ msgid_plural "{axis} score unavailable on {n} tracks"
 msgstr[0] "Kein Wert für „{axis}“ bei {n} Titel"
 msgstr[1] "Kein Wert für „{axis}“ bei {n} Titeln"
 
-#. Playlist editor, progress and preview. Preserve supplied names and values.
+#. Playlist editor, preview warning. {button} is the translated label of the button beside this warning. Preserve supplied names and values.
 #: src/beatneat/ui/review_messages.py:RECIPE_PREVIEW_UNREAD
 msgctxt "recipe.preview.unread"
-msgid "Unread tags on {n} track could affect this recipe. Read the tags to confirm which tracks belong."
-msgid_plural "Unread tags on {n} tracks could affect this recipe. Read the tags to confirm which tracks belong."
-msgstr[0] "Ungelesene Tags bei {n} Titel könnten dieses Rezept beeinflussen. Lesen Sie die Tags, um die Auswahl zu prüfen."
-msgstr[1] "Ungelesene Tags bei {n} Titeln könnten dieses Rezept beeinflussen. Lesen Sie die Tags, um die Auswahl zu prüfen."
+msgid "The BPM, key and mood tags of {n} track are not read yet, so this recipe cannot list every match. Choose “{button}” to read them."
+msgid_plural "The BPM, key and mood tags of {n} tracks are not read yet, so this recipe cannot list every match. Choose “{button}” to read them."
+msgstr[0] "Die Tags für BPM, Tonart und Stimmung von {n} Titel sind noch nicht gelesen, daher kann dieses Rezept nicht alle Treffer zeigen. Wählen Sie „{button}“, um sie zu lesen."
+msgstr[1] "Die Tags für BPM, Tonart und Stimmung von {n} Titeln sind noch nicht gelesen, daher kann dieses Rezept nicht alle Treffer zeigen. Wählen Sie „{button}“, um sie zu lesen."
 
 #. Playlist editor, progress and preview. Preserve supplied names and values.
 #: src/beatneat/ui/review_messages.py:RECIPE_PREVIEW_UNVERIFIED
@@ -43758,6 +43770,42 @@ msgctxt "sync_dialog.invalid"
 msgid "Plex Sync preview was invalid · no request sent"
 msgstr "Ungültige Vorschau der Plex-Synchronisierung · keine Anfrage gesendet"
 
+#. Plex follow-up banner button. Records a decision only: no file and nothing in Plex changes.
+#: src/beatneat/ui/review_messages.py:SYNC_DIALOG_KEEP_ARTIST
+msgctxt "sync_dialog.keep_artist"
+msgid "Keep Plex's artist"
+msgstr "Interpreten aus Plex beibehalten"
+
+#. Plex follow-up banner button. Records a decision only: no file and nothing in Plex changes.
+#: src/beatneat/ui/review_messages.py:SYNC_DIALOG_KEEP_ARTIST_TIP
+msgctxt "sync_dialog.keep_artist_tip"
+msgid "Stop asking about this song while Plex lists it under this artist. No file and nothing in Plex changes."
+msgstr "Fragt nicht mehr nach diesem Titel, solange Plex ihn unter diesem Interpreten führt. Keine Datei und nichts in Plex ändert sich."
+
+#. Plex follow-up: Keep Plex's artist was clicked for a song that no longer needs you. Nothing was recorded.
+#: src/beatneat/ui/review_messages.py:SYNC_DIALOG_KEEP_GONE
+msgctxt "sync_dialog.keep_gone"
+msgid "Not started · this song no longer needs you"
+msgstr "Nicht gestartet · dieser Titel braucht Sie nicht mehr"
+
+#. Plex follow-up refusal. Nothing was recorded.
+#: src/beatneat/ui/review_messages.py:SYNC_DIALOG_KEEP_WRITER
+msgctxt "sync_dialog.keep_writer"
+msgid "Keeping Plex's artist needs the database writing role."
+msgstr "Um den Interpreten aus Plex beizubehalten, braucht dieses Fenster den Schreibzugriff auf die Datenbank."
+
+#. Plex follow-up, after Keep Plex's artist. Undo asks about the song again.
+#: src/beatneat/ui/review_messages.py:SYNC_DIALOG_KEPT
+msgctxt "sync_dialog.kept"
+msgid "Kept Plex's artist"
+msgstr "Interpret aus Plex beibehalten"
+
+#. Plex follow-up, after Keep Plex's artist. Undo asks about the song again. The artist and file names are user data and stay as they are.
+#: src/beatneat/ui/review_messages.py:SYNC_DIALOG_KEPT_DETAIL
+msgctxt "sync_dialog.kept_detail"
+msgid "Plex keeps “{artist}” for {name}. BeatNeat won't ask about it again."
+msgstr "Plex behält „{artist}“ für {name}. BeatNeat fragt nicht mehr danach."
+
 #. Compare tracks or folders with Plex. Keep setup directions and unrecognized reasons intact.
 #: src/beatneat/ui/review_messages.py:SYNC_DIALOG_LIBRARY
 msgctxt "sync_dialog.library"
@@ -43776,17 +43824,41 @@ msgctxt "sync_dialog.match"
 msgid "Track Match"
 msgstr "Titelzuordnung"
 
+#. Plex result. Keep every count, fallback scan, service detail and limited verification explicit.
+#: src/beatneat/ui/review_messages.py:SYNC_DIALOG_NEEDS_YOU
+msgctxt "sync_dialog.needs_you"
+msgid "Plex Sync finished, but {still} track(s) still need you · {updates} direct update(s) · {scans} root scan(s) · {refreshes} artwork refresh(es) · {fallbacks} library fallback scan(s) · {failed} request failure(s)"
+msgstr "Plex-Synchronisierung beendet, aber Titel brauchen Sie noch ({still}) · direkte Aktualisierungen ({updates}) · Stammordner-Scans ({scans}) · Cover-Aktualisierungen ({refreshes}) · ersatzweise Bibliotheksscans ({fallbacks}) · fehlgeschlagene Anfragen ({failed})"
+
 #. Shared progress for Sync to Plex. Cancellation cannot recall a request Plex already accepted.
 #: src/beatneat/ui/review_messages.py:SYNC_DIALOG_NO_PREVIEW
 msgctxt "sync_dialog.no_preview"
 msgid "Plex Sync preview could not be displayed."
 msgstr "Die Vorschau der Plex-Synchronisierung konnte nicht angezeigt werden."
 
+#. Plex follow-up, after Open in Review. The file name is user data and stays as it is.
+#: src/beatneat/ui/review_messages.py:SYNC_DIALOG_NOT_IN_REVIEW
+msgctxt "sync_dialog.not_in_review"
+msgid "{name} has no proposal in Review. Use Edit tags or Research album here to change its tags."
+msgstr "{name} hat keinen Vorschlag unter „Prüfen“. Ändern Sie seine Tags hier mit „Tags bearbeiten…“ oder „Album recherchieren“."
+
 #. Plex result. Keep every count, fallback scan, service detail and limited verification explicit.
 #: src/beatneat/ui/review_messages.py:SYNC_DIALOG_NOT_UPDATED
 msgctxt "sync_dialog.not_updated"
 msgid "Plex wasn't updated"
 msgstr "Plex wurde nicht aktualisiert"
+
+#. Plex follow-up banner button. Opens the song so its tags can be fixed; changes nothing by itself.
+#: src/beatneat/ui/review_messages.py:SYNC_DIALOG_OPEN_REVIEW
+msgctxt "sync_dialog.open_review"
+msgid "Open in Review"
+msgstr "In „Prüfen“ öffnen"
+
+#. Plex follow-up banner button. Opens the song so its tags can be fixed; changes nothing by itself.
+#: src/beatneat/ui/review_messages.py:SYNC_DIALOG_OPEN_REVIEW_TIP
+msgctxt "sync_dialog.open_review_tip"
+msgid "Show this song in Review, where you can fix its artist tags."
+msgstr "Zeigt diesen Titel unter „Prüfen“, wo Sie seine Interpreten-Tags korrigieren können."
 
 #. Shared progress for Sync to Plex. Cancellation cannot recall a request Plex already accepted.
 #: src/beatneat/ui/review_messages.py:SYNC_DIALOG_PAUSED
@@ -43818,6 +43890,18 @@ msgctxt "sync_dialog.recipe_tags"
 msgid "Read BPM, key and mood tags before this recipe can confirm every match."
 msgstr "Damit die Regeln alle Treffer bestätigen können, lesen Sie zuerst die Tags für BPM, Tonart und Stimmung ein."
 
+#. Plex follow-up: Undo of Keep Plex's artist for a song whose artist is no longer kept. Nothing was recorded.
+#: src/beatneat/ui/review_messages.py:SYNC_DIALOG_REOPEN_GONE
+msgctxt "sync_dialog.reopen_gone"
+msgid "Not started · Plex's artist is no longer kept for this song"
+msgstr "Nicht gestartet · der Interpret aus Plex wird für diesen Titel nicht mehr beibehalten"
+
+#. Plex follow-up, after Undo of Keep Plex's artist. The file name is user data.
+#: src/beatneat/ui/review_messages.py:SYNC_DIALOG_REOPENED
+msgctxt "sync_dialog.reopened"
+msgid "BeatNeat asks about the artist of {name} in Plex again."
+msgstr "BeatNeat fragt wieder nach dem Interpreten von {name} in Plex."
+
 #. Shared progress for Sync to Plex. Cancellation cannot recall a request Plex already accepted.
 #: src/beatneat/ui/review_messages.py:SYNC_DIALOG_RESUME
 msgctxt "sync_dialog.resume"
@@ -43841,6 +43925,14 @@ msgstr "Wählen Sie für die Plex-Ordnersynchronisierung einen gespeicherten Ord
 msgctxt "sync_dialog.sent"
 msgid "Plex Sync cancelled - {scans} scan(s) and {refreshes} refresh(es) already sent"
 msgstr "Plex-Synchronisierung abgebrochen – bereits gesendete Anfragen für Scans ({scans}) und Aktualisierungen ({refreshes})"
+
+#. Plex follow-up banner, before the first file's reason. The reason itself comes from the sync and stays as it is.
+#: src/beatneat/ui/review_messages.py:SYNC_DIALOG_SEVERAL
+msgctxt "sync_dialog.several"
+msgid "{n} file still needs you in Plex."
+msgid_plural "{n} files still need you in Plex."
+msgstr[0] "{n} Datei braucht Sie noch in Plex."
+msgstr[1] "{n} Dateien brauchen Sie noch in Plex."
 
 #. Shared progress for Sync to Plex. Cancellation cannot recall a request Plex already accepted.
 #: src/beatneat/ui/review_messages.py:SYNC_DIALOG_STARTING

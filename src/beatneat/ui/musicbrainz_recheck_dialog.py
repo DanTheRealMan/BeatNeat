@@ -26,7 +26,7 @@ Every service call runs off the GUI thread.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -141,9 +141,13 @@ class MusicBrainzRecheckDialog(QDialog):
         counts_call: OperationCall,
         proposals_call: OperationCall,
         parent: QWidget | None = None,
+        start_blocked: Callable[[Callable[[], None]], bool] | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("musicbrainzRecheckDialog")
+        # 0.9.7: it opens while another program writes; Check and Continue ask whether to
+        # switch this window to writing when the automation server cannot run the check.
+        self._start_blocked = start_blocked
         self.setWindowTitle(msg.TOOLS_CATALOG_MUSICBRAINZ_RECHECK_NAME())
         self.setModal(False)
         self.setMinimumWidth(520)
@@ -357,11 +361,15 @@ class MusicBrainzRecheckDialog(QDialog):
     # -- the check -----------------------------------------------------------------------------
 
     def _start(self) -> None:
+        if self._start_blocked is not None and self._start_blocked(self._start):
+            return
         self.status.setText(msg.RECHECK_STARTING())
         self._job.start({"scope": {"library": True}})
         self._show_job()
 
     def _continue(self) -> None:
+        if self._start_blocked is not None and self._start_blocked(self._continue):
+            return
         self._job.resume()
         self._show_job()
 

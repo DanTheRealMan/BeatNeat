@@ -1212,11 +1212,15 @@ class PlexClient:
         allow_title_fallback: bool = False,
         distinct_file: DistinctFileProbe | None = None,
         group_by_folder: bool = True,
+        ambiguous: set[str] | None = None,
     ) -> tuple[PlexTrack, ...]:
         """Resolve bounded selections by physical path, with safe fallbacks.
 
         ``distinct_file`` (0.7.19) refuses a folded path match whose Plex path is another
         existing local file; such a path stays unresolved and keeps the fallbacks.
+
+        ``ambiguous`` (0.9.7): receives the requested paths left unresolved because more than
+        one Plex item could be the file (normalized Plex paths), so a caller can say so.
 
         ``group_by_folder`` (0.7.58): Plex's ``file=`` filter is a substring match, so each
         query costs Plex a scan of every media part whatever it asks for. The files that share
@@ -1231,6 +1235,39 @@ class PlexClient:
         wanted = set(ordered_paths)
         if not wanted:
             return ()
+        seen_ambiguous: set[str] = set()
+        found = self._tracks_for_paths(
+            library_key,
+            path_titles=path_titles,
+            ordered_paths=ordered_paths,
+            is_cancelled=is_cancelled,
+            progress=progress,
+            allow_catalog_fallback=allow_catalog_fallback,
+            allow_title_fallback=allow_title_fallback,
+            distinct_file=distinct_file,
+            group_by_folder=group_by_folder,
+            seen_ambiguous=seen_ambiguous,
+        )
+        if ambiguous is not None:
+            matched = {track.matched_path for track in found}
+            ambiguous.update(path for path in seen_ambiguous if path not in matched)
+        return found
+
+    def _tracks_for_paths(
+        self,
+        library_key: str,
+        *,
+        path_titles: Mapping[str, str | None],
+        ordered_paths: tuple[str, ...],
+        is_cancelled: Callable[[], bool] | None,
+        progress: LookupProgress | None,
+        allow_catalog_fallback: bool,
+        allow_title_fallback: bool,
+        distinct_file: DistinctFileProbe | None,
+        group_by_folder: bool,
+        seen_ambiguous: set[str],
+    ) -> tuple[PlexTrack, ...]:
+        wanted = set(ordered_paths)
         candidates: list[PlexTrack] = []
         direct_paths = ordered_paths
         if group_by_folder and not (is_cancelled is not None and is_cancelled()):
@@ -1239,7 +1276,7 @@ class PlexClient:
             )
             if candidates:
                 resolved_by_folder = _resolve_track_matches(
-                    ordered_paths, candidates, distinct_file=distinct_file
+                    ordered_paths, candidates, distinct_file=distinct_file, ambiguous=seen_ambiguous
                 )
                 direct_paths = tuple(
                     path for path in ordered_paths if path not in resolved_by_folder
@@ -1289,7 +1326,7 @@ class PlexClient:
                         progress(completed_queries, len(wanted), "exact_path")
 
         found_by_path = _resolve_track_matches(
-            ordered_paths, candidates, distinct_file=distinct_file
+            ordered_paths, candidates, distinct_file=distinct_file, ambiguous=seen_ambiguous
         )
         unresolved = wanted.difference(found_by_path)
         if not unresolved or (is_cancelled is not None and is_cancelled()):
@@ -1326,7 +1363,12 @@ class PlexClient:
                 )
             candidates.extend(paged_candidates)
             found_by_path.update(
-                _resolve_track_matches(tuple(unresolved), candidates, distinct_file=distinct_file)
+                _resolve_track_matches(
+                    tuple(unresolved),
+                    candidates,
+                    distinct_file=distinct_file,
+                    ambiguous=seen_ambiguous,
+                )
             )
             return tuple(found_by_path[path] for path in ordered_paths if path in found_by_path)
 
@@ -1364,7 +1406,12 @@ class PlexClient:
                     )
 
         found_by_path.update(
-            _resolve_track_matches(tuple(unresolved), candidates, distinct_file=distinct_file)
+            _resolve_track_matches(
+                tuple(unresolved),
+                candidates,
+                distinct_file=distinct_file,
+                ambiguous=seen_ambiguous,
+            )
         )
         unresolved = wanted.difference(found_by_path)
         if allow_catalog_fallback and unresolved and not (is_cancelled and is_cancelled()):
@@ -1385,7 +1432,12 @@ class PlexClient:
             for track in fallback_tracks:
                 candidates.append(track)
             found_by_path.update(
-                _resolve_track_matches(tuple(unresolved), candidates, distinct_file=distinct_file)
+                _resolve_track_matches(
+                    tuple(unresolved),
+                    candidates,
+                    distinct_file=distinct_file,
+                    ambiguous=seen_ambiguous,
+                )
             )
         return tuple(found_by_path[path] for path in ordered_paths if path in found_by_path)
 
@@ -4164,6 +4216,7 @@ def _resolve_track_matches(
     candidates: Sequence[PlexTrack],
     *,
     distinct_file: DistinctFileProbe | None = None,
+    ambiguous: set[str] | None = None,
 ) -> dict[str, PlexTrack]:
     """Bind each expected path only to one unambiguous Plex media item.
 
@@ -4174,6 +4227,9 @@ def _resolve_track_matches(
     folded (letter case, display punctuation, QNAP alias) match may take an item, so a folded
     match never steals the item of another requested file. A folded match is also refused when
     ``distinct_file`` reports that the item's Plex path is another existing local file.
+
+    ``ambiguous`` (0.9.7) receives each expected path that more than one item matched in a pass
+    (it may still resolve in a later pass or call).
     """
 
     resolved: dict[str, PlexTrack] = {}
@@ -4224,6 +4280,8 @@ def _resolve_track_matches(
                 )
             ]
             if len(found) != 1:
+                if len(found) > 1 and ambiguous is not None:
+                    ambiguous.add(expected)
                 continue
             track = found[0]
             resolved[expected] = replace(track, matched_path=expected, match_strategy=strategy)

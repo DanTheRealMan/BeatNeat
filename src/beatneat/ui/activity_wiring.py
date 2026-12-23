@@ -79,7 +79,7 @@ from beatneat.db.ui_state_repository import (
 )
 from beatneat.messages import viewing_draft
 from beatneat.ui import review_messages as msg
-from beatneat.ui.action_availability import report_blocker
+from beatneat.ui.action_availability import ask_at_click, report_blocker
 from beatneat.ui.activity_jobs import blocked_words
 from beatneat.ui.activity_labels import entry_words, track_words
 from beatneat.ui.activity_workspace import (
@@ -851,8 +851,15 @@ class ActivityController(QObject):
         blocked = window.shell.undo_blocked_reason() or (
             msg.ACTIVITY_BLOCK_UNDO_UNDO.text if self._undo_runner.busy else ""
         )
-        if blocked := blocked or self._undo_writer_blocker(entry):
+        if blocked:
             self.workspace.show_notice(blocked_words(blocked))
+            return
+        if writer_blocked := self._undo_writer_blocker(entry):
+            self.workspace.show_notice(blocked_words(writer_blocked))
+            # 0.9.7: the click asks whether to switch this window to writing.
+            self._window.writer_lease_controller.ask_to_write(
+                "undo this change", retry=lambda: self.undo(entry)
+            )
             return
         if entry.source == "whole_rename":
             if self._tool_undo(entry):
@@ -880,7 +887,9 @@ class ActivityController(QObject):
         if (
             lease is not None
             and holder is None
-            and lease.change_refused(self.workspace.show_notice)
+            and lease.change_refused(
+                self.workspace.show_notice, action="undo this change", ask=True
+            )
         ):
             return
         factory = window._create_ui_automation_service
@@ -952,7 +961,9 @@ class ActivityController(QObject):
         elif holder != self._comparison_holder or window.shell.undo_blocked_reason():
             self._on_tool_undo_failed(phase, msg.ACTIVITY_NOTICE_WRITER())
             return
-        if holder is None and lease.change_refused(self.workspace.show_notice):
+        if holder is None and lease.change_refused(
+            self.workspace.show_notice, action="undo this change", ask=True
+        ):
             self.update_undo_state()
             return
         arguments = {"operation_id": entry.undo_operation_id}
@@ -1063,7 +1074,9 @@ class ActivityController(QObject):
         ):
             self._on_tool_undo_failed(PICTURE_REVIEW, msg.ACTIVITY_NOTICE_PICTURES_WRITER())
             return
-        if holder is None and lease.change_refused(self.workspace.show_notice):
+        if holder is None and lease.change_refused(
+            self.workspace.show_notice, action="undo this change", ask=True
+        ):
             self.update_undo_state()
             return
         self._picture_review = review
@@ -1125,7 +1138,9 @@ class ActivityController(QObject):
         ):
             self._on_tool_undo_failed(SETTLEMENT_PREVIEW, msg.ACTIVITY_NOTICE_CHOICE_GONE())
             return
-        if holder is None and lease.change_refused(self.workspace.show_notice):
+        if holder is None and lease.change_refused(
+            self.workspace.show_notice, action="undo this change", ask=True
+        ):
             self.update_undo_state()
             return
         self._comparison_token = preview["confirmation_id"]
@@ -1286,7 +1301,8 @@ class ActivityController(QObject):
         ):
             self.workspace.show_notice(msg.ACTIVITY_NOTICE_GROUP_CHANGED())
             return
-        if blocked := self._batch_undo_blocked() or self._batch_undo_writer_blocker():
+        if blocked := self._batch_undo_blocked() or ask_at_click(self._batch_undo_writer_blocker()):
+            # 0.9.7: a read-only refusal at the click also asks to switch.
             self.workspace.show_notice(blocked_words(blocked))
             return
         lease = window.writer_lease_controller
@@ -1374,7 +1390,9 @@ class ActivityController(QObject):
         window = self._window
         lease = window.writer_lease_controller
         holder = lease.tool_server_holder()
-        if holder is None and lease.change_refused(self.workspace.show_notice):
+        if holder is None and lease.change_refused(
+            self.workspace.show_notice, action="undo this change", ask=True
+        ):
             return
         spec = WriteConfirmationSpec(
             title=msg.ACTIVITY_LYRICS_KEEP(),
@@ -1752,6 +1770,11 @@ class ActivityController(QObject):
             return None
         return lease.unrouted_tool_reason()
 
+    def _retry_batch_undo_preview(
+        self, operation_id: str, title: str, *, carried: bool, members: list[str] | None
+    ) -> None:
+        self._preview_batch_undo(operation_id, title, carried=carried, members=members)
+
     def _batch_undo_blocked(self) -> str:
         return self._window.shell.undo_blocked_reason() or (
             msg.ACTIVITY_BLOCK_UNDO_UNDO.text
@@ -1765,8 +1788,18 @@ class ActivityController(QObject):
         """``members``: every write of a Review group whose Undo was paused. The songs that are
         back took places in Activity's window, so the row alone may not name the group again."""
 
-        if blocked := self._batch_undo_blocked() or self._batch_undo_writer_blocker():
+        if blocked := self._batch_undo_blocked():
             self.workspace.show_notice(blocked_words(blocked))
+            return False
+        if writer_blocked := self._batch_undo_writer_blocker():
+            self.workspace.show_notice(blocked_words(writer_blocked))
+            # 0.9.7: the click asks whether to switch this window to writing.
+            self._window.writer_lease_controller.ask_to_write(
+                "undo these changes",
+                retry=lambda: self._retry_batch_undo_preview(
+                    operation_id, title, carried=carried, members=members
+                ),
+            )
             return False
         lease: WriterLeaseController = self._window.writer_lease_controller
         holder = lease.tool_server_holder()

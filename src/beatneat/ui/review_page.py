@@ -73,6 +73,7 @@ from beatneat.providers.lastfm_top_tags import (
     lastfm_tags_attribution_ready,
 )
 from beatneat.ui import review_messages as words
+from beatneat.ui.action_availability import ask_at_click
 from beatneat.ui.action_icons import mark_write_action
 from beatneat.ui.artwork_search_panel import ArtworkSearchProgressPanel
 from beatneat.ui.damaged_sources_panel import DamagedSourcesPanel
@@ -991,7 +992,10 @@ class ReviewPage(WindowController):
         dialog = LyricsDialog(
             self._window._create_ui_automation_service,
             path,
-            write_blocker=self._window.reviewer_decisions_controller.cover_only_write_blocker,
+            # 0.9.7 review: it writes here only; a read-only window asks at Save.
+            write_blocker=self._window.reviewer_decisions_controller.local_write_blocker(
+                "save the lyrics"
+            ),
             parent=self._window,
         )
         dialog.changed.connect(
@@ -1020,9 +1024,11 @@ class ReviewPage(WindowController):
             )
 
         def blocked() -> str | None:
-            return window.track_menu_controller.change_blocker(
-                "files"
-            ) or window.reviewer_decisions_controller.cover_only_write_blocker(paths)
+            # Only at the dialog's write clicks: a read-only refusal also asks (0.9.7).
+            return ask_at_click(
+                window.track_menu_controller.change_blocker("files")
+                or window.reviewer_decisions_controller.cover_only_write_blocker(paths)
+            )
 
         dialog = ReviewDiscogsStylesDialog(
             window._create_ui_automation_service,

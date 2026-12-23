@@ -19,6 +19,7 @@ from tests.unit.application.lossless_conversion_support import fake_flac_bytes, 
 from beatneat.audio.lossless_codec import (
     CompletedRun,
     FfmpegCodec,
+    LosslessCodecCancelled,
     LosslessCodecError,
     LosslessDecodeError,
     read_flac_streaminfo,
@@ -199,7 +200,7 @@ def test_encode_and_decode_refuse_what_they_cannot_do_losslessly(tmp_path: Path)
         (Runner(stdout=b"pcm", stderr="Packet corrupt"), LosslessDecodeError, "Packet corrupt"),
         (Runner(), LosslessDecodeError, "no decodable audio"),
         (Runner(stdout=b"pcm", timed_out=True), LosslessCodecError, "time limit"),
-        (Runner(stdout=b"pcm", cancelled=True), LosslessCodecError, "cancelled"),
+        (Runner(stdout=b"pcm", cancelled=True), LosslessCodecCancelled, "cancelled"),
         (Runner(error=PermissionError("denied")), LosslessCodecError, "could not start"),
     ],
 )

@@ -96,6 +96,7 @@ from beatneat.ui.window_jobs import (
     WindowJob,
 )
 from beatneat.ui.window_text import safe_status_error
+from beatneat.ui.write_access_question import SameClick
 
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
@@ -258,14 +259,23 @@ class ReviewApprovalsController(JobController):
         status.setText(review_status_words(text))
         status.setToolTip(text)
 
-    def _refused(self, done: str, verb: str, *, via_server: bool = False) -> bool:
+    def _refused(
+        self,
+        done: str,
+        verb: str,
+        *,
+        via_server: bool = False,
+        ask: bool = False,
+        retry: Callable[[], None] | None = None,
+    ) -> bool:
         """0.8.x (unreleased, part X5): refuse a decision before it starts while this window may
-        not write, and say why (True when refused)."""
+        not write, and say why (True when refused). 0.9.7: at a click (``ask`` or ``retry``) it
+        also asks whether to switch this window to writing."""
 
         if via_server:
             return False
         return self._window.writer_lease_controller.refuse_review_change(
-            done, verb, self._show_review_status
+            done, verb, self._show_review_status, ask=ask, retry=retry
         )
 
     def _server_decision(self, operation: str, arguments: dict[str, object]) -> None:
@@ -464,7 +474,7 @@ class ReviewApprovalsController(JobController):
         if holder := self._window.writer_lease_controller.tool_server_holder():
             self._window.review_apply_controller._server_changes().start_approve_all(holder)
             return
-        if self._refused("Nothing approved", "approve"):
+        if self._refused("Nothing approved", "approve", retry=self.approve_all_proposals):
             return
         active_paths = self._window._active_background_processing_paths()
         sessions = self._window._session_factory
@@ -558,7 +568,7 @@ class ReviewApprovalsController(JobController):
             )
             self._window.library_page.refresh_summary()
             return
-        if self._refused("Nothing approved", "approve"):
+        if self._refused("Nothing approved", "approve", ask=True):
             return
         answer = QMessageBox.question(
             self._window,
@@ -582,7 +592,7 @@ class ReviewApprovalsController(JobController):
         if active and any(target.path.absolute() in active for target in preview.targets):
             self._window.status_label.setText("A track started processing. Open Approve all again.")
             return
-        if self.busy() or self._refused("Nothing approved", "approve"):
+        if self.busy() or self._refused("Nothing approved", "approve", ask=True):
             return
         sessions = self._window._session_factory
 
@@ -674,7 +684,7 @@ class ReviewApprovalsController(JobController):
             )
             return False
         via_server = then is None and self._window.writer_lease_controller.tool_server_connected()
-        if self._refused("Not approved", "approve", via_server=via_server):
+        if self._refused("Not approved", "approve", via_server=via_server, ask=then is None):
             return False
         if (
             via_server
@@ -1637,7 +1647,14 @@ class ReviewApprovalsController(JobController):
         if self._window.writer_lease_controller.tool_server_connected():
             self._approve_and_apply_on_server(targets)
             return
-        if self._refused("Not approved or applied", "approve and apply"):
+        if self._refused(
+            "Not approved or applied",
+            "approve and apply",
+            # 0.9.7 review: once this window writes, only on the rows that were clicked.
+            retry=SameClick(
+                self.approve_and_apply_selected, self.selected_review_targets, "Approve & Apply"
+            ),
+        ):
             return
         if (
             self._window._cover_art_thread is not None
@@ -1775,7 +1792,14 @@ class ReviewApprovalsController(JobController):
         if not targets:
             return
         via_server = self._window.writer_lease_controller.tool_server_connected()
-        if self._refused("Not kept as is", "decide", via_server=via_server):
+        if self._refused(
+            "Not kept as is",
+            "decide",
+            via_server=via_server,
+            retry=SameClick(
+                self.keep_selected_unresolved, self.selected_review_targets, "Keep as is"
+            ),
+        ):
             return
         reason = "User chose to keep this recording unresolved; current tags retained."
         if via_server:
@@ -1862,7 +1886,7 @@ class ReviewApprovalsController(JobController):
         previous: LetterChoices | None = None
         changed = ""
 
-        def available() -> bool:
+        def available(*, ask: bool) -> bool:
             if selected_songs(window) != songs:
                 self._show_review_status(words.LETTERS_STALE())
                 return False
@@ -1873,9 +1897,10 @@ class ReviewApprovalsController(JobController):
                 words.LETTERS_CANCEL(),
                 words.LETTERS_TITLE(),
                 via_server=window.writer_lease_controller.tool_server_connected(),
+                ask=ask,
             )
 
-        if not available():
+        if not available(ask=True):  # the click
             return
         try:
             service = window.tools_wiring._tool_workflow_service()
@@ -1904,7 +1929,7 @@ class ReviewApprovalsController(JobController):
             if result.changed_song:
                 changed = result.changed_song
                 # Wait for the specific refusal. A held song may still be unchanged.
-                if available():
+                if available(ask=False):
                     preview_songs()
                 return
             if result.inline_error:
@@ -1915,7 +1940,7 @@ class ReviewApprovalsController(JobController):
 
         def review(result: _ApprovalRecorded) -> None:
             nonlocal previous
-            if not available():
+            if not available(ask=False):
                 return
             preview = result.letters
             if not preview:
@@ -1942,7 +1967,7 @@ class ReviewApprovalsController(JobController):
             if not confirmed or not checked:
                 self._show_review_status(words.LETTERS_CANCEL())
                 return
-            if not available():
+            if not available(ask=True):  # the dialog's confirm is a click
                 return
             args = {"confirmation_id": preview["confirmation_id"], "selected_rows": list(checked)}
             self._run_approval(
@@ -2005,7 +2030,14 @@ class ReviewApprovalsController(JobController):
             page.review_action_status.setText("This track is still being processed.")
             return
         via_server = self._window.writer_lease_controller.tool_server_connected()
-        if self._refused("Values not approved", "approve", via_server=via_server):
+        if self._refused(
+            "Values not approved",
+            "approve",
+            via_server=via_server,
+            retry=SameClick(
+                self.approve_selected_values, self.selected_review_targets, "Approve values"
+            ),
+        ):
             return
         fields = self._window.review_fields_controller
         title, artist, album, album_artist, date = fields.effective_review_values(item, candidate)
@@ -2066,7 +2098,14 @@ class ReviewApprovalsController(JobController):
             page.review_action_status.setText("This track is still being processed.")
             return
         via_server = self._window.writer_lease_controller.tool_server_connected()
-        if self._refused("Values not approved", "approve", via_server=via_server):
+        if self._refused(
+            "Values not approved",
+            "approve",
+            via_server=via_server,
+            retry=SameClick(
+                self._approve_inline_values, self.selected_review_targets, "Approve values"
+            ),
+        ):
             return
         try:
             values = editor.values()

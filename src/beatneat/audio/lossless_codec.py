@@ -60,6 +60,11 @@ class LosslessDecodeError(LosslessCodecError):
     """ffmpeg ran and could not decode the input: a property of the file's bytes."""
 
 
+class LosslessCodecCancelled(LosslessCodecError):
+    """The person cancelled while ffmpeg ran; ffmpeg was stopped. Callers tell it from a failure
+    by this kind, never by the wording."""
+
+
 @dataclass(frozen=True, slots=True)
 class FfmpegAvailability:
     """Whether ffmpeg and ffprobe can be resolved, without running them."""
@@ -452,7 +457,7 @@ class FfmpegCodec:
             is_cancelled=is_cancelled,
         )
         if completed.cancelled:
-            raise LosslessCodecError("The conversion was cancelled.")
+            raise LosslessCodecCancelled("The conversion was cancelled.")
         if completed.timed_out:
             raise LosslessCodecError("ffmpeg did not finish within its time limit.")
         if completed.returncode != 0 or completed.stderr:

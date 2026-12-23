@@ -187,7 +187,7 @@ from beatneat.db.tempo_key_batch_repository import (
 )
 from beatneat.db.writer_lease import WriterDrainingError, WriterLeaseUnavailableError
 
-from .activity import ActivityRegistry
+from .activity import BACKGROUND_SCHEDULES, ActivityRegistry
 from .lanes import LaneScope, LaneUnavailableError, lane_of
 
 type StopKind = Literal["between_items", "before_write", "at_end"]
@@ -241,6 +241,10 @@ _CHECKPOINT_ONLY_RUNS: Final = frozenset(
         "library.tempo_key.batch.measure",
         "library.mood.batch.measure",
         "library.musicbrainz_recheck.start",
+        # 0.9.7: the BPM, key and mood tag read keeps its progress in the inventory itself
+        # (each chunk's facts), so a run its program left behind is ended and the next run
+        # carries on (``automation/playlist_tag_catch_up``).
+        "plex.playlists.tags.read",
     }
 )
 MAX_ITEMS_PAGE: Final = 1_000
@@ -410,8 +414,14 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
     "plex.playlists.recipes.delete": RunSpec(
         hooks="playlist_recipe", items=None, stop="before_write"
     ),
+    # 0.9.7: lease-bound like the measurements (its chunks commit under the writer permit).
     "plex.playlists.tags.read": RunSpec(
-        hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
+        hooks="items",
+        items=None,
+        stop="between_items",
+        resume="all",
+        resume_after_stop=True,
+        lease_bound=True,
     ),
     "library.tags.custom.index": RunSpec(
         hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
@@ -4697,12 +4707,17 @@ class OperationRunManager:
             run_ids = list(self._states)
         return [run_id for run_id in run_ids if self.pause_live(run_id, closing=True)]
 
-    def live_run_count(self) -> int:
+    def live_run_count(self, *, include_background: bool = True) -> int:
         """0.8.64: how many runs of this process are queued or running (in memory only; the
-        playlist checks wait while any is)."""
+        playlist checks wait while any is). 0.9.7: ``include_background`` False leaves out the
+        background runs (``activity.BACKGROUND_SCHEDULES``)."""
 
         with self._lock:
-            return len(self._states)
+            states = list(self._states.values())
+        return sum(
+            include_background or state.arguments.get(SCHEDULED_BY) not in BACKGROUND_SCHEDULES
+            for state in states
+        )
 
     def wait_live(self, run_id: str, wait_seconds: float) -> bool:
         """Wait up to ``wait_seconds`` for a run of this process to leave ``queued`` and
@@ -4720,13 +4735,19 @@ class OperationRunManager:
                 state.changed.wait(timeout=min(remaining, 0.2))
         return True
 
-    def stop_all_for_drain(self, *, requested: dict[str, int] | None = None) -> list[str]:
-        """``system.drain`` with ``stop_runs``: every run here stops at its next safe boundary."""
+    def stop_all_for_drain(
+        self, *, requested: dict[str, int] | None = None, background_only: bool = False
+    ) -> list[str]:
+        """``system.drain`` with ``stop_runs``: every run here stops at its next safe boundary.
+        0.9.7: ``background_only`` (every drain): only the background runs
+        (``activity.BACKGROUND_SCHEDULES``), which no drain waits for."""
 
         stopped = []
         with self._lock:
             states = list(self._states.values())
         for state in states:
+            if background_only and state.arguments.get(SCHEDULED_BY) not in BACKGROUND_SCHEDULES:
+                continue
             with state.lock:
                 if state.status not in ACTIVE_STATUSES:
                     continue

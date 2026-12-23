@@ -37,6 +37,7 @@ from beatneat.application.folder_art import (
     FolderArtFolder,
     FolderArtJournal,
     FolderArtQuarantine,
+    NoLibraryRootError,
     QuarantineMember,
     QuarantineOperation,
 )
@@ -353,7 +354,7 @@ class FolderArtOperations:
                 walk_roots = self._library_roots()
                 mode = "library"
                 if not walk_roots:
-                    raise ValueError(
+                    raise NoLibraryRootError(
                         "No available library root is saved; add a scan root or pass roots."
                     )
             missing = [str(root) for root in walk_roots if not root.is_dir()]

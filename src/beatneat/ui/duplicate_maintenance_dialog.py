@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt
@@ -12,6 +12,7 @@ from beatneat.ui import review_messages as msg
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.tool_adapters_duplicates import broken_albums_outcome, playlist_repair_preview
 from beatneat.ui.tool_common import mapping
+from beatneat.ui.write_access_question import WriteRefusal
 from beatneat.ui.write_confirmation import WriteConfirmationSpec, confirm_write
 
 if TYPE_CHECKING:
@@ -24,7 +25,7 @@ class DuplicateMaintenanceDialog(QDialog):
         window: MainWindow,
         *,
         repair_playlists: bool,
-        write_refusal: Callable[[], str | None],
+        write_refusal: WriteRefusal,
     ) -> None:
         super().__init__(window)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -118,13 +119,13 @@ class DuplicateMaintenanceDialog(QDialog):
         if self._preview is None:
             self.status.setText(msg.DUP_MAINT_FIRST())
             return
-        if self._refused():
+        if self._refused(ask=True):
             return
         spec, confirmation = self._preview
         if not confirm_write(self, spec):
             self.status.setText(msg.DUP_MAINT_CANCEL())
             return
-        if self._refused():
+        if self._refused(ask=True):
             return
 
         def work(progress: Progress) -> object:
@@ -137,15 +138,18 @@ class DuplicateMaintenanceDialog(QDialog):
         if self._runner.start("execute", work):
             self._preview = None
 
-    def _refused(self) -> bool:
-        if reason := self._write_refusal():
+    def _refused(self, *, ask: bool) -> bool:
+        """0.9.7 (owner ruling): at a click (a confirmation too) a read-only refusal also asks
+        whether to switch this window to writing."""
+
+        if reason := self._write_refusal("repair the copies' albums and playlists", ask=ask):
             self.status.setText(reason)
             return True
         return False
 
     def _undo(self) -> None:
         operation_id = self._undo_id
-        if operation_id is None or self._refused():
+        if operation_id is None or self._refused(ask=True):
             return
         spec = WriteConfirmationSpec(
             title=msg.DUP_MAINT_UNDO_TITLE(),
@@ -155,7 +159,7 @@ class DuplicateMaintenanceDialog(QDialog):
             rows=(),
             steps=(msg.DUP_MAINT_STEP(),),
         )
-        if not confirm_write(self, spec) or self._refused():
+        if not confirm_write(self, spec) or self._refused(ask=True):
             return
 
         def work(_progress: Progress) -> object:

@@ -462,11 +462,19 @@ class PlaylistCheckController(JobController):
             reason = menu.change_blocker("files")
         else:
             reason = SAFE_MODE_REASON if window._safe_mode else None
+        lease = getattr(window, "writer_lease_controller", None)
         if reason:
             window.status_label.setText(f"Playlists were not caught up · {reason}")
+            if lease is not None:
+                # 0.9.7: while another program writes, the click asks whether to switch.
+                lease.ask_to_write("catch up playlists")
             return True
-        lease = getattr(window, "writer_lease_controller", None)
-        return bool(lease is not None and lease.change_refused(window.status_label.setText))
+        return bool(
+            lease is not None
+            and lease.change_refused(
+                window.status_label.setText, action="catch up playlists", ask=True
+            )
+        )
 
     @Slot()
     def preview_catch_up(self) -> bool:

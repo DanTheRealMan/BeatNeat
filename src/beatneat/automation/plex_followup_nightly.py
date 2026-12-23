@@ -4,18 +4,25 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from beatneat.application.plex_attention import (
+    NOT_IN_PLEX,
+    AttentionNote,
+    notes_for,
+    replace_notes,
+)
 from beatneat.application.plex_followup import (
     MAX_NIGHTLY_ATTEMPTS,
     NightlyAttempts,
     PlexNightlyProbe,
     automatic_plex_profile,
     automatic_targets,
-    followup_failures,
+    followup_notes,
     merge_followup_scopes,
     nightly_window,
     plan_nightly_scope,
@@ -26,6 +33,8 @@ from beatneat.application.plex_integration import PlexIntegrationError
 from beatneat.automation.plex_scan_sweep_operations import PlexScanSweepMonitor
 from beatneat.automation.rename_user_data import OPEN_STATES, _successor
 from beatneat.db.plex_followup_repository import (
+    PlexAttentionDocument,
+    PlexAttentionRepository,
     PlexFollowUpCheckpoint,
     PlexFollowUpRepository,
     PlexFollowUpScope,
@@ -39,6 +48,53 @@ if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
 
 _NIGHTLY_LIMIT = 500
+
+
+def stored_attention(service: AutomationService, profile: str) -> PlexAttentionDocument | None:
+    """The notes and kept Plex artists of this configured library (0.9.7; none when
+    unreadable: a damaged document asks about every file again)."""
+    try:
+        return PlexAttentionRepository(service.session_factory).load(profile)
+    except ValueError as error:
+        diagnostic_event(
+            "plex_automatic_sync", stage="attention_read_failed", kind=type(error).__name__
+        )
+        return None
+
+
+def sync_notes(
+    service: AutomationService,
+    profile: str,
+    result: dict[str, Any],
+    paths: tuple[Path, ...],
+) -> dict[Path, AttentionNote]:
+    """Why each of ``paths`` still needs you after this sync, with the kept artists and the
+    notes they had before (an artist difference back in the same words offers Review and
+    Keep, not another comparison)."""
+    document = stored_attention(service, profile)
+    return followup_notes(
+        result,
+        paths,
+        () if document is None else document.kept,
+        notes_for(document, paths),
+    )
+
+
+def save_followup_notes(
+    service: AutomationService,
+    profile: str,
+    compared: tuple[Path, ...],
+    notes: dict[Path, AttentionNote],
+) -> None:
+    """Keep why the compared files that still need you do (0.9.7, ``plex-attention-<profile>``)."""
+    try:
+        PlexAttentionRepository(service.session_factory).update(
+            profile, lambda document: replace_notes(document, compared, notes)
+        )
+    except ValueError as error:
+        diagnostic_event(
+            "plex_automatic_sync", stage="attention_write_failed", kind=type(error).__name__
+        )
 
 
 def probe_nightly_plex(service: AutomationService, previous: str | None) -> PlexNightlyProbe:
@@ -105,7 +161,9 @@ class ServerPlexNightlyCheck:
 
     def step(self) -> dict[str, str] | None:
         service = self.service
-        if self._cannot_write() or service.activity.activities_in_flight():
+        # 0.9.7: the background BPM, key and mood tag read gives way instead (it waits while
+        # this follow-up's write runs).
+        if self._cannot_write() or service.activity.activities_in_flight(include_background=False):
             return None
         settings = service._settings()
         now = self._now()
@@ -136,7 +194,7 @@ class ServerPlexNightlyCheck:
             if self._cannot_write() or automatic_plex_profile(service._settings()) != profile:
                 return None
             if scope is not None:
-                outcome = self._check_scope(scope)
+                outcome = self._check_scope(scope, profile)
                 if outcome is None:
                     return None
                 failures, waiting = outcome
@@ -171,7 +229,9 @@ class ServerPlexNightlyCheck:
                             event_type="FAILED",
                             operation_id=uuid4().hex,
                             source_path=entry.path,
-                            message=f"Plex needs you after three overnight checks. {entry.reason}",
+                            # 0.9.7: the whole reason (the stored one is shortened).
+                            message="Plex needs you after three overnight checks. "
+                            + failures.get(entry.path, entry.reason),
                         )
             if self._cannot_write() or automatic_plex_profile(service._settings()) != profile:
                 return None
@@ -187,7 +247,9 @@ class ServerPlexNightlyCheck:
                 return None
         return {"status": "Overnight Plex check complete"}
 
-    def _check_scope(self, scope: PlexFollowUpScope) -> tuple[dict[Path, str], set[Path]] | None:
+    def _check_scope(
+        self, scope: PlexFollowUpScope, profile: str
+    ) -> tuple[dict[Path, str], set[Path]] | None:
         from beatneat.automation.service import _narrow_scan_roots
 
         service = self.service
@@ -246,16 +308,16 @@ class ServerPlexNightlyCheck:
                 covered=[path.parent for path in paths],
                 origin="scheduled.plex_followup",
             )
-        failures = followup_failures(result, targets.paths)
-        by_identity = {library_key(path): reason for path, reason in failures.items()}
-        return (
-            {
-                path: by_identity[library_key(path)]
-                for path in scope.paths
-                if library_key(path) in by_identity
-            },
-            waiting,
-        )
+        found = sync_notes(service, profile, result, targets.paths)
+        by_identity = {library_key(path): note for path, note in found.items()}
+        notes = {
+            path: replace(by_identity[library_key(path)], path=path)
+            for path in scope.paths
+            if library_key(path) in by_identity
+        }
+        attempted = tuple(path for path in scope.paths if path not in waiting)
+        save_followup_notes(service, profile, attempted, notes)
+        return {path: note.message for path, note in notes.items()}, waiting
 
 
 def save_server_followup_result(
@@ -267,14 +329,10 @@ def save_server_followup_result(
     if profile is None:
         return
     repository = PlexFollowUpRepository(service.session_factory)
-    failures = followup_failures(result, scope.paths)
-    missing = {
-        Path(item["path"])
-        for item in result.get("attention_items", ())
-        if isinstance(item, dict)
-        and item.get("status") == "not_in_plex"
-        and isinstance(item.get("path"), str)
-    }
+    notes = sync_notes(service, profile, result, scope.paths)
+    failures = {path: note.message for path, note in notes.items()}
+    # Only a file Plex has not found waits for a look through the whole library.
+    missing = {path for path, note in notes.items() if note.kind == NOT_IN_PLEX}
     failed = restrict_followup_scope(
         scope.model_copy(
             update={"catalog_pending": tuple(path for path in scope.paths if path in missing)}
@@ -299,6 +357,7 @@ def save_server_followup_result(
         )
 
     repository.update(profile, update)
+    save_followup_notes(service, profile, scope.paths, notes)
 
 
 def start_server_nightly_check(

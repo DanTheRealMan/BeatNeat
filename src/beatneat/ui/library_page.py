@@ -115,7 +115,7 @@ from beatneat.messages import (
     viewing_draft,
 )
 from beatneat.ui import review_messages as words
-from beatneat.ui.action_availability import set_action_blocker
+from beatneat.ui.action_availability import ask_at_click, set_action_blocker
 from beatneat.ui.albums_controller import AlbumsController, AlbumsHost, AlbumThumbnails
 from beatneat.ui.albums_view import AlbumsView
 from beatneat.ui.analytics_filter_text import year_range_text
@@ -165,6 +165,7 @@ from beatneat.ui.table_widgets import (
 from beatneat.ui.theme import text_size_factor
 from beatneat.ui.window_controller import WindowController
 from beatneat.ui.window_text import format_bytes, safe_status_error
+from beatneat.ui.write_access_question import SameClick
 
 if TYPE_CHECKING:
     from beatneat.db.operation_run_repository import RunCard
@@ -1017,7 +1018,8 @@ class LibraryPage(WindowController):
 
     def _offer_tag_editor(self) -> bool:
         window = self._window
-        if reason := window.track_menu_controller.change_blocker("files"):
+        # 0.9.7 (owner ruling): a read-only refusal at the click also asks to switch.
+        if reason := ask_at_click(window.track_menu_controller.change_blocker("files")):
             window.status_label.setText(reason)
             return False
         # The question runs a nested event loop. Compare ranges, not a list of every track.
@@ -1034,7 +1036,7 @@ class LibraryPage(WindowController):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return False
-        if reason := window.track_menu_controller.change_blocker("files"):
+        if reason := ask_at_click(window.track_menu_controller.change_blocker("files")):
             window.status_label.setText(reason)
             return False
         if generation != window.inventory_model.generation or selection.selection() != before:
@@ -1071,7 +1073,7 @@ class LibraryPage(WindowController):
         dialog = self._whole_rename
         started = False
         if dialog is None or not dialog.following:
-            if reason := self._whole_rename_blocker():
+            if reason := ask_at_click(self._whole_rename_blocker()):
                 window.status_label.setText(reason)
                 return False
             if dialog is None:
@@ -1104,6 +1106,14 @@ class LibraryPage(WindowController):
         settings = window._user_settings
         if reason := window.track_menu_controller.server_change_blocker("files"):
             window.status_label.setText(reason)
+            window.writer_lease_controller.ask_to_write(
+                "edit tags",
+                retry=SameClick(
+                    self.open_tag_editor,
+                    self._window.library_actions_controller.selected_inventory_paths,
+                    "Edit tags",
+                ),
+            )
             return
         actions = window.library_actions_controller
         count = actions.inventory_selection_count()
@@ -1157,6 +1167,14 @@ class LibraryPage(WindowController):
         window = self._window
         if reason := window.track_menu_controller.server_change_blocker("files"):
             window.status_label.setText(reason)
+            window.writer_lease_controller.ask_to_write(
+                "fill release details",
+                retry=SameClick(
+                    self.open_release_fill,
+                    self._window.library_actions_controller.selected_inventory_paths,
+                    "Fill release details",
+                ),
+            )
             return
         actions = window.library_actions_controller
         dialog = ReleaseFillDialog(
@@ -1183,6 +1201,14 @@ class LibraryPage(WindowController):
         window = self._window
         if reason := window.track_menu_controller.server_change_blocker("files"):
             window.status_label.setText(reason)
+            window.writer_lease_controller.ask_to_write(
+                "add lyrics",
+                retry=SameClick(
+                    self.open_local_lyrics,
+                    self._window.library_actions_controller.selected_inventory_paths,
+                    "Add lyrics",
+                ),
+            )
             return
         actions = window.library_actions_controller
         if actions.inventory_selection_count() != 1:
@@ -1210,7 +1236,10 @@ class LibraryPage(WindowController):
         window = self._window
         dialog = LyricsBatchDialog(
             window._create_ui_automation_service,
-            write_blocker=window.reviewer_decisions_controller.cover_only_write_blocker,
+            # 0.9.7 review: it writes here only; a read-only window asks at Save.
+            write_blocker=window.reviewer_decisions_controller.local_write_blocker(
+                "save the lyrics"
+            ),
             parent=window,
         )
         dialog.changed.connect(self._after_tag_write)
@@ -2659,6 +2688,14 @@ class LibraryPage(WindowController):
         window = self._window
         if reason := window.track_menu_controller.server_change_blocker("files"):
             window.status_label.setText(reason)
+            window.writer_lease_controller.ask_to_write(
+                "import tags",
+                retry=SameClick(
+                    self.import_tags,
+                    self._window.library_actions_controller.selected_inventory_paths,
+                    "Import tags",
+                ),
+            )
             return
         filename, _ = QFileDialog.getOpenFileName(
             window, "Import tags from CSV", "", "CSV spreadsheet (*.csv)"

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -14,12 +14,24 @@ from beatneat.application.metadata_mutation import (
     receipt_from_event,
 )
 from beatneat.application.overnight_measure import OvernightSettings
+from beatneat.application.plex_attention import (
+    REQUEST_FAILED,
+    RETRY_STEPS,
+    AttentionNote,
+    after_same_retry,
+    is_kept,
+    kept_index,
+    kept_remainder,
+    note_from_item,
+    sentence_cut,
+)
 from beatneat.application.plex_integration import PlexIntegrationError, PlexPathMapper
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.db.plex_followup_repository import (
     MAX_PENDING_PATHS,
     PlexAwaitingProjection,
     PlexFollowUpScope,
+    PlexKeptArtist,
     PlexNightlyRetry,
 )
 from beatneat.db.repositories import InventoryRepository
@@ -233,27 +245,70 @@ def plan_nightly_scope(
     )
 
 
-def followup_failures(result: Mapping[str, object], paths: tuple[Path, ...]) -> dict[Path, str]:
-    """Use only the paths named by the result, unless a request failed for the whole scope."""
-    failures: dict[Path, str] = {}
-    expected = set(paths)
+def followup_notes(
+    result: Mapping[str, object],
+    paths: tuple[Path, ...],
+    kept: Iterable[PlexKeptArtist] = (),
+    earlier: Mapping[Path, AttentionNote] | None = None,
+) -> dict[Path, AttentionNote]:
+    """Why each of these paths still needs you after a sync (0.9.7: its attention item's own
+    words and steps), for the paths the result names, unless a request failed for the whole
+    scope. An artist difference whose Plex artist you kept (``kept``) needs nothing, unless
+    Plex also differs in another tag (then that tag needs you). ``earlier``: the notes these
+    paths had before this sync (an artist difference back in the same words is not offered
+    another comparison)."""
+    notes: dict[Path, AttentionNote] = {}
+    # The result names the paths it was given: match their text first, then by path identity.
+    by_text = {str(path): path for path in paths}
+    expected: set[Path] | None = None
+    named = False
+    index = kept_index(kept)
     for key in ("attention_items", "failed_items"):
         items = result.get(key)
         if isinstance(items, list):
             for item in items:
-                if isinstance(item, dict) and isinstance(item.get("path"), str):
-                    path = Path(item["path"])
-                    if path in expected:
-                        failures[path] = str(
-                            item.get("message") or "Plex could not update the file."
-                        )
-    if not failures and (
+                if not isinstance(item, dict) or not isinstance(text := item.get("path"), str):
+                    continue
+                path = by_text.get(text)
+                if path is None:
+                    if expected is None:
+                        expected = set(paths)
+                    candidate = Path(text)
+                    if candidate not in expected:
+                        continue
+                    path = candidate
+                named = True
+                note = note_from_item(item, path)
+                if is_kept(note, index):
+                    remainder = kept_remainder(note)
+                    if remainder is not None:
+                        notes[path] = remainder
+                    continue
+                notes[path] = after_same_retry(note, None if earlier is None else earlier.get(path))
+    if not named and (
         result.get("status") == "failed"
         or result.get("failed_count")
         or result.get("attention_count")
     ):
-        return {path: "Plex could not complete the update." for path in paths}
-    return failures
+        return {
+            path: AttentionNote(
+                path=path,
+                kind=REQUEST_FAILED,
+                message="Plex could not complete the update.",
+                steps=RETRY_STEPS,
+            )
+            for path in paths
+        }
+    return notes
+
+
+def followup_failures(
+    result: Mapping[str, object],
+    paths: tuple[Path, ...],
+    kept: Iterable[PlexKeptArtist] = (),
+) -> dict[Path, str]:
+    """Use only the paths named by the result, unless a request failed for the whole scope."""
+    return {path: note.message for path, note in followup_notes(result, paths, kept).items()}
 
 
 def restrict_followup_scope(
@@ -289,6 +344,6 @@ def settle_nightly_retries(
                 path=path,
                 window=window,
                 attempts=min(MAX_NIGHTLY_ATTEMPTS, 1 if last is None else last.attempts + 1),
-                reason=failures[path][:300],
+                reason=sentence_cut(failures[path], 300),
             )
     return tuple(entries.values())[:MAX_PENDING_PATHS]

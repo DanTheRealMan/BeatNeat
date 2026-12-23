@@ -51,16 +51,17 @@ class ReviewerDecisionsController(WindowController):
             self._window.review_selection_controller.selection_spans(),
         )
 
-    def review_decision_blocker(self, paths: Sequence[Path]) -> str | None:
+    def review_decision_blocker(self, paths: Sequence[Path], *, ask: bool) -> str | None:
         """As for Approve Values: not while a background task processes these tracks, nor while
         this window may not write (0.8.x, unreleased, part X5: said in the panel, the window's
-        status line and the write-refused banner)."""
+        status line and the write-refused banner). 0.9.7 (owner ruling): at a click (``ask``)
+        a read-only refusal also asks whether to switch this window to writing."""
 
         if self._window._background_processing_conflicts(tuple(path.absolute() for path in paths)):
             return "Paused · a selected track is still being processed; decide when it finishes."
         refused: list[str] = []
         if self._window.writer_lease_controller.refuse_review_change(
-            "Not recorded", "decide", refused.append
+            "Not recorded", "decide", refused.append, ask=ask
         ):
             return review_status_words(refused[0])
         return None
@@ -68,7 +69,8 @@ class ReviewerDecisionsController(WindowController):
     def record_decision_blocker(self, paths: Sequence[Path]) -> str | None:
         window = self._window
         if not window.writer_lease_controller.tool_server_connected():
-            return self.review_decision_blocker(paths)
+            # Only at the decision dialogs' clicks (record, revoke): it asks.
+            return self.review_decision_blocker(paths, ask=True)
 
         if window._background_processing_conflicts(tuple(paths)):
             return waits_for("the background read of this track")
@@ -323,9 +325,11 @@ class ReviewerDecisionsController(WindowController):
         dialog = ArtistImagesDialog(
             window._create_ui_automation_service,
             path,
-            write_blocker=lambda: (
+            # Only at its write clicks (preview, save, undo): a read-only refusal asks.
+            write_blocker=lambda: window.writer_lease_controller.ask_if_read_only(
                 window.track_menu_controller.change_blocker("files")
-                or self.review_decision_blocker((path,))
+                or self.review_decision_blocker((path,), ask=True),
+                "save the artist image",
             ),
             parent=window,
         )
@@ -434,6 +438,22 @@ class ReviewerDecisionsController(WindowController):
             origin=source,
             audit_on_open=bool(paths or anchor or record_ids),
         )
+
+    def local_write_blocker(self, action: str) -> Callable[[Sequence[Path]], str | None]:
+        """0.9.7 review: for a dialog that writes through this window's own service (never the
+        automation server), such as lyrics. At its write click a read-only window refuses
+        before anything is written, says why and asks whether to switch (``action``); then the
+        checks of ``cover_only_write_blocker``."""
+
+        window = self._window
+
+        def blocker(paths: Sequence[Path]) -> str | None:
+            reason = window.track_menu_controller.change_blocker("files")
+            return window.writer_lease_controller.ask_if_read_only(
+                reason, action
+            ) or self.cover_only_write_blocker(paths)
+
+        return blocker
 
     def cover_only_write_blocker(self, paths: Sequence[Path]) -> str | None:
         """Why the desktop may not write these files now (the service checks the rest)."""

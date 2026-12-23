@@ -66,6 +66,38 @@ before). Three changes:
 * **A start-up count can be stopped**: a background walk takes its owner's ``cancelled`` (the
   desktop's closing window, a deploy), and a check that was waiting for a walk stopped that way
   starts its own instead of failing.
+
+0.9.7 (stored figures): the figures still lived only in each program's memory, so the first
+write preview after a server start waited for a whole count (on 21 Dec 2026 about 107 s for a NAS
+folder of about 176,000 files). A program that keeps a ledger (``application/recovery_ledger``:
+the automation and MCP servers, a command-line call and the window) now stores each count it
+makes and the room every allowed write holds (before the write starts), and its checks read the
+stored figures (:func:`_sync_stored_figures`): the newest count, plus the room every other
+program holds since. Four rules keep the limit as safe as before:
+
+* **Stored figures answer only with the headroom.** Figures read from the store, and not counted
+  again by this program, are treated as older than any refresh: they allow a write only while
+  it, plus everything allowed since their count began, stays ``headroom_percent`` below every
+  limit, and only up to the check's maximum age; otherwise the check waits for a count, as a check
+  without figures does. A start counts the folder again in the background
+  (:func:`warm_recovery_usage`), and that count replaces them.
+* **Every allowed write's room is stored before it starts**, or the stored figures are marked as
+  not counting it (``not_counted_since``: the limits are off in the window, every check counts
+  the folder, or saving failed), and no count that began before then is read again.
+* **A newer count stored by another program replaces this program's older one** (with this
+  program's reservations made since it began), so the room the other program holds is always
+  counted against the count it belongs to.
+* **Removals lower only a count that ended before they began**
+  (:func:`count_recovery_removal`); a count that overlapped them may hold some of them.
+
+Review fixes: only the program that writes stores figures; a program that does not write holds
+its room in memory as 0.9.6 did (no store, no take of the lease, no refusal) and stores it, or
+marks the figures, when it takes writing, before its writes are admitted; a write's "not
+counted" mark is stored before it starts while the program writes; figures read only from the
+store are dropped once the store can no longer be read; a step of the wall clock moves this
+program's own wall times (:func:`_follow_clock`), and a stored time in the future means the
+clock went back (no count from before the step is read again); a stored write holds room for a
+few more like it (:func:`_credit`), given back before the program lets writing go.
 """
 
 from __future__ import annotations
@@ -109,9 +141,13 @@ from beatneat.domain.transient_errors import is_transient_error
 from beatneat.filesystem.path_identity import absolute_path_spelling, drive_spelling
 
 if TYPE_CHECKING:
+    from beatneat.application.recovery_ledger import LedgerUpdate, RecoveryLedger
     from beatneat.config import UserSettings
 
 RecoveryLimitMode = Literal["disabled", "file_count", "disk_space", "both"]
+# 0.9.7: the wall clock of the stored figures (seconds since 1970: comparable across programs and
+# restarts, unlike ``time.monotonic``). Its own name, so a test's clock of the walks leaves it.
+_wall_clock = time.time
 _MAX_SCANNED_ENTRIES = 1_000_000
 _REPARSE_POINT = 0x400
 # 0.8.63: how many folders a walk lists at a time. Each listing over SMB is a few round trips
@@ -143,14 +179,27 @@ class _CachedUsage:
     # 0.8.63: the journals' mark taken before the walk began (None: its caller had none), so
     # Settings' measurement can stand on this walk instead of walking again.
     journal_mark: tuple[int, ...] | None = None
+    # 0.9.7: read from the stored figures and not counted again by this program yet: they answer
+    # only with the headroom, never as fresh figures (``application/recovery_ledger``).
+    stored: bool = False
+    # 0.9.7: this program counted them (its count is stored; another's is only read).
+    own_count: bool = False
+    # 0.9.7: when the count began and ended by the wall clock (0: not known).
+    started_wall: float = 0.0
+    finished_wall: float = 0.0
+    # 0.9.7: the room the other programs hold in the folder since this count began (stored).
+    others: tuple[int, int] = (0, 0)
 
     def age(self, now: float) -> float:
         return now - (self.walk_finished or self.walk_started)
 
     def reserved(self) -> tuple[int, int]:
+        """What was allowed since the walk began: this program's reservations and (0.9.7) the
+        room the other programs hold."""
+
         return (
-            sum(files for _when, files, _bytes in self.reservations),
-            sum(size for _when, _files, size in self.reservations),
+            sum(files for _when, files, _bytes in self.reservations) + self.others[0],
+            sum(size for _when, _files, size in self.reservations) + self.others[1],
         )
 
 
@@ -191,6 +240,56 @@ _CHILD_PROGRESS_PREFIX: Final = "progress "
 # 0.8.61: the ``cancelled`` and ``progress`` of the capacity check running on this thread
 # (``assess_recovery_capacity``), seen by its walk and by its wait for another caller's walk.
 _CHECK_HOOKS = threading.local()
+# 0.9.7 (stored figures): when each reservation of this program was made (wall clock, by its
+# order), for the room the ledger stores; when a write was last let through here without its room
+# stored (no count that began before is stored); and how many checks wait for a count of each
+# folder now (``recovery_usage_state``). All under _USAGE_CACHE_LOCK.
+_RESERVATION_WALL: dict[int, float] = {}
+_UNKEPT_AT: dict[str, float] = {}
+_WAITING_CHECKS: dict[str, int] = {}
+# 0.9.7: the room the stored figures hold for this program at least ``(its ledger's token, files,
+# bytes, until)``, and the last update made of it:
+# a reservation within it, made by ``until`` (wall clock), is stored already and needs no write
+# of its own. Never more than is stored: lowered when an update is made, raised once stored.
+_STORED_HELD: dict[str, tuple[str, int, int, float]] = {}
+_STORED_SEQ: dict[str, int] = {}
+# 0.9.7 (review fix, speed): this program's reservations of each folder when its last update was
+# made, and what it reserved since (a release only lowers the real sum), so a check tells whether
+# the stored room holds them without adding them all up; and the room it holds beyond them
+# ``(files, bytes, until, holder, writes)`` (wall clock; ``_holder``; how many writes like the
+# one that stored it), carried by every update until then.
+_OWN_AT_UPDATE: dict[str, tuple[int, int]] = {}
+_OWN_ADDED: dict[str, list[int]] = {}
+_CREDIT_HELD: dict[str, tuple[int, int, float, str, int]] = {}
+# 0.9.7: when this program last read the stored figures of each folder (``time.monotonic``).
+_LAST_SYNC: dict[str, float] = {}
+# 0.9.7: a check reads the stored figures at most this often (s) while it has figures (another
+# program cannot write meanwhile: one program writes at a time; a recount reads them at once).
+_SYNC_SECONDS: Final = 1.0
+# 0.9.7: a stored reservation holds more room beyond itself, for this long (s), so most writes need
+# no write of the stored figures of their own: room for this many more writes like it, never more
+# than the check's headroom share of each limit it enforces (review fixes: a fixed 1 GiB made
+# large writes store at almost every check; the whole headroom share was counted by a program
+# taking over within the minute). A store made while the last one still holds its minute (the
+# room ran out first) holds ``_HELD_CREDIT_GROWTH`` times as many writes, never more than that
+# (review fix: growing again and again rebuilt a large held room in a fast burst). Only
+# another program, or a later start, sees that room, as room held (it only ever counts more); a
+# program gives it back before it lets writing go (a hand-over, a stop, its closing flush). A
+# reservation made without a check holds room for that many writes, at most the caps below.
+_HELD_CREDIT_WRITES: Final = 15
+_HELD_CREDIT_GROWTH: Final = 4
+_HELD_CREDIT_MAX_WRITES: Final = _HELD_CREDIT_WRITES * _HELD_CREDIT_GROWTH
+_HELD_CREDIT_FILES: Final = 1_000
+_HELD_CREDIT_BYTES: Final = 1024**3
+_HELD_CREDIT_SECONDS: Final = 60.0
+# 0.9.7 (review fix): the wall clock's offset from the monotonic one when last seen. A change of
+# more than ``_CLOCK_STEP_SECONDS`` between two looks is a step of the wall clock (set by hand,
+# or a time sync): this program's own wall times move with it, so they keep their order against
+# the times it reads and stores from then on. Its own monotonic clock (tests move the module's
+# ``time``).
+_CLOCK_OFFSET: list[float | None] = [None]
+_CLOCK_STEP_SECONDS: Final = 5.0
+_monotonic_clock = time.monotonic
 
 
 @contextlib.contextmanager
@@ -412,6 +511,7 @@ def measure_recovery_usage(
             return adopted
         mark = None if journal_mark is None else journal_mark()
         started = time.monotonic()
+        started_wall = _wall_clock()
         with _USAGE_CACHE_LOCK:
             walk_order = _RESERVATION_ORDER[0]
             # 0.8.33: this walk counts as the root's walk in flight, so a check or a background
@@ -441,6 +541,7 @@ def measure_recovery_usage(
             walk_started=started,
             walk_order=walk_order,
             journal_mark=mark,
+            started_wall=started_wall,
         )
     finally:
         if in_flight is not None:
@@ -591,30 +692,421 @@ def _remember_walk(
     walk_started: float,
     walk_order: int,
     journal_mark: tuple[int, ...] | None = None,
+    started_wall: float | None = None,
 ) -> None:
     """Keep a finished walk's figures for the capacity checks, as ``_walk_and_cache`` does, unless
     a walk that began later has already stored its own; what was allowed since this walk began
     stays reserved (it may or may not be in the figures). 0.8.63: with the journals' mark taken
-    before the walk began."""
+    before the walk began. 0.9.7: and stores them (``application/recovery_ledger``)."""
 
     key = recovery_root_key(root)
     with _USAGE_CACHE_LOCK:
         previous = _USAGE_CACHE.get(key)
         if previous is not None and previous.walk_started >= walk_started:
             return
-        carried = (
-            []
-            if previous is None
-            else [entry for entry in previous.reservations if entry[0] > walk_order]
-        )
-        _USAGE_CACHE[key] = _CachedUsage(
-            walk_started,
-            file_count,
-            total_bytes,
-            carried,
-            walk_finished=time.monotonic(),
+        _USAGE_CACHE[key] = _counted_entry(
+            previous,
+            walk_started=walk_started,
+            walk_order=walk_order,
+            file_count=file_count,
+            total_bytes=total_bytes,
             journal_mark=journal_mark,
+            started_wall=started_wall,
         )
+    _store_figures(key)
+
+
+def _counted_entry(
+    previous: _CachedUsage | None,
+    *,
+    walk_started: float,
+    walk_order: int,
+    file_count: int,
+    total_bytes: int,
+    journal_mark: tuple[int, ...] | None,
+    started_wall: float | None,
+) -> _CachedUsage:
+    """A walk's figures, with what was allowed since it began carried over (under the lock).
+
+    0.9.7: the room the other programs held stays counted until the next read of the stored
+    figures says what they hold since this walk began; the reservations not carried forget
+    their times."""
+
+    carried = (
+        []
+        if previous is None
+        else [entry for entry in previous.reservations if entry[0] > walk_order]
+    )
+    if previous is not None:
+        kept = {entry[0] for entry in carried}
+        for order, _files, _size in previous.reservations:
+            if order not in kept:
+                _RESERVATION_WALL.pop(order, None)
+    finished = time.monotonic()
+    finished_wall = _wall_clock()
+    return _CachedUsage(
+        walk_started,
+        file_count,
+        total_bytes,
+        carried,
+        walk_finished=finished,
+        journal_mark=journal_mark,
+        own_count=True,
+        started_wall=(
+            started_wall if started_wall is not None else finished_wall - (finished - walk_started)
+        ),
+        finished_wall=finished_wall,
+        others=(0, 0) if previous is None else previous.others,
+    )
+
+
+def _ledger() -> RecoveryLedger | None:
+    """0.9.7: the ledger this program keeps (``application/recovery_ledger``), or None. Never
+    imported here: a program that keeps one imported it to start it (the walk worker never)."""
+
+    module = sys.modules.get("beatneat.application.recovery_ledger")
+    if module is None:
+        return None
+    ledger: RecoveryLedger | None = module.recovery_ledger()
+    return ledger
+
+
+def _sync_stored_figures(key: str, *, force: bool = False) -> None:
+    """0.9.7: bring this program's figures of ``key`` in line with the stored ones (one read of
+    one row; nothing without a ledger).
+
+    * No figures here: the stored ones are taken, marked ``stored`` (they answer only with the
+      headroom until this program counts the folder itself).
+    * A newer count stored by another program: it replaces this program's, with this program's
+      reservations made since it began (the older ones are in it, or held again).
+    * The room every other program holds since the count began is counted (``others``).
+
+    With figures here, at most once per :data:`_SYNC_SECONDS` unless ``force``.
+
+    Review fix: figures that came only from the store are dropped when the stored ones can no
+    longer be read (marked as not counted, another database file, a clock that went back): the
+    next check waits for a count, as at a start without figures."""
+
+    ledger = _ledger()
+    if ledger is None:
+        return
+    _follow_clock()
+    now = time.monotonic()
+    with _USAGE_CACHE_LOCK:
+        last = _LAST_SYNC.get(key)
+        if (
+            not force
+            and key in _USAGE_CACHE
+            and last is not None
+            and 0 <= now - last < _SYNC_SECONDS
+        ):
+            return
+        _LAST_SYNC[key] = now
+    stored = ledger.read(key)
+    if stored is None:
+        # Nothing stored that may be read: this program's own count stays as it is.
+        with _USAGE_CACHE_LOCK:
+            cached = _USAGE_CACHE.get(key)
+            if cached is not None and cached.stored:
+                for order, _files, _size in cached.reservations:
+                    _RESERVATION_WALL.pop(order, None)
+                del _USAGE_CACHE[key]
+                _STORED_HELD.pop(key, None)
+                _OWN_AT_UPDATE.pop(key, None)
+        return
+    now_mono, now_wall = time.monotonic(), _wall_clock()
+    counted = stored.counted
+    with _USAGE_CACHE_LOCK:
+        cached = _USAGE_CACHE.get(key)
+        if cached is None or counted.started_at > cached.started_wall:
+            reservations = [] if cached is None else cached.reservations
+            kept = [
+                entry
+                for entry in reservations
+                if _RESERVATION_WALL.get(entry[0], now_wall) >= counted.started_at
+            ]
+            kept_orders = {entry[0] for entry in kept}
+            for order, _files, _size in reservations:
+                if order not in kept_orders:
+                    _RESERVATION_WALL.pop(order, None)
+            cached = _CachedUsage(
+                now_mono - (now_wall - counted.started_at),
+                counted.file_count,
+                counted.total_bytes,
+                kept,
+                walk_finished=now_mono - (now_wall - counted.finished_at),
+                stored=cached is None or cached.stored,
+                started_wall=counted.started_at,
+                finished_wall=counted.finished_at,
+            )
+            _USAGE_CACHE[key] = cached
+        # Counted since the stored count began; when this program's own count is newer (not
+        # stored yet), that is more than since its own began: counted all the same.
+        cached.others = (stored.others_files, stored.others_bytes)
+
+
+def _follow_clock() -> None:
+    """0.9.7 (review fix): when the wall clock stepped since last seen (see ``_CLOCK_OFFSET``),
+    move this program's own wall times by the step, and know nothing stored (its next write
+    stores its room again with the new times). A clock that went back leaves stored times in
+    the future: the ledger then reads no count stored before (``application/recovery_ledger``)."""
+
+    offset = _wall_clock() - _monotonic_clock()
+    with _USAGE_CACHE_LOCK:
+        last = _CLOCK_OFFSET[0]
+        _CLOCK_OFFSET[0] = offset
+        if last is None or abs(offset - last) <= _CLOCK_STEP_SECONDS:
+            return
+        step = offset - last
+        for cached in _USAGE_CACHE.values():
+            if cached.started_wall:
+                cached.started_wall += step
+            if cached.finished_wall:
+                cached.finished_wall += step
+        for order in _RESERVATION_WALL:
+            _RESERVATION_WALL[order] += step
+        for key in _UNKEPT_AT:
+            _UNKEPT_AT[key] += step
+        _STORED_HELD.clear()
+        _CREDIT_HELD.clear()
+        _LAST_SYNC.clear()
+
+
+def _held_room(cached: _CachedUsage) -> tuple[int, int, float | None, float | None]:
+    """``(files, bytes, first, last)`` of this program's reservations (under the lock)."""
+
+    files = size = 0
+    first: float | None = None
+    last: float | None = None
+    for order, count, amount in cached.reservations:
+        files += count
+        size += amount
+        moment = _RESERVATION_WALL.get(order, cached.started_wall)
+        first = moment if first is None else min(first, moment)
+        last = moment if last is None else max(last, moment)
+    return files, size, first, last
+
+
+def _ledger_update(
+    key: str,
+    cached: _CachedUsage,
+    ledger: RecoveryLedger,
+    *,
+    credit: tuple[int, int, int] | None = None,
+) -> LedgerUpdate:
+    """0.9.7: this program's figures of ``key`` for the ledger (under the lock): its count when it
+    made it (and no write was let through uncounted since it began), and the room it holds, with
+    ``credit`` (files, bytes, writes) more held for :data:`_HELD_CREDIT_SECONDS` from now
+    (carried by every update until then, or until it is given back; ``_STORED_HELD`` says so
+    once stored; until then it says only what is stored either way)."""
+
+    from beatneat.application.recovery_ledger import CountedFigures, HeldRoom, LedgerUpdate
+
+    files, size, first, last = _held_room(cached)
+    _OWN_AT_UPDATE[key] = (files, size)
+    _OWN_ADDED[key] = [0, 0]
+    now = _wall_clock()
+    holder = _holder(ledger)
+    if credit is not None:
+        _CREDIT_HELD[key] = (credit[0], credit[1], now + _HELD_CREDIT_SECONDS, holder, credit[2])
+    extra = _CREDIT_HELD.get(key)
+    if extra is not None and (extra[2] <= now or extra[3] != holder):
+        del _CREDIT_HELD[key]
+        extra = None
+    given = (0, 0)
+    if extra is not None:
+        # Held until then even once every reservation is given back (the next write is near).
+        given = (extra[0], extra[1])
+        files, size = files + extra[0], size + extra[1]
+        first = now if first is None else first
+        last = extra[2] if last is None else max(last, extra[2])
+    held = (
+        None
+        if first is None or last is None or (files == 0 and size == 0)
+        else HeldRoom(files, size, first, last)
+    )
+    before = _STORED_HELD.get(key)
+    after = (0, 0, 0.0) if held is None else (held.file_count, held.total_bytes, held.last_at)
+    # Until this update is stored, the row holds the room stored before or this, the lesser.
+    _STORED_HELD[key] = (
+        (holder, 0, 0, 0.0)
+        if before is None or before[0] != holder
+        else (
+            holder,
+            min(before[1], after[0]),
+            min(before[2], after[1]),
+            min(before[3], after[2]),
+        )
+    )
+    seq = ledger.next_seq()
+    _STORED_SEQ[key] = seq
+    unkept = _UNKEPT_AT.get(key)
+    counted = (
+        CountedFigures(
+            cached.started_wall,
+            max(cached.started_wall, cached.finished_wall),
+            cached.file_count,
+            cached.total_bytes,
+            ledger.by,
+        )
+        if cached.own_count
+        and cached.started_wall > 0
+        and (unkept is None or cached.started_wall > unkept)
+        else None
+    )
+    return LedgerUpdate(
+        key, counted, held, seq, ledger.token, given if held is not None else (0, 0)
+    )
+
+
+def _store_figures(
+    key: str, *, wait: bool = False, credit: tuple[int, int, int] | None = None
+) -> None:
+    """0.9.7: store this program's figures of ``key`` (``wait``: now, raising
+    ``RecoveryLedgerError`` when that fails, ``RecoveryLedgerNotWriting`` when this program is
+    not writing, ``RecoveryLedgerClosing`` when it is closing; else on the ledger's background
+    writer, which stores only while this program writes)."""
+
+    ledger = _ledger()
+    if ledger is None:
+        return
+    with _USAGE_CACHE_LOCK:
+        cached = _USAGE_CACHE.get(key)
+        if cached is None:
+            return
+        update = _ledger_update(key, cached, ledger, credit=credit)
+    try:
+        stored = ledger.write(update, wait=wait)
+    except Exception:
+        with _USAGE_CACHE_LOCK:
+            _STORED_HELD.pop(key, None)
+        raise
+    if stored and wait:
+        with _USAGE_CACHE_LOCK:
+            # Stored now: known held, unless an update made since may lower it when stored.
+            if _STORED_SEQ.get(key) == update.seq:
+                held = update.held
+                holder = _holder(ledger)
+                _STORED_HELD[key] = (
+                    (holder, 0, 0, 0.0)
+                    if held is None
+                    else (holder, held.file_count, held.total_bytes, held.last_at)
+                )
+
+
+def _holder(ledger: RecoveryLedger) -> str:
+    """0.9.7: whose room ``_STORED_HELD`` and ``_CREDIT_HELD`` know stored: this program's ledger,
+    since it last gave back the room it held beyond its writes (review fix)."""
+
+    return f"{ledger.token}:{ledger.given_back}"
+
+
+def _room_is_stored(key: str, ledger: RecoveryLedger, newest: float) -> bool:
+    """0.9.7: whether the stored figures hold this program's reservations already (under the
+    lock): no more than the room known stored for its ledger (not once it gave that room back or
+    is closing), and its newest reservation (made at ``newest``) not after that room ends.
+    Review fix (speed): told from what it held at its last update and what it reserved since,
+    without adding up every reservation."""
+
+    stored = _STORED_HELD.get(key)
+    if stored is None or stored[0] != _holder(ledger) or newest > stored[3] or ledger.closing:
+        return False
+    base = _OWN_AT_UPDATE.get(key)
+    added = _OWN_ADDED.get(key)
+    if base is None or added is None:
+        return False
+    return base[0] + added[0] <= stored[1] and base[1] + added[1] <= stored[2]
+
+
+def _credit(
+    file_count: int,
+    byte_count: int,
+    room: tuple[int | None, int | None] | None = None,
+    *,
+    writes: int = _HELD_CREDIT_WRITES,
+) -> tuple[int, int]:
+    """0.9.7: the room a stored reservation holds beyond itself (see ``_HELD_CREDIT_WRITES``):
+    ``writes`` more writes like it, at most the check's headroom share of each limit it enforces
+    (``room``; None: a limit it does not enforce). A reservation made without a check (``room``
+    None) holds at most the caps."""
+
+    if room is None:
+        return (
+            min(file_count * writes, _HELD_CREDIT_FILES),
+            min(byte_count * writes, _HELD_CREDIT_BYTES),
+        )
+    files_share, bytes_share = room
+    return (
+        file_count * writes if files_share is None else min(file_count * writes, files_share),
+        byte_count * writes if bytes_share is None else min(byte_count * writes, bytes_share),
+    )
+
+
+def _credit_writes(key: str, ledger: RecoveryLedger) -> int:
+    """0.9.7: how many writes the next stored room holds beyond its own (see
+    ``_HELD_CREDIT_GROWTH``; under no lock)."""
+
+    with _USAGE_CACHE_LOCK:
+        previous = _CREDIT_HELD.get(key)
+        if previous is None or previous[3] != _holder(ledger) or previous[2] <= _wall_clock():
+            return _HELD_CREDIT_WRITES
+        return min(previous[4] * _HELD_CREDIT_GROWTH, _HELD_CREDIT_MAX_WRITES)
+
+
+def _credit_room(
+    mode: str, maximum_file_count: int, maximum_bytes: int, headroom_percent: int
+) -> tuple[int | None, int | None]:
+    """0.9.7 (review fix): the headroom share of each limit ``mode`` enforces (None: none)."""
+
+    share = headroom_percent / 100.0
+    return (
+        int(maximum_file_count * share) if mode in {"file_count", "both"} else None,
+        int(maximum_bytes * share) if mode in {"disk_space", "both"} else None,
+    )
+
+
+def _unsaved_message(error: BaseException) -> str:
+    from beatneat.application.recovery_ledger import (
+        RecoveryLedgerClosing,
+        RecoveryLedgerNotWriting,
+    )
+
+    if isinstance(error, RecoveryLedgerClosing):
+        return str(error)
+    if isinstance(error, RecoveryLedgerNotWriting):
+        return (
+            "This program is not writing now (another BeatNeat program holds writing, or this "
+            "one is still getting ready to write), so the recovery folder's figures "
+            "could not count this write and it was not started. Try again in a moment."
+        )
+    return (
+        "The recovery folder's figures could not be saved just now (the database did not "
+        "answer), so this write was not started. Try again."
+    )
+
+
+def _not_counted(key: str, *, required: bool = True) -> None:
+    """0.9.7: a write is let through without its room stored (the limits are off in the window,
+    every check counts the folder itself, no figures here, or storing failed): the stored
+    figures stop counting as complete (no count that began before now is read or stored again).
+
+    Review fixes: while this program writes, ``required`` (a write that has not started) stores
+    the mark first and raises a transient :class:`RecoveryCapacityError` when the database did
+    not answer: the write must not start. A program that does not write keeps the mark in memory
+    until it takes writing, as in 0.9.6 (nothing is refused); one that is closing refuses
+    (``required``) or logs it. Otherwise a mark that cannot be stored now waits on the ledger's
+    background writer."""
+
+    now = _wall_clock()
+    with _USAGE_CACHE_LOCK:
+        _UNKEPT_AT[key] = max(now, _UNKEPT_AT.get(key, now))
+    ledger = _ledger()
+    if ledger is None:
+        return
+    try:
+        ledger.not_counted(key, at=now, required=required)
+    except Exception as error:
+        raise RecoveryCapacityError(_unsaved_message(error), transient=True) from error
 
 
 def recovery_disk_space(root: Path) -> tuple[int, int]:
@@ -792,6 +1284,9 @@ def assess_recovery_capacity(
     if background:
         stale_seconds = max(stale_seconds, FIGURES_ANSWER_MAX_SECONDS)
     if answer_from_figures and mode == "disabled":
+        if reserve and (planned_file_count or planned_bytes):
+            # 0.9.7: this write's room is counted nowhere: no stored count before it is read.
+            _not_counted(recovery_root_key(root))
         return _assessment_without_walk(
             root,
             maximum_file_count=maximum_file_count,
@@ -898,9 +1393,18 @@ def assess_recovery_capacity(
             ),
         )
     if cache_seconds > 0 and assessment.allowed and reserve:
-        order = _reserve(root, planned_file_count, planned_bytes)
+        order = _reserve(
+            root,
+            planned_file_count,
+            planned_bytes,
+            refuse_unstored=True,
+            credit_room=_credit_room(mode, maximum_file_count, maximum_bytes, headroom_percent),
+        )
         if order is not None and on_reserved is not None:
             on_reserved(order)
+    elif assessment.allowed and reserve and (planned_file_count or planned_bytes):
+        # 0.9.7: every check counts the folder itself: this write's room is counted nowhere.
+        _not_counted(recovery_root_key(root))
     return assessment
 
 
@@ -1467,15 +1971,19 @@ def _measured_recovery_usage(
             walk_finished=time.monotonic(),
         )
     key = recovery_root_key(root)
+    # 0.9.7: the stored figures (the newest count, the room the other programs hold).
+    _sync_stored_figures(key, force=refresh)
     if not refresh:
         now = time.monotonic()
         with _USAGE_CACHE_LOCK:
             cached = _USAGE_CACHE.get(key)
-            if cached is not None and 0 <= cached.age(now) < cache_seconds:
+            if cached is not None and not cached.stored and 0 <= cached.age(now) < cache_seconds:
                 return _reused(cached)
+            # 0.9.7: stored figures this program has not counted again are never fresh: they
+            # answer only with the headroom, up to the check's maximum age.
             stale = (
                 cached is not None
-                and stale_seconds > cache_seconds
+                and (stale_seconds > cache_seconds or (cached.stored and stale_seconds > 0))
                 and 0 <= cached.age(now) < stale_seconds
             )
         if stale and cached is not None:
@@ -1625,18 +2133,51 @@ def _wait_for_walk(
     looking at ``cancelled`` and reporting that walk's folder count between short slices."""
 
     deadline = time.monotonic() + timeout_seconds
-    while not in_flight.is_set():
-        if cancelled is not None and cancelled():
-            raise RecoveryUsageCancelled("The recovery usage measurement was cancelled.")
-        if progress is not None:
-            with _USAGE_CACHE_LOCK:
-                folders = _WALK_PROGRESS.get(key)
-            if folders is not None:
-                progress(folders)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return
-        in_flight.wait(min(_WAIT_POLL_SECONDS, remaining))
+    # 0.9.7: a check waiting here is said in ``recovery_usage_state`` ("Counting the recovery
+    # folder: 12,400 files so far"), so a program that asked another for a preview can show it.
+    with _USAGE_CACHE_LOCK:
+        _WAITING_CHECKS[key] = _WAITING_CHECKS.get(key, 0) + 1
+    try:
+        while not in_flight.is_set():
+            if cancelled is not None and cancelled():
+                raise RecoveryUsageCancelled("The recovery usage measurement was cancelled.")
+            if progress is not None:
+                with _USAGE_CACHE_LOCK:
+                    folders = _WALK_PROGRESS.get(key)
+                if folders is not None:
+                    progress(folders)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            in_flight.wait(min(_WAIT_POLL_SECONDS, remaining))
+    finally:
+        with _USAGE_CACHE_LOCK:
+            left = _WAITING_CHECKS.get(key, 1) - 1
+            if left > 0:
+                _WAITING_CHECKS[key] = left
+            else:
+                _WAITING_CHECKS.pop(key, None)
+
+
+def _waiting_status(key: str) -> str | None:
+    """0.9.7: what a check waiting for a count of ``key`` says (call under the lock); None when
+    none waits."""
+
+    if not _WAITING_CHECKS.get(key):
+        return None
+    files = _WALK_FILES.get(key)
+    if files is None:
+        return "Counting the recovery folder"
+    return f"Counting the recovery folder: {files:,} file{'' if files == 1 else 's'} so far"
+
+
+def recovery_wait_status(root: Path) -> str | None:
+    """0.9.7: "Counting the recovery folder: 12,400 files so far" while a capacity check of this
+    program waits for a count of ``root``; None when none waits (no I/O)."""
+
+    key = recovery_root_key(root)
+    with _USAGE_CACHE_LOCK:
+        return _waiting_status(key)
 
 
 def start_background_walk(
@@ -1733,9 +2274,12 @@ def warm_recovery_usage(
     of a job after an idle hour reads the walk's figures instead of waiting for a whole walk
     (a measured walk took 69.8 s). Nothing is started for a missing folder or a link.
     0.8.63: ``cancelled``, ``journal_mark`` and ``in_child_process`` as in
-    :func:`start_background_walk`."""
+    :func:`start_background_walk`. 0.9.7: the stored figures are read first, and figures read
+    from the store are counted again whatever their age (``reason`` ``stored``)."""
 
     key = learn_recovery_root(root)  # 0.8.62: any spelling of the folder shares its walk
+    # 0.9.7: the stored figures answer while the folder is counted again (always, after a start).
+    _sync_stored_figures(key, force=True)
     now = time.monotonic()
     with _USAGE_CACHE_LOCK:
         cached = _USAGE_CACHE.get(key)
@@ -1743,7 +2287,7 @@ def warm_recovery_usage(
     age = None if cached is None else round(cached.age(now), 1)
     if in_flight:
         return {"status": "walk_in_flight", "age_seconds": age}
-    if cached is not None and 0 <= cached.age(now) < refresh_seconds:
+    if cached is not None and not cached.stored and 0 <= cached.age(now) < refresh_seconds:
         return {"status": "fresh", "age_seconds": age}
     try:
         plain = root.is_dir() and not root.is_symlink() and not _is_reparse(root)
@@ -1761,7 +2305,7 @@ def warm_recovery_usage(
     return {
         "status": "started" if started else "walk_in_flight",
         "age_seconds": age,
-        "reason": "missing" if cached is None else "stale",
+        "reason": "missing" if cached is None else "stored" if cached.stored else "stale",
     }
 
 
@@ -1773,7 +2317,12 @@ def recovery_usage_state(root: Path | None = None) -> list[dict[str, object]]:
     now = time.monotonic()
     wanted = None if root is None else recovery_root_key(root)
     with _USAGE_CACHE_LOCK:
-        keys = sorted(set(_USAGE_CACHE) | set(_WALKS_IN_FLIGHT) | set(_BACKGROUND_WALKS))
+        keys = sorted(
+            set(_USAGE_CACHE)
+            | set(_WALKS_IN_FLIGHT)
+            | set(_BACKGROUND_WALKS)
+            | {key for key, count in _WAITING_CHECKS.items() if count}
+        )
         states: list[dict[str, object]] = []
         for key in keys:
             if wanted is not None and key != wanted:
@@ -1793,6 +2342,15 @@ def recovery_usage_state(root: Path | None = None) -> list[dict[str, object]]:
                     else round(cached.walk_finished - cached.walk_started, 1),
                     "reserved_files": reserved_files,
                     "reserved_bytes": reserved_bytes,
+                    # 0.9.7: figures read from the stored ones, not counted again here yet;
+                    # what the other programs hold since their count (in the reserved figures);
+                    # and the checks waiting for a count now, said in plain words.
+                    "stored": cached is not None and cached.stored,
+                    "other_programs": None
+                    if cached is None
+                    else {"files": cached.others[0], "bytes": cached.others[1]},
+                    "waiting_checks": _WAITING_CHECKS.get(key, 0),
+                    "status": _waiting_status(key),
                     "walk_in_flight": key in _WALKS_IN_FLIGHT,
                     # 0.8.63: what a walk in flight has counted so far (None before it reports).
                     "counted_so_far": (
@@ -1849,28 +2407,28 @@ def _walk_and_cache(
 
     mark = _mark_now(journal_mark)
     walk_started = time.monotonic()
+    started_wall = _wall_clock()
     with _USAGE_CACHE_LOCK:
         walk_order = _RESERVATION_ORDER[0]
     file_count, total_bytes = _recovery_usage(root) if cancelled is None else _walk(root, cancelled)
     with _USAGE_CACHE_LOCK:
         previous = _USAGE_CACHE.get(key)
+        if previous is not None and not previous.stored and previous.walk_started > walk_started:
+            # 0.9.7: a count that began later is here already (another program's, read from
+            # the stored figures): it stands, with what was allowed since it began.
+            return _fresh(previous)
         # An action allowed while this walk ran may or may not be in its figures: keep it.
-        carried = (
-            []
-            if previous is None
-            else [entry for entry in previous.reservations if entry[0] > walk_order]
-        )
-        walk_finished = time.monotonic()
-        _USAGE_CACHE[key] = _CachedUsage(
-            walk_started,
-            file_count,
-            total_bytes,
-            carried,
-            walk_finished=walk_finished,
+        entry = _USAGE_CACHE[key] = _counted_entry(
+            previous,
+            walk_started=walk_started,
+            walk_order=walk_order,
+            file_count=file_count,
+            total_bytes=total_bytes,
             journal_mark=mark,
+            started_wall=started_wall,
         )
-        reserved_files = sum(files for _when, files, _bytes in carried)
-        reserved_bytes = sum(size for _when, _files, size in carried)
+        reserved_files, reserved_bytes = entry.reserved()
+    _store_figures(key)
     return _MeasuredUsage(
         file_count,
         total_bytes,
@@ -1878,7 +2436,7 @@ def _walk_and_cache(
         reserved_files,
         reserved_bytes,
         walk_started,
-        walk_finished=walk_finished,
+        walk_finished=entry.walk_finished,
     )
 
 
@@ -1906,18 +2464,67 @@ def _report_usage(root: Path, max_age_seconds: float, *, refresh: bool) -> _Meas
     )
 
 
-def _reserve(root: Path, file_count: int, byte_count: int) -> int | None:
-    """Reserve an allowed action's files and bytes; 0.8.63: its order (None: nothing reserved)."""
+def _reserve(
+    root: Path,
+    file_count: int,
+    byte_count: int,
+    *,
+    refuse_unstored: bool = False,
+    credit_room: tuple[int | None, int | None] | None = None,
+) -> int | None:
+    """Reserve an allowed action's files and bytes; 0.8.63: its order (None: nothing reserved).
+
+    0.9.7: the room is stored before this returns (``application/recovery_ledger``), so a
+    program that starts later counts it, with more held for the next writes (``_credit``, at
+    most ``credit_room``). When the room cannot be stored, the stored figures are marked as not
+    counting it; when even that fails, ``refuse_unstored`` (an allowed check: its write has not
+    started) gives the room back and raises a transient :class:`RecoveryCapacityError`.
+
+    Review fixes: a program that does not write holds the room in memory only, as in 0.9.6 (no
+    store, no take of the lease, no refusal: the window's Rename checks before it hands the
+    rename to the server); its ledger stores it, or marks the figures, when it takes writing,
+    before its writes are admitted. A program that is closing stores nothing more: its writes'
+    room is refused (``refuse_unstored``) or logged, never taken as stored."""
 
     if file_count == 0 and byte_count == 0:
         return None
+    key = recovery_root_key(root)
+    ledger = _ledger()
+    if ledger is not None:
+        _follow_clock()
     with _USAGE_CACHE_LOCK:
-        cached = _USAGE_CACHE.get(recovery_root_key(root))
-        if cached is None:
-            return None
-        _RESERVATION_ORDER[0] += 1
-        cached.reservations.append((_RESERVATION_ORDER[0], file_count, byte_count))
-        return _RESERVATION_ORDER[0]
+        cached = _USAGE_CACHE.get(key)
+        if cached is not None:
+            _RESERVATION_ORDER[0] += 1
+            order = _RESERVATION_ORDER[0]
+            cached.reservations.append((order, file_count, byte_count))
+            made = _RESERVATION_WALL[order] = _wall_clock()
+            added = _OWN_ADDED.get(key)
+            if added is not None:
+                added[0] += file_count
+                added[1] += byte_count
+            # 0.9.7: within the room the stored figures already hold for this program.
+            covered = ledger is None or _room_is_stored(key, ledger, made)
+    if cached is None:
+        # 0.9.7: nothing here to count it against: never stored as counted.
+        _not_counted(key, required=refuse_unstored)
+        return None
+    if covered or ledger is None:
+        return order
+    if not ledger.closing and not ledger.writing():
+        _store_figures(key)  # waits in memory until this program takes writing
+        return order
+    try:
+        writes = _credit_writes(key, ledger)
+        files, size = _credit(file_count, byte_count, credit_room, writes=writes)
+        _store_figures(key, wait=True, credit=(files, size, writes))
+    except Exception as error:  # the ledger's: closing, or the database did not answer
+        try:
+            _not_counted(key, required=refuse_unstored)
+        except RecoveryCapacityError:
+            release_recovery_reservation(root, order)
+            raise RecoveryCapacityError(_unsaved_message(error), transient=True) from error
+    return order
 
 
 def release_recovery_reservation(root: Path, order: int) -> bool:
@@ -1925,14 +2532,20 @@ def release_recovery_reservation(root: Path, order: int) -> bool:
     action has not run: the re-check just before a confirmed write releases its preflight's, so
     the write is not counted twice, and reserves again when it is allowed. True when found."""
 
+    key = recovery_root_key(root)
     with _USAGE_CACHE_LOCK:
-        cached = _USAGE_CACHE.get(recovery_root_key(root))
+        cached = _USAGE_CACHE.get(key)
         if cached is None:
             return False
         kept = [entry for entry in cached.reservations if entry[0] != order]
         found = len(kept) != len(cached.reservations)
         cached.reservations[:] = kept
-        return found
+        if found and not any(entry[0] == order for entry in kept):
+            _RESERVATION_WALL.pop(order, None)
+    if found:
+        # 0.9.7: given back: stored soon (until then the stored room is only larger).
+        _store_figures(key)
+    return found
 
 
 def split_recovery_reservation(
@@ -1944,8 +2557,9 @@ def split_recovery_reservation(
     put-back conversion leaves). The parts keep the reservation's place among the others (a walk
     that began before it carries them). () when the reservation is no longer there."""
 
+    key = recovery_root_key(root)
     with _USAGE_CACHE_LOCK:
-        cached = _USAGE_CACHE.get(recovery_root_key(root))
+        cached = _USAGE_CACHE.get(key)
         if cached is None:
             return ()
         index = next(
@@ -1954,6 +2568,7 @@ def split_recovery_reservation(
         if index is None:
             return ()
         first = cached.reservations[index][0]
+        made = _RESERVATION_WALL.get(first)
         orders: list[int] = []
         entries: list[tuple[int, int, int]] = []
         for number, (files, size) in enumerate(parts):
@@ -1964,8 +2579,12 @@ def split_recovery_reservation(
             part_order = first if not number else _RESERVATION_ORDER[0]
             orders.append(part_order)
             entries.append((part_order, files, size))
+            if made is not None:
+                _RESERVATION_WALL[part_order] = made  # 0.9.7: when the room was first held
         cached.reservations[index : index + 1] = entries
-        return tuple(orders)
+    # 0.9.7: the parts hold what the reservation held (stored soon, should they not add up).
+    _store_figures(key)
+    return tuple(orders)
 
 
 def reserve_recovery_space(root: Path, file_count: int, byte_count: int) -> int | None:
@@ -1990,15 +2609,52 @@ def recovery_figures_walk(root: Path) -> tuple[float, float, tuple[int, ...] | N
 
 def clear_recovery_usage_cache() -> None:
     """Forget cached tree measurements (after bulk recovery pruning or in tests). 0.8.62: and the
-    spellings learned (each is looked up again once)."""
+    spellings learned (each is looked up again once).
+
+    0.9.7: the next check reads the stored figures, as after a restart: this program then holds
+    room as a new one (``RecoveryLedger.renew_token``), so the room it stored before stays
+    counted until a count that began later replaces it."""
 
     with _USAGE_CACHE_LOCK:
         _USAGE_CACHE.clear()
         _BACKGROUND_FAILURES.clear()
+        _RESERVATION_WALL.clear()
+        _UNKEPT_AT.clear()
+        _STORED_HELD.clear()
+        _STORED_SEQ.clear()
+        _OWN_AT_UPDATE.clear()
+        _OWN_ADDED.clear()
+        _CREDIT_HELD.clear()
+        _LAST_SYNC.clear()
+        _CLOCK_OFFSET[0] = None
     with _ALIAS_LOCK:
         _ROOT_ALIASES.clear()
         _ROOT_IDENTITIES.clear()
         _LEARNED_SPELLINGS.clear()
+    ledger = _ledger()
+    if ledger is not None:
+        ledger.renew_token()
+
+
+def count_recovery_removal(
+    root: Path, file_count: int, byte_count: int, *, started_wall: float
+) -> None:
+    """0.9.7: BeatNeat removed ``file_count`` files (``byte_count`` bytes) from the recovery
+    folder ``root`` in an action that began at ``started_wall`` (``time.time()``): the stored
+    count says so when it ended before then (a count that overlapped the removal may hold some
+    of them and stays as it is). Only ever lower is stored; this program's own figures stay as
+    they are until its next count (higher figures only wait sooner).
+
+    Nothing is lowered for a folder at the root of its drive or share: a network share's own
+    recycle bin may keep the removed files inside it."""
+
+    ledger = _ledger()
+    if ledger is None or (file_count <= 0 and byte_count <= 0):
+        return
+    whole = root.absolute()
+    if whole.parent == whole:
+        return
+    ledger.removed(recovery_root_key(root), file_count, byte_count, started_at=started_wall)
 
 
 def _recovery_usage(root: Path) -> tuple[int, int]:

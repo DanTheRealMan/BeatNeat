@@ -330,6 +330,7 @@ from beatneat.ui.shell_banners import BannerAction
 from beatneat.ui.song_artists import song_artist_details, song_artist_summary
 from beatneat.ui.window_jobs import JobController, JobControls, WindowJob
 from beatneat.ui.window_text import safe_status_error
+from beatneat.ui.write_access_question import SameClick
 from beatneat.ui.write_confirmation import (
     ChangeRow,
     WriteConfirmationSpec,
@@ -1229,9 +1230,17 @@ class ReviewApplyController(JobController):
         )
         self._file_workflow_operation_id = None
 
-    def _refused(self, done: str, verb: str) -> bool:
+    def _refused(
+        self,
+        done: str,
+        verb: str,
+        *,
+        ask: bool = False,
+        retry: Callable[[], None] | None = None,
+    ) -> bool:
         """0.8.x (unreleased, part X5): refuse an Apply before it starts while this window may
-        not write, and say why, in Review's status line, the window's and the banner."""
+        not write, and say why, in Review's status line, the window's and the banner. 0.9.7: at
+        a click (``ask`` or ``retry``) it also asks whether to switch to writing."""
 
         status = self._window.review_page.review_action_status
 
@@ -1239,7 +1248,9 @@ class ReviewApplyController(JobController):
             status.setText(review_status_words(text))
             status.setToolTip(text)
 
-        if not self._window.writer_lease_controller.refuse_review_change(done, verb, show):
+        if not self._window.writer_lease_controller.refuse_review_change(
+            done, verb, show, ask=ask, retry=retry
+        ):
             return False
         self._window.review_queue_controller.clear_review_continuation()
         return True
@@ -2098,7 +2109,15 @@ class ReviewApplyController(JobController):
         if self._window.writer_lease_controller.tool_server_holder() is not None:
             self._apply_on_server()
             return
-        if self._refused("Not applied", "apply"):
+        if self._refused(
+            "Not applied",
+            "apply",
+            retry=SameClick(
+                self.apply_selected_file_changes,
+                self._window.review_approvals_controller.selected_review_targets,
+                "Apply",
+            ),
+        ):
             return
         if self._window._pending_bundled_artwork_source is not None:
             targets = self._window.review_approvals_controller.selected_review_targets()
@@ -2897,9 +2916,10 @@ class ReviewApplyController(JobController):
         if self._window.writer_lease_controller.tool_server_holder() is not None:
             self._apply_approved_paths_on_server((path,), remaining, "selected")
             return
-        if self._refused("Not applied", "apply") or self._window._background_processing_conflicts(
-            (path,)
-        ):
+        # The rest of an Approve & Apply the user clicked: a read-only refusal asks.
+        if self._refused(
+            "Not applied", "apply", ask=True
+        ) or self._window._background_processing_conflicts((path,)):
             return
         self._prepare_review_file_apply(
             path,
@@ -3282,7 +3302,18 @@ class ReviewApplyController(JobController):
         if self._window.writer_lease_controller.tool_server_holder() is not None:
             self._apply_approved_paths_on_server(paths, visible_approvals, scope)
             return
-        if self._refused("Not applied", "apply"):
+
+        def again() -> None:
+            self.start_bulk_apply(
+                paths,
+                reduced_group=reduced_group,
+                scope=scope,
+                visible_approvals=visible_approvals,
+            )
+
+        # 0.9.7: asked at a click; a queued Apply only says why.
+        direct = preview_entry is None and not queued_approvals
+        if self._refused("Not applied", "apply", retry=again if direct else None):
             return
         if preview_entry is None and self._window._background_processing_conflicts(paths):
             self._window.review_queue_controller.clear_review_continuation()
@@ -4342,6 +4373,9 @@ class ReviewApplyController(JobController):
         menu = self._window.track_menu_controller
         if reason := menu.server_change_blocker("files"):
             page.review_action_status.setText(reason)
+            self._window.writer_lease_controller.ask_to_write(
+                "undo the Apply", retry=lambda: self._undo_bulk_receipt(receipt)
+            )
             return
         lease = self._window.writer_lease_controller
         holder = lease.tool_server_holder()
@@ -4492,6 +4526,9 @@ class ReviewApplyController(JobController):
         menu = self._window.track_menu_controller
         if reason := menu.server_change_blocker("files"):
             self._window.review_page.review_action_status.setText(reason)
+            self._window.writer_lease_controller.ask_to_write(
+                "undo the Apply", retry=lambda: self._undo_file_receipt(receipt)
+            )
             return
         lease = self._window.writer_lease_controller
         holder = lease.tool_server_holder()
@@ -5252,7 +5289,7 @@ class ReviewApplyController(JobController):
             page.review_action_status.setText(words.SAFE_MODE())
             return False
         window = self._window
-        if self._refused("Not applied", "apply"):
+        if self._refused("Not applied", "apply", ask=True):
             return False
         if window._has_active_job(ignore_automatic_plex=True):
             ignore_plex = window.plex_sync_controller.automatic_followup_running
@@ -5285,7 +5322,7 @@ class ReviewApplyController(JobController):
             ),
         ):
             return False
-        if self._window._safe_mode or self._refused("Not applied", "apply"):
+        if self._window._safe_mode or self._refused("Not applied", "apply", ask=True):
             return False
         service = self._window._automation_service_for_window()
 
@@ -5784,7 +5821,8 @@ class ReviewApplyController(JobController):
             if options != queued.choices[5]:
                 self._mark_queued_apply_refusal(paths, _QUEUED_REVIEW_CHANGED)
                 return
-        if self._refused("Not applied", "apply"):
+        # A queued Apply starts later, not at a click: it only says why (0.9.7).
+        if self._refused("Not applied", "apply", ask=False):
             return
         prepare, confirmed = queued.prepare, queued.confirmed
         if prepare is None or confirmed is None:

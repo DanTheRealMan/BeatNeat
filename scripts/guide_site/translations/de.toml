@@ -490,7 +490,7 @@ führt die markierten Einträge unter `marked_resolved` auf.
 '''
 
 [sections."recovery.interrupted-writes"]
-source_sha256 = "3b4678e1f79a32fd29c1afb6899971be6857d748fe9e147ab3fe86e28f0e12cf"
+source_sha256 = "ec2a78500770de243f1bb17dca58e390bc7ab9049c5453a726acbc91af7d4640"
 approved = false
 parts = 2
 continued_list = true
@@ -502,7 +502,7 @@ parts = 2
 continued_list = false
 
 [sections."recovery.current-backup-usage"]
-source_sha256 = "df3eebcd1b01eebb17e51484619fe5645b87f32bd9690227349afc159d646e9c"
+source_sha256 = "82ac048c18c159ecf345bf80808b3772382025c221c8a960b7b38a52f992a047"
 approved = false
 text = '''
 ## Aktuelle Speicherbelegung durch Sicherungen
@@ -527,6 +527,15 @@ Dateien, die Gesamtgröße in Bytes und den freien Platz auf dem Sicherungslaufw
     „Abbrechen…“ beenden Sie die Wartezeit.
   - Wenn Sie das Fenster schließen oder ein Update startet, endet die Zählung („Zählung gestoppt“).
     Beim nächsten Aufruf zählt BeatNeat erneut.
+- Seit 0.9.7 speichert BeatNeat das letzte Ergebnis in der Bibliotheksdatenbank. Nach
+  einem Neustart, einem Update oder einer Übernahme des Schreibzugriffs antworten
+  „Anwenden“ und die Vorschau sofort mit diesen Werten. Der Ordner wird dabei im
+  Hintergrund neu gezählt.
+  - Das gilt nur, solange der Schreibvorgang deutlich unter Ihren Grenzwerten bleibt
+    (Reserve der Speicherbelegung, standardmäßig 10 %). Näher an einem Grenzwert wartet
+    die Prüfung auf die Zählung.
+  - Eine Vorschau auf dem Automatisierungsserver zeigt das dann an:
+    „Wiederherstellungsordner wird gezählt… bisher 12.400 Dateien · 2.000 Ordner“.
 - Ändern Sie einen Grenzwert, bewertet BeatNeat das letzte Ergebnis sofort neu. Beim
   nächsten Aufruf bleibt es erhalten, wenn inzwischen nichts protokolliert wurde. BeatNeat
   durchsucht den Ordner erneut, wenn sich der Ordner geändert hat, seit der letzten
@@ -4304,7 +4313,7 @@ Ordner für einzelne CDs wie `CD1` bleiben bestehen. Bei einem Muster ohne die n
 '''
 
 [sections."review.long-names-and-taken-names"]
-source_sha256 = "adb8234baf7ffe8f533e3e8febaeb9fef7d886912147210849e6dd2240e16647"
+source_sha256 = "f2e29c1db12878d5957d051007392a039b0f0aa0cce933ae67180bc32b8c5901"
 approved = false
 parts = 4
 continued_list = false

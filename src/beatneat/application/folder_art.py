@@ -104,6 +104,10 @@ class FolderArtError(RuntimeError):
     """A folder-art quarantine or restore could not be proven safe."""
 
 
+class NoLibraryRootError(ValueError):
+    """A whole-library folder-art audit found no available library root to walk."""
+
+
 @dataclass(frozen=True, slots=True)
 class FolderArtFile:
     """One folder-level image Plex or Windows Media Player shows as album art."""

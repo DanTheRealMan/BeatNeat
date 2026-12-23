@@ -581,6 +581,35 @@ class OperationRunRepository:
         ).rowcount
         return bool(changed)
 
+    def request_full_speed(self, run_id: str, *, operation: str, now: str | None = None) -> bool:
+        """0.9.7: a person's request, from any process, that the queued or running run
+        ``run_id`` of ``operation`` (the background BPM, key and mood tag read) go on at full
+        speed: ``_full_speed`` in its stored arguments, read by the process that runs it between
+        chunks (and kept by its Continue). False when it is no longer queued or running."""
+
+        changed = self._connection.execute(
+            text(
+                "UPDATE operation_runs SET arguments_document = "
+                "json_set(arguments_document, '$._full_speed', json('true')), updated_at = :now "
+                "WHERE run_id = :run_id AND operation = :operation "
+                "AND status IN ('queued', 'running')"
+            ),
+            {"run_id": run_id, "operation": operation, "now": now or utc_now()},
+        ).rowcount
+        return bool(changed)
+
+    def full_speed_requested(self, run_id: str) -> bool:
+        """0.9.7: whether :meth:`request_full_speed` was asked for ``run_id``."""
+
+        value = self._connection.execute(
+            text(
+                "SELECT json_type(arguments_document, '$._full_speed') FROM operation_runs "
+                "WHERE run_id = :run_id"
+            ),
+            {"run_id": run_id},
+        ).scalar()
+        return value == "true"
+
     def take_schedule_pause(
         self, run_id: str, *, segment: int, segments: Any, now: str | None = None
     ) -> bool:
@@ -677,6 +706,37 @@ class OperationRunRepository:
         if found is None:
             return None
         return str(found[0]), found[1] == run_id
+
+    def _continued(self, runs: Sequence[tuple[str, str, int]]) -> set[str]:
+        """The runs among ``(run_id, operation, rowid)`` that a later run of the same operation
+        continued (as ``_continuation``), found in one scan from the earliest of them."""
+
+        if not runs:
+            return set()
+        found = self._connection.execute(
+            text(
+                "SELECT json_extract(progress_document, '$.resumed_from'), operation, rowid "
+                "FROM operation_runs NOT INDEXED WHERE rowid > :first "
+                "AND operation IN :operations "
+                "AND json_extract(progress_document, '$.resumed_from') IN :run_ids"
+            ).bindparams(
+                bindparam("operations", expanding=True), bindparam("run_ids", expanding=True)
+            ),
+            {
+                "first": min(rowid for _, _, rowid in runs),
+                "operations": sorted({operation for _, operation, _ in runs}),
+                "run_ids": [run_id for run_id, _, _ in runs],
+            },
+        ).all()
+        latest: dict[tuple[str, str], int] = {}
+        for origin, operation, rowid in found:
+            key = (str(origin), str(operation))
+            latest[key] = max(latest.get(key, 0), int(rowid))
+        return {
+            run_id
+            for run_id, operation, rowid in runs
+            if latest.get((run_id, operation), 0) > rowid
+        }
 
     def request_control(
         self,
@@ -1116,44 +1176,59 @@ class OperationRunRepository:
             params["since"] = interrupted_since
         sql = (
             "SELECT run_id, operation, status, progress_document, updated_at, transport, "
-            "control, stop_reason, owner, owner_process_id, pause_origin "
+            "control, stop_reason, owner, owner_process_id, pause_origin, rowid "
             "FROM operation_runs WHERE status IN ('running', 'queued', 'paused')"
             f"{interrupted} ORDER BY updated_at DESC, run_id LIMIT 24"  # nosec B608 # fixed clause
         )
-        rows = self._connection.execute(text(sql), params)
+        rows = self._connection.execute(text(sql), params).all()
+        listed: list[tuple[Any, str]] = []
+        certain = 0  # rows that are cards whatever the continuations say
+        for row in rows:
+            if certain == 12:
+                break  # twelve cards are certain: no later row can show
+            shown = str(row.status)
+            if shown in ACTIVE_STATUSES:
+                holder = str(row.owner or "").split(":")[0]
+                ended = (
+                    interrupted_since is not None
+                    and process_exists is not None
+                    and host is not None
+                    and type(row.owner_process_id) is int
+                    and row.owner_process_id > 0
+                    and holder.casefold() == host.casefold()
+                    and not process_exists(row.owner_process_id)
+                )
+                if ended:
+                    if row.control == "cancel":
+                        continue
+                    shown = "interrupted"
+                elif row.transport not in SERVER_TRANSPORTS:
+                    continue
+            listed.append((row, shown))
+            certain += shown != "interrupted"
+        continued = self._continued(
+            [
+                (row.run_id, row.operation, row.rowid)
+                for row, shown in listed
+                if shown == "interrupted"
+            ]
+        )
         cards: list[RunCard] = []
         for (
             run_id,
             operation,
-            status,
+            _status,
             raw_progress,
             updated_at,
             transport,
             control,
             stop_reason,
-            owner,
-            owner_process_id,
+            _owner,
+            _owner_process_id,
             stored_origin,
-        ) in rows:
-            shown = str(status)
-            if shown in ACTIVE_STATUSES:
-                holder = str(owner or "").split(":")[0]
-                ended = (
-                    interrupted_since is not None
-                    and process_exists is not None
-                    and host is not None
-                    and type(owner_process_id) is int
-                    and owner_process_id > 0
-                    and holder.casefold() == host.casefold()
-                    and not process_exists(owner_process_id)
-                )
-                if ended:
-                    if control == "cancel":
-                        continue
-                    shown = "interrupted"
-                elif transport not in SERVER_TRANSPORTS:
-                    continue
-            if shown == "interrupted" and self._continuation(operation, run_id) is not None:
+            _rowid,
+        ), shown in listed:
+            if shown == "interrupted" and run_id in continued:
                 continue
             cards.append(
                 _card(

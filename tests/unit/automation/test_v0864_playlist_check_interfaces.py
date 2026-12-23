@@ -211,8 +211,9 @@ class _FakeService:
         self.settings = settings
         self.writes = 0
         self.runs = 0
-        self.activity = SimpleNamespace(writes_in_flight=lambda: self.writes)
-        self.operation_runs = SimpleNamespace(live_run_count=lambda: self.runs)
+        # 0.9.7: the check asks without the background tag read (include_background=False).
+        self.activity = SimpleNamespace(writes_in_flight=lambda **_options: self.writes)
+        self.operation_runs = SimpleNamespace(live_run_count=lambda **_options: self.runs)
         self.writer_readiness = SimpleNamespace(draining=False)
         self.paths = SimpleNamespace(data_dir=tmp_path / "data")
 

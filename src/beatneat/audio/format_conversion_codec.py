@@ -21,6 +21,7 @@ from beatneat.audio.lossless_codec import (
     LOCAL_AUDIO_INPUT_OPTIONS,
     AudioStreamFacts,
     FfmpegCodec,
+    LosslessCodecCancelled,
     LosslessCodecError,
     StreamingRunner,
     run_streaming,
@@ -106,7 +107,7 @@ class FormatConversionCodec:
             is_cancelled=is_cancelled,
         )
         if completed.cancelled:
-            raise LosslessCodecError("The conversion was cancelled.")
+            raise LosslessCodecCancelled("The conversion was cancelled.")
         if completed.timed_out:
             raise LosslessCodecError("FFmpeg did not finish within the conversion time limit.")
         if completed.returncode or completed.stderr:

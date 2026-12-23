@@ -248,9 +248,14 @@ class CoverFactsDialog(QDialog):
         parent: QWidget | None = None,
         embedded: bool = False,
         read: CoverFactsRead | None = None,
+        start_blocked: Callable[[Callable[[], None]], bool] | None = None,
     ) -> None:
         super().__init__(parent)
         self._embedded = embedded
+        # 0.9.7: while another program writes, the window opens and shows the coverage; Start
+        # and Continue ask whether to switch to writing when neither this window nor the
+        # automation server can read (``WriterLeaseController.refuse_without_server``).
+        self._start_blocked = start_blocked
         if embedded:
             self.setWindowFlags(Qt.WindowType.Widget)
         self.setObjectName("coverFactsDialog")
@@ -423,6 +428,8 @@ class CoverFactsDialog(QDialog):
         if self.running:
             self.status_label.setText(words.COVERS_FACTS_WAIT())
             return False
+        if self._start_blocked is not None and self._start_blocked(lambda: self._start_again()):
+            return False
         self._finished = False
         started = self._job.start_or_continue(self, {})
         if started:
@@ -432,12 +439,17 @@ class CoverFactsDialog(QDialog):
         self._update_buttons()
         return started
 
+    def _start_again(self) -> None:
+        self.start()
+
     def toggle_pause(self) -> None:
         """Pause a running read, or Continue a paused one (the same button)."""
 
         if self._closed:
             return
         if self.paused:
+            if self._start_blocked is not None and self._start_blocked(self.toggle_pause):
+                return
             if self._job.resume():
                 self.status_label.setText(words.COVERS_FACTS_RESUME())
         elif self.running:

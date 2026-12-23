@@ -63,6 +63,8 @@ if TYPE_CHECKING:
 
 
 PLAYLIST_TAG_JOB = "plex.playlists.tags.read"
+# 0.9.7: the ID a preview of unsaved rules plans with (never stored, never returned).
+_UNSAVED_RECIPE_ID = "0" * 32
 
 
 def _ignore_progress(_message: str) -> None:
@@ -214,12 +216,40 @@ class PlexPlaylistRecipes:
 
     def preview(
         self,
-        recipe_id: str,
+        recipe_id: str | None = None,
         *,
+        recipe: dict[str, Any] | None = None,
         progress: Callable[[str], None] = _ignore_progress,
         begin_write: Callable[[str], bool] = _write_directly,
     ) -> dict[str, Any]:
+        """The saved recipe's preview with its one-use confirmation, or (0.9.7) a look at the
+        editor's unsaved ``recipe``: the same orders and counts, with nothing saved and no
+        confirmation (Apply needs the saved recipe's own preview). With both, ``recipe`` holds
+        unsaved edits of the saved recipe ``recipe_id``, planned as that recipe (its playlist
+        file is its own last verified output)."""
+
         progress("Preparing the playlist preview.")
+        if recipe is not None:
+            return self._preview_unsaved(PlaylistRecipeInput.model_validate(recipe), recipe_id)
+        if recipe_id is None:
+            raise ValueError("Preview a saved recipe ID, unsaved rules, or both.")
+        return self._preview_saved(recipe_id, begin_write)
+
+    def _preview_unsaved(self, data: PlaylistRecipeInput, recipe_id: str | None) -> dict[str, Any]:
+        """0.9.7: read only. Nothing is stored, so nothing can be confirmed from it."""
+
+        if recipe_id is not None:
+            self.recipes.get(recipe_id)  # the saved recipe being edited
+        # Without a saved recipe, a placeholder ID the file plan accepts; no recipe or preview
+        # row is written for either.
+        draft = SavedPlaylistRecipe(recipe_id or _UNSAVED_RECIPE_ID, data, data.model_dump_json())
+        if data.file_path is not None:
+            report = self.file_recipes.look(draft)
+        else:
+            report = self._plan(draft.recipe_id, recipe=draft).report
+        return {**report, "recipe_id": recipe_id, "unsaved": True, "confirmation_id": None}
+
+    def _preview_saved(self, recipe_id: str, begin_write: Callable[[str], bool]) -> dict[str, Any]:
         recipe = self.recipes.get(recipe_id)
         if recipe.data.file_path is not None:
             return self.file_recipes.preview(recipe, begin_write)

@@ -165,7 +165,7 @@ Then:
 | Schema head | `0197_decode_generation` (165 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
 | Settings-profile schema | `mp3-cleaner-settings-profile-v113` | `application/settings_profile.PROFILE_SCHEMA` |
 | Deep Research resolver | `42-identification-fixes` | `application/deep_research_service.DEEP_RESEARCH_RESOLVER_VERSION` |
-| Automation operations | 609 catalog entries | `automation/service._CAPABILITIES` |
+| Automation operations | 612 catalog entries | `automation/service._CAPABILITIES` |
 | Minimum SQLite | 3.37.2 | `db/sqlite_library.MINIMUM_SQLITE_VERSION` |
 
 Query Git and GitHub for the current commit, tree, CI runs, tags, releases and issues; do not infer
@@ -714,6 +714,11 @@ into the verified Apply plan. The raw spreadsheet stays outside the operation-ru
   is shorter, leave room for a vertical scrollbar before returning to the taller layout.
 - Path selections are matched by path keys (`filesystem/path_identity`), never through
   `Path.resolve()`: on Windows `resolve()` turns a mapped drive into its UNC path.
+- Decide on an error by its kind, never by words in its message. Raise a subclass (for example
+  `EmbeddedPictureRefused`, `LosslessCodecCancelled`, `NoLibraryRootError`), set a field
+  (`LibraryProcessingProgress.kind`) or send a header (`X-BeatNeat-Error`). For SQLite errors use
+  `db.sqlite_library.sqlite_error_is` with the result code. It falls back to SQLite's exact
+  sentence only for an error that carries no code, because BeatNeat does not control that text.
 - Short version tags in code comments (`# 0.7.85: ...`) are code history and may stay; user-visible
   strings and documentation describe current behavior without version narratives.
 
@@ -1605,6 +1610,50 @@ through `AlbumChoicePolicy.evidence_stamp`; `audio-quality-v1`
 `DISCOVERY_RULES_VERSION` 2 (`ScanRules`).
 
 </details>
+
+### Playlist recipe previews and the BPM, key and mood facts
+
+`automation/plex_playlist_recipes.py` previews a saved recipe by `recipe_id` and issues its
+one-use confirmation. Given `recipe`, it plans the same report from the unsaved document and
+returns `unsaved: true` with no confirmation. With `recipe_id` too, the document is the
+editor's unsaved edits of that recipe and is planned under its ID, so a playlist file the recipe
+wrote stays its last verified output. Without one, a placeholder ID is used. That path writes no
+row: no recipe, no preview and no playlist file event. Apply still needs a saved recipe's own
+preview.
+
+Rules on BPM, key or mood read `inventory_records.playlist_audio_ready` and its three columns.
+
+- The scan's inspector (`application/playlist_audio_facts.inspect_with_playlist_tags`) fills
+  them for every file it reads.
+- WAV, AIFF, MP2 and DSF keep their tags in an ID3 chunk: their TBPM, TKEY and TMOO frames are
+  read (never written). For WAV, AIFF, DSF and DFF the scan takes them from the inspection's own
+  tag read (`InspectionResult.musical_tag_values`, `audio/embedded_id3_media`), so each file is
+  opened once; the tag read uses `audio/tag_preservation.capture`.
+- Any other format without a native musical tag reader gets empty facts and is ready, so the
+  matcher's measured fallback (`db/genre_history_expressions`) applies to it.
+- `automation/playlist_tag_catch_up.py` looks every five minutes in the writer (the desktop's
+  `ui/app.start_playlist_tag_catch_up`, the server's `start_update_scheduler`). Like the
+  overnight measurement's look, it is admitted under a `WriterPermit`, fenced, and continues a
+  run with the segment and stop reason it saw. It marks a run left by a program that ended
+  interrupted first (`reconcile_stale_runs`), so it never follows a dead run.
+- `automation/plex_playlist_tag_reads.py` reads in chunks. A missing file whose Library folder
+  does not answer pauses the run as `source_unreachable`, uncounted. A song it could not read
+  is remembered by identity in `playlist-tag-reads.json` (data folder) for a week; the
+  background read skips those songs, and the look starts only for songs not tried.
+- The background read (`_scheduled_by` `playlist_tag_catch_up`) uses at most two file reads at
+  once and waits between chunks while other work runs, at most five minutes per chunk.
+  `automation/activity` marks the activity of such a run (never a request's) `background`: no
+  other work yields to it, and it does not count for idle time, the playlist check, the nightly
+  Plex follow-up, statistics snapshots or Take over writing. Every drain, and Stop in the status
+  menu, pauses it at its next chunk.
+- The person's **Read BPM, key and mood tags** while it runs switches it to full speed over every
+  waiting song (`request_full_speed`). The request is stored with the run (`_full_speed` in its
+  arguments), so a click in any process counts; the read checks it between chunks and starts its
+  pass and counts over.
+- The run is lease-bound (`RunSpec.lease_bound`): each chunk commits under the writer permit its
+  segment took, as the measurements do.
+- When the tried-songs list is full, the songs of the current read are kept and the look counts
+  the waiting songs as read until tries expire.
 
 ### A new Plex playlist from a file
 

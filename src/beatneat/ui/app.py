@@ -44,6 +44,13 @@ from beatneat.application.library_statistics import (
 from beatneat.application.library_version import NewerLibraryError
 from beatneat.application.parallel_work import in_multiprocessing_child
 from beatneat.application.recovery_capacity import walk_recovery_folders_in_child_process
+from beatneat.application.recovery_ledger import (
+    CLOSE_WAIT_SECONDS as RECOVERY_FIGURES_CLOSE_SECONDS,
+)
+from beatneat.application.recovery_ledger import (
+    stop_using_recovery_ledger,
+    use_recovery_ledger,
+)
 from beatneat.application.recovery_memo import RECOVERY_MEMO_FILE_NAME
 from beatneat.application.review_index_maintenance import ReviewIndexMaintenance
 from beatneat.application.startup_admission import (
@@ -69,6 +76,7 @@ from beatneat.application.transaction_recovery import (
 )
 from beatneat.application.update_schedule import STATE_FILE_NAME as UPDATE_STATE_FILE_NAME
 from beatneat.application.upgrade_reservation import desktop_update_pending
+from beatneat.automation.server_restart import EARLY_EXIT_SECONDS
 from beatneat.config import AppPaths, UserSettings
 from beatneat.db.engine import SessionFactory, create_database, create_session_factory
 from beatneat.db.settings_repository import (
@@ -108,6 +116,9 @@ from beatneat.ui.window_build import WINDOW_PARTS, observe_window_build, window_
 # 0.8.64: how long (s) a start waits for the window's first reads before it shows the window
 # anyway (they go on in the window).
 FIRST_READS_LIMIT_SECONDS = 20.0
+# 0.9.7: how long (s) the closed desktop waits for the start of the server it drained (its
+# start plus the check that it did not exit at once, ``server_restart.EARLY_EXIT_SECONDS``).
+SERVER_RESTART_WAIT_SECONDS = EARLY_EXIT_SECONDS + 5.0
 
 
 def load_user_settings(session_factory: SessionFactory) -> UserSettings:
@@ -273,6 +284,84 @@ def start_overnight_measure(window: Any, writer: Any, *, safe_mode: bool) -> Any
     monitor.start()
     with suppress(AttributeError, TypeError):
         window.__dict__["_overnight_measure_monitor"] = monitor
+    return monitor
+
+
+def start_playlist_tag_catch_up(window: Any, writer: Any, *, safe_mode: bool) -> Any | None:
+    """0.9.7: the background read of the BPM, key and mood tags no scan has read yet, while
+    this desktop holds the writer (``automation/playlist_tag_catch_up``): every few minutes, on
+    a daemon thread, it starts or continues the read when songs wait for it. Not in Safe Mode;
+    never while the window is read-only or closing (closing stops it first, so a read the
+    closing window pauses is continued by the program that writes next)."""
+
+    if safe_mode:
+        return None
+    factory = getattr(window, "_create_ui_automation_service", None)
+    if not callable(factory):
+        return None
+    from beatneat.automation.playlist_tag_catch_up import start_monitor
+
+    held: dict[str, Any] = {}
+    # Set on the GUI thread while the window writes media or scans: the background read waits
+    # between its chunks (``automation/plex_playlist_tag_reads``).
+    window_busy = threading.Event()
+
+    def poll_busy() -> None:
+        # Only while the read runs here: otherwise there is nothing to tell it.
+        created = held.get("service")
+        writing = getattr(window, "_cover_facts_writes_running", None)
+        job_thread = getattr(window, "job_thread", None)
+        try:
+            busy = (
+                created is not None
+                and created.operation_runs.live_run_count() > 0
+                and (
+                    bool(callable(writing) and writing())
+                    or bool(
+                        callable(job_thread)
+                        and any(job_thread(key) is not None for key in ("scan", "fingerprint"))
+                    )
+                )
+            )
+        except Exception:  # a window shutting down: nothing to wait for
+            busy = False
+        if busy:
+            window_busy.set()
+        else:
+            window_busy.clear()
+
+    if isinstance(window, QObject):
+        timer = QTimer(window)
+        timer.setInterval(1000)
+        timer.timeout.connect(poll_busy)
+        timer.start()
+        held["timer"] = timer
+
+    def service() -> Any:
+        # One service for the window's life: its runs' owner is this writer's identity.
+        if "service" not in held:
+            created = factory()
+            created.operation_runs.background = True
+            created.desktop_writes_running = window_busy.is_set
+            held["service"] = created
+        return held["service"]
+
+    def paused() -> bool:
+        state = window.__dict__ if hasattr(window, "__dict__") else {}
+        return (
+            getattr(writer, "state", None) != "ready"
+            or bool(state.get("_components_shut_down", False))
+            or bool(state.get("_playlist_tag_catch_up_stopped", False))
+        )
+
+    monitor = start_monitor(
+        service,
+        transport="desktop",
+        paused=paused,
+        report=lambda message: diagnostic_event("playlist_tag_catch_up", message=message),
+    )
+    with suppress(AttributeError, TypeError):
+        window.__dict__["_playlist_tag_catch_up_monitor"] = monitor
     return monitor
 
 
@@ -1156,6 +1245,14 @@ def _run_desktop(
     ready_at_start = writer_held and getattr(writer, "state", "ready") == "ready"
     session_factory = prepared.session_factory
     first_install = prepared.first_install
+    if not safe_mode:
+        # 0.9.7: the recovery folder's figures are kept in the database, so the next start (or
+        # the automation server) answers from them instead of waiting for a whole count. Without
+        # it the figures live in this process only, as before.
+        try:
+            use_recovery_ledger(session_factory, by="window")
+        except Exception as error:
+            diagnostic_event("recovery_figures_not_kept", error=type(error).__name__)
     recovery_notice = prepared.recovery_notice
     restore = prepared.restore
     restore_receipt = restore.receipt
@@ -1164,6 +1261,7 @@ def _run_desktop(
     compaction = restore.compaction
     statistics: LibraryStatisticsMonitor | None = None
     overnight: Any | None = None
+    playlist_tags: Any | None = None
     navidrome: Any | None = None
     review_check: ReviewIndexMaintenance | None = None
     stop_tracking: Callable[[], None] = _nothing
@@ -1251,6 +1349,8 @@ def _run_desktop(
         statistics = start_library_statistics(session_factory, writer, safe_mode=safe_mode)
         # 0.8.64: the overnight measurement of mood, tempo and key, while this desktop writes.
         overnight = start_overnight_measure(window, writer, safe_mode=safe_mode)
+        # 0.9.7: the background read of BPM, key and mood tags no scan has read yet.
+        playlist_tags = start_playlist_tag_catch_up(window, writer, safe_mode=safe_mode)
         navidrome = start_navidrome_scans(session_factory, safe_mode=safe_mode)
         if isinstance(window, QObject):
             review_check = _start_review_index_check(
@@ -1278,6 +1378,8 @@ def _run_desktop(
             statistics.stop()
         if overnight is not None:
             overnight.stop()
+        if playlist_tags is not None:
+            playlist_tags.stop()
         if navidrome is not None:
             navidrome.stop()
         # The close retry is queued by MainWindow and only awaited after the event loop.
@@ -1290,6 +1392,8 @@ def _run_desktop(
         except Exception as error:
             diagnostic_event("list_layout_close_retry_failed", error=type(error).__name__)
         finish_background_threads(window)
+        # 0.9.7: what is waiting of the recovery figures is stored before the database closes.
+        stop_using_recovery_ledger(RECOVERY_FIGURES_CLOSE_SECONDS)
         dispose = getattr(prepared.engine, "dispose", None)
         if isinstance(writer, DesktopWriter):
             writer.stop(after_release=dispose)
@@ -1297,6 +1401,12 @@ def _run_desktop(
             writer.stop()
             if callable(dispose):
                 dispose()
+        # 0.9.7: the server the closing window started again (on a background thread, so the
+        # window closed at once) is waited for after the lease went, so a failed start is
+        # recorded for the next start.
+        wait_for_restart = getattr(window, "wait_for_server_restart", None)
+        if callable(wait_for_restart) and not wait_for_restart(SERVER_RESTART_WAIT_SECONDS):
+            diagnostic_event("server_restart_wait_timed_out")
         crash_store.restore_exception_hooks()
 
     diagnostic_event("desktop_closed", exit_code=exit_code)

@@ -28,7 +28,12 @@ from beatneat.application.lossless_conversion import (
     recover_interrupted_conversions,
 )
 from beatneat.audio.id3_writer import ID3WriteError
-from beatneat.audio.lossless_codec import read_flac_streaminfo, read_flac_vorbis_comments
+from beatneat.audio.lossless_codec import (
+    LosslessCodecCancelled,
+    LosslessCodecError,
+    read_flac_streaminfo,
+    read_flac_vorbis_comments,
+)
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.lossless_conversion_repository import LosslessConversionEventStore
 from beatneat.db.repositories import InventoryRepository
@@ -674,6 +679,32 @@ def test_a_cancelled_encode_discards_the_staging_copy(harness: Harness) -> None:
     )
 
     assert result["items"][0]["outcome"] == "cancelled"
+    assert sorted(path.name for path in harness.media.iterdir()) == ["a.wav"]
+
+
+@pytest.mark.parametrize(
+    ("error", "outcome"),
+    [
+        (LosslessCodecCancelled("Stopped."), "cancelled"),
+        (LosslessCodecError("ffmpeg was cancelled by the system (exit code 255)."), "failed"),
+    ],
+)
+def test_only_a_cancel_kind_reports_a_cancelled_file(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, error: Exception, outcome: str
+) -> None:
+    """0.9.7: the outcome follows the error's kind, never words in its message."""
+    source = harness.media / "a.wav"
+    write_wav(source)
+    service = harness.service()
+    preview = service.preview([source])
+
+    def encode(*_args: object, **_kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(harness.codec, "encode_flac", encode)
+    result = service.execute([source], confirmation_id=preview["confirmation_id"])
+
+    assert result["items"][0]["outcome"] == outcome
     assert sorted(path.name for path in harness.media.iterdir()) == ["a.wav"]
 
 

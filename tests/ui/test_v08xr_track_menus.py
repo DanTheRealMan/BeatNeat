@@ -554,33 +554,32 @@ def _read_only(window: MainWindow) -> None:
     window.writer_lease_controller._database_writer = SimpleNamespace(state="read_only")
 
 
-def _assert_writes_disabled(menu: QMenu) -> int:
-    checked = 0
+def _assert_writes_ask(menu: QMenu) -> int:
+    """0.9.7 (owner ruling): every write item says that this window is read-only; blocked only
+    by that, it stays clickable (its click asks to switch). The number that stay clickable."""
+
+    clickable = 0
     for action in menu.actions():
         if action.isSeparator():
             continue
         changes = action.property("changes")
         if changes in {"records", "files"}:
-            assert not action.isEnabled(), action.objectName()
             assert action.toolTip() == (
                 "This window is read-only while another BeatNeat process writes. "
                 "You can keep reading here. Try again when the other process finishes."
             ), action.objectName()
-            checked += 1
-            submenu = action.menu()
-            if submenu is not None:
-                assert not submenu.isEnabled()
-    return checked
+            clickable += action.isEnabled()
+    return clickable
 
 
-def test_read_only_disables_every_write_item_of_library_and_review(
+def test_read_only_keeps_write_items_of_library_and_review_clickable_and_says_why(
     qtbot: Any, window: MainWindow, tmp_path: Path
 ) -> None:
     window.library_page.inventory_table.selectRow(0)
     _read_only(window)
     assert window.database_writer_state == "read_only"
     menu, _spec = _open(window, "library")
-    assert _assert_writes_disabled(menu) >= 10
+    assert _assert_writes_ask(menu) >= 10
     assert menu_action(menu, "copy_path").isEnabled()
     assert menu_action(menu, "open_folder").isEnabled()
 
@@ -589,7 +588,7 @@ def test_read_only_disables_every_write_item_of_library_and_review(
         _read_only(review)
         review.review_page.review_table.selectRow(0)
         menu, _spec = _open(review, "review")
-        assert _assert_writes_disabled(menu) >= 10
+        assert _assert_writes_ask(menu) >= 5  # others wait for something else too
         assert menu_action(menu, "copy_path").isEnabled()
     finally:
         review.writer_lease_controller._database_writer = None

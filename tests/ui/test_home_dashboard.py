@@ -8,7 +8,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QScrollArea, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QWidget,
+)
 
 from beatneat.application.home_overview import HomeOverview, RecentChange
 from beatneat.application.home_status import HomeRuntime
@@ -52,7 +59,10 @@ def test_home_also_shows_a_live_server_notice_until_it_clears(qtbot: Any) -> Non
     assert not notice.isVisibleTo(home)
 
 
-def test_home_dashboard_groups_figures_decisions_quality_and_activity(qtbot: Any) -> None:
+@pytest.mark.parametrize("busy", [False, True], ids=["idle", "busy"])
+def test_home_dashboard_groups_figures_decisions_quality_and_activity(
+    qtbot: Any, busy: bool
+) -> None:
     home = HomeWorkspace()
     qtbot.addWidget(home)
     home.resize(1024, 768)
@@ -71,14 +81,25 @@ def test_home_dashboard_groups_figures_decisions_quality_and_activity(qtbot: Any
         "homeRecentChanges",
         "homeRunningJobs",
     )
-    qtbot.waitUntil(lambda: home.findChild(QWidget, "homeDecisions") is not None)
-    ends = [
-        home.findChild(QWidget, name).mapTo(home, home.rect().topLeft()).y()
-        for name in overview_order
-    ]
-    assert ends == sorted(set(ends))
+    if busy:
+        # A busy computer can stop after one pass of events, as soon as Your decisions exists.
+        for _ in range(1_000):
+            if home.findChild(QWidget, "homeDecisions") is not None:
+                break
+            QApplication.processEvents()
+    else:
+        qtbot.waitUntil(lambda: home.findChild(QWidget, "homeDecisions") is not None)
     scroll = home.findChild(QScrollArea, "homeScrollArea")
-    assert scroll.horizontalScrollBar().maximum() == 0
+
+    def settled() -> bool:
+        # The wrapped labels take their size in a later pass of the layout, never at a set time.
+        ends = [
+            home.findChild(QWidget, name).mapTo(home, home.rect().topLeft()).y()
+            for name in overview_order
+        ]
+        return ends == sorted(set(ends)) and scroll.horizontalScrollBar().maximum() == 0
+
+    qtbot.waitUntil(settled)
 
     # 0.8.59: Your decisions carries the queues; the Waiting for you strip is gone.
     assert home.findChild(QWidget, "homeQueues") is None

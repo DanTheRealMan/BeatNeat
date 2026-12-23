@@ -376,7 +376,9 @@ class DuplicateSwapsDialog(QDialog):
 
     def _refused(self) -> bool:
         controller = getattr(self._window, "writer_lease_controller", None)
-        return controller is not None and bool(controller.change_refused(self.status.setText))
+        return controller is not None and bool(
+            controller.change_refused(self.status.setText, action="change past removals", ask=True)
+        )
 
     # -- reading ---------------------------------------------------------------------------------
 

@@ -137,7 +137,9 @@ class HomeCardsWiring(QObject):
         if window._has_active_job():
             show("Wait for the running task to finish before trying file recovery.")
             return
-        if window.writer_lease_controller.change_refused(show, action="retry file recovery"):
+        if window.writer_lease_controller.change_refused(
+            show, action="retry file recovery", retry=lambda: self.retry_file(operation_id)
+        ):
             return
         service = window._automation_service_for_window()
         show("Checking the interrupted file change…")

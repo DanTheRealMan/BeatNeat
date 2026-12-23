@@ -50,9 +50,9 @@ Andernfalls behält er den Status **Wiederherstellung nötig**.
     fehlt, bleibt auch diese Datei unverändert. Sobald der Ordner wieder erreichbar ist,
     bietet BeatNeat die Datei erneut an.
   - Hat der Automatisierungsserver den Schreibzugriff, läuft die Rücknahme dort wie
-    die anderen Rücknahmen aus „Aktivität“. Hat ein anderes Fenster den Schreibzugriff,
-    ist die Schaltfläche nicht verfügbar. Der Kurzinfo entnehmen Sie den Grund.
-    Verwenden Sie das Fenster mit Schreibzugriff.
+    die anderen Rücknahmen aus „Aktivität“. Hat ein anderes Programm den Schreibzugriff,
+    bleibt die Schaltfläche anklickbar, und die Kurzinfo nennt den Grund. Ein Klick sagt,
+    wer schreibt, und fragt, wo möglich, ob dieses Fenster zum Schreiben wechseln soll.
   - Nur die in der Bestätigung genannten Dateien werden wiederhergestellt. Ist eine
     Datei erst später bereit, wartet sie auf die nächste Bestätigung.
   - Anschließend sehen Sie in der Zeile des Stapels, was wiederhergestellt wurde und

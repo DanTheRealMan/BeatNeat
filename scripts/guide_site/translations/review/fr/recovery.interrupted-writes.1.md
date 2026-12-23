@@ -44,9 +44,9 @@ ou clôt l’écriture. Dans le cas contraire, elle reste à l’état **Récup�
     indisponible, BeatNeat laisse aussi ce fichier en l’état. Il le propose à nouveau dès que
     le dossier répond.
   - Si le serveur d’automatisation détient l’accès en écriture, l’annulation s’exécute sur ce
-    serveur, comme les autres annulations lancées depuis Activité. Si une autre fenêtre détient
-    cet accès, le bouton est indisponible et son infobulle indique pourquoi. Utilisez la fenêtre
-    qui détient l’accès en écriture.
+    serveur, comme les autres annulations lancées depuis Activité. Si un autre programme détient
+    cet accès, le bouton reste cliquable et son infobulle indique pourquoi. Un clic indique qui
+    écrit et, si possible, demande s’il faut passer cette fenêtre en écriture.
   - Seuls les fichiers indiqués dans la confirmation sont restaurés. Un fichier prêt plus tard
     attend la prochaine confirmation.
   - La ligne de l’application par lot indique ensuite ce qui a été restauré et donne la raison

@@ -4,6 +4,7 @@ from shutil import copyfile
 
 import pytest
 
+from beatneat.application.recovery_ledger import forget_recovery_ledger
 from beatneat.application.scan_service import ScanService
 from beatneat.application.uat_seed import seed_synthetic_uat
 from beatneat.audio.media import inspect_media
@@ -254,6 +255,8 @@ def test_confirmed_sidecar_receipt_passes_between_http_cli_and_mcp(
         == 0
     )
     report = json.loads(capsys.readouterr().out)
+    # each `automation call` is its own process: this one's closed recovery figures go with it
+    forget_recovery_ledger()
     assert target.read_text(encoding="utf-8") == preview["xml"]
     assert track.read_bytes() == original
 

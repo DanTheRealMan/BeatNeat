@@ -156,7 +156,10 @@ def undo_move(
 ) -> Document | None:
     from beatneat.application.companion_files import CompanionFileError
     from beatneat.application.filename_playlist_recovery import guard_rename_paths
-    from beatneat.application.folder_image_owners import returning_cover_notes
+    from beatneat.application.folder_image_owners import (
+        recovered_cover_notes,
+        returning_cover_notes,
+    )
     from beatneat.application.mutation_plan import CompanionMove, PathIdentity
     from beatneat.db.rename_batches import move_for
 
@@ -190,6 +193,8 @@ def undo_move(
         notes = returning_cover_notes(songs, companions)
     except CompanionFileError as exc:
         raise FilenameRenameError(str(exc)) from exc
+    # Songs of the album that arrived since stay behind without the cover that goes back.
+    notes += tuple(note.message for note in recovered_cover_notes(songs, companions))
     if preview:
         return dict(
             operation_id=operation_id,
@@ -218,6 +223,7 @@ def undo_move(
         parent_operation_id=operation_id,
         restored_count=len(songs),
         move_without_copy=True,
+        **({"folder_image_notes": list(notes)} if notes else {}),
     )
     if synchronize_plex:
         outcome.update(

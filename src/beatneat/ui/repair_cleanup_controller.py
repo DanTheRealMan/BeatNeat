@@ -81,7 +81,9 @@ class RepairCleanupController(QObject):
 
     def _refused(self) -> bool:
         lease = getattr(self._window, "writer_lease_controller", None)
-        return lease is not None and lease.change_refused(self._say_refused)
+        return lease is not None and lease.change_refused(
+            self._say_refused, action="finish the repair cleanup", ask=True
+        )
 
     def _say_refused(self, message: str) -> None:
         self._window.banners.problem("The repair cleanup did not start", message)

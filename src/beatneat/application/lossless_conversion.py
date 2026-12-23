@@ -91,6 +91,7 @@ from beatneat.audio.id3_writer import ID3WriteError, ManagedID3Values
 from beatneat.audio.lossless_codec import (
     AudioStreamFacts,
     LosslessCodec,
+    LosslessCodecCancelled,
     LosslessCodecError,
     LosslessDecodeError,
     PcmDigest,
@@ -788,7 +789,7 @@ class LosslessConversionService:
                 ),
             )
         except LosslessCodecError as exc:
-            cancelled = "cancelled" in str(exc).casefold()
+            cancelled = isinstance(exc, LosslessCodecCancelled)
             return self._fail(
                 operation_id,
                 source,

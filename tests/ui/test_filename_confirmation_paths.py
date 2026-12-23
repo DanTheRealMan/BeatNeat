@@ -175,6 +175,41 @@ def test_undo_confirmation_names_the_song_losing_its_copy(tmp_path, monkeypatch,
                     )
 
 
+@pytest.mark.parametrize(
+    ("language", "back"),
+    [
+        ("en", "The picture goes back to x."),
+        ("de", "Das Bild kommt zurück in x."),
+        ("es", "La imagen vuelve a x."),
+        ("fr", "L\u2019image retourne dans x."),
+    ],
+)
+def test_undo_confirmation_names_the_song_losing_a_moved_cover(
+    tmp_path, monkeypatch, language, back
+):
+    from tests.naming_fixtures import named_library
+
+    with named_library(tmp_path, naming_template="{album}/{title}.mp3") as library:
+        songs = library.album("Incoming/x", 2)
+        songs[0].with_name("cover.jpg").write_bytes(b"cover")
+        operation = library.rename(songs)["operation_id"]
+        library.rename([library.song("Incoming/y/03 old.mp3", title="Song 3", track=3)])
+        controller = Mock()
+        window = controller._window
+        window.database_writer_state = "ready"
+        window._safe_mode = False
+        window._has_active_job.return_value = False
+        window._session_factory = library.service.session_factory
+        window.track_menu_controller.server_change_blocker.return_value = None
+        confirm = Mock(return_value=False)
+        monkeypatch.setattr(rename, "confirm_write", confirm)
+        with using_catalog(load_catalog(language)):
+            rename.FilenameRenameController._undo_filename_change(controller, operation)
+        spec = spec_from_legacy(confirm.call_args.args[1])
+        note = next(note for note in spec.filename_notes[:4] if "Song 3" in note)
+        assert "Coastlines" in note and "cover.jpg" in note and note.endswith(back)
+
+
 def test_filename_changed_case_announced_and_large_preview_uses_window(qtbot, monkeypatch):
     from dataclasses import replace
 

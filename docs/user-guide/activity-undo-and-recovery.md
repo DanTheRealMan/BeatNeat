@@ -542,8 +542,9 @@ a write when the bytes prove what happened, and leaves it **Recovery required** 
     not answer (a share that is away) is left as it is too, and offered again once the folder
     answers.
   - When the automation server holds writing, the Undo runs there, as the other Undo actions in
-    Activity do. When another window holds writing, the button is unavailable and its tooltip
-    says why. Use the window that holds writing.
+    Activity do. When another program holds writing, the button stays clickable and its tooltip
+    says why. A click explains who writes and, where it can, asks whether to switch this
+    window to writing.
   - Only the files the confirmation named are put back. A file that became ready later waits
     for the next confirmation.
   - Afterwards the Bulk Apply's row shows what was put back, and each file left with why.
@@ -714,6 +715,13 @@ free space on the backup disk.
     Cancel, instead of counting again.
   - Closing the window or the start of an update stops it ("Counting stopped"); the next visit
     counts again.
+- Since 0.9.7 BeatNeat keeps the last count in its library database. After a restart, an update
+  or a take-over of writing, an Apply or a preview answers at once from those figures, while the
+  folder is counted again in the background.
+  - This works only while the write stays well below your limits (Recovery usage headroom, 10 %
+    by default). Nearer a limit the check waits for the count.
+  - A preview on the automation server then says so: "Counting the recovery folder… 12,400 files
+    so far · 2,000 folders".
 - A limit change judges the last figure again at once. A visit keeps the figure while nothing was
   recorded since; the folder is walked again when it changed, when any write was recorded since
   (from the desktop or the automation server), or once **Recovery usage refresh**

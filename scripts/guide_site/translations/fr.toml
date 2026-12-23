@@ -468,7 +468,7 @@ son `facts_token`, `history.recovery_attention.resolve` pour la confirmation et
 '''
 
 [sections."recovery.interrupted-writes"]
-source_sha256 = "3b4678e1f79a32fd29c1afb6899971be6857d748fe9e147ab3fe86e28f0e12cf"
+source_sha256 = "ec2a78500770de243f1bb17dca58e390bc7ab9049c5453a726acbc91af7d4640"
 approved = false
 parts = 2
 continued_list = true
@@ -480,7 +480,7 @@ parts = 2
 continued_list = false
 
 [sections."recovery.current-backup-usage"]
-source_sha256 = "df3eebcd1b01eebb17e51484619fe5645b87f32bd9690227349afc159d646e9c"
+source_sha256 = "82ac048c18c159ecf345bf80808b3772382025c221c8a960b7b38a52f992a047"
 approved = false
 text = '''
 ## Espace occupé par les sauvegardes
@@ -505,6 +505,15 @@ ordinaires, le nombre total d’octets et l’espace libre sur le disque de sauv
     Vous pouvez choisir Annuler pour mettre fin à l’attente.
   - La fermeture de la fenêtre ou le début d’une mise à jour arrête le décompte
     (« Décompte arrêté »). Il reprend à zéro à la prochaine visite.
+- Depuis la version 0.9.7, BeatNeat conserve le dernier décompte dans la base de données
+  de la bibliothèque. Après un redémarrage, une mise à jour ou une reprise de l’écriture,
+  Appliquer et l’aperçu répondent aussitôt à partir de ces chiffres, pendant que le
+  dossier est recompté en arrière-plan.
+  - Cela ne vaut que si l’écriture reste nettement en dessous de vos limites (marge de
+    l’espace utilisé, 10 % par défaut). Plus près d’une limite, la vérification
+    attend le décompte.
+  - Un aperçu sur le serveur d’automatisation l’indique alors :
+    « Décompte du dossier de récupération… 12 400 fichiers à ce stade · 2 000 dossiers ».
 - Si vous modifiez une limite, BeatNeat réévalue immédiatement le dernier résultat. À la visite
   suivante, il le conserve si rien n’a été enregistré depuis. Il parcourt à nouveau le dossier
   si celui-ci a changé, si une écriture a été enregistrée depuis (par l’application de bureau
@@ -4898,7 +4907,7 @@ rejoignent le dossier de l’album.
 '''
 
 [sections."review.long-names-and-taken-names"]
-source_sha256 = "adb8234baf7ffe8f533e3e8febaeb9fef7d886912147210849e6dd2240e16647"
+source_sha256 = "f2e29c1db12878d5957d051007392a039b0f0aa0cce933ae67180bc32b8c5901"
 approved = false
 parts = 4
 continued_list = false

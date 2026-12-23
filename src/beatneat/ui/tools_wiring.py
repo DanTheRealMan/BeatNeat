@@ -32,6 +32,7 @@ from beatneat.ui.tool_server_service import ToolWriteRoute
 from beatneat.ui.tools_workspace import ToolsCallbacks, ToolsWorkspace
 from beatneat.ui.window_controller import WindowController
 from beatneat.ui.window_jobs import WindowJob
+from beatneat.ui.write_access_question import SameClick
 
 # The idle refresh starts an automatic check-up at most this often; opening Tools and a finished
 # scan still ask for one at once.
@@ -55,16 +56,13 @@ _SCOPED_AUDIO_TOOLS: Final = frozenset(
     {"integrity", "final_frames", "duration_header", "flac_rebuild", "mp4_container"}
 )
 
-# These tools still depend on their desktop controller or its local write job.
-_UNROUTED_TOOLS: Final = frozenset(
-    {
-        "cover_facts",
-        "look_alikes",
-        "loudness_tags",
-        "musicbrainz_recheck",
-        "research",
-    }
-)
+# 0.9.7: Fingerprint look-alikes, Read cover facts, Loudness tags, Check matched tracks against
+# MusicBrainz and Research used to refuse to open while another program wrote (a status-bar line
+# only). They open read-only now (their results show); only a button that writes waits, and asks
+# whether to switch this window to writing (``WriterLeaseController.ask_to_write``).
+
+
+_PLAYLISTS = "change Plex playlists"
 
 
 class ToolsWiring(WindowController):
@@ -416,6 +414,9 @@ class ToolsWiring(WindowController):
                 OperationCall(self, factory, writes=False),
                 OperationCall(self, factory, writes=False),
                 parent=window,
+                start_blocked=lambda retry: self._refuse_routed_tool(
+                    "check matched tracks", retry=retry
+                ),
             )
             dialog.proposals_changed.connect(self._musicbrainz_proposals)
             dialog.open_review.connect(lambda: window.navigation.setCurrentRow(Workspace.REVIEW))
@@ -442,6 +443,10 @@ class ToolsWiring(WindowController):
                 self._window,
                 self._window._create_ui_automation_service,
                 lambda: self.after_tool_write("loudness_tags"),
+                # 0.9.7: it opens read-only; writing tags asks to switch to writing.
+                write_blocked=lambda action, retry: self._refuse_specialized_tool(
+                    action, retry=retry
+                ),
             )
             self._loudness_dialog = dialog
         dialog.set_scope(self._window.library_actions_controller.selected_inventory_paths())
@@ -483,18 +488,18 @@ class ToolsWiring(WindowController):
 
         self._window.shell.open_workspace(Workspace.DUPLICATES)
 
-    def _refuse_specialized_tool(self) -> bool:
-        reason = self._window.writer_lease_controller.unrouted_tool_reason()
-        if reason is None:
-            return False
-        self._window.status_label.setText(reason)
-        return True
+    def _refuse_specialized_tool(
+        self, action: str = "run this tool", *, retry: Callable[[], None] | None = None
+    ) -> bool:
+        """A tool that only this window can run: refused while it may not write, with the
+        reason and (0.9.7) the question whether to switch this window to writing."""
 
-    def _refuse_routed_tool(self) -> bool:
-        return (
-            self._window.writer_lease_controller.tool_server_holder() is None
-            and self._refuse_specialized_tool()
-        )
+        return self._window.writer_lease_controller.refuse_unrouted(action, retry=retry)
+
+    def _refuse_routed_tool(
+        self, action: str = "run this tool", *, retry: Callable[[], None] | None = None
+    ) -> bool:
+        return self._window.writer_lease_controller.refuse_without_server(action, retry=retry)
 
     def _specialized_tool_service(self) -> Any:
         # A page may already be open when an automation server takes the writer.
@@ -550,7 +555,9 @@ class ToolsWiring(WindowController):
             automatic_checkup=self._automatic_checkup_enabled,
             tool_service_factory=self._tool_workflow_service,
             read_tool_service_factory=self._window._create_ui_automation_service,
-            specialized_tool_blocked=self._refuse_specialized_tool,
+            specialized_tool_blocked=lambda: self._refuse_specialized_tool(
+                "change genres", retry=lambda: self.open_tool("genres")
+            ),
             audit_writes_allowed=lambda: (
                 not self._window._safe_mode and self._window.database_writer_state == "ready"
             ),
@@ -651,7 +658,14 @@ class ToolsWiring(WindowController):
         window.duplicates_workspace.show_look_alikes(True)
 
     def open_format_conversion(self, origin: Workspace = Workspace.TOOLS) -> None:
-        if self._refuse_routed_tool():
+        if self._refuse_routed_tool(
+            "convert formats",
+            retry=SameClick(
+                lambda: self.open_format_conversion(origin),
+                self._window.library_actions_controller.selected_inventory_paths,
+                "Convert formats",
+            ),
+        ):
             return
         window = self._window
         paths, count = self._selected_audio_scope()
@@ -704,6 +718,14 @@ class ToolsWiring(WindowController):
             "records" if key == "integrity" else "files"
         ):
             window.status_label.setText(reason)
+            window.writer_lease_controller.ask_to_write(
+                "run this tool",
+                retry=SameClick(
+                    lambda: self._open_scoped_audio_tool(key, origin=origin),
+                    self._window.library_actions_controller.selected_inventory_paths,
+                    "the tool",
+                ),
+            )
             return
         route = ToolWriteRoute.begin(window.writer_lease_controller, window.status_label.setText)
         if route is None:
@@ -791,9 +813,11 @@ class ToolsWiring(WindowController):
             "musicbrainz_recheck": self.open_musicbrainz_recheck,
         }
         opener = openers.get(key)
-        if opener is None or (key in _UNROUTED_TOOLS and self._refuse_specialized_tool()):
+        if opener is None:
             return
-        if key in {"cover_only", "decode_verify"} and self._refuse_routed_tool():
+        if key in {"cover_only", "decode_verify"} and self._refuse_routed_tool(
+            retry=lambda: self.open_tool_window(key)
+        ):
             return
         hint = self._window._SELECTION_TOOLS.get(key)
         if hint is not None:
@@ -849,6 +873,10 @@ class ToolsWiring(WindowController):
         menu = window.track_menu_controller
         if reason := menu.server_change_blocker("records"):
             window.status_label.setText(reason)
+            window.writer_lease_controller.ask_to_write(
+                "change Plex playlists",
+                retry=lambda: self.open_plex_playlists(paths=paths, origin=origin),
+            )
             return
         remote = window.database_writer_state == "read_only"
         from_selection = bool(paths)
@@ -869,11 +897,14 @@ class ToolsWiring(WindowController):
             paths = selection.selected_inventory_paths() if count <= 500 else ()
 
         def blocker() -> str | None:
+            # Only at the dialog's clicks: a read-only refusal also asks, once, by the action's
+            # name (0.9.7).
+            lease = window.writer_lease_controller
             if not remote:
-                return menu.change_blocker("records")
+                return lease.ask_if_read_only(menu.change_blocker("records"), _PLAYLISTS)
             if window.database_writer_state != "read_only":
                 return "The database writer changed. Reopen Plex playlists."
-            return menu.server_change_blocker("records")
+            return lease.ask_if_read_only(menu.server_change_blocker("records"), _PLAYLISTS)
 
         dialog, page = self._playlists_dialog, self._playlists_page
         if dialog is None or page is None:
@@ -1024,8 +1055,24 @@ class ToolsWiring(WindowController):
         if origin == Workspace.LIBRARY:
             if reason := window.track_menu_controller.server_change_blocker("files"):
                 window.status_label.setText(reason)
+                # 0.9.7 review: from the Library too, the click asks to switch.
+                window.writer_lease_controller.ask_to_write(
+                    "level audio",
+                    retry=SameClick(
+                        lambda: self.open_audio_leveling(origin, method=method),
+                        window.library_actions_controller.selected_inventory_paths,
+                        "Level audio",
+                    ),
+                )
                 return
-        elif self._refuse_routed_tool():
+        elif self._refuse_routed_tool(
+            "level audio",
+            retry=SameClick(
+                lambda: self.open_audio_leveling(origin, method=method),
+                self._window.library_actions_controller.selected_inventory_paths,
+                "Level audio",
+            ),
+        ):
             return
         paths, count = self._selected_audio_scope()
         window.navigation.setCurrentRow(Workspace.TOOLS)
@@ -1041,7 +1088,14 @@ class ToolsWiring(WindowController):
         """0.9.1: Trim song starts and ends. It offers the Library selection beside the whole
         Library."""
 
-        if self._refuse_routed_tool():
+        if self._refuse_routed_tool(
+            "trim songs",
+            retry=SameClick(
+                self.open_audio_trim,
+                self._window.library_actions_controller.selected_inventory_paths,
+                "Trim songs",
+            ),
+        ):
             return
         window = self._window
         paths, count = self._selected_audio_scope()
@@ -1070,8 +1124,24 @@ class ToolsWiring(WindowController):
         if origin == Workspace.LIBRARY:
             if reason := window.track_menu_controller.server_change_blocker("files"):
                 window.status_label.setText(reason)
+                # 0.9.7 review: from the Library too, the click asks to switch.
+                window.writer_lease_controller.ask_to_write(
+                    "measure tempo and key",
+                    retry=SameClick(
+                        lambda: self.open_tempo_key(origin, mood=mood),
+                        window.library_actions_controller.selected_inventory_paths,
+                        "Measure tempo and key",
+                    ),
+                )
                 return
-        elif self._refuse_routed_tool():
+        elif self._refuse_routed_tool(
+            "measure tempo and key",
+            retry=SameClick(
+                lambda: self.open_tempo_key(origin, mood=mood),
+                self._window.library_actions_controller.selected_inventory_paths,
+                "Measure tempo and key",
+            ),
+        ):
             return
         paths, count = self._selected_audio_scope()
         window.navigation.setCurrentRow(Workspace.TOOLS)
@@ -1088,7 +1158,9 @@ class ToolsWiring(WindowController):
         suggestions to review), with Back to Home."""
 
         window = self._window
-        if self._refuse_routed_tool():
+        if self._refuse_routed_tool(
+            "measure tempo and key", retry=lambda: self.open_tempo_key_run(run_id)
+        ):
             return
         window.navigation.setCurrentRow(Workspace.TOOLS)
         window.lazy_pages.ensure(Workspace.TOOLS)

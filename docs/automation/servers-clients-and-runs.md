@@ -357,10 +357,9 @@ which repeats the same identity checks (`busy` only) and then sends `POST /v1/sy
 (`system.drain.cancel`, as `automation drain --cancel` does) and shows the answer: `cancelled:
 true`, `cancelled: false` (not draining), or a refusal. Once the server starts exiting, both
 the dedicated and generic HTTP routes return 400 with `X-BeatNeat-Error: writer_exiting` and the
-usual `detail` text. Only when the header is absent does the desktop recognize an older
-server’s “The server is already exiting” response. The desktop stays read-only until
-the next change can take the lease after exit. Other refusals show a warning. The desktop
-never drains the MCP server or another desktop window.
+usual `detail` text. The desktop goes by the header alone, never by the text. It stays
+read-only until the next change can take the lease after exit. Other refusals show a warning.
+The desktop never drains the MCP server or another desktop window.
 
 Once drained the server stays stopped while the desktop writes. When the window that drained it
 closes it starts the server again (`automation/server_restart.py`): the connection file's `restart`
@@ -408,6 +407,12 @@ finished) is at least `desktop_takeover_idle_seconds` old (120 s by default; 10-
 minutes (fixed) without such a pause it asks nothing and stays read-only. A read-only desktop cannot
 save settings and uses the values it loaded at its start; `settings.update` through this server
 changes them for the next desktop.
+
+Background work is never waited for. Its entry in `operations` has `background: true` (today the
+background read of BPM, key and mood tags, `_scheduled_by` `playlist_tag_catch_up`), and its end
+is not `last_finished`. Every drain (and Stop or Restart in the status menu) pauses it at its
+next chunk, and the next writer's look continues it. Only a run the schedule submitted is
+background work; a request's own `_scheduled_by` is dropped.
 
 "Drain now" skips the wait. The probe routes (`/health`, `/v1/status/busy`, `/v1/system/activity`,
 `/v1/system/status`) are not registered as work, so polling them (the desktop's or another client's)
@@ -470,7 +475,8 @@ rest.
   [{run_id, operation, status}], left_paused: [{run_id, operation, reason}]}` (`reason`:
   `needs_confirmation` with the `preview` to make, `manual`, `refused` with the `message`,
   `writes_not_accepted`, `scheduled` with the `schedule` that continues it in its own window,
-  such as `overnight_measure`); `null` until the server has looked.
+  such as `overnight_measure`, or `playlist_tag_catch_up` for the background read of BPM, key
+  and mood tags, which its next look continues); `null` until the server has looked.
 - `operations.runs.get <run_id>`: `status` `running` (or `queued` while its lane waits),
   `segment` 2, `segments[0]` with `stop_reason` `drain` and `resumed_after_restart: true`; at the
   end `completed` with both segments.
@@ -685,7 +691,8 @@ the operations by their API names.
   wrote stays written, with its Undo. Before 0.8.61, `cancel` was the UI's Stop and kept a
   Continue for some operations; to keep a run's progress, pause it.
 - An **interrupted** run never changes, so its Cancel is a short `cancelled` record that
-  continues it (`resumed_from`): the run is then no longer offered for Continue.
+  continues it (`resumed_from`): the run is then no longer offered for Continue. Home finds
+  the continued runs among all its interrupted cards in one read of the later runs.
 - An interrupted run is **continued once**. A second Continue answers with the run that
   continues it (`outcome` `already_continued`) and starts nothing. Continue after its Cancel,
   Cancel after its Continue and a second Cancel are refused. The database decides which
@@ -853,7 +860,7 @@ damaged or be remembered as a standing refusal. The behavior by area:
 | Planned batches (`library.full_auto.batches.*`, tranche jobs) | A refusal whose message names a transient storage error or a recovery location that could not be inspected, whose volume does not answer, or whose source failed only an earlier unreadable read (a scan's network error, an integrity finding `unavailable` / `read_failed`) is never remembered as a standing refusal |
 | `library.scan`, `library.integrity_audit`, Full Auto | A file whose volume does not answer (a transient network error, a missing file on a silent volume) keeps its inventory row: the scan records no read error and the integrity audit no failure (the batch result's `unreachable_results`; finding code `unreachable` never stored). Full Auto's preflight reads again (rescan, integrity audit) a row an unreadable moment left `error` with a network error, or failed only for an unreadable read, when its file answers now (event `unreachable_reads_rechecked`) |
 | Recovery capacity (every write) | The recovery folder's walk skips an entry or folder another writer removes meanwhile (also a pending delete), retries network errors, raises a transient `RecoveryCapacityError` ("the location is temporarily unavailable ([WinError ...])") when they persist, walks one root once at a time (concurrent checks take its figures) and, when a re-walk fails for no fact about the folder, uses the last walk (at most 15 minutes old) plus what was reserved since |
-| Recovery capacity checks | `recovery_usage_check` `background_refresh` (default): a check answers from the last walk of the recovery folder plus every backup allowed since it began; once the figures are older than `recovery_usage_refresh_minutes` (15) a background walk refreshes them (one per folder at a time) and a check is answered from the old figures only while the write stays `recovery_usage_headroom_percent` (10) below every limit the mode enforces. The folder is walked first (the write waits) without figures, near a limit, past the hard maximum age (four refresh intervals, at least 60 minutes) and before every refusal. The figures' age counts from the walk's end. `walk_when_stale`: walk again when the figures are older than 120 s; `walk_every_check`: no reuse. `system.activity` `recovery_usage`: `check`, `refresh_minutes`, `headroom_percent`, `folders` (each `root`, `file_count`, `total_bytes`, `age_seconds`, `walk_seconds`, `reserved_files`, `reserved_bytes`, `walk_in_flight`, `counted_so_far` (0.8.63: a walk in flight's `folders` and `files`), `last_background_walk` with `ok`, `seconds`, `ago_seconds`, figures or `error`, and for a stopped walk `stopped` and `status`, "Counting stopped: …") and `start_up_count` (0.8.63: the API server's own count of the folder 15 s after it starts, in a child process at low priority, stopped by a drain, a deploy or the shutdown: `state` `waiting`, `counting`, `done`, `stopped`, `skipped` or `failed`, and `status` in plain words). The three settings are machine-local |
+| Recovery capacity checks | `recovery_usage_check` `background_refresh` (default): a check answers from the last walk of the recovery folder plus every backup allowed since it began; once the figures are older than `recovery_usage_refresh_minutes` (15) a background walk refreshes them (one per folder at a time) and a check is answered from the old figures only while the write stays `recovery_usage_headroom_percent` (10) below every limit the mode enforces. The folder is walked first (the write waits) without figures, near a limit, past the hard maximum age (four refresh intervals, at least 60 minutes) and before every refusal. The figures' age counts from the walk's end. `walk_when_stale`: walk again when the figures are older than 120 s; `walk_every_check`: no reuse. `system.activity` `recovery_usage`: `check`, `refresh_minutes`, `headroom_percent`, `folders` (each `root`, `file_count`, `total_bytes`, `age_seconds`, `walk_seconds`, `reserved_files`, `reserved_bytes`, `walk_in_flight`, `counted_so_far` (0.8.63: a walk in flight's `folders` and `files`), `stored` (0.9.7: figures read from the database at a start, not counted again yet), `other_programs` (0.9.7: the backup room the other BeatNeat programs hold since the count, included in `reserved_files` and `reserved_bytes`), `waiting_checks` and `status` (0.9.7: the checks waiting for a count now, and "Counting the recovery folder: 12,400 files so far"), `last_background_walk` with `ok`, `seconds`, `ago_seconds`, figures or `error`, and for a stopped walk `stopped` and `status`, "Counting stopped: …") and `start_up_count` (0.8.63: the API server's own count of the folder 15 s after it starts, in a child process at low priority, stopped by a drain, a deploy or the shutdown: `state` `waiting`, `counting`, `done`, `stopped`, `skipped` or `failed`, and `status` in plain words). The three settings are machine-local. Since 0.9.7 the figures are kept in the database across restarts (each count and every allowed write's room, stored before the write starts); after a start they answer only within the headroom while the start-up count counts the folder again, and a preview (it writes nothing) answers from the figures as the window's checks do, waiting for that count only near a limit |
 | `library.tranche.execute` (the `plex` step), the Plex re-sync engine | The re-sync of the files that differ passes each row's allowed fields: a preserved release publishes only `title` and `artist` (and `date` when dated from its original release), a held row's cover-only write only `artwork`, a normal row everything, as Full Auto's own Plex sync does; the engine groups paths by identical field sets (result `field_scopes`; each batch names its `fields`). Item receipts keep `date_reason` |
 | `settings.get` / `settings.update` | `source_outage_wait_seconds` (0-1,800, default 120), `operation_runs_resume_after_outage` (`automatic` · `manual`), and (machine-local) `recovery_usage_check`, `recovery_usage_refresh_minutes`, `recovery_usage_headroom_percent` |
 | `library.spelling_splits.audit` (read-only) | See [spelling splits](tags-names-and-identifiers.md#spelling-splits-between-written-files-and-plex) |

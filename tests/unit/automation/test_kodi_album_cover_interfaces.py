@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from mcp import Client
 from tests.unit.application.test_album_cover_plan import picture, saved_album
 
+from beatneat.application.recovery_ledger import forget_recovery_ledger
 from beatneat.automation.api import create_api_app
 from beatneat.automation.mcp_server import create_mcp_server
 from beatneat.cli import main
@@ -77,6 +78,8 @@ def test_group_http_preview_mcp_save_cli_check_and_http_undo(
         == 0
     )
     review = json.loads(capsys.readouterr().out)
+    # each `automation call` is its own process: this one's closed recovery figures go with it
+    forget_recovery_ledger()
     with (
         closing(AutomationService.open(paths)) as reopened,
         TestClient(create_api_app(reopened, api_token="synthetic")) as client,

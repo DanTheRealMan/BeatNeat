@@ -13,7 +13,11 @@ from mutagen import MutagenError
 
 from beatneat.application.artwork_service import ArtworkCandidate, ArtworkDiscovery
 from beatneat.application.cover_fact_reader import read_front_picture
-from beatneat.application.folder_art import FolderArtAuditService, FolderArtJournal
+from beatneat.application.folder_art import (
+    FolderArtAuditService,
+    FolderArtJournal,
+    NoLibraryRootError,
+)
 from beatneat.application.restored_file import shown_notices
 from beatneat.domain.folder_art import MAX_QUARANTINE_FOLDERS, MAX_REPAIR_FOLDERS
 from beatneat.domain.representative_cover import KIND_LABELS, representative_kind_of
@@ -271,11 +275,10 @@ class FolderArtworkTool:
                     limit=5_000,
                     progress=lambda done, total, text: progress(done, total or 0, text),
                 )
-            except ValueError as error:
-                if not folder and str(error).startswith("No available library root"):
-                    result = {"mode": "library", "scope": [], "items": []}
-                else:
+            except NoLibraryRootError:
+                if folder:
                     raise
+                result = {"mode": "library", "scope": [], "items": []}
             items = entries(result.get("items"))
             items.extend(
                 self._folders_without_art(service, result, items, recent, settings.intake_folders)

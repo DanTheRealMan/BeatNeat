@@ -583,7 +583,15 @@ class IdentificationController(JobController):
         if not paths:
             return
         operation = "library.deep_research" if mode == "deep_research" else "library.identify"
-        if self._window.track_menu_controller.run_selected_on_server(operation, paths):
+
+        def again() -> None:
+            self.start_identification_paths(
+                paths, settings_snapshot, mode=mode, from_research_page=from_research_page
+            )
+
+        if self._window.track_menu_controller.run_selected_on_server(
+            operation, paths, action="research the selected tracks", retry=again
+        ):
             return
         if not carried:
             self.job.bar = (

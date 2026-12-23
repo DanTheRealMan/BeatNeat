@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
 from beatneat.audio.mood_profile import CALIBRATION
 from beatneat.config import UserSettings
@@ -272,7 +272,9 @@ def test_playlist_order_is_saved_and_preview_shows_transitions_and_limit(
     qtbot.keyClick(dialog.order_info, Qt.Key.Key_Space)
     assert help_topics == ["plex"]
     dialog.playlist_order.setCurrentIndex(dialog.playlist_order.findData("key_and_energy"))
-    assert not dialog.preview_button.isEnabled()
+    # 0.9.7: unsaved edits can be previewed; Apply waits for Save and a fresh preview.
+    assert dialog.preview_button.isEnabled()
+    assert not dialog.apply_button.isEnabled()
     qtbot.mouseClick(dialog.save_button, Qt.MouseButton.LeftButton)
     qtbot.waitUntil(dialog.preview_button.isEnabled)
     assert saved[-1]["rule"]["order"] == "key_and_energy"
@@ -649,3 +651,130 @@ def test_playlist_file_shows_both_orders_and_confirms_exact_destination(
     assert confirmations[-1].rows[0].after == target
     assert note in confirmations[-1].steps
     qtbot.waitUntil(dialog.close_button.isEnabled)
+
+
+def _recipe_service(
+    recipes: list[dict[str, Any]], preview: dict[str, Any], calls: list[tuple[str, Any]]
+) -> SimpleNamespace:
+    def invoke(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        calls.append((name, arguments))
+        if name.endswith(".list"):
+            return {"recipes": recipes, "targets": [], "changes": []}
+        if name.endswith(".preview"):
+            return preview
+        raise AssertionError(f"Unexpected call {name}")
+
+    return SimpleNamespace(
+        invoke=invoke, operation_runs=SimpleNamespace(background=False, stop=lambda: None)
+    )
+
+
+def test_preview_shows_the_unsaved_rules_without_saving_them(qtbot: QtBot) -> None:
+    """0.9.7: Preview works before Save and on unsaved edits; Save stays a separate step."""
+
+    preview = {
+        "status": "ready",
+        "unsaved": True,
+        "recipe_id": None,
+        "confirmation_id": None,
+        "name": "Draft tempo",
+        "mode": "create",
+        "match_count": 1,
+        "kept_count": 1,
+        "before": [],
+        "after": [{"id": 5, "path": "C:/Synthetic/Blue oak.mp3", "title": "Blue oak"}],
+    }
+    calls: list[tuple[str, Any]] = []
+    service = _recipe_service([], preview, calls)
+    dialog = PlexPlaylistsDialog(lambda: cast("AutomationService", service))
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(lambda: any(name.endswith(".list") for name, _ in calls))
+    qtbot.waitUntil(lambda: dialog.available and dialog.editor.isEnabled())
+    dialog.name.setText("Draft tempo")
+    dialog.rule_number["bpm_min"].setValue(120)
+    qtbot.waitUntil(dialog.preview_button.isEnabled)
+    qtbot.mouseClick(dialog.preview_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: dialog.before.rowCount() == 1)
+    previews = [arguments for name, arguments in calls if name.endswith(".preview")]
+    assert len(previews) == 1 and set(previews[0]) == {"recipe"}
+    assert previews[0]["recipe"]["name"] == "Draft tempo"
+    assert previews[0]["recipe"]["rule"]["bpm_min"] == 120
+    assert not any(name.endswith(".save") for name, _ in calls)
+    assert not dialog.apply_button.isEnabled()
+    assert "Save" in dialog.status.text() and "unsaved" in dialog.status.text()
+    assert dialog.before.item(0, 1).text() == "Blue oak"
+
+
+def test_preview_of_an_edited_saved_recipe_uses_the_unsaved_rules(qtbot: QtBot) -> None:
+    recipe = {"recipe_id": "1" * 32, "name": "Fast folk", "rule": {"bpm_min": 120}}
+    calls: list[tuple[str, Any]] = []
+    preview = {"status": "ready", "confirmation_id": "synthetic", "before": [], "after": []}
+    service = _recipe_service([recipe], preview, calls)
+    dialog = PlexPlaylistsDialog(lambda: cast("AutomationService", service))
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(lambda: dialog.recipe.count() == 1)
+    dialog.recipe.setCurrentIndex(0)
+    qtbot.waitUntil(dialog.preview_button.isEnabled)
+    qtbot.mouseClick(dialog.preview_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: sum(name.endswith(".preview") for name, _ in calls) == 1)
+    assert calls[-1][1] == {"recipe_id": "1" * 32}
+    qtbot.waitUntil(dialog.apply_button.isEnabled)
+    dialog.rule_number["bpm_min"].setValue(130)
+    assert not dialog.apply_button.isEnabled()
+    qtbot.waitUntil(dialog.preview_button.isEnabled)
+    preview.update(unsaved=True, confirmation_id=None, recipe_id=None)
+    qtbot.mouseClick(dialog.preview_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: sum(name.endswith(".preview") for name, _ in calls) == 2)
+    # The edits of the saved recipe, previewed as that recipe.
+    assert set(calls[-1][1]) == {"recipe", "recipe_id"}
+    assert calls[-1][1]["recipe_id"] == "1" * 32
+    assert calls[-1][1]["recipe"]["rule"]["bpm_min"] == 130
+    assert not any(name.endswith(".save") for name, _ in calls)
+    qtbot.waitUntil(lambda: "unsaved" in dialog.status.text())
+    assert not dialog.apply_button.isEnabled()
+
+
+def test_unread_tag_warning_names_its_button_and_keeps_it_on_screen_when_narrow(
+    qtbot: QtBot,
+) -> None:
+    """0.9.7: the warning says which button reads the tags, and the button stays visible
+    inside a narrow window."""
+
+    recipe = {"recipe_id": "1" * 32, "name": "Rock in F minor", "rule": {"musical_key": "Fm"}}
+    calls: list[tuple[str, Any]] = []
+    preview = {"status": "blocked", "unindexed": 59103, "confirmation_id": None}
+    service = _recipe_service([recipe], preview, calls)
+    dialog = PlexPlaylistsDialog(lambda: cast("AutomationService", service))
+    dialog.setStyleSheet(stylesheet_for_theme("light", "medium"))
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(lambda: dialog.recipe.count() == 1)
+    dialog.recipe.setCurrentIndex(0)
+    qtbot.waitUntil(dialog.preview_button.isEnabled)
+    narrowest = dialog.minimumSizeHint().width()
+    qtbot.mouseClick(dialog.preview_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(dialog.read_button.isVisible)
+    button = dialog.read_button.text()
+    assert button == "Read BPM, key and mood tags"
+    assert button in dialog.warning_text.text()
+    assert "59,103" in dialog.warning_text.text()
+    # The warning never makes the window wider than it already had to be.
+    assert dialog.minimumSizeHint().width() <= narrowest
+    arrangements = set()
+    for width in (1600, 1150, 900, narrowest):
+        dialog.resize(width, 700)
+        qtbot.waitUntil(lambda width=width: dialog.width() == width)
+        QApplication.processEvents()
+        QApplication.processEvents()
+        arrangements.add(dialog.warning.button_beside)
+        left = dialog.read_button.mapTo(dialog, QPoint())
+        assert dialog.read_button.isVisible()
+        assert left.x() >= 0
+        assert left.x() + dialog.read_button.width() <= dialog.width(), width
+        assert dialog.read_button.width() >= dialog.read_button.sizeHint().width(), width
+        inside = dialog.read_button.mapTo(dialog.warning, QPoint())
+        assert inside.x() + dialog.read_button.width() <= dialog.warning.width(), width
+    # Beside the text when there is room, under it when there is not.
+    assert arrangements == {True, False}

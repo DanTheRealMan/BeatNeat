@@ -266,7 +266,9 @@ A self-contained feature behind a narrow integration surface.
 - `audio/lossless_codec.py`: the ffmpeg/ffprobe adapter: argument lists, `-n` (never overwrite),
   a bounded `run_streaming` with a watchdog, STREAMINFO / Vorbis / WAV INFO readers.
   `FfmpegCodec.availability` resolves `ffmpeg_executable` and the ffprobe beside it, the same way
-  the fingerprint executable (fpcalc) is resolved.
+  the fingerprint executable (fpcalc) is resolved. A run stopped by Cancel raises
+  `LosslessCodecCancelled`, so the file's outcome is `cancelled`; any other codec error is a
+  failure, whatever its message says.
 - `db/lossless_conversion_repository.py`: the append-only journal of migration
   `0058_lossless_conversion_events`; its allowed transitions are in `TRANSITIONS` and in the SQL
   trigger.

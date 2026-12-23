@@ -239,7 +239,7 @@ def test_read_only_restore_errors_and_undo_go_through_the_dialog(
             unused,
             unused,
             str,
-            lambda: None,
+            lambda *_args, **_options: None,  # write_refusal (0.9.7: asks at a click)
         )
         page = _page(qtbot, factory)
         controller = DuplicatesController(page, hooks)
@@ -446,7 +446,7 @@ def test_album_history_and_playlist_maintenance_keep_the_reviewed_paths_and_id(
         assert "{album}" in albums.lines[1] and "C:/Music/Then.mp3" in albums.lines[-1]
         for repair in (True, False):
             dialog = DuplicateMaintenanceDialog(
-                window, repair_playlists=repair, write_refusal=lambda: "blocked"
+                window, repair_playlists=repair, write_refusal=lambda *_a, **_k: "blocked"
             )
             qtbot.waitUntil(lambda d=dialog: bool(d.details.toPlainText()) and not d._runner.busy)
             assert dialog.windowTitle() not in {"Broken albums", "Repair playlists"}

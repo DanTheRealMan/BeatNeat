@@ -470,7 +470,7 @@ enumera las entradas marcadas en `marked_resolved`.
 '''
 
 [sections."recovery.interrupted-writes"]
-source_sha256 = "3b4678e1f79a32fd29c1afb6899971be6857d748fe9e147ab3fe86e28f0e12cf"
+source_sha256 = "ec2a78500770de243f1bb17dca58e390bc7ab9049c5453a726acbc91af7d4640"
 approved = false
 parts = 2
 continued_list = true
@@ -482,7 +482,7 @@ parts = 2
 continued_list = false
 
 [sections."recovery.current-backup-usage"]
-source_sha256 = "df3eebcd1b01eebb17e51484619fe5645b87f32bd9690227349afc159d646e9c"
+source_sha256 = "82ac048c18c159ecf345bf80808b3772382025c221c8a960b7b38a52f992a047"
 approved = false
 text = '''
 ## Uso actual de las copias de seguridad
@@ -506,6 +506,15 @@ que ocupan en conjunto y el espacio libre en el disco de las copias de seguridad
     cancelarla, sin repetir el recuento.
   - Si cierras la ventana o empieza una actualización, el recuento se detiene
     («Recuento detenido»). Se repetirá la próxima vez que entres.
+- Desde la versión 0.9.7, BeatNeat guarda el último recuento en la base de datos de la
+  biblioteca. Después de un reinicio, una actualización o de asumir la escritura,
+  Aplicar y la vista previa responden al instante con esas cifras, mientras la carpeta
+  se vuelve a contar en segundo plano.
+  - Esto solo funciona mientras la escritura quede claramente por debajo de tus límites
+    (margen del espacio usado, 10 % por defecto). Cerca de un límite, la comprobación
+    espera al recuento.
+  - Una vista previa en el servidor de automatización lo indica entonces:
+    «Contando el contenido de la carpeta de recuperación… 12.400 archivos hasta ahora · 2000 carpetas».
 - Si cambias un límite, la última cifra se vuelve a evaluar de inmediato. Al volver
   a la página se conserva esa cifra si no se ha registrado nada desde entonces.
   La carpeta se recorre de nuevo si ha cambiado, si se ha registrado alguna escritura
@@ -4817,7 +4826,7 @@ ninguna de estas reglas y las canciones de las carpetas de disco pasan a la carp
 '''
 
 [sections."review.long-names-and-taken-names"]
-source_sha256 = "adb8234baf7ffe8f533e3e8febaeb9fef7d886912147210849e6dd2240e16647"
+source_sha256 = "f2e29c1db12878d5957d051007392a039b0f0aa0cce933ae67180bc32b8c5901"
 approved = false
 parts = 4
 continued_list = false

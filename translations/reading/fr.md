@@ -4,7 +4,7 @@ BeatNeat vous aide à organiser votre bibliothèque musicale. Comparez la traduc
 
 BeatNeat remplace les champs comme `{count}` par des valeurs. Les nombres devant les variantes indiquent quand chaque forme apparaît.
 
-## 1. Avertissements et confirmations (1915)
+## 1. Avertissements et confirmations (1921)
 
 ### À lire en premier · risque de perte de données (455)
 
@@ -508,7 +508,7 @@ BeatNeat remplace les champs comme `{count}` par des valeurs. Les nombres devant
 | 397 | If the sound differs or cannot be compared after an outside edit, listen to the song and approve it again if the proposal fits. | Si le son a changé après une modification externe ou si la comparaison est impossible, écoutez le titre. Approuvez-le de nouveau si la proposition convient. |
 | 2102 | This library was last used by a newer BeatNeat. Open it with that version, or go back with the backup from before the update. | Cette bibliothèque a été utilisée pour la dernière fois avec une version plus récente de BeatNeat. Ouvrez-la avec cette version ou revenez à la version précédente avec la sauvegarde faite avant la mise à jour. |
 
-### Autres avertissements et confirmations (1460)
+### Autres avertissements et confirmations (1466)
 
 #### Accueil
 
@@ -862,6 +862,7 @@ BeatNeat remplace les champs comme `{count}` par des valeurs. Les nombres devant
 | 2203 | Songs whose recording is no longer at MusicBrainz: {n} | Morceaux dont l’enregistrement ne figure plus dans MusicBrainz : {n} |
 | 2210 | MusicBrainz credits the same conductor more than once. Check the recording in Review. | MusicBrainz mentionne plusieurs fois le même chef d’orchestre. Contrôlez l’enregistrement dans Vérification. |
 | 2211 | This approval specifies exact tag values. It cannot supply a conductor. | Cette approbation fixe les valeurs exactes des tags. Elle ne permet pas de déterminer qui a dirigé l’enregistrement. |
+| 2233 | The picture goes back to {folder}. | L’image retourne dans {folder}. |
 
 #### Bibliothèque
 
@@ -1360,7 +1361,7 @@ BeatNeat remplace les champs comme `{count}` par des valeurs. Les nombres devant
 | 980 | {detail} The rest of change history is unavailable. | {detail} Le reste de l’historique est indisponible. |
 | 981 | 1 · BPM or key is unavailable for {n} track. Read any still-unread tags, then preview again.<br>2 · BPM or key is unavailable for {n} tracks. Read any still-unread tags, then preview again.<br>1 000 000 · BPM or key is unavailable for {n} tracks. Read any still-unread tags, then preview again. | 1 · Il manque les BPM ou la tonalité pour {n} morceau. Lisez les tags restants, puis relancez l’aperçu.<br>2 · Il manque les BPM ou la tonalité pour {n} morceaux. Lisez les tags restants, puis relancez l’aperçu.<br>1 000 000 · Il manque les BPM ou la tonalité pour {n} morceaux. Lisez les tags restants, puis relancez l’aperçu. |
 | 982 | 1 · {n} track left out by the 500-track limit<br>2 · {n} tracks left out by the 500-track limit<br>1 000 000 · {n} tracks left out by the 500-track limit | 1 · {n} morceau écarté au-delà de la limite de 500<br>2 · {n} morceaux écartés au-delà de la limite de 500<br>1 000 000 · {n} morceaux écartés au-delà de la limite de 500 |
-| 983 | 1 · Unread tags on {n} track could affect this recipe. Read the tags to confirm which tracks belong.<br>2 · Unread tags on {n} tracks could affect this recipe. Read the tags to confirm which tracks belong.<br>1 000 000 · Unread tags on {n} tracks could affect this recipe. Read the tags to confirm which tracks belong. | 1 · Les tags non lus de {n} morceau peuvent modifier cette recette. Lisez-les pour vérifier la sélection.<br>2 · Les tags non lus de {n} morceaux peuvent modifier cette recette. Lisez-les pour vérifier la sélection.<br>1 000 000 · Les tags non lus de {n} morceaux peuvent modifier cette recette. Lisez-les pour vérifier la sélection. |
+| 983 | 1 · The BPM, key and mood tags of {n} track are not read yet, so this recipe cannot list every match. Choose “{button}” to read them.<br>2 · The BPM, key and mood tags of {n} tracks are not read yet, so this recipe cannot list every match. Choose “{button}” to read them.<br>1 000 000 · The BPM, key and mood tags of {n} tracks are not read yet, so this recipe cannot list every match. Choose “{button}” to read them. | 1 · Les tags de BPM, de tonalité et d’ambiance de {n} morceau ne sont pas encore lus, donc cette recette ne peut pas lister toutes les correspondances. Choisissez « {button} » pour les lire.<br>2 · Les tags de BPM, de tonalité et d’ambiance de {n} morceaux ne sont pas encore lus, donc cette recette ne peut pas lister toutes les correspondances. Choisissez « {button} » pour les lire.<br>1 000 000 · Les tags de BPM, de tonalité et d’ambiance de {n} morceaux ne sont pas encore lus, donc cette recette ne peut pas lister toutes les correspondances. Choisissez « {button} » pour les lire. |
 | 984 | Available when {job} finishes. | Disponible à la fin de l’opération suivante : {job}. |
 | 985 | If the paused batch also included Kodi, continuing sends those changes to Kodi too. | Si le lot en pause comprenait aussi des modifications pour Kodi, la reprise les envoie également à Kodi. |
 | 986 | If Plex is enabled, BeatNeat asks Plex to rescan the affected folders after removal. If Plex rejects a folder scan, BeatNeat can request a full music library scan. | Si Plex est activé, BeatNeat lui demande de réanalyser les dossiers concernés après le retrait. Si Plex refuse, BeatNeat peut demander une analyse de toute la bibliothèque musicale. |
@@ -1960,6 +1961,11 @@ BeatNeat remplace les champs comme `{count}` par des valeurs. Les nombres devant
 | 2100 | Add your music folder first. | Ajoutez d’abord votre dossier de musique. |
 | 2101 | Connect Plex first to use this page. | Connectez d’abord Plex pour utiliser cette page. |
 | 2142 | The converted file will leave out the separate artist list (ARTISTS). | Le fichier converti ne contiendra pas la liste séparée des artistes (ARTISTS). |
+| 2234 | Stop asking about this song while Plex lists it under this artist. No file and nothing in Plex changes. | Ne pose plus la question pour ce morceau tant que Plex le range sous cet artiste. Aucun fichier ni rien dans Plex ne change. |
+| 2235 | Keeping Plex's artist needs the database writing role. | Pour garder l’artiste de Plex, cette fenêtre doit avoir la main sur l’écriture de la base de données. |
+| 2236 | This preview shows your unsaved rules. Save the recipe, then preview it again to apply it. | Cet aperçu montre vos règles non enregistrées. Enregistrez la recette, puis refaites l’aperçu pour l’appliquer. |
+| 2237 | Not started · this song no longer needs you | Non démarré · ce morceau n’a plus besoin de vous |
+| 2238 | Not started · Plex's artist is no longer kept for this song | Non démarré · l’artiste de Plex n’est plus conservé pour ce morceau |
 
 #### Paramètres
 
@@ -2015,7 +2021,7 @@ BeatNeat remplace les champs comme `{count}` par des valeurs. Les nombres devant
 | 1701 | Close | Fermer |
 | 1702 | Show all {count} notes | Afficher les {count} notes |
 
-## 2. Autres textes par page (8871)
+## 2. Autres textes par page (8880)
 
 | Page | Nombre |
 | --- | ---: |
@@ -2024,7 +2030,7 @@ BeatNeat remplace les champs comme `{count}` par des valeurs. Les nombres devant
 | [Bibliothèque](../fr.po) | 936 |
 | [Doublons](../fr.po) | 851 |
 | [Activité](../fr.po) | 696 |
-| [Outils](../fr.po) | 2755 |
+| [Outils](../fr.po) | 2764 |
 | [Statistiques](../fr.po) | 1246 |
 | [Paramètres](../fr.po) | 180 |
 | [Installation](../fr.po) | 314 |

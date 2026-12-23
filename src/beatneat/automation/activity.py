@@ -56,6 +56,12 @@ NARROWABLE_OPERATIONS: Final = frozenset(
 NARROWABLE_TRANSPORTS: Final = frozenset({"http", "mcp", "cli"})
 # Effects (from the capability catalog) that change media or the database.
 WRITE_EFFECTS: Final = frozenset({"writes media", "writes database", "writes media and database"})
+# 0.9.7: the schedules whose runs are background work (``automation/runs.SCHEDULED_BY`` in a run's
+# arguments): the background BPM, key and mood tag read (``automation/playlist_tag_catch_up``). A
+# drain pauses them at their next chunk; nobody waits for them to be idle (Take over writing, the
+# server's playlist check), and their end is not the server's last finished operation.
+BACKGROUND_SCHEDULES: Final = frozenset({"playlist_tag_catch_up"})
+_SCHEDULED_BY: Final = "_scheduled_by"
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +79,7 @@ class Activity:
     scope: LaneScope | None = None
     run_id: str | None = None
     exclusive_paths: bool = False
+    background: bool = False
 
     def document(self, now: float) -> dict[str, object]:
         document: dict[str, object] = {
@@ -89,6 +96,8 @@ class Activity:
             document["scope_paths"] = None if self.scope is None else self.scope.size
         if self.run_id is not None:
             document["run_id"] = self.run_id
+        if self.background:
+            document["background"] = True
         return document
 
     def lane_entry(self) -> LaneEntry:
@@ -221,6 +230,11 @@ class ActivityRegistry:
             scope=None if lane is None else exact_scope or scope_of(operation, arguments),
             run_id=run_id,
             exclusive_paths=authorize is not None,
+            # A run's arguments only: its submission drops a caller's own ``_scheduled_by``
+            # and its Continue refuses one, so a request can never mark itself background.
+            background=run_id is not None
+            and arguments is not None
+            and arguments.get(_SCHEDULED_BY) in BACKGROUND_SCHEDULES,
         )
         with self._lock:
             check_installation_admission()
@@ -317,16 +331,18 @@ class ActivityRegistry:
             if activity is None:
                 return
             self._completed += 1
-            self._last_finished_monotonic = max(self._last_finished_monotonic, now)
-            self._last_finished = {
-                "operation": activity.operation,
-                "transport": activity.transport,
-                "outcome": outcome,
-                "finished_at": datetime.now(UTC).isoformat(),
-                "elapsed_seconds": round(max(0.0, now - activity.started_monotonic), 3),
-            }
-            if activity.run_id is not None:
-                self._last_finished["run_id"] = activity.run_id
+            if not activity.background:
+                # 0.9.7: background work never restarts the server's quiet time.
+                self._last_finished_monotonic = max(self._last_finished_monotonic, now)
+                self._last_finished = {
+                    "operation": activity.operation,
+                    "transport": activity.transport,
+                    "outcome": outcome,
+                    "finished_at": datetime.now(UTC).isoformat(),
+                    "elapsed_seconds": round(max(0.0, now - activity.started_monotonic), 3),
+                }
+                if activity.run_id is not None:
+                    self._last_finished["run_id"] = activity.run_id
             self._changed.notify_all()
             listeners = list(self._write_listeners) if activity.effect in WRITE_EFFECTS else []
         if self.status_changed is not None:
@@ -353,15 +369,20 @@ class ActivityRegistry:
         finally:
             self.end(activity_id, outcome=outcome)
 
-    def activities_in_flight(self) -> int:
-        """Count all work so a process with replaced code can exit after it settles."""
+    def activities_in_flight(self, *, include_background: bool = True) -> int:
+        """Count all work so a process with replaced code can exit after it settles (0.9.7:
+        ``include_background`` False leaves out background work, for work that runs beside it)."""
         with self._lock:
-            return len(self._active)
+            return sum(include_background or not item.background for item in self._active.values())
 
     def idle_for(self, seconds: float) -> bool:
-        """Whether tracked work has been quiet for the requested interval."""
+        """Whether tracked work has been quiet for the requested interval (0.9.7: background
+        work does not count)."""
         with self._lock:
-            return not self._active and time.monotonic() - self._last_finished_monotonic >= seconds
+            return (
+                not any(not item.background for item in self._active.values())
+                and time.monotonic() - self._last_finished_monotonic >= seconds
+            )
 
     def answering(self, seconds: float) -> bool:
         """Whether an operation that began less than ``seconds`` ago is being answered (0.8.65:
@@ -375,10 +396,13 @@ class ActivityRegistry:
             )
 
     def file_read_should_yield(self, operation: str) -> bool:
-        """A cheap check per chunk. Never build a status report or consult storage here."""
+        """A cheap check per chunk. Never build a status report or consult storage here.
+        0.9.7: background work is never a reason to yield (it yields itself), so two readers
+        never wait for each other."""
         with self._lock:
             return any(
                 item.operation != operation
+                and not item.background
                 and (
                     item.effect in WRITE_EFFECTS
                     or item.operation in CACHE_ONLY_OPERATIONS
@@ -387,11 +411,16 @@ class ActivityRegistry:
                 for item in self._active.values()
             )
 
-    def writes_in_flight(self) -> int:
-        """How many registered operations write right now (0.7.69: the drain's count)."""
+    def writes_in_flight(self, *, include_background: bool = True) -> int:
+        """How many registered operations write right now (0.7.69: the drain's count, which
+        includes background work until it pauses; 0.9.7: ``include_background`` False leaves
+        it out, for the checks that give way to other work)."""
 
         with self._lock:
-            return sum(item.effect in WRITE_EFFECTS for item in self._active.values())
+            return sum(
+                item.effect in WRITE_EFFECTS and (include_background or not item.background)
+                for item in self._active.values()
+            )
 
     def media_writes_in_flight(self) -> int:
         """How many registered operations write media right now (0.8.14: the cover

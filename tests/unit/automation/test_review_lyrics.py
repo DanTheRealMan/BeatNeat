@@ -11,6 +11,7 @@ from mutagen.id3 import ID3, TALB, TIT2, TPE1, USLT
 from sqlalchemy import select
 
 from beatneat.application import volume_reachability
+from beatneat.application.recovery_ledger import forget_recovery_ledger
 from beatneat.audio.synthetic_media import mpeg_frames
 from beatneat.automation.service import AutomationService
 from beatneat.config import AppPaths
@@ -591,6 +592,8 @@ def test_lyrics_batches_cross_http_cli_and_mcp(
     )
     preview = json.loads(capsys.readouterr().out)
     assert len(preview["items"]) == 2
+    # each `automation call` is its own process: this one's closed recovery figures go with it
+    forget_recovery_ledger()
     written_paths = {Path(item["path"]) for item in preview["items"]}
     assert all(path.read_bytes() == original for path, original in originals.items())
 

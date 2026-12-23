@@ -120,6 +120,7 @@ from beatneat.ui.window_text import (
     friendly_pipeline_label,
     safe_status_error,
 )
+from beatneat.ui.write_access_question import SameClick
 
 # 0.8.34 (part SA): the desktop application filters Review once typing in the filter box pauses
 # this long (each key filtered every loaded row: 120-180 ms per key on production).
@@ -1870,6 +1871,14 @@ class ReviewQueueController(WindowController):
         menu = window.track_menu_controller
         if reason := menu.server_change_blocker("records"):
             page.review_action_status.setText(reason)
+            window.writer_lease_controller.ask_to_write(
+                "withdraw the approval",
+                retry=SameClick(
+                    self.withdraw_selected_approval,
+                    window.review_approvals_controller.selected_review_targets,
+                    "Undo the decision",
+                ),
+            )
             return
         if window.writer_lease_controller.tool_server_connected():
             if len(items) != 1:

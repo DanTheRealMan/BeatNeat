@@ -615,6 +615,10 @@ class MainWindow(QMainWindow):
                 parent=self,
                 embedded=True,
                 read=self.cover_facts_read(),
+                # 0.9.7: opens read-only; reading asks to switch when nothing can store facts.
+                start_blocked=lambda retry: self.writer_lease_controller.refuse_without_server(
+                    "read cover facts", retry=retry
+                ),
             )
             dialog.facts_changed.connect(self.cover_facts_changed)
             dialog.finished_reading.connect(self._on_cover_facts_read)
@@ -1680,6 +1684,11 @@ class MainWindow(QMainWindow):
         overnight = self.__dict__.get("_overnight_measure_monitor")
         if overnight is not None:
             overnight.stop(timeout=2.0)
+        # 0.9.7: the background playlist tag read's look stops too, for the same reason.
+        self.__dict__["_playlist_tag_catch_up_stopped"] = True
+        playlist_tags = self.__dict__.get("_playlist_tag_catch_up_monitor")
+        if playlist_tags is not None:
+            playlist_tags.stop(timeout=2.0)
         report = apply_close_policy(
             self._user_settings.server_job_on_window_close,
             self.local_run_managers().managers(),
@@ -2246,6 +2255,10 @@ class MainWindow(QMainWindow):
         for job in sorted(previews, key=lambda item: item.key != "full_auto"):
             if self._refuse_close_for(job, event):
                 return
+        # 0.9.7: the close is allowed. A server this window drained starts again now, on a
+        # background thread, and the status line says so at once (it took about two seconds
+        # on this thread, with no sign of life); the rest of the close runs meanwhile.
+        self.writer_lease_controller.begin_close_handback()
         self.apply_close_policy()
         self._close_after_scan = False
         queued_count = self.review_apply_controller.stop_queued_applies_for_close()
@@ -2450,6 +2463,8 @@ class MainWindow(QMainWindow):
         self.top_bar.hand_writing_requested.connect(
             self.writer_lease_controller.hand_writing_to_server
         )
+        # 0.9.7: give writing back to the server this window took it from.
+        self.top_bar.give_back_requested.connect(self.writer_lease_controller.give_writing_back)
         root_layout.addWidget(self.top_bar)
         # 0.8.15: the banner area; what used to pop up without a click (read-only, a full cache
         # volume, background problems) waits there (ui/window_banners.py). 0.8.62: it no longer
@@ -3407,6 +3422,16 @@ class MainWindow(QMainWindow):
     def hand_writing_to_server(self) -> None:
         """Hand writing to the read-only automation server (``WriterLeaseController``)."""
         self.writer_lease_controller.hand_writing_to_server()
+
+    @Slot()
+    def give_writing_back(self) -> None:
+        """Give writing back to the server this window took it from (0.9.7)."""
+        self.writer_lease_controller.give_writing_back()
+
+    def wait_for_server_restart(self, timeout: float | None = None) -> bool:
+        """After the event loop: wait for the closing window's start of the drained server
+        (``WriterLeaseController.begin_close_handback``, 0.9.7)."""
+        return self.writer_lease_controller.wait_for_server_restart(timeout)
 
     def let_server_continue(self, holder: LeaseHolder) -> None:
         """Let the server continue: cancel a drain (``WriterLeaseController``)."""

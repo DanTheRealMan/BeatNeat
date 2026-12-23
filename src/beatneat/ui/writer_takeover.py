@@ -345,8 +345,14 @@ class ServerActivity:
         cls, document: Mapping[str, Any], *, effects: Mapping[str, str]
     ) -> ServerActivity:
         running: list[OperationSeen] = []
+        background = 0
         for item in document.get("operations") or []:
             if not isinstance(item, Mapping):
+                continue
+            if item.get("background") is True:
+                # 0.9.7: background work (the BPM, key and mood tag read) is no reason to wait:
+                # the drain pauses it at its next chunk and the new writer continues it.
+                background += 1
                 continue
             writes = item.get("writes")
             running.append(
@@ -356,7 +362,7 @@ class ServerActivity:
                     _timestamp(item.get("started_at")),
                 )
             )
-        if not running and int(document.get("in_flight") or 0) > 0:
+        if not running and int(document.get("in_flight") or 0) > background:
             running.append(OperationSeen("an operation", None, None))
         last = document.get("last_finished")
         finished = None
@@ -563,15 +569,18 @@ def confirmation_text(
     )
 
 
-def idle_choice_text(access: DrainAccess) -> str:
-    """How the two ways to take over differ (the confirmation)."""
+def idle_choice_text(
+    access: DrainAccess, *, wait: str = "Wait until idle", now: str = "Drain now"
+) -> str:
+    """How the two ways to take over differ (the confirmation; 0.9.7: the question at a click
+    names its own buttons, ``wait`` and ``now``)."""
 
     return (
-        "Wait until idle (recommended): this window asks for the drain only after the server has "
+        f"{wait} (recommended): this window asks for the drain only after the server has "
         f"run no operation for {_duration(access.idle_seconds)}. A client's ledger batch runs as "
         "separate operations (approve, Full Auto, verify); waiting keeps a batch from being cut "
         f"between them. It waits at most {_minutes(access.idle_cap_seconds)} and then asks "
-        "nothing. Drain now asks at once: a batch between two of its steps is left half done "
+        f"nothing. {now} asks at once: a batch between two of its steps is left half done "
         "(recoverable)."
     )
 

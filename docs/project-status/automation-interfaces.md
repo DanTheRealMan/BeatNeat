@@ -17,7 +17,7 @@
 <details>
 <summary>Automation interfaces: finer rules</summary>
 
-- **Catalog.** 609 operations, available through HTTP, MCP and the terminal. The activity
+- **Catalog.** 612 operations, available through HTTP, MCP and the terminal. The activity
   registry tracks calls, and eligible operations can run as queued jobs. The terminal keeps
   AcoustID approval in one `automation acoustid-link` session. `scripts/operation_reference.py --write`
   generates the argument reference in [automation.md](../automation.md). Typed MCP tools and routes

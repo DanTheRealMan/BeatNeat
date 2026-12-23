@@ -127,10 +127,43 @@ with **Ascending** or **Descending**. Selecting Randomize again reshuffles the l
 the exact order under **Current order**. An existing playlist keeps the Current and Proposed
 comparison and its added, removed, kept and moved markers. Each Plex change still requires
 confirmation using a preview issued within one hour. Recipes support up to 500 distinct tracks.
-If the preview needs current musical tags, choose **Read BPM, key and mood tags**. The job reads
-saved files, stores the facts in the Library, and offers Pause, Continue and Cancel. Unindexed
-tracks that could match the recipe block its confirmation. Rescan any files the job could not
-read after making them accessible again.
+
+**Preview** works before **Save**. It shows the matches and the order of the rules in the editor
+as they are, and saves nothing. When you edit a saved recipe, Preview compares your edits with
+that recipe's playlist or playlist file. To apply the playlist, choose **Save**, then **Preview**
+again: only the preview of a saved recipe can be confirmed.
+
+**BPM, key and mood tags.** Rules on BPM, key or mood match a track once BeatNeat has read its
+BPM, key and mood tags.
+
+- Every scan reads these tags for each new or changed file it reads.
+- Songs scanned by an earlier version are read in the background. When songs wait for their
+  tags, the program that writes to the Library starts **Reading BPM, key and mood tags** in
+  Activity within a few minutes.
+- The background read runs at low priority. It reads two files at a time and waits while a scan
+  or a change to the Library runs, up to five minutes at a time. Nothing else waits for it.
+  **Take over writing** and **Stop** in the status menu pause it, and the program that writes
+  next continues it. **Hand writing to the server** and **Give writing back** pause it too,
+  after the files it is reading, before the server takes writing.
+- Pause, Continue and Cancel work as for other jobs. A read you pause waits for you. A read you
+  cancel starts again after a day.
+- If the Library's folder does not answer (a NAS asleep, or a network that is not up yet), the
+  read pauses. It continues by itself once the folder answers.
+- Each song is read once. A song whose tags cannot be read is tried again after a week, or
+  when the file changes. **Read BPM, key and mood tags** tries every waiting song at once.
+- MP3, MP4, FLAC, Ogg, Opus, WAV, AIFF, MP2 and DSF files have their tags read. WMA, APE,
+  WavPack and other formats count as having none.
+
+A track without a BPM, key or mood tag uses BeatNeat's own measurement, when there is one
+([Mood, tempo and key overnight](tools.md#mood-tempo-and-key-overnight)). A tag always wins over
+a measurement.
+
+Until every track that could match is read, the preview counts the tracks still waiting, and the
+recipe cannot be confirmed. To read them at once, choose **Read BPM, key and mood tags** beside
+the warning. If the background read is running, the button makes it read every waiting song at
+full speed. In a narrow window the
+button moves under the warning. Rescan any files the read could not open after making them
+accessible again.
 
 With **Rules**, choose **Playlist order > By key and energy** to arrange matching tracks.
 The order starts at
@@ -335,6 +368,47 @@ Library to record and verify that file. Other kept files can sync right away.
 > **Prefer local metadata** option on or off, because that would change older tracks whose
 > metadata was curated only in Plex. It synchronizes the files it changed and shows Plex-only
 > differences for review.
+
+### When a file still needs you
+
+When Plex still differs from a file after the update, the banner shows that file's own reason:
+which song, why, and what to do. Activity has one row per file with the same words, and so does
+`plex.followup.get` for API, MCP and terminal clients. The banner offers only the steps that can
+change something:
+
+- **Plex lists the song under another artist** and BeatNeat leaves that artist, for example
+  because it also holds songs of other artists. **Open in Review** shows the song so you can fix
+  its artist tags. A song with no proposal in Review opens in Library, where **Edit tags** and
+  **Research album** can change its tags. **Keep Plex's artist** stops the question for this
+  song. You can also fix the match in Plex itself; the next sync or the overnight check then
+  clears the banner. **Synchronize now** is not offered, because comparing again changes nothing.
+  It comes first only when comparing again can help: Plex did not answer or refused a request,
+  or Plex also differs in another tag. Once it comes back with the same reason, the banner
+  offers **Open in Review** and **Keep Plex's artist**. While Plex also differs in another tag,
+  **Keep Plex's artist** waits until only the artist differs.
+- **Plex has no item for the file.** **Check now** looks through the whole Plex music library;
+  **Open Plex settings** checks the library and folder mapping.
+- **Plex lists more than one item for the file.** Remove or merge the extra item in Plex, then
+  use **Synchronize now**.
+- **The item Plex returned belongs to another file path.** **Open Plex settings** checks the
+  folder mapping; **Synchronize now** tries again.
+- **Another difference, a cover Plex did not take or a request that failed.**
+  **Synchronize now** sends the update again. It compares only the files a new comparison can
+  change; files waiting for Review or Keep Plex's artist stay in the banner.
+
+The status line never says the sync was verified while a file still needs you. When several files
+need you, the banner names how many and shows the first one that only you can settle.
+
+**Keep Plex's artist** changes no file and nothing in Plex. BeatNeat remembers it for that song
+and the two artist names, across restarts and in the overnight check. If Plex or the tags later
+name another artist, BeatNeat asks again. If Plex later differs in another tag of the song too,
+the banner asks about that tag. A sync of the song still lists the difference.
+The message after **Keep Plex's artist** offers **Undo**, which brings the question back.
+Both need writing. In a read-only window, the click says so and asks whether to switch this
+window to writing. After the switch, the same **Keep Plex's artist** or **Undo** goes on.
+API, MCP and terminal clients use `plex.followup.keep_artist` and `plex.followup.reopen`.
+When a later sync of the file finds nothing left to fix (you fixed its tags or the match in
+Plex), the file leaves the banner by itself.
 
 ## What a sync compares and writes
 
@@ -608,7 +682,8 @@ own cover; only Plex changes, never a media file.
   "Mark-Almond" shown under "C l i m a t e"), the match is removed and the tracks are checked again,
   but only when every track Plex has under that artist is a library file with the same Album Artist
   tag and the tag is not Various Artists. Otherwise the tracks are shown for review with the artist
-  Plex uses.
+  Plex uses, and the automatic update offers **Open in Review** and **Keep Plex's artist** (see
+  [When a file still needs you](#when-a-file-still-needs-you)).
 - **A near name.** The artist Plex uses must be the same name as the tag apart from letter case,
   spacing and punctuation (a curly apostrophe, a typographic hyphen or slash, "&" for "and"). A
   near name with another first name, such as "Dan O'Day" for tracks tagged "Alan O’Day" (a
