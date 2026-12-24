@@ -10,7 +10,7 @@ from typing import Any, BinaryIO, cast
 
 from mutagen.mp4 import MP4, MP4Cover
 
-from beatneat.audio import conductor, disc_titles, song_artists, tag_preservation
+from beatneat.audio import classical_credits, conductor, disc_titles, song_artists, tag_preservation
 from beatneat.audio.album_frames import apply_mp4_album_frames, mp4_album_frames_written
 from beatneat.audio.classical_tags import mp4_values as classical_mp4_values
 from beatneat.audio.credit_values import credit_entries, credit_unchanged
@@ -63,6 +63,7 @@ def stage_mp4_metadata_copy(source: Path, destination: Path, values: ManagedID3V
         source_digest = mp4_media_payload_digest(source)
         artist_check = song_artists.prepare_song_artists(source, values)
         conductor_check = conductor.prepare_planned_conductor(source, values.conductor)
+        credit_checks = classical_credits.prepare_planned_credits(source, values)
         # 0.7.54: every atom this write does not manage must come back exactly.
         preservation = tag_preservation.PreservationCheck.start(
             source,
@@ -83,6 +84,7 @@ def stage_mp4_metadata_copy(source: Path, destination: Path, values: ManagedID3V
             audio.save()
             song_artists.verify_song_artists(artist_check, destination, suffix=source.suffix)
             conductor.verify_conductor(conductor_check, destination, suffix=source.suffix)
+            classical_credits.verify_credits(credit_checks, destination, suffix=source.suffix)
             _verify_payload_and_metadata(destination, source_digest, values)
             preservation.finish(destination, "MP4")
             return destination
@@ -96,6 +98,7 @@ def stage_mp4_metadata_copy(source: Path, destination: Path, values: ManagedID3V
         song_artists.apply_song_artists(tags, values, kind="mp4")
         if values.tag_patch is None and values.conductor and values.conductor.value:
             conductor.apply_conductor(tags, values.conductor.value, kind="mp4")
+        classical_credits.apply_planned_credits(tags, values, kind="mp4")
         if values.sort_names is not None and values.sort_names.changes():
             prepare_sort_targets(tags, values.sort_names, kind="mp4")
         exact = values.exact_credits
@@ -188,6 +191,7 @@ def stage_mp4_metadata_copy(source: Path, destination: Path, values: ManagedID3V
                 raise ID3WriteError("The staged MP4 copy failed rating-frame verification.")
         song_artists.verify_song_artists(artist_check, destination, suffix=source.suffix)
         conductor.verify_conductor(conductor_check, destination, suffix=source.suffix)
+        classical_credits.verify_credits(credit_checks, destination, suffix=source.suffix)
         tag_preservation.require_exact_credits(
             destination, ".m4a", values.exact_credits, label="MP4"
         )

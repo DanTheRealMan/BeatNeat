@@ -208,11 +208,12 @@ class _Reads:
         monkeypatch.setattr(selection_module, "read_review_selection", read_review_selection)
         return self
 
-    def wait_for(self, qtbot: Any, done: Callable[[], bool]) -> None:
+    def wait_for(self, qtbot: Any, done: Callable[[], bool], *, idle_ms: int = 30_000) -> None:
         wait_for_progress(
             qtbot,
             done,
             lambda: (len(self.queue_threads), self.queue_steps, len(self.selection_threads)),
+            idle_ms=idle_ms,
         )
 
 
@@ -580,7 +581,9 @@ def test_a_large_queue_arrives_filters_and_reloads_without_stalling(
     monkeypatch.setattr(queue_module, "_ASYNC_SORT_ROWS", rows)
 
     window = _window(qtbot, tmp_path)
-    reads.wait_for(qtbot, lambda: _settled(window, rows))
+    # 0.9.8: a large queue's first load gets two minutes between steps; with eight test
+    # groups running at once, 30 s was too short (the program is not slower).
+    reads.wait_for(qtbot, lambda: _settled(window, rows), idle_ms=120_000)
     controller = window.review_queue_controller
     page = window.review_page
     model = page.review_model

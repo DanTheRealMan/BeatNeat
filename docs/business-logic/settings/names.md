@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Albums and releases, continued](albums-compilations.md) · Next: [Covers and art](covers.md)
 
-What can change in tags, file and folder names, credits and genres. This page explains the 81 settings of **Settings > Tags and names**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+What can change in tags, file and folder names, credits and genres. This page explains the 86 settings of **Settings > Tags and names**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 81 Tags and names settings at a glance</summary>
+<summary>The 86 Tags and names settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -45,6 +45,9 @@ What can change in tags, file and folder names, credits and genres. This page ex
 | `tranche_filename_collisions` | [Tags and names → File and folder names → Advanced → Taken file names](#setting-tranche-filename-collisions) | Duplicates lane or a numbered name | `report_duplicates` · `attention_only` | Choose how a batch handles a generated file name already in use. | yes |
 | `fill_missing_sort_names` | [Tags and names → Artist names → Advanced → Fill missing sort names](#setting-fill-missing-sort-names) | Off | On · Off | Fill empty artist and album artist sort names from the approved release. | yes |
 | `fill_missing_song_artists` | [Tags and names → Artist names → Advanced → Save each song artist separately](#setting-fill-missing-song-artists) | Off | On · Off | Save the names on a collaboration as a list alongside the usual Artist tag. | yes |
+| `artist_names_alphabet` | [Tags and names → Artist names → Advanced → Artist names in your alphabet](#setting-artist-names-alphabet) | Off | On · Off | Write names from other alphabets in yours, using MusicBrainz's name for your language. | yes |
+| `artist_names_alphabet_languages` | [Tags and names → Artist names → Advanced → Language of the names](#setting-artist-names-alphabet-languages) | en | en (default) · Language codes | List language codes such as en or de, your first choice first. | yes |
+| `artist_names_alphabet_scripts` | [Tags and names → Artist names → Advanced → Alphabets you read](#setting-artist-names-alphabet-scripts) | Latin | Latin (default) · Several | Names written only in these alphabets never change. | yes |
 | `artist_name_preferred_spellings` | [Tags and names → Artist names → Advanced → Band's preferred spellings](#setting-artist-name-preferred-spellings) | 98 Degrees = 98° | 98 Degrees = 98° (default) · Pairs · Empty | List artist spellings to use when the Library contains another version. | yes |
 | `artist_name_release_billing` | [Tags and names → Artist names → Advanced → Act billed shorter than Plex](#setting-artist-name-release-billing) | The release's own billing | `release_credit` · `plex_name` | Choose whether to keep artist billing printed on the release or use Plex's name. | yes |
 | `write_display_only_spelling` | [Tags and names → Artist names → Advanced → Display-only spellings](#setting-write-display-only-spelling) | Write them when decided | `when_decided` · `never` | Choose whether to write reviewed changes to case, apostrophes or ellipses. | yes |
@@ -69,6 +72,8 @@ What can change in tags, file and folder names, credits and genres. This page ex
 | `credit_model_work_lookups` | [Tags and names → Composers and classical → Advanced → Work relationships](#setting-credit-model-work-lookups) | When cached | `cached_only` · `fetch` · `off` | Choose when research uses MusicBrainz's work credits to identify the composer. | yes |
 | `classical_work_tags` | [Tags and names → Composers and classical → Advanced → Classical work tags](#setting-classical-work-tags) | Off | On · Off | Allow manual Apply to write a verified classical work, movement and number. | yes |
 | `fill_missing_conductor` | [Tags and names → Composers and classical → Advanced → Fill missing conductor](#setting-fill-missing-conductor) | Off | On · Off | Fill an empty conductor field from the approved recording in manual Apply and Fill. | yes |
+| `fill_missing_orchestra` | [Tags and names → Composers and classical → Advanced → Fill missing orchestra](#setting-fill-missing-orchestra) | Off | On · Off | Fill an empty orchestra field from the approved recording in manual Apply and Fill. | yes |
+| `fill_missing_soloists` | [Tags and names → Composers and classical → Advanced → Fill missing soloists](#setting-fill-missing-soloists) | Off | On · Off | Fill empty musician credits of a classical recording in manual Apply and Fill. | yes |
 | `credit_model_length_tolerance_seconds` | [Tags and names → Composers and classical → Advanced → Performer length tolerance](#setting-credit-model-length-tolerance-seconds) | 3 s | 1-2 · 3-15 | How many seconds the performer's recording may be from the file's length (1-15). | yes |
 | `credit_model_composer_names` | [Tags and names → Composers and classical → Advanced → More composers](#setting-credit-model-composer-names) | Empty | Empty · Names | Add composer names the credit check should recognize. | yes |
 | `manual_value_convergence` | [Tags and names → Values you enter → Advanced → Reviewer values](#setting-manual-value-convergence) | Write them as given | `write_as_given` · `record_substitution` | Keep the album artist chosen by the reviewer or apply the usual matching rules. | yes |
@@ -387,7 +392,7 @@ A playlist in the folder gets entries that fit the new place. A cue sheet or log
 - **On**: Include matching playlist lines in the same Apply preview and Undo.
 - **Off**: Keep existing playlist files as they are when changing track paths.
 
-**Default.** On. Reviewed moves, renames and removals keep local playlist paths current.
+**Default.** On. Reviewed moves, renames and removals keep local playlist paths current, except moves by Library \> Artist names: its preview names the playlists whose lines will stop working.
 
 **Example.** Rename Old.mp3 to New.mp3 and keep its place in a local favorites playlist.
 
@@ -1028,6 +1033,83 @@ A new list follows your backup setting. Choose full backups for Undo.
 
 </details>
 
+<a id="setting-artist-names-alphabet"></a>
+<details>
+<summary><b>Artist names in your alphabet</b> · <code>artist_names_alphabet</code> · default: Off</summary>
+
+**What it decides.** Whether an artist or album artist written in an alphabet you don't read is written in yours. The name is the artist's main alias at MusicBrainz for your language. BeatNeat never makes up a spelling.
+
+**Choices and their effect**
+
+- **On**: Write the MusicBrainz name in your alphabet. Library \> Artist names converts each artist with one preview, and new approvals use it too.
+- **Off**: Keep every name in its own alphabet.
+
+**Default.** Off. Names stay as MusicBrainz and your files spell them.
+
+**Example.** Тихий Лис is written Tikhiy Lis, and ひかり森 is written Hikari Mori.
+
+**Works with other settings.** Your own choice of an artist's spelling and the band's preferred spellings come first. Then the name in your alphabet, then Plex's spelling. An approval converts only its own MusicBrainz artist, and a name another artist in your library uses stays.
+
+Full Auto converts a name only in a song it writes anyway, the album artist with the artist. Song titles, albums, sort names and other credits never change. Without a MusicBrainz name for your language, the original stays and Artist names links to the artist's page.
+
+**When to change it.** Turn it on when you can't read some artists' names. Then look up names in your alphabet in Library \> Artist names and preview the changes.
+
+**What never changes.** Every change is previewed and confirmed. Undo restores the original names, and the files' MusicBrainz artist IDs always lead back to them. Turning it off makes Artist names offer the original names again, only for the songs BeatNeat changed.
+
+*Settings → Tags and names → Artist names → Advanced → Artist names in your alphabet · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-artist-names-alphabet-languages"></a>
+<details>
+<summary><b>Language of the names</b> · <code>artist_names_alphabet_languages</code> · default: en</summary>
+
+**What it decides.** Which language's MusicBrainz names you want, in order. BeatNeat takes the first language that has a main alias for the artist.
+
+**Choices and their effect**
+
+- **en (default)**: English names: mostly the Latin alphabet.
+- **Language codes**: MusicBrainz codes such as de, fr, es, ja or en\_GB, separated by commas. An exact code such as en\_GB comes before plain en.
+
+**Default.** en: the English names, which MusicBrainz has for most artists.
+
+**Example.** de, en: a German name first, otherwise the English one.
+
+**Works with other settings.** Read only while Artist names in your alphabet is on. A change takes effect at once for saved MusicBrainz answers.
+
+**When to change it.** Choose your own language, or add a second one as a fallback.
+
+**What never changes.** Nothing changes until you preview and confirm in Library \> Artist names.
+
+*Settings → Tags and names → Artist names → Advanced → Language of the names · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-artist-names-alphabet-scripts"></a>
+<details>
+<summary><b>Alphabets you read</b> · <code>artist_names_alphabet_scripts</code> · default: Latin</summary>
+
+**What it decides.** Which alphabets you read. A name written only in these never changes. Digits and punctuation belong to no alphabet.
+
+**Choices and their effect**
+
+- **Latin (default)**: Names in other alphabets are written in yours.
+- **Several**: Names separated by commas: Latin, Cyrillic, Greek, Arabic, Hebrew, Chinese characters, Japanese kana, Korean, Thai, Devanagari, Armenian, Georgian.
+
+**Default.** Latin: names in any other alphabet are written in Latin letters.
+
+**Example.** Latin, Cyrillic: Тихий Лис stays Тихий Лис, and ひかり森 is written Hikari Mori.
+
+**Works with other settings.** Read only while Artist names in your alphabet is on.
+
+**When to change it.** Add each alphabet you read, so names in it keep their own spelling.
+
+**What never changes.** Nothing changes until you preview and confirm in Library \> Artist names.
+
+*Settings → Tags and names → Artist names → Advanced → Alphabets you read · exported and imported with settings profiles.*
+
+</details>
+
 <a id="setting-artist-name-preferred-spellings"></a>
 <details>
 <summary><b>Band's preferred spellings</b> · <code>artist_name_preferred_spellings</code> · default: 98 Degrees = 98°</summary>
@@ -1644,6 +1726,62 @@ Select Only songs I approved myself to exclude those songs. Apply and Fill make 
 **What never changes.** Review the name before confirming. Existing values stay in place. Missing or conflicting credits leave the field alone. Choose full backups for Undo.
 
 *Settings → Tags and names → Composers and classical → Advanced → Fill missing conductor · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-fill-missing-orchestra"></a>
+<details>
+<summary><b>Fill missing orchestra</b> · <code>fill_missing_orchestra</code> · default: Off</summary>
+
+**What it decides.** Manual Apply and Fill can add the orchestra when saved MusicBrainz research names exactly one performing orchestra for the approved recording.
+
+**Choices and their effect**
+
+- **On**: Offer the confirmed orchestra when the orchestra field is empty.
+- **Off**: Leave the orchestra field alone.
+
+**Default.** Off. You can turn it on independently of the conductor and the soloists.
+
+**Example.** You approved the recording by the Lumen Harbor Orchestra. Only that recording can supply its name. MP3 files get it in TXXX:ORCHESTRA, FLAC, Ogg and Opus in ORCHESTRA.
+
+**Works with other settings.** It uses the same saved research and the same recording proof as the conductor. Full Auto leaves the field alone. Fill can use a Full Auto approval if a fingerprint or a track on the approved release proves the exact recording.
+
+Select Only songs I approved myself to exclude those songs. Apply and Fill make no new requests. Research conductors looks up the orchestra at the same time.
+
+**When to change it.** Turn it on to tell performances of the same work apart by orchestra.
+
+**What never changes.** Review the name before confirming. Existing values stay in place. Two orchestras or another field that already names one leave the field alone. Choose full backups for Undo.
+
+*Settings → Tags and names → Composers and classical → Advanced → Fill missing orchestra · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-fill-missing-soloists"></a>
+<details>
+<summary><b>Fill missing soloists</b> · <code>fill_missing_soloists</code> · default: Off</summary>
+
+**What it decides.** Manual Apply and Fill can add the soloists of a classical recording, each with an instrument or voice, when saved MusicBrainz research credits them on the approved recording.
+
+**Choices and their effect**
+
+- **On**: Offer the confirmed soloists when the musician credits are empty.
+- **Off**: Leave the musician credits alone.
+
+**Default.** Off. You can turn it on independently of the conductor and the orchestra.
+
+**Example.** A violin concerto gets "Ana Vale (violin)". FLAC, Ogg and Opus files get one PERFORMER value per soloist, MP3 files with ID3v2.4 a musician-credits list (TMCL).
+
+**Works with other settings.** It uses the same saved research and the same recording proof as the conductor. Only a classical recording gets soloists: the research names a conductor or an orchestra, or a work by a classical composer (built in, or in More composers). A pop or rock song keeps its musician credits out.
+
+MP3 files with ID3v2.3 tags get no soloists: that version has no musician-credits field. Full Auto leaves the credits alone.
+
+Select Only songs I approved myself to exclude Full Auto approvals in Fill. Apply and Fill make no new requests.
+
+**When to change it.** Turn it on when your player shows performers with their instruments.
+
+**What never changes.** Review the names before confirming. Existing credits stay in place. Choirs, bands and other groups are left out. Choose full backups for Undo.
+
+*Settings → Tags and names → Composers and classical → Advanced → Fill missing soloists · exported and imported with settings profiles.*
 
 </details>
 

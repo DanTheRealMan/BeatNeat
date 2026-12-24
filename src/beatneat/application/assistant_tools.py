@@ -28,6 +28,7 @@ from typing import Any, Final, Literal, Protocol
 
 from beatneat.application.settings_profile import _MACHINE_LOCAL_FIELDS
 from beatneat.domain.assistant import AssistantPrivacy, ToolCall, ToolResult, ToolSpec
+from beatneat.domain.classical_credits import CreditPlan
 from beatneat.domain.conductor import ConductorPlan
 from beatneat.security import is_sensitive_key
 
@@ -1054,6 +1055,8 @@ class AssistantToolbox:
                         key.replace("_", " ").capitalize(),
                         ConductorPlan.from_document(value).description
                         if key == "conductor"
+                        else CreditPlan.from_document(value).description
+                        if key in {"orchestra", "soloists"}
                         else json.dumps(value, ensure_ascii=False),
                     )
                     for key, value in manifest["managed_values"].items()

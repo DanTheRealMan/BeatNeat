@@ -350,8 +350,6 @@ class IntegrityRecheckDialog(QDialog):
         self.cancel_button.setEnabled(not pending and bool(controls.get("cancel")))
         if running:
             self.start_button.setText(words.INTEGRITY_RECHECK_CHECKING())
-        elif paused and self.outdated:
-            self.start_button.setText(words.INTEGRITY_RECHECK_REMAINING(n=self.outdated))
         else:
             self.start_button.setText(words.HOME_CHECK_AGAIN())
 
@@ -387,11 +385,20 @@ class IntegrityRecheckDialog(QDialog):
     # -- the check -----------------------------------------------------------------------------
 
     def _start_blocker(self) -> str:
-        return words.INTEGRITY_RECHECK_WAIT() if self.running else ""
+        """0.9.8: Start is off while a check runs, while one is paused (its Continue goes on; two
+        ways to continue were offered) and when no file needs it."""
+
+        if self.running:
+            return words.INTEGRITY_RECHECK_WAIT()
+        if self.paused:
+            return words.INTEGRITY_RECHECK_PAUSED()
+        if self.outdated == 0:
+            return words.INTEGRITY_RECHECK_CURRENT()
+        return ""
 
     def start(self) -> bool:
-        """Start the check (False while one runs or after shutdown). While one is paused it asks
-        first: Continue from where it paused, or Start over (``ui/job_choices``)."""
+        """Start the check (False while one runs or is paused, when no file needs it, or after
+        shutdown). 0.9.8: a paused check goes on with its Continue; Cancel starts over."""
 
         if self._closed or report_blocker(self._start_blocker(), self.status_label.setText):
             return False

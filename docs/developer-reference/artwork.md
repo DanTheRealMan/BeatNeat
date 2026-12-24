@@ -801,13 +801,13 @@ What each track's embedded picture is, per inventory record.
   (UTC, 32 characters). A shape check guards each status's columns (a `picture` has its size,
   bytes and SHA-256; `no_picture` and `tag_unreadable` carry none).
 
-  **A row exists only while current:** the upsert inserts it only when the record's size and
-  modification time are the ones it was read from (`WHERE EXISTS` in the same statement; a row for
-  a file that changed since its scan is skipped), and `trg_cover_facts_stale_identity` (`AFTER
-  UPDATE OF size_bytes, modified_time_ns ON inventory_records`, firing only when one of them
-  changes) deletes it. So the summary reads `cover_facts` alone (only `facts_version` is checked);
-  the reads that scan the inventory anyway (coverage, the read's selection) join on the full
-  condition (`CURRENT_ROW_SQL`, `application/cover_facts.current_join_condition`).
+  **Current rows.** The upsert checks the record's size and modification time in the same
+  statement. Since migration 0084, `trg_cover_facts_stale_identity` marks a changed file's row
+  with `stale_at`. Summaries require both a clear `stale_at` and the current reader version.
+  Inventory joins also check the file identity (`CURRENT_ROW_SQL`).
+  `FACTS_VERSION` stays 1. Since 0.9.7 an oversized Matroska picture is a refused picture,
+  not an unreadable tag. Migration 0199 marks stale, once, the Matroska and WebM rows stored
+  as `tag_unreadable`, so the next **Read cover facts** reads only those files again.
 
   A covering index on the inventory was considered and not added; this design needs none. A later
   migration that rebuilds `inventory_records` must create the trigger again.

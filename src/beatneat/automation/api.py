@@ -34,6 +34,7 @@ from beatneat.automation.genre_history_http import add_genre_history_routes
 from beatneat.automation.media_server_operations import MAX_REFRESH_RECEIPTS
 from beatneat.automation.playlist_check_http import add_playlist_check_routes
 from beatneat.db.writer_lease import WriterLeaseUnavailableError
+from beatneat.domain.album_details import AlbumDetailsExecuteRequest, AlbumDetailsPreviewRequest
 from beatneat.domain.credential_test import (
     CREDENTIAL_TEST_INPUT_ERROR,
     CREDENTIAL_TEST_OPERATION,
@@ -59,6 +60,7 @@ from beatneat.domain.rename_batch_requests import (
     RenameBatchPreviewRequest,
 )
 from beatneat.domain.representative_cover import RepresentativeKind
+from beatneat.domain.track_list import TrackListPreviewRequest
 from beatneat.installation_guard import (
     InstallationChangedError,
     check_installation_admission,
@@ -67,6 +69,7 @@ from beatneat.installation_guard import (
 from .access import ApiTokens, scope_allows_operation, scope_allows_route
 from .activity import ActivityRegistry
 from .approval_batch import ApprovalBatchPreview, ApprovalBatchRecord
+from .artist_alphabet_operations import AlphabetLookupRequest
 from .audio_leveling_operations import LevelingRequest
 from .browser_review.broker import native_request_refusal
 from .conductor_research import ConductorResearchRequest
@@ -4632,15 +4635,45 @@ def create_api_app(
             lambda: service.invoke(TAG_NAMES_PREVIEW, request.model_dump(mode="json"))
         )
 
+    @app.post("/v1/library/tags/track-list/preview", tags=["library"], dependencies=[secured])
+    def library_tags_track_list_preview(request: TrackListPreviewRequest) -> dict[str, Any]:
+        """Pair a pasted track list with one album's songs and preview the tags it proposes."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.tags.track_list.preview", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/tags/album-details/preview", tags=["library"], dependencies=[secured])
+    def library_tags_album_details_preview(
+        request: AlbumDetailsPreviewRequest,
+    ) -> dict[str, Any]:
+        """Preview copying album details and the cover from one song to other songs."""
+        return _refusals_as_400(
+            lambda: service.invoke(
+                "library.tags.album_details.preview", _operation_arguments(request)
+            )
+        )
+
+    @app.post("/v1/library/tags/album-details/execute", tags=["library"], dependencies=[secured])
+    def library_tags_album_details_execute(
+        request: AlbumDetailsExecuteRequest,
+    ) -> dict[str, Any]:
+        """Write one confirmed Copy album details preview and return both Undo operations."""
+        return _refusals_as_400(
+            lambda: service.invoke(
+                "library.tags.album_details.execute", _operation_arguments(request)
+            )
+        )
+
     @app.post("/v1/library/tags/release/preview", tags=["library"], dependencies=[secured])
     def library_tags_release_preview(request: ReleasePreviewRequest) -> dict[str, Any]:
-        """Preview missing disc titles, sort names, artist lists and conductors on finished songs.
+        """Preview missing disc titles, sort names, artist lists and recording credits.
 
         Separate artists need the approved credit and matching IDs already in the file.
         MP3 and MP2 lists use TXXX:ARTISTS in ID3v2.4. In ID3v2.3 Fill skips collaborations.
         Solo credits need no list and count as unchanged.
-        Set conductor_only_manual to limit conductor additions to personal approvals.
-        Check conductor_counts and each recording credit before confirming.
+        Set conductor_only_manual to limit conductor, orchestra and soloist additions to
+        personal approvals. Check conductor_counts, orchestra_counts, soloist_counts and each
+        recording credit before confirming.
         """
         return _refusals_as_400(
             lambda: service.invoke(RELEASE_FILL_PREVIEW, request.model_dump(mode="json"))
@@ -5012,6 +5045,18 @@ def create_api_app(
 
         return _refusals_as_400(
             lambda: service.invoke("library.deep_research.deferred", _operation_arguments(request))
+        )
+
+    @app.post(
+        "/v1/library/artist-names/alphabet-lookup/run", tags=["library"], dependencies=[secured]
+    )
+    def artist_names_alphabet_lookup_run(request: AlphabetLookupRequest) -> dict[str, Any]:
+        """0.9.8: count the artists whose name in your alphabet is not saved yet, or confirm the
+        latest count once within an hour to look them up at MusicBrainz. No file changes."""
+        return _refusals_as_400(
+            lambda: service.invoke(
+                "library.artist_names.alphabet_lookup.run", _operation_arguments(request)
+            )
         )
 
     @app.post("/v1/library/conductor-research/run", tags=["library"], dependencies=[secured])

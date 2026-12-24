@@ -178,6 +178,12 @@ class WriteScope:
 
             if conductor_key(item.key):
                 return True
+        for role in ("orchestra", "soloists"):
+            if role in self.fields:
+                from beatneat.audio.classical_credits import credit_key
+
+                if credit_key(role, item.key):
+                    return True
         if "song_artists" in self.fields:
             from beatneat.audio.song_artists import artist_list_key
 
@@ -335,6 +341,9 @@ def metadata_scope(
         fields.add("song_artists")
     if (performance := getattr(values, "conductor", None)) is not None and performance.value:
         fields.add("conductor")
+    for role in ("orchestra", "soloists"):
+        if (credit := getattr(values, role, None)) is not None and credit.values:
+            fields.add(role)
     if (plan := getattr(values, "sort_names", None)) is not None and plan.previous:
         from beatneat.domain.sort_names import sort_belongs_to_old_artist
 

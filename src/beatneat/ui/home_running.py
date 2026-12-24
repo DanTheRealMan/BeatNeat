@@ -307,6 +307,8 @@ def _unit(unit: str) -> str:
         "tracks": msg.HOME_TRACKS,
         "songs": msg.HOME_TAG_RUN_SONGS,
         "changes": msg.HOME_CHANGES,
+        # 0.9.8: Missing albums counts release groups.
+        "release groups": msg.HOME_RELEASE_GROUPS,
     }
     return inline_field(names[unit]()) if viewing_draft() and unit in names else unit
 

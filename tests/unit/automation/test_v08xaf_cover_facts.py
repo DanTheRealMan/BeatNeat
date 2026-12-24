@@ -167,6 +167,27 @@ def test_a_read_selects_the_files_without_current_facts_and_stores_them(library:
     assert not summarize_album_covers(service.session_factory, _albums(service))["glasshouse"].mixed
 
 
+def test_a_fact_marked_stale_is_read_once_and_current_facts_stay(library: Any) -> None:
+    """Migration 0199 marks old unreadable-tag rows stale: only they are read again."""
+    from sqlalchemy import text
+
+    service, _music, _files = library
+    first = service.invoke("library.cover_facts.read", {})
+    assert first["stored"] > 1
+    assert service.invoke("library.cover_facts.read", {"count_only": True})["selected"] == 0
+    with service.session_factory.begin() as session:
+        session.execute(
+            text(
+                "UPDATE cover_facts SET status = 'tag_unreadable', "
+                "stale_at = '2026-12-23T00:00:00.000000+00:00' WHERE status = 'no_picture'"
+            )
+        )
+    read = service.invoke("library.cover_facts.read", {})
+    assert read["selected"] == read["stored"] == 1
+    assert read["by_outcome"] == {"no_picture": 1}
+    assert service.invoke("library.cover_facts.read", {"count_only": True})["selected"] == 0
+
+
 def test_named_paths_reread_and_unreadable_retries(library: Any, tmp_path: Path) -> None:
     service, _music, files = library
     service.invoke("library.cover_facts.read", {})

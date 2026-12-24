@@ -345,7 +345,7 @@ def read_targets(
         if hooks.writes_running is None or not hooks.writes_running():
             return True
         write_waits += 1
-        report("Waiting for a write to finish before reading more files.")
+        report("Waiting for a write to finish before reading more tracks.")
         before = time.monotonic()
         try:
             while hooks.writes_running():
@@ -357,7 +357,7 @@ def read_targets(
         return True
 
     activity.start(total)
-    report(f"Reading the cover facts of {_plural(total, 'file')}.")
+    report(f"Reading the cover facts of {_plural(total, 'track')}.")
     stop_event = threading.Event()
     with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix="cover-facts") as pool:
         for chunk in _chunks(targets):
@@ -430,7 +430,7 @@ def read_targets(
             stored_total += stored_now
             if stored_now and hooks.stored is not None:
                 hooks.stored(stored_now)
-            report(f"Read {done:,} of {total:,} files.")
+            report(f"Read {done:,} of {total:,} tracks.")
             if cancelled():
                 stop_reason = "stopped"
                 break
@@ -443,14 +443,14 @@ def read_targets(
     if stop_reason is None:
         activity.finish(
             "COMPLETED",
-            f"{ACTIVITY_NAME} finished: {_plural(read_count, 'file')} read"
+            f"{ACTIVITY_NAME} finished: {_plural(read_count, 'track')} read"
             + (f", {left:,} left for the next start" if left else "")
             + ". Nothing in the files changed.",
         )
     else:
         activity.finish(
             "CANCELLED",
-            f"{ACTIVITY_NAME} stopped after {done:,} of {total:,} files; starting it again reads "
+            f"{ACTIVITY_NAME} stopped after {done:,} of {total:,} tracks; starting it again reads "
             "the rest. Nothing in the files changed.",
         )
     return {

@@ -4,9 +4,9 @@ BeatNeat te ayuda a organizar tu biblioteca de música. Compara el borrador con 
 
 BeatNeat sustituye los marcadores como `{count}` por valores. Los números que preceden a las variantes indican cuándo aparece cada forma.
 
-## 1. Avisos y confirmaciones (1921)
+## 1. Avisos y confirmaciones (1934)
 
-### Lee primero · riesgo de perder datos (455)
+### Lee primero · riesgo de perder datos (459)
 
 #### Inicio
 
@@ -87,6 +87,8 @@ BeatNeat sustituye los marcadores como `{count}` por valores. Los números que p
 | 2224 | Undo this album | Deshacer los cambios de este álbum |
 | 2225 | Move this album back to its earlier paths. | Devolver este álbum a sus rutas anteriores. |
 | 2226 | This album moved without a copy. Undo requires the same unchanged files. | El álbum se movió sin una copia. Para deshacer se requieren los mismos archivos sin cambios. |
+| 2239 | Tags written: {tags} · Covers written: {covers} of {planned}. {reason} | Etiquetas escritas: {tags} · Portadas escritas: {covers} de {planned}. {reason} |
+| 2240 | Pick the song whose album details are right. The ticked fields go to the other selected songs. A field that is empty on that song is skipped, never cleared. | Elige la canción cuyos datos del álbum son correctos. Los campos marcados pasan a las demás canciones seleccionadas. Un campo vacío en esa canción se omite, nunca se borra. |
 
 #### Duplicados
 
@@ -483,6 +485,8 @@ BeatNeat sustituye los marcadores como `{count}` por valores. Los números que p
 | 1662 | 1 · Use the present version of {n} saved file from this filter?<br>2 · Use the present versions of {n} saved files from this filter?<br>1 000 000 · Use the present versions of {n} saved files from this filter? | 1 · ¿Usar la versión actual de {n} archivo guardado de este filtro?<br>2 · ¿Usar las versiones actuales de {n} archivos guardados de este filtro?<br>1 000 000 · ¿Usar las versiones actuales de {n} archivos guardados de este filtro? |
 | 1665 | 1 · Give up the earlier record for {n} selected file?<br>2 · Give up the earlier records for {n} selected files?<br>1 000 000 · Give up the earlier records for {n} selected files? | 1 · ¿Descartar el registro anterior de {n} archivo seleccionado?<br>2 · ¿Descartar los registros anteriores de {n} archivos seleccionados?<br>1 000 000 · ¿Descartar los registros anteriores de {n} archivos seleccionados? |
 | 1666 | The earlier record is given up. BeatNeat can't tell any more whether this file was damaged before. | Se descartará el registro anterior. BeatNeat ya no podrá saber si este archivo se había dañado antes. |
+| 2249 | There is no Undo: the earlier record is replaced. Your music stays untouched. | No se puede deshacer: el registro anterior se reemplaza. Tu música no cambia. |
+| 2250 | Each cover is verified after writing. Tracks without a backup can't be undone. | Cada portada se verifica después de escribirla. Las canciones sin copia de seguridad no se pueden deshacer. |
 
 #### Ajustes
 
@@ -508,7 +512,7 @@ BeatNeat sustituye los marcadores como `{count}` por valores. Los números que p
 | 397 | If the sound differs or cannot be compared after an outside edit, listen to the song and approve it again if the proposal fits. | Si la canción suena distinta tras un cambio externo o no se puede comparar el sonido, escúchala y vuelve a aprobarla si la propuesta es correcta. |
 | 2102 | This library was last used by a newer BeatNeat. Open it with that version, or go back with the backup from before the update. | La última vez que se usó esta biblioteca fue con una versión más reciente de BeatNeat. Ábrela con esa versión o vuelve a la versión anterior con la copia de seguridad que hiciste antes de actualizar. |
 
-### Otros avisos y confirmaciones (1466)
+### Otros avisos y confirmaciones (1475)
 
 #### Inicio
 
@@ -1035,6 +1039,14 @@ BeatNeat sustituye los marcadores como `{count}` por valores. Los números que p
 | 2230 | Preview skips full song reads. During Rename, one full read of the songs to move covers {size}. The first albums give the read speed for estimating time left. | La vista previa evita leer canciones completas. Al renombrar, una lectura completa de las canciones que se moverán abarca {size}. El tiempo restante se calcula según la velocidad de lectura de los primeros álbumes. |
 | 2231 | At the last measured speed, that read takes {duration}. | A la última velocidad medida, la lectura tarda {duration}. |
 | 2232 | Keeping copies of every song is unavailable in this preview. | En esta vista previa no se pueden guardar copias de todas las canciones. |
+| 2241 | 1 · Write tags to {n} song<br>2 · Write tags to {n} songs<br>1 000 000 · Write tags to {n} songs | 1 · Escribir etiquetas en {n} canción<br>2 · Escribir etiquetas en {n} canciones<br>1 000 000 · Escribir etiquetas en {n} de canciones |
+| 2242 | Each song is backed up and checked before its tags change. | Cada canción se respalda y se comprueba antes de que cambien sus etiquetas. |
+| 2243 | One Undo in Activity restores the tags. | Un solo Deshacer en Actividad restaura las etiquetas. |
+| 2244 | {file} · list {listed} · differs | {file} · lista {listed} · no coincide |
+| 2245 | 1 · Copy album details to {n} song<br>2 · Copy album details to {n} songs<br>1 000 000 · Copy album details to {n} songs | 1 · Copiar los datos del álbum a {n} canción<br>2 · Copiar los datos del álbum a {n} canciones<br>1 000 000 · Copiar los datos del álbum a {n} de canciones |
+| 2246 | Skipped, empty on the song to copy from: {fields} | Omitidos, vacíos en la canción de origen: {fields} |
+| 2247 | To undo, undo the cover writes in Activity first, then the tags. | Para deshacer, deshaz primero las portadas en Actividad y luego las etiquetas. |
+| 2248 | Covers written: {covers} of {planned}. {reason} | Portadas escritas: {covers} de {planned}. {reason} |
 
 #### Duplicados
 
@@ -1171,7 +1183,7 @@ BeatNeat sustituye los marcadores como `{count}` por valores. Los números que p
 | 803 | Verify bytes or play a copy to compare the fingerprint matches. Confirmed moves go to the BeatNeat recovery folder. Open Activity &gt; Duplicates to find each removal batch and its restore options. | Compara los bytes o reproduce una copia. Tras confirmar, los archivos se mueven a la carpeta de recuperación de BeatNeat. Consulta cada lote retirado y las opciones de restauración en Actividad &gt; Duplicados. |
 | 804 | Stale · file changed; refresh required | Desactualizado · el archivo cambió y hay que actualizar |
 | 805 | Selected duplicate evidence is unavailable. | Los indicios seleccionados no están disponibles. |
-| 806 | Restore the last network duplicate moved into the recovery folder this session. Open Activity &gt; Duplicates to restore earlier managed removal batches. | Restaura el último duplicado de red movido a la carpeta de recuperación en esta sesión. Para restaurar lotes anteriores, abre Actividad &gt; Duplicados. |
+| 806 | Restore the last copy moved into the recovery folder this session. Open Activity &gt; Duplicates to restore earlier managed removal batches. | Restaura la última copia movida a la carpeta de recuperación en esta sesión. Para restaurar lotes anteriores, abre Actividad &gt; Duplicados. |
 | 807 | Restored {name} from the recovery folder - duplicate evidence is available again | Se ha restaurado {name} desde la carpeta de recuperación. Las pruebas del duplicado vuelven a estar disponibles |
 | 808 | 1 · Auto Deduplicate completed · {n} duplicate file(s) moved to recoverable storage.<br>2 · Auto Deduplicate completed · {n} duplicate file(s) moved to recoverable storage.<br>1 000 000 · Auto Deduplicate completed · {n} duplicate file(s) moved to recoverable storage. | 1 · Deduplicación finalizada · {n} duplicado movido al almacenamiento recuperable.<br>2 · Deduplicación finalizada · {n} duplicados movidos al almacenamiento recuperable.<br>1 000 000 · Deduplicación finalizada · {n} duplicados movidos al almacenamiento recuperable. |
 | 809 | Recoverable removal cancelled · file unchanged | Eliminación cancelada · archivo sin cambios |
@@ -1697,7 +1709,7 @@ BeatNeat sustituye los marcadores como `{count}` por valores. Los números que p
 | 1316 | Genres per track is set to One genre. | El ajuste de géneros por pista permite un solo género. |
 | 1317 | Only the genre changes; every other tag, the file name and the audio stay. | Solo cambia el género. Las demás etiquetas, el nombre del archivo y el audio no cambian. |
 | 1318 | {n} get their most applicable genre; their evidence names more, which Choose genres… adds. | Pistas con el género más adecuado: {n}. Con «Elegir géneros…» puedes añadir los demás géneros que indican las fuentes. |
-| 1319 | Tick the genres this track gets, in this order; the first is its main genre. | Marca los géneros en este orden. El primero será el género principal. |
+| 1319 | Tick the genres this track gets and put them in order with Move up and Move down (or drag them); the first is its main genre. | Marca los géneros de esta pista y ordénalos con Subir y Bajar (o arrástralos). El primero será el género principal. |
 | 1320 | Backups need {size} GB in the recovery folder | Las copias de seguridad necesitan {size} GB en la carpeta de recuperación |
 | 1321 | There is no genre repair batch to undo. | No hay ningún lote de corrección de géneros que deshacer. |
 | 1322 | Nothing was written. | No se guardó nada. |
@@ -1749,7 +1761,7 @@ BeatNeat sustituye los marcadores como `{count}` por valores. Los números que p
 | 1368 | The cover confirmations are not unique. Preview again. | Hay confirmaciones de portada duplicadas. Vuelve a abrir la vista previa. |
 | 1369 | Verify the picture still matches the one written. | Verificar que la imagen aún coincida con la que se escribió. |
 | 1370 | Wait for Kodi to finish any current scan. Scan one folder at a time. | Esperar a que Kodi termine cualquier análisis en curso. Analizar las carpetas de una en una. |
-| 1371 | Looks for every audio file of your backup copies (the mirror folders in Settings) in the Library and says what happened to each one that is missing, changed or empty: removed by the app, a poorer duplicate, gone before the first scan, or unexpected. Nothing is written; a file managed recovery still holds can be restored after a preview. | Busca en la Biblioteca cada archivo de audio de tus copias de seguridad (carpetas espejo de Ajustes). Clasifica los archivos que faltan, han cambiado o están vacíos según lo ocurrido (eliminación por la aplicación, duplicado de peor calidad, desaparición antes del primer análisis o cambio inesperado). No se escribe nada. Tras una vista previa, puedes restaurar los archivos que aún conserva la recuperación gestionada. |
+| 1371 | Looks for every audio file of your backup copies (the mirror folders in Settings) in the Library and says what happened to each one that is missing, changed or empty: removed by the app, a poorer duplicate, gone before the first scan, or unexpected. The comparison only reads. A file that managed recovery still holds can be restored after a preview; a restore has no Undo of its own (the file is a Library file again). | Busca en la Biblioteca cada archivo de audio de tus copias de seguridad (carpetas espejo de Ajustes). Clasifica los archivos que faltan, han cambiado o están vacíos según lo ocurrido (eliminación por la aplicación, duplicado de peor calidad, desaparición antes del primer análisis o cambio inesperado). La comparación solo lee. Tras una vista previa, puedes restaurar los archivos que aún conserva la recuperación gestionada; una restauración no tiene su propio Deshacer (el archivo vuelve a ser un archivo de la Biblioteca). |
 | 1372 | Read each file again and check it still holds its bytes from before the write, and that nothing newer was decided about it. | Volver a leer cada archivo y comprobar que conserva exactamente los bytes anteriores a la escritura y que no hay decisiones posteriores. |
 | 1373 | 1 · {n} approval given back: it is in Review's Approved queue, ready to write. No file was written.<br>2 · {n} approvals given back: they are in Review's Approved queue, ready to write. No file was written.<br>1 000 000 · {n} approvals given back: they are in Review's Approved queue, ready to write. No file was written. | 1 · Se ha restablecido {n} aprobación. El archivo está en la cola de aprobados de Revisión, listo para escribir. No se ha escrito ningún archivo.<br>2 · Se han restablecido {n} aprobaciones. Los archivos están en la cola de aprobados de Revisión, listos para escribir. No se ha escrito ningún archivo.<br>1 000 000 · Se han restablecido {n} aprobaciones. Los archivos están en la cola de aprobados de Revisión, listos para escribir. No se ha escrito ningún archivo. |
 | 1374 | No approval was given back; each file has its reason. | No se ha restablecido ninguna aprobación. Consulta el motivo de cada archivo. |
@@ -1860,7 +1872,7 @@ BeatNeat sustituye los marcadores como `{count}` por valores. Los números que p
 | 1479 | Review the scratch playlist check before starting. | Revisa la comprobación de la lista temporal antes de empezar. |
 | 1480 | Create a scratch music playlist, test exact repeat restoration and delete it. | Crear una lista temporal de música, probar la restauración exacta de las repeticiones y eliminar la lista. |
 | 1481 | Select one static Plex music playlist. | Selecciona una sola lista estática de música de Plex. |
-| 1482 | Choose the value this row uses (a decision; nothing is written until Apply). | Elige el valor de esta fila. Solo se escribirá cuando pulses «Aplicar». |
+| 1482 | Choose the value this row uses. Your choice is saved at once; files change only after Preview and Apply. | Elige el valor de esta fila. Tu elección se guarda al momento; los archivos solo cambian tras «Vista previa» y «Aplicar». |
 | 1483 | Apply cancelled · nothing was written. | Aplicación cancelada · no se escribió nada. |
 | 1484 | Preview the chosen changes before applying them. | Revisa los cambios elegidos en la vista previa antes de aplicarlos. |
 | 1485 | Write the previewed changes; one confirmation follows. | Escribe los cambios de la vista previa tras una única confirmación. |
@@ -1966,6 +1978,7 @@ BeatNeat sustituye los marcadores como `{count}` por valores. Los números que p
 | 2236 | This preview shows your unsaved rules. Save the recipe, then preview it again to apply it. | Esta vista previa muestra tus reglas sin guardar. Guarda la receta y vuelve a generar la vista previa para aplicarla. |
 | 2237 | Not started · this song no longer needs you | No se ha iniciado · esta canción ya no necesita tu atención |
 | 2238 | Not started · Plex's artist is no longer kept for this song | No se ha iniciado · ya no se conserva el artista de Plex para esta canción |
+| 2251 | Undo on this page, or later in Activity, puts the original back from managed recovery. | Al deshacer en esta página, o más tarde en Actividad, se restaura el original desde el área de recuperación. |
 
 #### Ajustes
 
@@ -2021,17 +2034,17 @@ BeatNeat sustituye los marcadores como `{count}` por valores. Los números que p
 | 1701 | Close | Cerrar |
 | 1702 | Show all {count} notes | Mostrar las {count} notas |
 
-## 2. Otros textos por página (8880)
+## 2. Otros textos por página (9036)
 
 | Página | Cantidad |
 | --- | ---: |
-| [Inicio](../es.po) | 657 |
-| [Revisión](../es.po) | 1069 |
-| [Biblioteca](../es.po) | 936 |
+| [Inicio](../es.po) | 658 |
+| [Revisión](../es.po) | 1139 |
+| [Biblioteca](../es.po) | 980 |
 | [Duplicados](../es.po) | 851 |
 | [Actividad](../es.po) | 696 |
-| [Herramientas](../es.po) | 2764 |
+| [Herramientas](../es.po) | 2801 |
 | [Estadísticas](../es.po) | 1246 |
-| [Ajustes](../es.po) | 180 |
+| [Ajustes](../es.po) | 184 |
 | [Configuración inicial](../es.po) | 314 |
 | [Menús, diálogos y ayuda](../es.po) | 167 |

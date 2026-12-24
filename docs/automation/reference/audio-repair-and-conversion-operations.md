@@ -696,13 +696,13 @@ bytes before the first valid frame.
 <details>
 <summary><code>audio.replace_from_backup.preview</code>: Look for copies of 1-256 MP3 or FLAC files in the folders that mirror their Library root (<code>genre_restore_mirror_roots</code>, machine-local): the copy at the same relative path, or a file of the same format whose name has the same title in the mirrored folder.</summary>
 
-Each copy is decoded and compared with the Library file: the same recording (decoded lengths within
-1 s, or matching fingerprints) and fewer decode errors.
+Each copy is decoded and compared with the Library file: the same recording (the same encoded audio
+or matching fingerprints, and not over 1 s shorter) and fewer decode errors.
 
 - **Arguments:** `paths`. `paths`.
 - **Result:** per file its copies with their decode, why each is usable or not
-  (`identical_to_library`, `other_recording`, `not_cleaner`), the chosen copy, `recovery_capacity`
-  and the `confirmation_id`.
+  (`identical_to_library`, `other_recording`, `shorter_copy`, `not_proven`, `not_cleaner`), the
+  chosen copy, `recovery_capacity` and the `confirmation_id`.
 - **Safety:** preview; reads the mirror folders; changes nothing.
 - **Limits:** never run automatically.
 - **Effect:** preview.

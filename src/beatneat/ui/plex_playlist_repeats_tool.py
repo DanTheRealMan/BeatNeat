@@ -89,8 +89,14 @@ def _recent_receipt(service: Any) -> ApplyOutcome | None:
     )
     if receipt is None:
         return None
-    title = receipt["started"]["title"]
-    return ApplyOutcome(f"Repeat removal receipt for {title}", str(receipt["id"]), context=title)
+    started = receipt["started"]
+    title = started["title"]
+    # 0.9.8: the playlist it belongs to; the page's Undo acts only while it is selected.
+    return ApplyOutcome(
+        f"Repeat removal receipt for {title}",
+        str(receipt["id"]),
+        context=(str(started.get("playlist_key") or ""), title),
+    )
 
 
 class PlexPlaylistRepeatsTool:
@@ -114,6 +120,7 @@ class PlexPlaylistRepeatsTool:
             "Read original playlist order",
             "Show the exact original position and Plex entry ID of every track.",
             needs_row=True,
+            reads_only=True,
         ),
         ToolAction(
             "verify",
@@ -136,7 +143,8 @@ class PlexPlaylistRepeatsTool:
                     str(item["leaf_count"]) if item["leaf_count"] is not None else "",
                 ),
                 "Select this playlist to read its order or preview repeat removal.",
-                needs_choice=True,
+                # 0.9.8: one playlist is checked to preview; the others wait for no choice.
+                starts_unchecked=True,
                 tooltip=f"Plex playlist key {item['rating_key']}",
                 display_text=lambda row: (
                     row.cells,
@@ -219,16 +227,27 @@ class PlexPlaylistRepeatsTool:
             ),
             result.get("change_id"),
             int(result.get("removed_count", 0)),
-            context=title,
+            context=(key, title),
         )
 
+    def undo_row(self, outcome: ApplyOutcome) -> tuple[str, str] | None:
+        """0.9.8: the playlist an Undo restores (its key, its title): the page offers the Undo
+        only while that playlist is selected (it took the newest removal of any playlist)."""
+
+        context = outcome.context
+        if isinstance(context, tuple) and len(context) == 2 and context[0]:
+            return str(context[0]), str(context[1])
+        return None
+
     def undo_spec(self, outcome: ApplyOutcome) -> WriteConfirmationSpec:
+        row = self.undo_row(outcome)
+        title = row[1] if row is not None else str(outcome.context)
         return WriteConfirmationSpec(
             title=msg.TOOL_REPEAT_RESTORE(),
             summary=msg.TOOL_REPEAT_RESTORE_SUMMARY(),
             rows=(
                 ChangeRow(
-                    str(outcome.context),
+                    title,
                     msg.TOOL_REPEAT_PLAYLIST_ORDER(),
                     msg.TOOL_REPEAT_AFTER(),
                     msg.TOOL_REPEAT_ORIGINAL(),
@@ -237,7 +256,7 @@ class PlexPlaylistRepeatsTool:
             kind="change",
             steps=(msg.TOOL_REPEAT_RESTORE_VERIFY(),),
             eyebrow=msg.TOOL_REPEAT_CHANGES(),
-            scope=str(outcome.context),
+            scope=title,
         )
 
     def undo(self, service: Any, operation_id: str) -> ActionOutcome:

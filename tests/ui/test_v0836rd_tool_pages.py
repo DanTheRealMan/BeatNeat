@@ -133,7 +133,8 @@ def test_artist_names_page_has_every_option_of_the_retired_window(
     assert not page.full_tool_button.isVisibleTo(page)
     assert isinstance(page.findChild(QLineEdit, "toolRunFilter_query"), QLineEdit)
     classes = page.findChild(QComboBox, "toolRunFilter_artist_class")
-    assert isinstance(classes, QComboBox) and classes.count() == 6
+    # 0.9.8 added "Written in another alphabet".
+    assert isinstance(classes, QComboBox) and classes.count() == 7
     assert not page.option("include_review") and page.option("plex")
     assert page.more_button.isVisibleTo(page) and page.choose_button.isVisibleTo(page)
     # Before the audit the empty results explain it and the footer offers the action.
@@ -289,7 +290,8 @@ def test_a_partial_unification_names_the_failed_file_and_can_be_undone(
         _idle(qtbot, page, lambda: page.undo_button.isVisible())
     _idle(qtbot, page)
     log = _log(page)
-    assert "status partial · 1 failed" in log
+    # 0.9.8: the status in words (it said "status partial").
+    assert "partly done · 1 failed" in log and "status partial" not in log
     assert f"failed, left unchanged: {poison}" in log
     assert "not a verified MPEG Layer III stream" in log
     assert poison.read_bytes() == original
@@ -331,8 +333,11 @@ def test_texts_explain_an_identity() -> None:
         ],
     }
     text = identity_details_text(item)
-    assert "source: Your choice" in text and "Auto (spelling only)" in text
-    assert "35856" in text and "punctuation" in text and "(4 files)" in text
+    assert "chosen by: Your choice" in text and "Auto (spelling only)" in text
+    assert "punctuation" in text and "(4 files)" in text
+    # 0.9.8: plain words, no internal ids, keys or quotes.
+    for internal in ("35856", "plex://", "k:", "'", "status:", "proof:"):
+        assert internal not in text
     assert canonical_choices(item) == [BTO, "Bachman Turner Overdrive"]
 
 

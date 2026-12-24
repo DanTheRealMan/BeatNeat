@@ -64,6 +64,7 @@ from beatneat.audio.mood_signal import ADDON_REQUIRED, mood_addon_available
 from beatneat.automation.mood_operations import mood_tool_name
 from beatneat.messages import Message
 from beatneat.ui import review_messages as words
+from beatneat.ui.album_picture_undo import PictureControls
 from beatneat.ui.backup_compare_tool import BackupCompareTool
 from beatneat.ui.credit_details import changes_text as credit_changes_text
 from beatneat.ui.credit_details import code_text as credit_code_text
@@ -97,6 +98,7 @@ from beatneat.ui.tool_common import (
     mapping,
     plural,
     refused_lines,
+    status_note,
     value_text,
 )
 from beatneat.ui.tool_details import (
@@ -432,7 +434,9 @@ TOOL_GROUPS: Final[tuple[ToolGroup, ...]] = (
             ToolEntry(
                 "integrity",
                 "Integrity audit",
-                "Check the tracks selected in Library for damage; read-only",
+                # 0.9.8: it records its findings (its Check asks to switch to writing).
+                "Check the tracks selected in Library for damage; saves what it finds, "
+                "changes no file",
                 "audio",
                 "run",
                 "audio-integrity",
@@ -658,8 +662,8 @@ def unification_lines(result: Mapping[str, Any]) -> tuple[str, ...]:
     lines = [
         f"Unified {_plural(count, 'file')}, renamed {int(result.get('rename_count') or 0):,} · "
         "Plex artist merges verified: "
-        f"{sum(item.get('outcome') == 'verified' for item in merges):,} · status "
-        f"{result.get('status')}"
+        f"{sum(item.get('outcome') == 'verified' for item in merges):,}"
+        f"{status_note(result.get('status'))}"
         + (f" · {len(failed):,} failed" if failed else "")
         + (f" · {len(unwritten):,} not written" if unwritten else "")
     ]
@@ -722,10 +726,48 @@ def album_split_lines(result: Mapping[str, Any]) -> list[str]:
     return lines
 
 
+ALPHABET_LOOKUP: Final = "library.artist_names.alphabet_lookup.run"
+
+
+def alphabet_lines(result: Mapping[str, Any]) -> list[str]:
+    """0.9.8: the artists MusicBrainz names in none of your languages, each with its page."""
+
+    return [
+        f"  no name in your languages: {item.get('name') or item.get('artist_id')} · "
+        f"{item.get('musicbrainz_url')}"
+        for item in _entries(result.get("without_name"))
+    ]
+
+
+def alphabet_lookup_preview(service: Any) -> PreviewOutcome:
+    """0.9.8: count the artists to look up; the confirmation sends one request per artist."""
+
+    result = _mapping(service.invoke(ALPHABET_LOOKUP, {}))
+    confirmation = result.get("confirmation_id")
+    missing = int(result.get("missing") or 0)
+    lines = tuple(alphabet_lines(result))
+    if not isinstance(confirmation, str) or not missing:
+        return PreviewOutcome(None, 0, str(result.get("message") or ""), lines=lines)
+    spec = WriteConfirmationSpec(
+        title=f"Look up {_plural(missing, 'artist')}",
+        summary=str(result.get("message") or ""),
+        rows=(),
+        steps=(
+            "BeatNeat asks MusicBrainz for each artist's names, one request per artist.",
+            "Then audit again and preview the names in Artist names. No file changes now.",
+        ),
+        kind="change",
+        reversibility="Nothing in your files or in Plex changes.",
+    )
+    return PreviewOutcome(spec, missing, str(result.get("message") or ""), confirmation, lines)
+
+
 class ArtistNamesTool:
     """One spelling per artist (the wireframe's tool)."""
 
     key = "artist_names"
+    # 0.9.8: Preview plans at most this many artists (the page says so).
+    preview_limit = MAX_IDENTITIES
     name = "Artist names"
     description = (
         "Plex lists each spelling of an artist separately. This tool finds artists spelled more "
@@ -790,17 +832,54 @@ class ArtistNamesTool:
             "Show my choices",
             "List every spelling you chose, in the Results tab.",
             progress_text="Reading the spellings you chose…",
+            reads_only=True,
         ),
         ToolAction(
             "journal",
             "Show the journal",
             "List the newest unifications, Plex artist merges and choices, in the Results tab.",
             progress_text="Reading the artist-name journal…",
+            reads_only=True,
+        ),
+        # 0.9.8: artist names in your own alphabet.
+        ToolAction(
+            "alphabet_lookup",
+            words.TOOL_ADAPTER_ALPHABET_LOOKUP.text,
+            words.TOOL_ADAPTER_ALPHABET_LOOKUP_TIP.text,
+            progress_text=words.TOOL_ADAPTER_ALPHABET_COUNTING.text,
+            writes="change",
         ),
     )
 
     def details_text(self, row: ToolRow) -> str:
         return identity_details_text(_mapping(row.payload))
+
+    def row_paths(self, row: ToolRow) -> tuple[Path, ...]:
+        """0.9.8: the songs that keep a name in another alphabet as it is (the right-click
+        track menu opens them)."""
+
+        blocking = _mapping(_mapping(_mapping(row.payload).get("alphabet")).get("blocking"))
+        return tuple(Path(str(path)) for path in blocking.get("paths") or [] if path)
+
+    def apply_action(
+        self, service: Any, key: str, preview: PreviewOutcome, progress: Progress
+    ) -> ApplyOutcome:
+        if key != "alphabet_lookup" or not isinstance(preview.context, str):
+            return ApplyOutcome("Nothing to do.", None)
+        result = _mapping(
+            service.invoke(
+                ALPHABET_LOOKUP,
+                {"confirmation_id": preview.context},
+                controls=PictureControls(progress),
+            )
+        )
+        looked = int(result.get("looked_up") or 0)
+        return ApplyOutcome(
+            str(result.get("message") or ""),
+            None,
+            count=looked,
+            problems=tuple(alphabet_lines(result)),
+        )
 
     def audit(
         self,
@@ -865,11 +944,17 @@ class ArtistNamesTool:
                     payload=item,
                 )
             )
-        summary = _mapping(result.get("summary"))
+        # 0.9.8: the counts are those of the filtered list (the headline counted the whole
+        # library while "files to change" counted only the page shown).
+        summary = _mapping(result.get("filtered_summary") or result.get("summary"))
         found = int(summary.get("reportable_identities") or len(rows))
         sources = _mapping(result.get("sources"))
         plex = _mapping(sources.get("plex"))
-        files = sum(int(row.cells[2].replace(",", "") or 0) for row in rows)
+        files = (
+            int(summary.get("files_with_auto_or_featured_change") or 0)
+            if "files_with_auto_or_featured_change" in summary
+            else sum(int(row.cells[2].replace(",", "") or 0) for row in rows)
+        )
         note = f"{_plural(files, 'file')} to change"
         if plex.get("status") == "error":
             note += " · Plex could not be read"
@@ -887,6 +972,17 @@ class ArtistNamesTool:
         ]
         if plex.get("status") == "error":
             lines.append(f"  Plex could not be read: {plex.get('message')}")
+        alphabet = _mapping(result.get("alphabet"))
+        if alphabet:
+            # 0.9.8: artist names in your own alphabet.
+            lines.append(
+                f"  Your alphabet: {int(alphabet.get('names_in_your_alphabet') or 0):,} names "
+                f"from MusicBrainz · {int(alphabet.get('needs_lookup') or 0):,} artists to look "
+                f"up (More > Look up names in your alphabet) · "
+                f"{int(alphabet.get('artists_without_a_name') or 0):,} without a name in your "
+                "languages"
+            )
+            lines.extend(alphabet_lines(alphabet))
         next_offset = result.get("next_offset")
         return AuditOutcome(
             display_summary=partial(_artist_summary, found, files, plex.get("status") == "error"),
@@ -952,6 +1048,9 @@ class ArtistNamesTool:
         remaining = int(preview.get("remaining_files") or 0)
         if remaining:
             problems += (words.TOOL_ADAPTER_ARTIST_REMAINING(n=remaining),)
+        # 0.9.8: the local playlists whose lines the moves leave behind.
+        if preview.get("playlist_warning"):
+            problems += (str(preview["playlist_warning"]),)
         synchronized = bool(request.get("synchronize_plex"))
         summary = words.TOOL_ADAPTER_ARTIST_SUMMARY(files_text=_files(len(files)))
         if renames:
@@ -1033,8 +1132,10 @@ class ArtistNamesTool:
 
     def run_action(
         self, service: Any, key: str, rows: Sequence[ToolRow], query: Mapping[str, Any]
-    ) -> ActionOutcome:
+    ) -> ActionOutcome | PreviewOutcome:
         del query
+        if key == "alphabet_lookup":
+            return alphabet_lookup_preview(service)
         if key == "remove_choice" and rows:
             row = rows[0]
             service.remove_artist_name_override(row.key)
@@ -1100,6 +1201,8 @@ class _RepairTool:
     columns: tuple[str, ...] = ()
     why_column = "Why"
     noun = "file"
+    # 0.9.8: Preview plans at most this many files (the page says so).
+    preview_limit = MAX_FILES
     statuses: tuple[str, ...] = ()
     repair_noun = words.TOOL_ADAPTER_UNDO_NOUN_REPAIRS
     verb = "Repair"
@@ -1342,7 +1445,14 @@ class _RepairTool:
         undo = _mapping(result.get("undo"))
         count = int(result.get("file_count") or 0)
         failed = int(result.get("failed_count") or 0)
-        problems = (f"{_plural(failed, 'file')} failed and were left unchanged.",) if failed else ()
+        problems = (
+            (
+                f"{_plural(failed, 'file')} failed and "
+                f"{'was' if failed == 1 else 'were'} left unchanged.",
+            )
+            if failed
+            else ()
+        )
         return ApplyOutcome(
             f"{self._done_verb()} {_plural(count, 'file')}.",
             str(undo.get("operation_id"))
@@ -1515,8 +1625,8 @@ class ReleaseIdsTool(_RepairTool):
     def _apply_lines(self, result: Mapping[str, Any]) -> tuple[str, ...]:
         lines = [
             f"Repaired {_plural(int(result.get('file_count') or 0), 'file')} · "
-            f"{int(result.get('failed_count') or 0):,} failed (left unchanged) · status "
-            f"{result.get('status')}"
+            f"{int(result.get('failed_count') or 0):,} failed (left unchanged)"
+            f"{status_note(result.get('status'))}"
         ]
         for item in _entries(result.get("files")):
             count = len(item.get("changes") or [])
@@ -1694,8 +1804,8 @@ class CreditsTool(_RepairTool):
         lines = [
             f"{self._done_verb()} {_plural(int(result.get('file_count') or 0), 'file')} · "
             f"{int(result.get('failed_count') or 0):,} failed (left unchanged) · "
-            f"{_plural(len(isolated), 'isolated failure')} · {len(not_written):,} not written · "
-            f"status {result.get('status')}"
+            f"{_plural(len(isolated), 'isolated failure')} · {len(not_written):,} not written"
+            f"{status_note(result.get('status'))}"
         ]
         if result.get("message"):
             lines.append(f"  {result.get('message')}")

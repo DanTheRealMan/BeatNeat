@@ -279,10 +279,16 @@ def trims_now(service: ToolService, run_ids: Sequence[str]) -> Document:
     from beatneat.automation.repair_owners import how_it_stands
 
     told: Document = {"runs": tuple(run_ids), "repaired": 0, "back": 0, "open": 0, "failed": 0}
+    # 0.9.8: the songs an Undo would put back now (trimmed, or open), for its confirmation.
+    paths: dict[str, None] = {}
     for run_id in run_ids:
         journal = service.lossless_repairs_journal(run_id=run_id, limit=_JOURNAL_ENTRIES)
         for entry in journal["entries"]:
-            told[how_it_stands(entry["state"], entry["outcome"])] += 1
+            stands = how_it_stands(entry["state"], entry["outcome"])
+            told[stands] += 1
+            if stands in {"repaired", "open"} and entry.get("scope"):
+                paths[str(entry["scope"])] = None
+    told["paths"] = tuple(paths)
     return told
 
 

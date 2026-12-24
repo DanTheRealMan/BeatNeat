@@ -276,6 +276,9 @@ class WriteConfirmationSpec:
     problems: tuple[str, ...] = ()
     unchanged: tuple[str, ...] = ()
     reversibility: str = ""
+    # 0.9.8: the change has no automatic Undo (a Plex merge): ``reversibility`` is said in
+    # view, above How this is done, instead of only inside it.
+    no_undo: bool = False
     eyebrow: str = field(default_factory=words.CHIP)
     # "write" changes files (amber), "remove" removes them (red), "change" changes no file
     # (the normal accent).
@@ -1066,7 +1069,14 @@ class WriteConfirmationPanel(QFrame):
         else:
             outer.addWidget(self.steps_toggle, 0, Qt.AlignmentFlag.AlignLeft)
         steps_text = "\n".join(f"{index}. {step}" for index, step in enumerate(spec.steps, 1))
-        if spec.reversibility:
+        self.no_undo_label: QLabel | None = None
+        if spec.no_undo and spec.reversibility:
+            # 0.9.8: no Undo is said in view (it hid in the folded How this is done).
+            self.no_undo_label = _label(spec.reversibility, "writeConfirmationNoUndo", "bodyStrong")
+            self.no_undo_label.setAccessibleName(spec.reversibility)
+            anchor = outer.indexOf(self._toggles if self.mode == "summary" else self.steps_toggle)
+            outer.insertWidget(anchor if anchor >= 0 else outer.count(), self.no_undo_label)
+        elif spec.reversibility:
             steps_text += f"\n\n{spec.reversibility}"
         self.steps_label = _label(steps_text, "writeConfirmationSteps", "caption")
         self.steps_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)

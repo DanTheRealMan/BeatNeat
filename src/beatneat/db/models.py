@@ -410,6 +410,7 @@ class IdentificationRunModel(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     final_disposition: Mapped[str | None] = mapped_column(String(32))
     summary: Mapped[str | None] = mapped_column(Text)
+    summary_kind: Mapped[str | None] = mapped_column(Text)
     settled_values_json: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

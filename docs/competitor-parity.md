@@ -166,6 +166,8 @@ The status labels say what is built today; planned functions are never shown as 
 | Review | Implemented (workbench 0.8.58; exact differences, Approve as is and the Apply summary 0.8.65) | Keep, Now and Proposed side by side per field, a filters rail with live counts, the Proposal and Why cards, a floating bar for several rows, "Approve the N that agree", Album mode (0.8.54) and one amber Apply bar. Since 0.8.65 Review shows changes in capitalization, punctuation, spacing and Unicode, look-alike characters included, and **Keep** saves the exact value. A song can be approved as it is, alone or many at once, and a cover chosen in Review is saved with its approval. Dates use the most precise evidence that agrees. The Apply confirmation opens with the effects of the write and a searchable list of every change. |
 | Review in a browser | Implemented, opt-in (0.8.62) | Off by default. Read and decide Review in a browser on this computer, and control the server's jobs. Apply from the browser has its own setting: an exact preview of up to 256 approved tracks, a check in BeatNeat (Windows Hello by default) and a separate amber confirmation. The page answers only this computer's loopback addresses and never receives the API token. It can approve a song as it is (0.8.65), and its Apply preview lists each song's repairs before you confirm (0.8.67). |
 | Tag editor and spreadsheet import | Implemented, opt-in (0.8.53) | Declarative batch actions (set, clear, replace text, change case, closed-field templates, split and join) and CSV import matched by exact path or track ID, each as one previewed batch with one Undo. Unlimited batches and an import summary (0.8.58); custom text fields and tags from file and folder names (0.8.59). |
+| Track lists and album details | Implemented (0.9.8) | For an album no database knows: paste a track list and its lines pair with the selected songs by title, number, file name, length or order, never across discs, with every pair in the preview; or copy the album details and the cover from one song to others without clearing a field. Both have Undo. |
+| Artist names in your own alphabet | Implemented, opt-in (0.9.8) | The artist's main MusicBrainz name in your language ("Tikhiy Lis" for "Тихий Лис"), looked up after you confirm and written to every song of that artist with a preview and Undo. Your own spellings come first. |
 | Long jobs | Implemented (0.8.61); a restart-safe Pause for every job since 0.8.62 | Every long job has Start, Pause, Continue and Cancel, with one progress line and the time left. Pause keeps the work and Cancel asks first. 0.8.62 keeps a paused job's place across a restart for every job, the window's own jobs included. An optional icon beside the clock shows the local server's current job and its progress (0.8.68); its panel offers Pause, Continue and Cancel for an eligible job and shows health and logs (0.8.69). |
 | Unattended processing | Implemented, opt-in | Full Auto writes strong evidence and only the confident fields of moderate evidence, with Pause, Continue, Cancel and Undo per item or per album move; large runs never split an album. Since 0.8.69 it leaves songs that could lose history in Jellyfin or Emby for Review by default. |
 | Intake inbox | Implemented, opt-in | Chosen folders are scanned and researched into Review on a schedule and compared with the copies already in the library. Full Auto on inbox items is a separate setting, off by default. |
@@ -190,6 +192,7 @@ The status labels say what is built today; planned functions are never shown as 
 | Mood | Implemented, opt-in (0.8.58) | Energy and Valence measured locally (CLAP and Essentia models), each with an Unknown state below an 80 % confidence bar, four broad mood labels, and each axis confirmed in Review. The held-out replay matched 134 of 142 Energy and 49 of 59 mood suggestions. Measured overnight with tempo and key since 0.8.64. |
 | Genres | Implemented | Genre repair with several genres per file, a bundled MusicBrainz genre tree that prefers the specific genre, Discogs styles as evidence or, with a setting, as genre proposals (0.8.58), and Last.fm tags as evidence (0.8.60). Since 0.8.65 Review offers the file's current genres as chips to keep beside the proposal. |
 | Classical work and movement | Implemented, opt-in | Work, movement name and number from cached MusicBrainz relationships. |
+| Orchestra and soloist credits | Implemented, opt-in (0.9.8) | From the approved recording's MusicBrainz credits, beside the conductor (0.9.6). Soloists come with their instrument or voice and only on classical recordings (ID3v2.4 `TMCL`, Vorbis `PERFORMER`). Which players show them is not yet checked. |
 
 **Audio, duplicates and media servers**
 
@@ -665,8 +668,18 @@ From the earlier refreshes, still valid:
 ## On the roadmap
 
 This section follows the [roadmap in project status](project-status.md#the-roadmap-at-a-glance)
-as of 23 December 2026. The comparison above keeps its dates and scores. What shipped from 0.8.65 to
+as of 24 December 2026. The comparison above keeps its dates and scores. What shipped from 0.8.65 to
 0.9.0 is under [What changed since 6 December](#what-changed-since-6-december).
+
+**Changes in 0.9.8**
+
+[Fill missing orchestra and soloists](user-guide/review-and-apply.md#fill-missing-orchestra-and-soloists)
+adds them from the approved recording's MusicBrainz credits, with soloists only on classical
+recordings. [Artist names in your own alphabet](user-guide/review-and-apply.md#artist-names-in-your-own-alphabet)
+writes an artist's main MusicBrainz name in your language. For albums no database knows,
+[paste a track list](user-guide/scanning-and-the-library.md#paste-a-track-list) or
+[copy album details](user-guide/scanning-and-the-library.md#copy-album-details). All start off
+or work only on the songs you choose, with a preview and Undo.
 
 **Changes in 0.9.7**
 
@@ -723,7 +736,7 @@ These changes complete [step one](project-status.md#step-one-file-check-and-tags
 Project status has the [whole list in five steps](project-status.md#what-comes-next). These items
 touch features compared on this page:
 
-1. Check how players find **conductors** and add **orchestra and soloist credits**.
+1. Check how players show **conductors, orchestras and soloists**.
 2. **Jellyfin, then Emby:** playlists and plays that follow moves. Today a preview warns before such a
    loss, and Full Auto leaves those songs for Review (0.8.69).
 3. **Albums in one file:** split them into songs by their cue sheet.
@@ -783,7 +796,7 @@ Read from each tool's own site or release notes. **Checked** gives the date of t
 
 | Tool | Version (date) | Checked | Note |
 |---|---|---|---|
-| BeatNeat | 0.9.7 (2026-12-23) | – | Windows desktop tested by hand. Linux and macOS have automated checks only. |
+| BeatNeat | 0.9.8 (2026-12-24) | – | Windows desktop tested by hand. Linux and macOS have automated checks only. |
 | MusicBrainz Picard | 3.0.6 (2026-12-01) | 16 December | A maintenance release; 31 plugins in the registry; no 3.1 pre-release |
 | beets | 2.15.0 (2026-12-06) | 16 December | A custom LRCLIB address and a `subsonicupdate` command; no new media-server plugin |
 | Mp3tag | Windows 3.37.1 (2026-12-14); Mac 1.15.2 (2026-12-06) | 16 December | The 3.37.1 beta became the release: fixes only |

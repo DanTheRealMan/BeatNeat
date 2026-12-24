@@ -1152,6 +1152,11 @@ class _CoverPanel(ToolPicturePanel):
         if self.folder_option is not None:
             self.folder_option.setVisible(show)
         self.more.setVisible(show)
+        # 0.9.8: an option that is on says so while the options are folded away.
+        folded_on = not show and self.page.option("folder_original")
+        self.options.setText(
+            words.COVERS_WRITE_MORE() + (words.COVERS_WRITE_KEEPS_FOLDER() if folded_on else "")
+        )
         if not show:
             return
         settings = self.tool.settings
@@ -1383,14 +1388,16 @@ class _ChooseCover(QDialog):
             self.picker.set_source("discovered")
 
     def reject(self) -> None:
-        if not self._runner.busy:
-            super().reject()
+        # 0.9.8: Cancel during a search closes the window too (the search only reads; its
+        # answer is dropped).
+        if self._runner.busy:
+            self._runner.discard()
+        super().reject()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._runner.busy:
-            event.ignore()
-        else:
-            super().closeEvent(event)
+            self._runner.discard()
+        super().closeEvent(event)
 
     def _release_threads(self) -> None:
         self._runner.discard()

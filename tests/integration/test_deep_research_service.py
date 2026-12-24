@@ -3339,6 +3339,68 @@ def test_deep_research_filename_fallback_uses_duration_and_web_album_metadata(
     assert "last-resort" in identity.summary
 
 
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("offline", "provider_unavailable"),
+        ("both", "provider_unavailable"),
+        ("refresh", "fingerprint_refresh"),
+        ("exhausted", None),
+        ("transport", "network_failure"),
+        ("other_error", None),
+    ],
+)
+def test_saved_research_deferral_survives_rewording_and_ignores_quoted_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, expected: str | None
+) -> None:
+    from beatneat.application.fingerprint_identity_check import IdentityCheck
+    from beatneat.automation.research_completion import deferred_research_audit
+
+    now = datetime(2026, 8, 7, tzinfo=UTC)
+    path = tmp_path / "Artist - Song.mp3"
+    factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
+    _seed_fingerprinted_track(factory, path, now=now)
+
+    class Provider:
+        def search_recordings(self, **_kwargs: object) -> tuple[MusicBrainzSearchHit, ...]:
+            if case in {"offline", "both"}:
+                raise ProviderHttpError("offline", status=None, retryable=True)
+            return ()
+
+        def recording(self, recording_id: str, **_kwargs: object) -> MusicBrainzRecording:
+            raise AssertionError(recording_id)
+
+    service = DeepResearchService(session_factory=factory, musicbrainz=Provider(), now=lambda: now)
+    if case in {"transport", "other_error"}:
+        error = (
+            ConnectionResetError("Interrupted.")
+            if case == "transport"
+            else ValueError("Malformed field named IncompleteRead")
+        )
+
+        def failed(*_args: object) -> None:
+            raise error
+
+        monkeypatch.setattr(service, "_fingerprint_identity_check", failed)
+        with pytest.raises(type(error)):
+            service.identify(path)
+    else:
+        if case in {"refresh", "both"}:
+            monkeypatch.setattr(
+                service, "_fingerprint_identity_check", lambda *_: IdentityCheck(refresh="Mismatch")
+            )
+        service.identify(path)
+
+    # Emulate a translated or truncated summary, or a diagnostic quoting an unrelated error.
+    with factory.begin() as session:
+        run = session.scalars(select(IdentificationRunModel)).one()
+        if case == "both":
+            assert run.summary_kind == "provider_unavailable_refresh"
+        run.summary = "Done." if expected else "IncompleteRead: provider is temporarily unavailable"
+    audit = deferred_research_audit(factory)
+    assert [item["reason"] for item in audit["items"]] == ([expected] if expected else [])
+
+
 def test_deep_research_records_retryable_search_failures_without_crashing(
     tmp_path: Path,
 ) -> None:

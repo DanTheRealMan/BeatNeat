@@ -31,6 +31,7 @@ from beatneat.db.models import (
     ProviderLookupJobModel,
     ProviderResultModel,
 )
+from beatneat.domain.identification import ResearchSummaryKind
 from beatneat.security import contains_sensitive_key
 
 # 0.8.x (unreleased): what releases before it recorded as terminal for an AcoustID lookup the
@@ -240,7 +241,14 @@ class IdentificationWorkRepository:
         self._session.flush()
         return len(runs) + len(fingerprint_rows)
 
-    def release_failed_identification_run(self, run_id: str, *, reason: str, now: datetime) -> bool:
+    def release_failed_identification_run(
+        self,
+        run_id: str,
+        *,
+        reason: str,
+        now: datetime,
+        summary_kind: ResearchSummaryKind | None = None,
+    ) -> bool:
         """Close a run that stopped on an unexpected error and release its source (0.7.29).
 
         Example: Deep Research of Prince of Egypt "Humanity" raised in the
@@ -289,6 +297,7 @@ class IdentificationWorkRepository:
         run.status = "failed"
         run.final_disposition = "failed_terminal"
         run.summary = clean_reason
+        run.summary_kind = summary_kind
         run.completed_at = timestamp
         inventory = self._session.get(InventoryRecordModel, run.inventory_record_id)
         if inventory is not None and inventory.current_identification_run_id == run.id:
@@ -1652,6 +1661,33 @@ class IdentificationWorkRepository:
                 if not clean or len(clean) > 500 or not normalized:
                     continue
                 spellings[raw_id.strip(), normalized] = clean
+        self._upsert_alias_spellings(provider, spellings, retrieved_at)
+
+    def store_artist_alias_names(
+        self,
+        *,
+        provider: str,
+        artist_id: str,
+        names: Iterable[str],
+        retrieved_at: datetime,
+    ) -> None:
+        """0.9.8: one looked-up artist's own name and aliases (an ``inc=aliases`` lookup) in the
+        alias graph, so a name written in your alphabet stays that artist's name."""
+
+        clean_id = artist_id.strip()
+        if not clean_id or len(clean_id) > 128:
+            raise ValueError("An alias needs the artist's provider ID.")
+        spellings: dict[tuple[str, str], str] = {}
+        for value in names:
+            clean = " ".join(value.split())
+            normalized = _provider_artist_alias_key(clean)
+            if clean and len(clean) <= 500 and normalized:
+                spellings[clean_id, normalized] = clean
+        self._upsert_alias_spellings(provider, spellings, retrieved_at)
+
+    def _upsert_alias_spellings(
+        self, provider: str, spellings: Mapping[tuple[str, str], str], retrieved_at: datetime
+    ) -> None:
         model = ProviderArtistAliasModel
         for (artist_id, normalized), clean in spellings.items():
             statement = sqlite_insert(model).values(
@@ -1681,6 +1717,7 @@ class IdentificationWorkRepository:
         final_disposition: str,
         summary: str,
         now: datetime,
+        summary_kind: ResearchSummaryKind | None = None,
     ) -> None:
         """Finalize an auditable run with a concise non-secret summary."""
         model = self._session.get(IdentificationRunModel, run_id)
@@ -1704,6 +1741,7 @@ class IdentificationWorkRepository:
         model.status = status
         model.final_disposition = clean_disposition
         model.summary = clean_summary[:1000]
+        model.summary_kind = summary_kind
         model.completed_at = _as_utc(now)
         self._session.flush()
 

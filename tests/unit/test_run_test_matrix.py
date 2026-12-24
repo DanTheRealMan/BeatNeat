@@ -37,7 +37,7 @@ def test_local_test_tiers_preserve_full_matrix_and_label_fast_feedback() -> None
         ("integration", 2),
     ]
     assert shards_for("full") == TEST_SHARDS
-    assert len(TEST_SHARDS) == 11
+    assert len(TEST_SHARDS) == 12
     assert len({s.name for s in TEST_SHARDS}) == len(TEST_SHARDS)
     assert {shard.lane for shard in TEST_SHARDS} == {
         "parallel-unit",
@@ -68,7 +68,7 @@ def test_stateful_follows_every_unit_part_even_on_failure(unit_exit: int) -> Non
     assert release(integration=0) == ["qt-1"]
     assert release(**{"unit-rest": unit_exit}) == ["stateful-1"]
     assert release(**{"stateful-1": 1}) == ["stateful-2"]
-    for index in range(1, 4):
+    for index in range(1, 5):
         assert release(**{f"qt-{index}": 0}) == [f"qt-{index + 1}"]
     assert not waiting
     assert not release()
@@ -103,9 +103,12 @@ def test_extra_local_slots_wait_for_the_last_unit_part_even_on_failure(unit_exit
             for s in run_test_matrix.take_ready_shards(waiting, finished, tier="full", jobs=8)
         }
 
-    # Nine shards may start; eight slots take all but the last Qt shard.
-    assert release() == {s.name for s in TEST_SHARDS if s.lane != "serial-stateful"} - {"qt-4"}
-    assert release(unit=unit_exit, integration=0) == {"qt-4"}
+    # Ten shards may start; eight slots take all but the last two Qt shards.
+    assert release() == {s.name for s in TEST_SHARDS if s.lane != "serial-stateful"} - {
+        "qt-4",
+        "qt-5",
+    }
+    assert release(unit=unit_exit, integration=0) == {"qt-4", "qt-5"}
     assert not release(**{"unit-rest": unit_exit, "unit-automation-1": unit_exit})
     assert release(**{"unit-automation-2": unit_exit}) == {"stateful-1", "stateful-2"}
     assert not waiting

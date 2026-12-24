@@ -383,7 +383,7 @@ What can change in tags, file and folder names, credits and genres.
 |---|---|---:|---|
 | Field write policies | **Field policy: Title**, **Field policy: Artist**, **Field policy: Album**, **Field policy: Date**, **Field policy: Genre** | 7 | [Review and apply](review-and-apply.md) |
 | File and folder names | **Advanced mode**, **Copy shared album images**, **Move an album's other files**, **Path template**, **Single-disc numbering**, **Update playlist files when BeatNeat moves or removes files** | 6 | [Renaming files and the naming patterns](review-and-apply.md#renaming-files-and-the-naming-patterns) |
-| Artist names | **Artist name spelling**, **Approved credit spelling** | 8 | [Spellings, titles and reviewer values](#spellings-titles-and-reviewer-values) |
+| Artist names | **Artist name spelling**, **Approved credit spelling** | 11 | [Spellings, titles and reviewer values](#spellings-titles-and-reviewer-values) |
 | Featured artists and album artists | **Featured-artist credit**, **Featured-artist format**, **Featured artist as album artist** | 5 | [Album artists](#album-artists) |
 | Joint and band credits | — | 5 | [Duets, bands and credited names](#duets-bands-and-credited-names) |
 | Composers and classical | — | 8 | [Composers and classical recordings](#composers-and-classical-recordings) |
@@ -785,6 +785,8 @@ Review.
 | **Composer field** | `credit_model_composer_field` | The tagged composer joins it | The tagged composer joins the file's composers; or the file's composer field stays. |
 | **Work relationships** | `credit_model_work_lookups` | When cached | MusicBrainz's work relationships (composer, lyricist, writer) name the song's composer when cached; or also when requested (at most two per track); or never. |
 | **Classical work tags** | `classical_work_tags` | Off | Include cached MusicBrainz work and numbered movement values in [manual Apply](review-and-apply.md#classical-works-and-movements). |
+| **Fill missing orchestra** | `fill_missing_orchestra` | Off | [Manual Apply and Fill](review-and-apply.md#fill-missing-orchestra-and-soloists) can add one confirmed orchestra from the approved MusicBrainz recording. Existing values stay. Full Auto skips this field. |
+| **Fill missing soloists** | `fill_missing_soloists` | Off | [Manual Apply and Fill](review-and-apply.md#fill-missing-orchestra-and-soloists) can add the confirmed soloists of a classical recording, each with an instrument or voice. Existing credits stay. MP3 files with ID3v2.3 tags get none. Full Auto skips this field. |
 | **Fill missing conductor** | `fill_missing_conductor` | Off | [Manual Apply and Fill](review-and-apply.md#fill-missing-conductor) can add one confirmed conductor from the approved MusicBrainz recording. Existing values stay. A numbered movement is optional. Full Auto skips this field. |
 | **Performer length tolerance** | `credit_model_length_tolerance_seconds` | 3 s (1-15 s) | How many seconds the performer's recording may be from the file's length. |
 | **More composers** | `credit_model_composer_names` | Empty | Extra composer names, comma-separated, read like the built-in classical composers (at most 64). |
@@ -905,6 +907,9 @@ Which spelling of an act or a title is written, and how a reviewer's own values 
 | **Approved credit spelling** | `approved_credit_spelling` | The Library's spelling | An approved artist and album artist are written in the spelling the Library already uses for that act, so one act does not become two Plex artists; or the candidate's spelling. |
 | **Fill missing sort names** | `fill_missing_sort_names` | Off | [Apply and Full Auto](review-and-apply.md#what-apply-writes) fill empty artist and album artist sort names from the approved release when each artist ID and main name match. |
 | **Save each song artist separately** | `fill_missing_song_artists` | Off | [Keep a list of the artists on a collaboration](review-and-apply.md#save-each-song-artist-separately) alongside the Artist tag when all the MusicBrainz artist IDs match in order. |
+| **Artist names in your alphabet** | `artist_names_alphabet` | Off | [Write an artist named in another alphabet](review-and-apply.md#artist-names-in-your-own-alphabet) by its main MusicBrainz name in your language. Sort names stay as they are. |
+| **Language of the names** | `artist_names_alphabet_languages` | `en` | Language codes, your first choice first. Only the artist's main name in one of these languages counts. |
+| **Alphabets you read** | `artist_names_alphabet_scripts` | Latin | A name written only in these alphabets never changes. |
 | **Display-only spellings** | `write_display_only_spelling` | Write them when decided | A decided change of only case, an apostrophe or an ellipsis is written; or treated as no change. |
 | **Repeated titles** | `title_repeat_suffix` | Number the later copies | A title repeated inside one album or show gets (2), (3) on its later copies ("Saint Stephen (2)" for the second performance in one show), so every file gets the standard name; or titles stay as decided. |
 | **Album artist convergence: scope** | `album_artist_convergence_scope` | Only the same act | An album artist converges only to copies of the same act (the same spelling, or a related name tied by the release group or the MusicBrainz artist); or to any related name on an album of the same title. |

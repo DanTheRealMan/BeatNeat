@@ -28,10 +28,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from beatneat.audio.mood_signal import ADDON_REQUIRED, mood_addon_available
+from beatneat.audio.mood_signal import mood_addon_available
 from beatneat.db.engine import SessionFactory
 from beatneat.domain.mood_review import MOOD_REVIEW_LIST_LIMIT
-from beatneat.ui.action_availability import waits_for
+from beatneat.messages import Message
+from beatneat.ui import review_messages as words
 from beatneat.ui.job_controls import tool_job
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.review_records import CurrentCoverRead
@@ -49,7 +50,23 @@ type Document = dict[str, Any]
 
 _BAND_ROLE = Qt.ItemDataRole.UserRole
 _CONFIDENCE_ROLE = int(Qt.ItemDataRole.UserRole) + 1
+# The band values the service takes and returns (never shown as such: ``band_text``).
 UNKNOWN = "Unknown"
+# 0.9.8: every word of the panel comes from the message catalog (it was English only).
+_BANDS: dict[str, Message] = {
+    "Low": words.MOOD_BAND_LOW,
+    "High": words.MOOD_BAND_HIGH,
+    "Negative": words.MOOD_BAND_NEGATIVE,
+    "Positive": words.MOOD_BAND_POSITIVE,
+    UNKNOWN: words.MOOD_BAND_UNKNOWN,
+}
+
+
+def band_text(value: str) -> str:
+    """The words for a band value (a value the panel does not know is shown as it is)."""
+
+    message = _BANDS.get(value)
+    return message() if message is not None else value
 
 
 def _button(label: str) -> QPushButton:
@@ -73,17 +90,19 @@ def _percent(reading: Document) -> int | None:
 
 def _confidence_word(percent: int) -> str:
     if percent >= 95:
-        return "Strong"
-    return "Good" if percent >= 80 else "Check"
+        return words.MOOD_STRONG()
+    return words.MOOD_GOOD() if percent >= 80 else words.MOOD_CHECK()
 
 
 def _confidence_text(percent: int | None) -> str:
-    return "No estimate" if percent is None else f"{_confidence_word(percent)} · {percent}%"
+    if percent is None:
+        return words.MOOD_NO_ESTIMATE()
+    return words.MOOD_CONFIDENCE(word=_confidence_word(percent), percent=percent)
 
 
-def _show_chip(label: QLabel, text: str) -> None:
-    label.setText(text)
-    label.setProperty("moodBand", "unknown" if text in {UNKNOWN, "Any"} else "known")
+def _show_chip(label: QLabel, value: str) -> None:
+    label.setText(band_text(value))
+    label.setProperty("moodBand", "unknown" if value in {UNKNOWN, "Any"} else "known")
     label.style().unpolish(label)
     label.style().polish(label)
 
@@ -123,7 +142,7 @@ class _BandDelegate(QStyledItemDelegate):
         text_role = QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Text
         color = QColor(option.palette.color(text_role))
         fill = QColor(color)
-        fill.setAlpha(24 if band == UNKNOWN else 44)
+        fill.setAlpha(24 if band == band_text(UNKNOWN) else 44)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(fill)
         painter.drawRoundedRect(box, 6, 6)
@@ -139,21 +158,26 @@ class _BandDelegate(QStyledItemDelegate):
 
 
 class _AxisControls:
-    def __init__(self, layout: QVBoxLayout, name: str, bands: tuple[str, str]) -> None:
-        self.name = name
+    def __init__(
+        self, layout: QVBoxLayout, key: str, label: Message, bands: tuple[str, str]
+    ) -> None:
+        # ``key``: the axis the service names (energy, valence); ``label``: its words.
+        self.key = key
+        self.name = label()
+        name = self.name
         heading = _label(name)
         heading.setProperty("typeStyle", "bodyStrong")
         layout.addWidget(heading)
         detail = QHBoxLayout()
         detail.setSpacing(6)
-        detail.addWidget(_label("Measured", wrap=False))
+        detail.addWidget(_label(words.MOOD_MEASURED(), wrap=False))
         self.measured = _label(wrap=False)
-        self.measured.setAccessibleName(f"Measured {name}")
+        self.measured.setAccessibleName(words.MOOD_MEASURED_AXIS(axis=name))
         detail.addWidget(self.measured)
         detail.addStretch(1)
-        detail.addWidget(_label("Confirmed", wrap=False))
+        detail.addWidget(_label(words.MOOD_CONFIRMED(), wrap=False))
         self.confirmed = _label(wrap=False)
-        self.confirmed.setAccessibleName(f"Confirmed {name}")
+        self.confirmed.setAccessibleName(words.MOOD_CONFIRMED_AXIS(axis=name))
         detail.addWidget(self.confirmed)
         layout.addLayout(detail)
 
@@ -162,7 +186,7 @@ class _AxisControls:
         self.confidence.setRange(0, 100)
         self.confidence.setTextVisible(False)
         self.confidence.setFixedHeight(8)
-        self.confidence.setAccessibleName(f"Calibrated {name} confidence")
+        self.confidence.setAccessibleName(words.MOOD_CALIBRATED(axis=name))
         confidence.addWidget(self.confidence, 1)
         self.confidence_word = _label(wrap=False)
         confidence.addWidget(self.confidence_word)
@@ -173,12 +197,12 @@ class _AxisControls:
         self.group = QButtonGroup(heading)
         self.buttons = {}
         for band in (*bands, UNKNOWN):
-            button = _button(band)
+            button = _button(band_text(band))
             button.setCheckable(True)
-            button.setAccessibleName(f"Confirm {name} as {band}")
+            button.setAccessibleName(words.MOOD_CONFIRM_AS(axis=name, band=band_text(band)))
             button.setProperty("moodSegment", True)
             if band == UNKNOWN:
-                button.setToolTip(f"Clear the confirmed {name.lower()} band.")
+                button.setToolTip(words.MOOD_CLEAR_TIP(axis=name))
             self.buttons[band] = button
             self.group.addButton(button)
             segments.addWidget(button, 1)
@@ -231,15 +255,15 @@ class MoodReviewPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
         tools = QHBoxLayout()
-        self.low_confidence = QCheckBox("Mood to confirm")
-        self.low_confidence.setAccessibleName("Mood to confirm")
-        self.low_confidence.setToolTip("Show tracks with an unresolved low-confidence axis.")
+        self.low_confidence = QCheckBox(words.MOOD_TO_CONFIRM())
+        self.low_confidence.setAccessibleName(words.MOOD_TO_CONFIRM())
+        self.low_confidence.setToolTip(words.MOOD_TO_CONFIRM_TIP())
         self.low_confidence.setMinimumHeight(24)
         self.low_confidence.hide()
         self.low_confidence.toggled.connect(self.reload)
         tools.addWidget(self.low_confidence)
         tools.addStretch(1)
-        self.refresh = _button("Refresh")
+        self.refresh = _button(words.HOME_REFRESH())
         self.refresh.clicked.connect(self.reload)
         tools.addWidget(self.refresh)
         layout.addLayout(tools)
@@ -247,9 +271,16 @@ class MoodReviewPanel(QWidget):
         self.tracks = QTableWidget(0, 6)
         self.tracks.setObjectName("reviewMoodQueueTable")
         self.tracks.setHorizontalHeaderLabels(
-            ("Title", "Artist", "Energy", "Valence", "Mood", "State")
+            (
+                words.FIELD_TITLE(),
+                words.FIELD_ARTIST(),
+                words.MOOD_ENERGY(),
+                words.MOOD_VALENCE(),
+                words.HOME_MOOD(),
+                words.LIBRARY_STATE(),
+            )
         )
-        self.tracks.setAccessibleName("Review tracks with local mood measurements")
+        self.tracks.setAccessibleName(words.MOOD_TABLE())
         self.tracks.setAlternatingRowColors(True)
         self.tracks.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tracks.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -288,23 +319,23 @@ class MoodReviewPanel(QWidget):
         layout.addWidget(self.pager)
 
         self.status = _label()
-        self.status.setAccessibleName("Mood Review status")
+        self.status.setAccessibleName(words.MOOD_STATUS())
         self.status.hide()
         layout.addWidget(self.status)
 
         self.card = QFrame(self)
         self.card.setObjectName("moodReviewAxisCard")
-        self.card.setAccessibleName("Mood Proposal")
+        self.card.setAccessibleName(words.MOOD_CARD())
         card = QVBoxLayout(self.card)
         card.setContentsMargins(12, 6, 12, 4)
         card.setSpacing(4)
-        heading = _label("Proposal")
+        heading = _label(words.MOOD_PROPOSAL())
         heading.setObjectName("reviewProposalTitle")
         card.addWidget(heading)
         track = QHBoxLayout()
-        self.cover = _label("No cover")
+        self.cover = _label(words.LIBRARY_NO_COVER())
         self.cover.setObjectName("moodReviewCover")
-        self.cover.setAccessibleName("Current embedded cover art")
+        self.cover.setAccessibleName(words.MOOD_COVER())
         self.cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.cover.setFixedSize(48, 48)
         track.addWidget(self.cover)
@@ -317,8 +348,8 @@ class MoodReviewPanel(QWidget):
         identity.addWidget(self.artist)
         track.addLayout(identity, 1)
         card.addLayout(track)
-        self.energy = _AxisControls(card, "Energy", ("Low", "High"))
-        self.valence = _AxisControls(card, "Valence", ("Negative", "Positive"))
+        self.energy = _AxisControls(card, "energy", words.MOOD_ENERGY, ("Low", "High"))
+        self.valence = _AxisControls(card, "valence", words.MOOD_VALENCE, ("Negative", "Positive"))
         for axis in (self.energy, self.valence):
             for band, button in axis.buttons.items():
                 button.clicked.connect(
@@ -328,19 +359,19 @@ class MoodReviewPanel(QWidget):
                 )
         measured_mood = QHBoxLayout()
         measured_mood.setSpacing(8)
-        measured_mood.addWidget(_label("Mood", wrap=False))
+        measured_mood.addWidget(_label(words.HOME_MOOD(), wrap=False))
         self.mood = _label(wrap=False)
-        self.mood.setAccessibleName("Measured mood")
+        self.mood.setAccessibleName(words.MOOD_MEASURED_MOOD())
         measured_mood.addWidget(self.mood)
         self.mood_confidence = _label(wrap=False)
         measured_mood.addWidget(self.mood_confidence)
         measured_mood.addStretch(1)
         card.addLayout(measured_mood)
         actions = QHBoxLayout()
-        self.play = _button("Play")
+        self.play = _button(words.LIBRARY_PLAY())
         self.play.clicked.connect(self._play_current)
         actions.addWidget(self.play)
-        self.preview = _button("Preview mood tag…")
+        self.preview = _button(words.MOOD_PREVIEW_TAG())
         self.preview.clicked.connect(self._preview_current)
         actions.addWidget(self.preview)
         actions.addStretch(1)
@@ -349,19 +380,13 @@ class MoodReviewPanel(QWidget):
         self.job = tool_job(
             self,
             "mood_review",
-            "Mood Review",
+            words.MOOD_JOB(),
             busy=lambda: self._runner.busy or self._cover_runner.busy,
             # 0.8.61: one short read or one verified tag write at a time: nothing to pause or
             # cancel part-way, and the controls say so.
             controls=JobControls(
-                pause_note=(
-                    "Mood Review reads one track or writes one verified tag at a time, in a "
-                    "moment: there is no point to pause at."
-                ),
-                stop_note=(
-                    "One read or one verified tag write: it can't be cancelled part-way, and "
-                    "Undo reverses a written tag."
-                ),
+                pause_note=words.MOOD_PAUSE_NOTE(),
+                stop_note=words.MOOD_STOP_NOTE(),
             ),
         )
         self._render()
@@ -383,7 +408,7 @@ class MoodReviewPanel(QWidget):
     @Slot()
     def reload(self) -> None:
         if self._runner.busy:
-            self._set_status(waits_for("the current mood review job"))
+            self._set_status(words.MOOD_WAIT())
             return
         self._cursors = [0]
         self._page = 0
@@ -394,7 +419,7 @@ class MoodReviewPanel(QWidget):
 
     def _load_list(self, keep: int | None = None) -> None:
         self._keep = keep
-        self._set_status("Reading local mood measurements…")
+        self._set_status(words.MOOD_READING())
         cursor = self._cursors[self._page]
         size = self._page_size
         low_confidence = self.low_confidence.isChecked()
@@ -444,7 +469,7 @@ class MoodReviewPanel(QWidget):
         if row:
             measured = row["reading"]
             self.title.setText(row.get("title") or Path(row["path"]).stem)
-            self.artist.setText(row.get("artist") or "Unknown artist")
+            self.artist.setText(row.get("artist") or words.LIBRARY_UNKNOWN_ARTIST())
             self.energy.show_reading(measured["energy"], row["confirmed_energy"])
             self.valence.show_reading(measured["valence"], row["confirmed_valence"])
             _show_chip(self.mood, measured.get("mood") or UNKNOWN)
@@ -460,12 +485,19 @@ class MoodReviewPanel(QWidget):
             return ()
         reading = row["reading"]
         lines = []
-        for name, model in (("Energy", "CLAP"), ("Valence", "emoMusic")):
-            axis = reading[name.lower()]
-            band = axis.get("band") or UNKNOWN
+        for key, name, model in (
+            ("energy", words.MOOD_ENERGY, "CLAP"),
+            ("valence", words.MOOD_VALENCE, "emoMusic"),
+        ):
+            axis = reading[key]
+            band = band_text(axis.get("band") or UNKNOWN)
             percent = _percent(axis)
-            detail = "no estimate" if percent is None else f"{percent}% confidence"
-            lines.append(f"{name} · {model} · {band} · {detail}")
+            detail = (
+                words.MOOD_NO_ESTIMATE_DETAIL()
+                if percent is None
+                else words.MOOD_PERCENT_CONFIDENCE(percent=percent)
+            )
+            lines.append(f"{name()} · {model} · {band} · {detail}")
         return tuple(lines)
 
     def _update_cover(self, row: Document) -> None:
@@ -474,7 +506,7 @@ class MoodReviewPanel(QWidget):
             return
         self._cover_source = source
         self.cover.clear()
-        self.cover.setText("No cover")
+        self.cover.setText(words.LIBRARY_NO_COVER())
         if source is None:
             self._cover_runner.discard()
         else:
@@ -515,27 +547,27 @@ class MoodReviewPanel(QWidget):
         )
         for axis in (self.energy, self.valence):
             for band, button in axis.buttons.items():
-                confirmed = row.get(f"confirmed_{axis.name.lower()}") or UNKNOWN
+                confirmed = row.get(f"confirmed_{axis.key}") or UNKNOWN
                 button.setEnabled(available and bool(row) and confirmed != band)
 
     def _confirm(self, axis: _AxisControls, chosen: str) -> None:
         row = self._selected()
         if self._runner.busy:
-            self._set_status(waits_for("the Mood Review request"))
+            self._set_status(words.MOOD_WAIT())
             return
         if not row:
-            self._set_status("Select a track to confirm its mood.")
+            self._set_status(words.MOOD_SELECT())
             return
         self._result_message = (
-            f"Cleared the confirmed {axis.name} band."
+            words.MOOD_CLEARED(axis=axis.name)
             if chosen == UNKNOWN
-            else f"Confirmed {axis.name} as {chosen}."
+            else words.MOOD_CONFIRMED_DONE(axis=axis.name, band=band_text(chosen))
         )
-        self._set_status(f"Checking this track and confirming {axis.name}…")
+        self._set_status(words.MOOD_CONFIRMING(axis=axis.name))
         self._operation(
             "confirm",
             "review.mood.confirm",
-            {"track_id": row["track_id"], "review_id": row["review_id"], axis.name.lower(): chosen},
+            {"track_id": row["track_id"], "review_id": row["review_id"], axis.key: chosen},
         )
 
     @Slot()
@@ -553,7 +585,7 @@ class MoodReviewPanel(QWidget):
         title = QTableWidgetItem(row.get("title") or path.stem)
         title.setToolTip(str(path))
         title.setData(Qt.ItemDataRole.UserRole, row["track_id"])
-        artist = QTableWidgetItem(row.get("artist") or "Unknown artist")
+        artist = QTableWidgetItem(row.get("artist") or words.LIBRARY_UNKNOWN_ARTIST())
         measured = row["reading"]
         badges = []
         for reading in (
@@ -561,14 +593,18 @@ class MoodReviewPanel(QWidget):
             measured["valence"],
             {"band": measured.get("mood"), "confidence": measured.get("mood_confidence")},
         ):
-            band = reading.get("band") or UNKNOWN
+            band = band_text(reading.get("band") or UNKNOWN)
             percent = _percent(reading)
-            badge = _BandItem(band if percent is None else f"{band} · {percent}%")
+            badge = _BandItem(
+                band if percent is None else words.MOOD_BAND_PERCENT(band=band, percent=percent)
+            )
             badge.setData(_BAND_ROLE, band)
             badge.setData(_CONFIDENCE_ROLE, -1 if percent is None else percent)
             badges.append(badge)
         confirmations = int(bool(row["confirmed_energy"])) + int(bool(row["confirmed_valence"]))
-        state = QTableWidgetItem(("To confirm", "1 confirmed", "Confirmed")[confirmations])
+        state = QTableWidgetItem(
+            (words.MOOD_STATE_OPEN, words.MOOD_STATE_ONE, words.MOOD_STATE_BOTH)[confirmations]()
+        )
         return (title, artist, *badges, state)
 
     @Slot(str, object)
@@ -609,11 +645,11 @@ class MoodReviewPanel(QWidget):
         self._result_message = ""
         if not message and not self._rows:
             if self.low_confidence.isChecked():
-                message = "No tracks on this page need low-confidence review."
+                message = words.MOOD_NONE_LOW()
             elif mood_addon_available():
-                message = "Measure tracks in Tools → Mood to review your results here."
+                message = words.MOOD_MEASURE_FIRST()
             else:
-                message = ADDON_REQUIRED
+                message = words.AUDIO_TEMPO_ADDON()
         self._set_status(message)
 
     def _set_status(self, message: str) -> None:

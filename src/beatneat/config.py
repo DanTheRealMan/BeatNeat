@@ -25,6 +25,7 @@ from beatneat.application.media_server_settings import (
     validate_kodi_devices,
     validate_trusted_certificates,
 )
+from beatneat.domain.artist_alphabet import parse_languages, parse_scripts, scripts_text
 from beatneat.domain.audio_quality import (
     DEFAULT_CODEC_EQUIVALENCE,
     QUALITY_FACTORS,
@@ -1731,6 +1732,18 @@ class UserSettings(BaseModel):
     approved_credit_spelling: Literal["library", "as_researched"] = "library"
     fill_missing_sort_names: bool = False
     fill_missing_song_artists: bool = False
+    # 0.9.8: artist names in your own alphabet. On: an artist or album artist written in an
+    # alphabet outside artist_names_alphabet_scripts is written as the artist's primary
+    # MusicBrainz alias for the first language of artist_names_alphabet_languages that has one
+    # ("Тихий Лис" -> "Tikhiy Lis"); without such an alias the name stays. Library > Artist
+    # names converts existing songs, approvals write new ones, and Full Auto converts only artist
+    # values it writes anyway. Song titles, albums, other credits and sort names never change. Off
+    # (default): names stay in their own alphabet.
+    artist_names_alphabet: bool = False
+    # MusicBrainz locales in order of preference: "en", "en_GB, en", "de".
+    artist_names_alphabet_languages: str = Field(default="en", max_length=200)
+    # The alphabets you read: a name written only in these never changes ("Latin, Cyrillic").
+    artist_names_alphabet_scripts: str = Field(default="Latin", max_length=300)
     # 0.7.91: the album title and album artist an approval writes converge to the spelling the
     # Library's other copies of the same album already use (the same release group or album key;
     # the majority), so spellings such as "Joan Jett" / "Joan Jett & The Blackhearts", a ratio
@@ -1913,6 +1926,9 @@ class UserSettings(BaseModel):
     fill_missing_disc_titles: bool = False
     classical_work_tags: bool = False
     fill_missing_conductor: bool = False
+    # 0.9.8: the orchestra and the soloists of the approved recording, like the conductor.
+    fill_missing_orchestra: bool = False
+    fill_missing_soloists: bool = False
     # The fingerprint recording's length must be within this many seconds of the file's.
     credit_model_length_tolerance_seconds: int = Field(default=3, ge=1, le=15)
     # Extra composer names (comma-separated) read like the built-in classical composers.
@@ -3680,6 +3696,20 @@ class UserSettings(BaseModel):
         """0.7.90, rule (af): "variant = preferred" pairs, each variant once."""
 
         return preferred_spellings_text(preferred_spellings(value))
+
+    @field_validator("artist_names_alphabet_languages")
+    @classmethod
+    def _validate_alphabet_languages(cls, value: str) -> str:
+        """0.9.8: MusicBrainz locales, at least one, written "en, ja"."""
+
+        return ", ".join(parse_languages(value))
+
+    @field_validator("artist_names_alphabet_scripts")
+    @classmethod
+    def _validate_alphabet_scripts(cls, value: str) -> str:
+        """0.9.8: the alphabets you read, by their plain names, at least one."""
+
+        return scripts_text(parse_scripts(value))
 
     @field_validator("representative_cover_keyword_overrides")
     @classmethod

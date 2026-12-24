@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Duplicate operations](duplicate-operations.md) · Next: [Audio repair and conversion operations](audio-repair-and-conversion-operations.md)
 
-The 58 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 62 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -12,8 +12,11 @@ The 58 operations of this area, generated from the code like the rest of the [op
 | [`library.tags.custom.index`](#op-library-tags-custom-index) | writes database |  | — | Index custom text tags from current Library tracks without stored values. |
 | [`library.tags.preview`](#op-library-tags-preview) | writes database |  | — | Preview exact tag edits on the selected Library tracks after turning on Tag editor in Settings. |
 | [`library.tags.names.preview`](#op-library-tags-names-preview) | writes database |  | — | Preview tags from the file and folder names of up to 256 selected tracks. |
+| [`library.tags.track_list.preview`](#op-library-tags-track_list-preview) | writes database |  | — | Preview tags from a pasted track list for the selected songs of one album. |
+| [`library.tags.album_details.preview`](#op-library-tags-album_details-preview) | writes database |  | — | Preview copying album details from one song to other selected songs. |
+| [`library.tags.album_details.execute`](#op-library-tags-album_details-execute) | writes media and database |  | `preview_id` | Write one confirmed Copy album details preview. |
 | [`library.tags.apply`](#op-library-tags-apply) | writes media and database |  | `preview_id` | Apply the exact tag editor, name pattern or CSV import preview once. |
-| [`library.tags.release.preview`](#op-library-tags-release-preview) | writes database |  | — | Fill missing disc titles, sort names, artist lists and conductors. |
+| [`library.tags.release.preview`](#op-library-tags-release-preview) | writes database |  | — | Fill missing disc titles, sort names, artist lists, conductors, orchestras and soloists. |
 | [`library.tags.batch.preview`](#op-library-tags-batch-preview) | writes database |  | — | Start a resumable preview of one tag edit on any number of selected Library tracks, planned in chunks of 256. |
 | [`library.tags.batch.items`](#op-library-tags-batch-items) | read-only |  | — | Read one page of a large tag edit preview. |
 | [`library.tags.batch.apply`](#op-library-tags-batch-apply) | writes media and database |  | `preview_id` | Write one confirmed large tag edit or fill missing release fields in a resumable run. |
@@ -32,6 +35,7 @@ The 58 operations of this area, generated from the code like the rest of the [op
 | [`library.joint_credit_ids.execute`](#op-library-joint_credit_ids-execute) | writes media and database | yes | `preview_id` | Write an unchanged joint-credit id preview through the metadata transaction, as a release-identity repair does: one release-ids decision per file, journal, verified backup, staged copy, verification and Undo. |
 | [`library.joint_credit_ids.undo`](#op-library-joint_credit_ids-undo) | writes media and database |  | `operation_id` | Restore one joint-credit id rewrite's files from their verified backups. |
 | [`library.artist_names.audit`](#op-library-artist_names-audit) | read-only | yes | — | Group every artist and album-artist spelling of the library into artist identities, choose each identity's canonical spelling and classify every variant. |
+| [`library.artist_names.alphabet_lookup.run`](#op-library-artist_names-alphabet_lookup-run) | writes database | yes | `preview_id` | Count, then look up, the artists whose name in your alphabet is not saved yet. |
 | [`library.artist_names.overrides.list`](#op-library-artist_names-overrides-list) | read-only |  | — | List the user's canonical artist spellings (overrides). |
 | [`library.artist_names.overrides.set`](#op-library-artist_names-overrides-set) | writes database |  | — | Choose the canonical spelling of one artist identity. |
 | [`library.artist_names.overrides.remove`](#op-library-artist_names-overrides-remove) | writes database |  | — | Remove one canonical-spelling override, so the computed canonical spelling applies again. |
@@ -134,6 +138,74 @@ Returns existing custom text as `custom_fields` using the stored names.
 
 </details>
 
+<a id="op-library-tags-track_list-preview"></a>
+<details>
+<summary><code>library.tags.track_list.preview</code>: Preview tags from a pasted track list for the selected songs of one album.</summary>
+
+- **Arguments:** `tracks`, *`album_fields`*, *`artist_first`*, *`entries`*, *`fields`*, *`matches`*,
+  *`navidrome_write_now`*, *`text`*. `tracks` (1 to 256, each with `inventory_id` and exact `path`);
+  either `text` (the pasted list, one track per line, with or without numbers, artists and lengths)
+  with optional `artist_first` (true: lines start with the artist; default: read when every line has
+  a spaced dash and the parts after it differ), or `entries` (the parsed list: `title`, optional
+  `number`, `disc`, `artist` and `length_seconds`); `matches` (optional pairs of `inventory_id` and
+  `line`, from 1, or null to leave a song out; other songs are paired by title, the numbers the
+  lines give, file name number, length, then path order, never across discs; a song on disc 2 or
+  later pairs by number only with a line that names its disc; a four-digit number from 1000 up is
+  part of the title); `fields` (default `title`, `track_number`, `track_total` (per disc),
+  `disc_number`, `artist`); `album_fields` (`album`, `album_artist`, `date`, `disc_number`,
+  `disc_total`, set on every paired song).
+- **Result:** `entries`, `pairs` (each song's `line`, `how`, `length_differs` and `why_unpaired`),
+  `unpaired_lines`, `skipped_lines`, `track_total` and the exact tag preview with old and new
+  values.
+- **Safety:** writes no files; one refused song refuses the preview; a ready preview supplies one
+  confirmation ID for `library.tags.apply`.
+- **Settings:** `tag_editor_enabled`, `tag_editor_batch_size`. When song tags put play counts or
+  favourites at risk in Emby, the preview includes `media_server_warning` and `media_server_risks`.
+- **Effect:** writes database.
+- **Interfaces:** MCP `library_tags_track_list_preview` · HTTP `POST
+  /v1/library/tags/track-list/preview` · terminal `automation call library.tags.track_list.preview`.
+
+</details>
+
+<a id="op-library-tags-album_details-preview"></a>
+<details>
+<summary><code>library.tags.album_details.preview</code>: Preview copying album details from one song to other selected songs.</summary>
+
+- **Arguments:** `source`, `tracks`, *`fields`*, *`navidrome_write_now`*. `source` (`inventory_id`
+  and exact `path` of the song to copy from); `tracks` (1 to 256 songs to change); `fields` (any of
+  `album`, `album_artist`, `date`, `genre`, `publisher` (the label), `disc_number`, `disc_total`,
+  `track_total`, `cover`; default all but `disc_number`).
+- **Result:** the source's `values`, `skipped_fields` (empty on the source: never cleared), the
+  exact tag preview with old and new values, `cover` (the picture's size and SHA-256 and each song's
+  current and new picture) and one `confirmation_id` for `library.tags.album_details.execute`.
+- **Safety:** writes no files; one refused song refuses the copy.
+- **Settings:** `tag_editor_enabled`, `tag_editor_batch_size`; a cover needs `embed_artwork` and
+  follows `field_policy_cover`. When song tags put play counts or favourites at risk in Emby, the
+  preview includes `media_server_warning` and `media_server_risks`.
+- **Effect:** writes database.
+- **Interfaces:** MCP `library_tags_album_details_preview` · HTTP `POST
+  /v1/library/tags/album-details/preview` · terminal `automation call
+  library.tags.album_details.preview`.
+
+</details>
+
+<a id="op-library-tags-album_details-execute"></a>
+<details>
+<summary><code>library.tags.album_details.execute</code>: Write one confirmed Copy album details preview.</summary>
+
+- **Arguments:** `confirmation_id`, *`navidrome_write_now`*. `confirmation_id`.
+- **Result:** `tags` (the tag write with its `operation_id` and `undo_operation`), `cover` (written
+  and planned songs and `undo` with `artwork.undo` operation IDs) and `undo_order` (the covers
+  first, then the tags); `status` `partly_written` when a cover was not written, with the reason.
+- **Safety:** spends the confirmation once; checks the picture's file and every song again; backs up
+  and verifies each file through the tag and artwork transactions.
+- **Effect:** writes media and database; an execute echoes its preview's `preview_id`.
+- **Interfaces:** MCP `library_tags_album_details_execute` · HTTP `POST
+  /v1/library/tags/album-details/execute` · terminal `automation call
+  library.tags.album_details.execute`.
+
+</details>
+
 <a id="op-library-tags-apply"></a>
 <details>
 <summary><code>library.tags.apply</code>: Apply the exact tag editor, name pattern or CSV import preview once.</summary>
@@ -151,7 +223,7 @@ Returns existing custom text as `custom_fields` using the stored names.
 
 <a id="op-library-tags-release-preview"></a>
 <details>
-<summary><code>library.tags.release.preview</code>: Fill missing disc titles, sort names, artist lists and conductors.</summary>
+<summary><code>library.tags.release.preview</code>: Fill missing disc titles, sort names, artist lists, conductors, orchestras and soloists.</summary>
 
 Preview songs from saved research and the last applied approval on the same album.
 
@@ -160,15 +232,19 @@ Preview songs from saved research and the last applied approval on the same albu
 - **Result:** a run with progress, Pause and Continue. Read `needs_research_count`, `backup_note`
   and the planned changes before confirming. Page with `library.tags.batch.items`.
 - **Safety:** no new lookup or file write. Only empty fields enabled by `fill_missing_disc_titles`,
-  `fill_missing_sort_names`, `fill_missing_song_artists` or `fill_missing_conductor` are eligible.
-  For conductors, set `conductor_only_manual` to limit additions to songs you approved yourself.
-  Otherwise a Full Auto choice needs a matching fingerprint or exact release position on the
-  original edition. Check `conductor_counts`, including `without_work`, `retired` and `unproven`,
-  and each song's `conductor` credit or reason. A collaboration needs the matching MusicBrainz
-  artist IDs already on the song in credit order. See `song_artists` on each page for the names, IDs
-  and reason. Fill never edits the IDs. For MP3 and MP2, Fill writes `TXXX:ARTISTS` in ID3v2.4. It
-  leaves ID3v2.3 lists and the tag version unchanged. Solo credits need no list. Only collaborations
-  can be left out because of the tag version.
+  `fill_missing_sort_names`, `fill_missing_song_artists`, `fill_missing_conductor`,
+  `fill_missing_orchestra` or `fill_missing_soloists` are eligible. For these recording credits, set
+  `conductor_only_manual` to limit additions to songs you approved yourself. Otherwise a Full Auto
+  choice needs a matching fingerprint or exact release position on the original edition. Check
+  `conductor_counts`, including `without_work`, `retired` and `unproven`, and each song's
+  `conductor` credit or reason. A collaboration needs the matching MusicBrainz artist IDs already on
+  the song in credit order. See `song_artists` on each page for the names, IDs and reason. Fill
+  never edits the IDs. For MP3 and MP2, Fill writes `TXXX:ARTISTS` in ID3v2.4. It leaves ID3v2.3
+  lists and the tag version unchanged. Solo credits need no list. Only collaborations can be left
+  out because of the tag version. `orchestra_counts` and `soloist_counts` count the orchestra and
+  soloists like `conductor_counts`; each song's `orchestra` and `soloists` give the values or
+  reason. Soloists are written as Name (instrument or voice): TMCL in ID3v2.4, PERFORMER in Vorbis
+  comments and MP4. ID3v2.3 files get no soloists (`soloist_counts.id3v23`).
 - **Effect:** writes database.
 - **Interfaces:** MCP `library_tags_release_preview` · HTTP `POST /v1/library/tags/release/preview`
   · terminal `automation call library.tags.release.preview`.
@@ -569,19 +645,51 @@ The spellings of the library (configured intake folders and their subfolders exc
 artist items are grouped into identities with look-alikes, case, typography, a leading The, & or
 and, and spacing folded, using MusicBrainz research and the alias graph as evidence. Each identity's
 canonical spelling has its source (user override, Plex agent match, MusicBrainz, majority) and
-alternatives; a preferred spelling's variants are planned as kind `preferred_spelling`.
+alternatives; a preferred spelling's variants are planned as kind `preferred_spelling`. With
+`artist_names_alphabet` on, an artist written in an alphabet you don't read takes its saved
+MusicBrainz name in your alphabet: source `alphabet`, variant kind `alphabet`, the old spelling as
+alternative `original`.
 
 - **Arguments:** *`classes`*, *`identity_ids`*, *`limit`*, *`offset`*, *`query`*, *`refresh`*,
-  *`report`*. `classes`, `identity_ids`, `query`, `limit`, `offset`, `refresh`, `report` (stream
-  every identity to a JSON Lines report under the app's data folder).
+  *`report`*. `classes` (also `alphabet`: only artists written in another alphabet), `identity_ids`,
+  `query`, `limit`, `offset`, `refresh`, `report` (stream every identity to a JSON Lines report
+  under the app's data folder).
 - **Result:** the identities with their canonical spelling, source and alternatives, and every
-  variant classified `auto`, `featured`, `review`, `needs_decision` or `keep_separate`.
+  variant classified `auto`, `featured`, `review`, `needs_decision` or `keep_separate`; each artist
+  written in another alphabet has `alphabet` (`status`, `message`, `name`, `original`, `artist_id`,
+  `language`, `musicbrainz_url`) and the result has `alphabet` (counts, `needs_lookup`,
+  `without_name`).
 - **Safety:** read-only; uses the network for Plex.
 - **Settings:** `artist_name_canonical_source` (approvals and Full Auto write the canonical
-  spelling), `artist_name_preferred_spellings`.
+  spelling), `artist_name_preferred_spellings`, `artist_names_alphabet`.
 - **Effect:** read-only; uses the network.
 - **Interfaces:** MCP `library_artist_names_audit` · HTTP `POST /v1/library/artist-names/audit` ·
   terminal `automation call library.artist_names.audit`.
+
+</details>
+
+<a id="op-library-artist_names-alphabet_lookup-run"></a>
+<details>
+<summary><code>library.artist_names.alphabet_lookup.run</code>: Count, then look up, the artists whose name in your alphabet is not saved yet.</summary>
+
+- **Arguments:** *`confirmation_id`*. none for a count; `confirmation_id` from the latest count to
+  look up.
+- **Result:** `artists` (names outside your alphabets that research ties to one MusicBrainz artist),
+  `missing`, `refresh` (saved answers past their cache days, which stay in effect until refreshed),
+  `cached`, `names_in_your_alphabet`, `without_name` (each with its MusicBrainz page), `message` and
+  a possible `confirmation_id`; after the lookup `looked_up`, `failed`, `retired` and `remaining`.
+  Show the message, then repeat with the ID only after consent; only the newest count can be
+  confirmed, once within one hour.
+- **Safety:** the count reads the Library only and saves the names it found; the lookup sends one
+  request per artist (its ID only) to the configured MusicBrainz service and saves the answers. No
+  file changes: Library > Artist names previews and writes the names. For a long lookup use an
+  operation run; after Stop, count and confirm again.
+- **Settings:** `artist_names_alphabet` (must be on), `artist_names_alphabet_languages`,
+  `artist_names_alphabet_scripts`.
+- **Effect:** writes database; uses the network; an execute echoes its preview's `preview_id`.
+- **Interfaces:** MCP `library_artist_names_alphabet_lookup_run` · HTTP `POST
+  /v1/library/artist-names/alphabet-lookup/run` · terminal `automation call
+  library.artist_names.alphabet_lookup.run`.
 
 </details>
 

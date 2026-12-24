@@ -35,6 +35,7 @@ from beatneat.db.engine import SessionFactory
 from beatneat.db.repositories import InventoryRepository
 from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.domain.pipeline import FingerprintState
+from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
 from beatneat.ui.action_availability import report_blocker, set_action_blocker, waits_for
 from beatneat.ui.background_workers import IdentificationWorker, ScanCancellationToken
@@ -399,11 +400,28 @@ class IdentificationController(JobController):
             return Workspace.REVIEW
         return Workspace.LIBRARY
 
+    def _waiting_research_paths(self) -> frozenset[Path]:
+        """0.9.8: the tracks research has not reached yet (running or paused): they read
+        Pending, not Unresolved, until it does."""
+
+        waiting = set(self._window._resumable_identification_paths)
+        if self.job.active():
+            waiting.update(set(self._identification_paths) - self._identification_completed_paths)
+        return frozenset(waiting)
+
     def refresh_research_results(self) -> None:
         paths = self._window._research_paths
         factory = self._window._session_factory
+        waiting = self._waiting_research_paths()
+        pending = (
+            words.RESEARCH_PENDING(),
+            words.TOOLS_RESEARCH_WAITING(),
+            words.TOOLS_RESEARCH_WAITING_DETAIL(),
+        )
         if not self._window._defer_startup_work:
-            self._window.research_workspace.set_results(self._read_results(factory, paths))
+            self._window.research_workspace.set_results(
+                self._read_results(factory, paths, waiting, pending)
+            )
             return
         if not paths:
             return
@@ -411,7 +429,8 @@ class IdentificationController(JobController):
             self._results_wanted = True
             return
         self._results_runner.start(
-            "research_results", lambda _report: (paths, self._read_results(factory, paths))
+            "research_results",
+            lambda _report: (paths, self._read_results(factory, paths, waiting, pending)),
         )
 
     @Slot(str, object)
@@ -436,7 +455,10 @@ class IdentificationController(JobController):
 
     @staticmethod
     def _read_results(
-        factory: SessionFactory, paths: tuple[Path, ...]
+        factory: SessionFactory,
+        paths: tuple[Path, ...],
+        waiting: frozenset[Path] = frozenset(),
+        pending: tuple[str, str, str] = ("Research pending", "Pending", ""),
     ) -> tuple[tuple[str, ...], ...]:
         rows: list[tuple[str, ...]] = []
         with factory() as session:
@@ -458,6 +480,12 @@ class IdentificationController(JobController):
                             "Not checked",
                             safe_status_error(str(exc)),
                         )
+                    )
+                    continue
+                if not candidates and path in waiting:
+                    status, waits, detail = pending
+                    rows.append(
+                        (str(path), status, "—", "—", "—", "—", waits, detail, waits, detail)
                     )
                     continue
                 if not candidates:
@@ -592,6 +620,9 @@ class IdentificationController(JobController):
         if self._window.track_menu_controller.run_selected_on_server(
             operation, paths, action="research the selected tracks", retry=again
         ):
+            if from_research_page and self._window.writer_lease_controller.tool_server_connected():
+                # 0.9.8: the page said it researched here and never that the server took it.
+                self._window.research_workspace.set_status(words.TOOLS_RESEARCH_ON_SERVER())
             return
         if not carried:
             self.job.bar = (

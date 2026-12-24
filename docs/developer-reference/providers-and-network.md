@@ -267,6 +267,26 @@ Plex container reads retry through `PlexReadRetry`; commands and uploads never r
   `artist-profile:v1:`, `artist-catalog-titles:v1:`, `artist-credit:v1:<entity>:<id>`), built by
   `provider_runtime.create_musicbrainz_artist_profile_gateway` and reached through
   `AutomationService._musicbrainz_artist_profiles`, which tests replace.
+  0.9.8: `aliases(artist_id)` reads one artist's aliases with their locales (cache
+  `artist-aliases:v1:<id>`, fixed-ID cache days) for artist names in your own alphabet. The pure
+  rules live in `domain/artist_alphabet.py` (alphabets, the primary alias of a language, the
+  order against Plex in `ALPHABET_BEFORE_PLEX`), the cached names and the Full Auto rule in
+  `application/artist_alphabet.py`, the cache reads and the lookup consent in
+  `db/artist_alphabet.py`, and the counted, confirmed lookup in
+  `automation/artist_alphabet_operations.py`. The library names to look up and the evidence of
+  the library's names are saved in the provider cache (`artist-alphabet`, `library-names:v1`),
+  the files confirmed conversions wrote in `converted:v1` (by written name: artist ID, original
+  name, inventory record IDs, and the `normalize_path` keys older records hold alone; a file
+  matches by its record, by its path only in an older record without IDs); no migration.
+  No prune deletes `artist-aliases:v1:` answers or `artist-alphabet` records
+  (`db/repositories.PRUNE_KEPT_KEYS`, `PRUNE_EXEMPT_PROVIDERS`). The evidence is per file
+  (`application/artist_alphabet.name_evidence`), and with the setting off only those recorded
+  files that still hold the written name are planned back (`restore_plans`, `add_restores`,
+  `ArtistNameModel.restore`). A pair stands only when
+  `domain/artist_alphabet.guard_pairs` allows it, and an approval narrows the pairs to its
+  candidate's MusicBrainz artists (`db/artist_alphabet.candidate_artist_ids`,
+  `application/artist_alphabet.for_candidate`). An aliases answer past its cache days stays in
+  effect until a lookup refreshes it; an answer for a merged artist is kept with `merged_into`.
 - `providers/musicbrainz_track_credits.py` (`MusicBrainzReleaseCreditsGateway`, cache
   `release-track-credits:v1:<id>`).
 

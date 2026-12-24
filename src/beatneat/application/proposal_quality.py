@@ -22,6 +22,7 @@ from beatneat.application.release_policy import (
     title_is_catalog_identifier,
     title_is_number_code,
 )
+from beatneat.domain.artist_alphabet import same_artist_in_another_alphabet
 from beatneat.domain.artist_credit import primary_artist_credit
 from beatneat.domain.duration import duration_integrity_tolerance_seconds
 from beatneat.domain.identification import CandidateProposal, CandidateRecord, ReviewQueueItem
@@ -2247,7 +2248,9 @@ def credits_name_same_act(left: str | None, right: str | None) -> bool:
 
     A spelling or style variant, a featured guest added or dropped ("Gabrielle feat. X"), an
     accompaniment ("Louis Armstrong and His Orchestra") or a duet credit that keeps the act. A
-    MusicBrainz alias of the act needs the provider alias graph, which callers add.
+    MusicBrainz alias of the act needs the provider alias graph, which callers add; 0.9.8: one
+    artist's name in your alphabet ("Tikhiy Lis" for "Тихий Лис", ``domain/artist_alphabet``)
+    counts here.
 
     0.8.37 (limitation ID-15): never a tribute or namesake act of the other ("Hank Williams Jr."
     / "Hank Williams", "Garth Brooks Tribute" / "Garth Brooks"; ``names_tribute_of``).
@@ -2266,6 +2269,12 @@ def credits_name_same_act(left: str | None, right: str | None) -> bool:
         or credit_differs_only_in_style(first, second)
         or credit_only_changes_accompaniment(first, second)
         or artist_identity_similarity(first, second) >= 0.90
+        # 0.9.8: one artist written in two alphabets ("Tikhiy Lis" for "Тихий Лис"), from
+        # MusicBrainz's aliases while artist names in your own alphabet are on.
+        or same_artist_in_another_alphabet(first, second)
+        or same_artist_in_another_alphabet(
+            primary_artist_credit(first), primary_artist_credit(second)
+        )
     )
 
 

@@ -596,7 +596,7 @@ def test_tools_plex_sync_selects_scope_before_the_existing_preview(
     monkeypatch.setattr(
         controller,
         "preview_tool_scope",
-        lambda _form, folders, wanted: reported.append((folders, wanted)),
+        lambda _form, folders, wanted, **_options: reported.append((folders, wanted)),
     )
     try:
         window.navigation.setCurrentRow(Workspace.TOOLS)

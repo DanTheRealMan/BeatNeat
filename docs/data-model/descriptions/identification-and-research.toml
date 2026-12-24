@@ -79,6 +79,7 @@ scoring_policy_version = "The version of the scoring and album-choice policy the
 status = "Where the run stands: `queued`, `running`, `completed`, `blocked` (a provider could not be asked, such as a missing or refused key, or the run was cancelled), `failed`, or `superseded` (the file changed while it ran)."
 final_disposition = "How a finished run ended: `review_required` (proposals wait in Review), `unresolved` (no candidate was good enough), `current_metadata` (the tags are already right), `manual_values` (a reviewer's own values were recorded without research), `reopened_for_review`, `failed_retryable` (asked again later), `failed_terminal`, `blocked`, `cancelled` or `stale_source` (the file changed). Empty while the run is open."
 summary = "A short plain account of the outcome (at most 1,000 characters), shown beside the track. It never holds a key or a response body."
+summary_kind = "How Deep Research ended, including whether to retry a provider lookup or check the fingerprint again. An explicit `answer` needs no retry. Older runs and other kinds of identification can leave this empty."
 settled_values_json = "The compared tag values when research settled the track. Review reopens the track after a change to those values or a new research result."
 created_at = "When the run was recorded, in UTC."
 started_at = "When the run began asking providers, in UTC; empty while it waits in the queue."

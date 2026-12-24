@@ -126,6 +126,7 @@ def fields_set_by(values: ManagedID3Values) -> frozenset[str]:
         or (values.disc_title is not None and values.disc_title.changes)
         or values.classical_tags is not None
         or (values.conductor is not None and values.conductor.value is not None)
+        or any(plan is not None and plan.values for plan in (values.orchestra, values.soloists))
         or values.changes_sorts
         or values.musical_tags is not None
         or (exact is not None and (exact.producer is not None or exact.id3_frames))

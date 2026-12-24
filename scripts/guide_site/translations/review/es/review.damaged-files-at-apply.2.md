@@ -19,6 +19,9 @@ deja el archivo tal como estaba.
   archivos FLAC o los contenedores MP4.
 - Al reparar un FLAC se perderían muestras que el decodificador ya descarta. Si aceptas esa
   pérdida, puedes repararlo tú desde Herramientas.
+- El audio de un FLAC que habría que volver a codificar no coincide con la suma de comprobación
+  guardada en él, o el archivo no tiene ninguna, así que una parte puede estar ya dañada. Escúchalo
+  primero y después repáralo tú desde Herramientas.
 - La reparación falla o la comprobación posterior sigue detectando daños. Primero se deshacen
   todas las reparaciones realizadas en ese archivo.
 

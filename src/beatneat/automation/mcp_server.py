@@ -26,6 +26,7 @@ from beatneat.automation.acoustid_link_contract import (
     validate_acoustid_link_request,
 )
 from beatneat.automation.ai_app_limits import AI_APP_CALL, REFUSED_CODE
+from beatneat.domain.album_details import AlbumDetailField
 from beatneat.domain.credential_test import (
     CREDENTIAL_TEST_INPUT_ERROR,
     CREDENTIAL_TEST_OPERATION,
@@ -48,6 +49,13 @@ from beatneat.domain.rename_batch_requests import (
 from beatneat.domain.representative_cover import RepresentativeKind
 from beatneat.domain.tag_editor import TagAction
 from beatneat.domain.tag_names import DEFAULT_FILE_PATTERN
+from beatneat.domain.track_list import (
+    AlbumFieldValues,
+    TrackListChoice,
+    TrackListEntry,
+    TrackListField,
+    TrackReference,
+)
 from beatneat.installation_guard import (
     InstallationChangedError,
     check_installation_admission,
@@ -5527,6 +5535,81 @@ def create_mcp_server(
             {"confirmation_id": confirmation_id, "navidrome_write_now": navidrome_write_now},
         )
 
+    # 0.9.8: albums that no database knows.
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=False, idempotent_hint=False
+        )
+    )
+    def library_tags_track_list_preview(
+        tracks: list[TrackReference],
+        text: str | None = None,
+        entries: list[TrackListEntry] | None = None,
+        artist_first: StrictBool | None = None,
+        matches: list[TrackListChoice] | None = None,
+        fields: list[TrackListField] | None = None,
+        album_fields: AlbumFieldValues | None = None,
+        navidrome_write_now: StrictBool = False,
+    ) -> dict[str, Any]:
+        """Pair a track list with the selected songs of one album and preview its tags.
+
+        Send the pasted `text`, or the parsed `entries`. Apply with library_tags_apply."""
+        return service.invoke(
+            "library.tags.track_list.preview",
+            _present(
+                tracks=[track.model_dump(mode="json") for track in tracks],
+                text=text,
+                entries=None
+                if entries is None
+                else [entry.model_dump(mode="json", exclude_none=True) for entry in entries],
+                artist_first=artist_first,
+                matches=None
+                if matches is None
+                else [choice.model_dump(mode="json") for choice in matches],
+                fields=fields,
+                album_fields=None
+                if album_fields is None
+                else album_fields.model_dump(mode="json", exclude_none=True),
+                navidrome_write_now=navidrome_write_now,
+            ),
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=False, idempotent_hint=False
+        )
+    )
+    def library_tags_album_details_preview(
+        source: TrackReference,
+        tracks: list[TrackReference],
+        fields: list[AlbumDetailField] | None = None,
+        navidrome_write_now: StrictBool = False,
+    ) -> dict[str, Any]:
+        """Preview copying album details and the cover from one song to other songs."""
+        return service.invoke(
+            "library.tags.album_details.preview",
+            _present(
+                source=source.model_dump(mode="json"),
+                tracks=[track.model_dump(mode="json") for track in tracks],
+                fields=fields,
+                navidrome_write_now=navidrome_write_now,
+            ),
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=False
+        )
+    )
+    def library_tags_album_details_execute(
+        confirmation_id: str, navidrome_write_now: StrictBool = False
+    ) -> dict[str, Any]:
+        """Write one confirmed Copy album details preview; returns the tag and cover Undo."""
+        return service.invoke(
+            "library.tags.album_details.execute",
+            {"confirmation_id": confirmation_id, "navidrome_write_now": navidrome_write_now},
+        )
+
     @server.tool(
         annotations=ToolAnnotations(
             read_only_hint=False, destructive_hint=False, idempotent_hint=False
@@ -5538,13 +5621,14 @@ def create_mcp_server(
         navidrome_write_now: StrictBool = False,
         conductor_only_manual: StrictBool = False,
     ) -> dict[str, Any]:
-        """Preview missing disc titles, sort names, artist lists and conductors.
+        """Preview missing disc titles, sort names, artist lists and recording credits.
 
         Separate artists need the matching IDs already on the song. No new research runs.
         MP3 and MP2 lists use TXXX:ARTISTS in ID3v2.4. In ID3v2.3 Fill skips collaborations.
         Solo credits need no list and count as unchanged.
-        Set conductor_only_manual to limit conductor additions to personal approvals.
-        Check conductor_counts and each recording credit before confirming.
+        Set conductor_only_manual to limit conductor, orchestra and soloist additions to
+        personal approvals. Check conductor_counts, orchestra_counts, soloist_counts and each
+        recording credit before confirming.
         Choose exact tracks or set whole_library. Review the result and its backup note, then
         use library_tags_batch_items and library_tags_batch_apply for the same confirmation.
         """
@@ -6170,6 +6254,21 @@ def create_mcp_server(
         return service.invoke(
             "library.deep_research.deferred",
             _present(paths=paths, limit=limit, offset=offset),
+        )
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=False))
+    def library_artist_names_alphabet_lookup_run(
+        confirmation_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Count the artists whose name in your alphabet is not saved yet; nothing is sent.
+
+        Show the message. With consent, confirm the latest count once within an hour using
+        confirmation_id: one MusicBrainz request per artist (its ID only). No file changes;
+        Library > Artist names previews and writes the names.
+        """
+        return service.invoke(
+            "library.artist_names.alphabet_lookup.run",
+            {"confirmation_id": confirmation_id},
         )
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=False))

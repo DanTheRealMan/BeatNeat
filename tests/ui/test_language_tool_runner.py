@@ -138,9 +138,9 @@ def test_adapter_controls_and_column_ids_are_independent_of_display(
                 assert box.isChecked() == option.default
                 box.click()
                 assert page.option(option.key) != option.default
-            for action, command in zip(
-                page.more_menu.actions(), getattr(tool, "actions", ()), strict=True
-            ):
+            # 0.9.8: a write action is drawn after a separator line.
+            listed = [action for action in page.more_menu.actions() if not action.isSeparator()]
+            for action, command in zip(listed, getattr(tool, "actions", ()), strict=True):
                 assert action.text() != command.label
                 assert action.property("toolActionKey") == command.key
 

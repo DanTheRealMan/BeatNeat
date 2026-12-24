@@ -55,6 +55,7 @@ __all__ = [
     "SameClick",
     "WriteAccessAsk",
     "WriteAccessDialogs",
+    "WriteBlocked",
     "WriteRefusal",
     "ask_at_click",
     "read_targets",
@@ -77,6 +78,11 @@ class WriteRefusal(Protocol):
     def __call__(
         self, action: str = ..., *, ask: bool, retry: Callable[[], None] | None = ...
     ) -> str | None: ...
+
+
+# 0.9.8: a page's hook for a click that writes: ``True`` when it may not write now (it said why
+# and, read-only, asked whether to switch this window to writing; ``retry`` starts once it does).
+type WriteBlocked = Callable[[str, Callable[[], None] | None], bool]
 
 
 GONE: Final = object()  # what was clicked is gone (its window closed)

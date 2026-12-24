@@ -36,6 +36,14 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from beatneat.application.album_name_parts import NamedSong, with_album_parts
 from beatneat.application.album_spelling import converged_album_spelling
+from beatneat.application.artist_alphabet import (
+    alphabet_credit,
+    alphabet_names,
+    authority_keys,
+    could_convert,
+    for_candidate,
+)
+from beatneat.application.artist_alphabet import preferred_spellings as alphabet_preferred
 from beatneat.application.credit_spelling import converged_credit, credit_from_file_name
 from beatneat.application.metadata_comparison import (
     describe_difference,
@@ -47,12 +55,15 @@ from beatneat.application.metadata_comparison import (
 )
 from beatneat.application.path_readiness import filename_limits
 from beatneat.application.review_release_positions import with_cleared_positions, written_positions
+from beatneat.db.artist_alphabet import candidate_artist_ids
 from beatneat.db.repositories import RootRepository
 from beatneat.db.review_repository import (
     CandidateReleaseContext,
     IdentificationReviewRepository,
     ReviewDecisionRecord,
 )
+from beatneat.domain.artist_names import PreferredSpellings
+from beatneat.domain.curation_rules import preferred_spellings
 from beatneat.domain.genre_policy import GenrePolicy, genre_key
 from beatneat.domain.genre_values import split_genre_values
 from beatneat.domain.identification import (
@@ -1064,6 +1075,29 @@ class ReviewFieldsController(WindowController):
             lock_album = self._window.review_page.lock_album_field_checkbox.isChecked()
         try:
             if artist and not lock_artist:
+                # 0.9.8: an act written in an alphabet you don't read takes its name in yours
+                # (artist_names_alphabet), as the automation service's approvals do: only the
+                # candidate's own MusicBrainz artists.
+                factory = self._window._session_factory
+                spellings = alphabet_preferred(
+                    factory,
+                    settings,
+                    PreferredSpellings.of(
+                        preferred_spellings(settings.artist_name_preferred_spellings)
+                    ),
+                    authority=authority_keys(factory),
+                )
+                if could_convert(artist, spellings):
+                    names = alphabet_names(factory, settings)
+
+                    def candidate_ids() -> frozenset[str]:
+                        with factory() as session:
+                            return candidate_artist_ids(session, candidate.id)
+
+                    spellings = for_candidate(
+                        spellings, candidate_ids, None if names is None else names.merges
+                    )
+                    artist = alphabet_credit(artist, spellings)
                 artist = converged_credit(
                     artist,
                     session_factory=self._window._session_factory,

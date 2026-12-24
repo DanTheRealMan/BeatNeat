@@ -414,11 +414,15 @@ class ChangedFilesPage(QWidget):
         actions.addStretch()
         body.addLayout(actions)
         self.accept = QPushButton(w.CHANGED_ACCEPT())
+        # 0.9.8: these two replace saved records (no music), with no Undo: they look like the
+        # other buttons that change something, and their questions say so.
+        self.accept.setProperty("writeAction", True)
         self.accept.clicked.connect(self._accept)
         self._agreements = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self._agreements.addWidget(self.accept, 0, Qt.AlignmentFlag.AlignLeft)
         self.use_present = QPushButton(w.CHANGED_USE_PRESENT() + "…")
         self.use_present.setToolTip(w.CHANGED_USE_FILTER_DETAIL())
+        self.use_present.setProperty("writeAction", True)
         self.use_present.clicked.connect(self._accept_saves)
         self.use_present.hide()
         self._agreements.addWidget(self.use_present, 0, Qt.AlignmentFlag.AlignLeft)
@@ -746,7 +750,7 @@ class ChangedFilesPage(QWidget):
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.setWindowTitle(w.CHANGED_TITLE())
         box.setText(question)
-        box.setInformativeText(message)
+        box.setInformativeText(f"{message}\n\n{w.CHANGED_NO_UNDO()}")
         if paths:
             box.setDetailedText("\n".join(paths))
         yes = box.addButton(action.removesuffix("…"), QMessageBox.ButtonRole.AcceptRole)

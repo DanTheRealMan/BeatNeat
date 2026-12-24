@@ -92,16 +92,18 @@ from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.table_fit import TableFit, fit_table
 from beatneat.ui.table_paint import TextTableModel
 from beatneat.ui.table_widgets import remember_table_layout
+from beatneat.ui.tool_run import bind_tool_keys
 from beatneat.ui.tool_server_service import ToolServerService, ToolService
 from beatneat.ui.trim_waveform import Side
 from beatneat.ui.window_jobs import JobControls
+from beatneat.ui.write_access_question import SameClick, WriteBlocked
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
 
 _PAGE: Final = 100
 _ACTIVE: Final = frozenset({"queued", "running", "pausing", "cancelling"})
 _RESUMABLE: Final = frozenset({"paused", "interrupted"})
 # The page's own looks at a run and the journal: what a person asks for goes before them.
-_QUIET: Final = frozenset({"poll", "last", "open"})
+_QUIET: Final = frozenset({"poll", "last", "open", "reopen"})
 _SIDES: Final[tuple[Side, ...]] = ("start", "end")
 _LOOKING: Final = words.AUDIO_TRIM_LOOKING
 _TRIMMING: Final = words.AUDIO_TRIM_TRIMMING
@@ -263,11 +265,15 @@ class AudioTrimPage(QWidget):
         session_factory: SessionFactory | None = None,
         trimmer: Callable[[ToolService], SongTrimmer] = ServiceTrimmer,
         levels: _LevelReader = read_levels,
+        write_blocked: WriteBlocked | None = None,
     ) -> None:
         super().__init__()
         self.setObjectName("audioTrimPage")
         self.setAccessibleName(words.AUDIO_TRIM_TITLE())
         self._factory = service_factory
+        # 0.9.8 (owner ruling): the page opens in a read-only window (its list and last runs are
+        # read); a click that writes asks whether to switch this window to writing first.
+        self._write_blocked = write_blocked
         self._confirm = confirm
         self._trimmer = trimmer
         self._levels = levels
@@ -288,6 +294,8 @@ class AudioTrimPage(QWidget):
         self._told: set[str] = set()
         self._trimmed_songs: list[Document] = []
         self._undo_runs: list[str] = []
+        # 0.9.8: the songs the Undo puts back (its confirmation lists them).
+        self._undo_paths: list[str] = []
         # How many songs of these were undone when it was last said, and whether the page was just
         # opened, so that showing it reads nothing twice.
         self._back = 0
@@ -555,6 +563,8 @@ class AudioTrimPage(QWidget):
         row.addWidget(self.dismiss_button)
         row.addWidget(self.trim_button)
         parent.addLayout(row)
+        # 0.9.8: Esc goes back, as on the other Tools pages.
+        bind_tool_keys(self, self.back_button)
 
     # -- opening -----------------------------------------------------------------------------
 
@@ -604,9 +614,17 @@ class AudioTrimPage(QWidget):
         last, runs = self._last_runs, tuple(self._undo_runs)
         self._task("last", lambda service: {**last(service), "now": trims_now(service, runs)})
 
+    def _follow_undo_paths(self, now: Mapping[str, Any]) -> None:
+        """0.9.8: the Undo's list follows the songs still trimmed (an Undo here that left some,
+        or one in Activity, put others back)."""
+
+        if self._undo_runs and now["runs"] == tuple(self._undo_runs) and now.get("paths"):
+            self._undo_paths = list(now["paths"])
+
     def _tell_undone(self, now: Mapping[str, Any]) -> None:
         """Count the songs of this page's trim again when some were undone elsewhere."""
 
+        self._follow_undo_paths(now)
         back, trimmed = int(now["back"]), int(now["repaired"])
         if not self._undo_runs or now["runs"] != tuple(self._undo_runs) or back == self._back:
             return
@@ -897,12 +915,31 @@ class AudioTrimPage(QWidget):
 
     # -- looking -----------------------------------------------------------------------------
 
+    def _refused(
+        self, retry: Callable[[], None], targets: Callable[[], object], button: QPushButton
+    ) -> bool:
+        """0.9.8 (owner ruling): a click that writes, refused while this window may not write
+        (it says why and, read-only, asks whether to switch; the click then starts again on
+        what it was made on)."""
+
+        blocked = self._write_blocked
+        return blocked is not None and blocked(
+            "trim songs", SameClick(retry, targets, button.text().replace("&", ""))
+        )
+
+    def _chosen_paths(self) -> tuple[str, ...]:
+        return tuple(str(item["path"]) for item in self._chosen())
+
     def _look_again(self) -> None:
         songs = self._chosen()
-        if songs:
+        if songs and not self._refused(self._look_again, self._chosen_paths, self.again_button):
             self._look({"paths": [str(item["path"]) for item in songs], "again": True})
 
     def _find(self) -> None:
+        if self._refused(
+            self._find, lambda: (self.scope.currentData(), self._selected), self.find_button
+        ):
+            return
         if self.scope.currentData() == "unreadable":
             self._look({"only_unreadable": True})
             return
@@ -946,6 +983,8 @@ class AudioTrimPage(QWidget):
         songs = self._chosen()
         requests = {str(item["path"]): request for item in songs if (request := self._cut(item))}
         if not requests or self._work.busy:
+            return
+        if self._refused(self._preview, self._chosen_paths, self.trim_button):
             return
         if len(requests) > MAXIMUM_TRIMMED:
             self.status.setText(words.AUDIO_TRIM_LIMIT(n=MAXIMUM_TRIMMED))
@@ -1065,12 +1104,24 @@ class AudioTrimPage(QWidget):
         runs = list(self._undo_runs)
         if not runs or self._work.busy:
             return
+        if self._refused(self._undo, lambda: tuple(self._undo_runs), self.undo_button):
+            return
         yes = self._confirm(
             self,
             WriteConfirmationSpec(
                 words.AUDIO_TRIM_UNDO_TITLE(),
                 words.AUDIO_TRIM_UNDO_SUMMARY(),
-                (),
+                # 0.9.8: the songs that get their original files back.
+                tuple(
+                    ChangeRow(
+                        Path(path).name,
+                        words.AUDIO_TRIM_LENGTH(),
+                        words.AUDIO_TRIM_UNDO_NOW(),
+                        words.AUDIO_TRIM_UNDO_BACK(),
+                        tooltip=path,
+                    )
+                    for path in self._undo_paths
+                ),
                 (words.AUDIO_TRIM_CHECK_BACKUP(),),
                 confirm_label=words.AUDIO_TRIM_UNDO_LABEL(),
             ),
@@ -1082,7 +1133,7 @@ class AudioTrimPage(QWidget):
 
     def _dismiss(self) -> None:
         songs = self._chosen()
-        if not songs:
+        if not songs or self._refused(self._dismiss, self._chosen_paths, self.dismiss_button):
             return
         restore = self.shown.currentData() == "dismissed"
         arguments = {"ids": [item["id"] for item in songs], "restore": restore}
@@ -1128,6 +1179,9 @@ class AudioTrimPage(QWidget):
                 self.status.setText(said or self.status.text())
         elif phase == "open":
             self._tell_stopped(result)
+        elif phase == "reopen":
+            self._tell_stopped(result["open"])
+            self._follow_undo_paths(result["now"])
         elif phase == "preview":
             self._ask(result)
         elif phase == "undo":
@@ -1254,6 +1308,15 @@ class AudioTrimPage(QWidget):
             if result.get("repaired_count")
             or any(item.get("state") in _UNFINISHED for item in result.get("results") or ())
         ]
+        self._undo_paths = list(
+            dict.fromkeys(
+                str(item["path"])
+                for result in results
+                for item in result.get("results") or ()
+                if item.get("path")
+                and (item.get("state") == "REPAIRED" or item.get("state") in _UNFINISHED)
+            )
+        )
 
     def _ended(self, run: Document, error: str, *, refused: bool) -> None:
         """A trim that ended with an error, or that was refused: ask the journal what was trimmed
@@ -1303,7 +1366,18 @@ class AudioTrimPage(QWidget):
         self.refresh(self._offset)
         if undone.back:
             self.wrote.emit()
-        self._ask_open()
+        if self._undo_runs:
+            # 0.9.8: some songs are still trimmed: which, for the next Undo's list.
+            runs = tuple(self._undo_runs)
+            self._task(
+                "reopen",
+                lambda service: {
+                    "open": unfinished_trims(service, {}),
+                    "now": trims_now(service, runs),
+                },
+            )
+        else:
+            self._ask_open()
 
     def _ask_open(self) -> None:
         """Which trims are open now, after something went on with them or stopped."""
@@ -1323,6 +1397,8 @@ class AudioTrimPage(QWidget):
         self._change_run("run", lambda service, run_id: service.pause_operation_run(run_id))
 
     def _continue(self) -> None:
+        if self._refused(self._continue, lambda: self._run.get("run_id"), self.continue_button):
+            return
         if self._trimming:
             self._check(self._trimmed_songs, str(self._run.get("run_id") or ""))
         else:

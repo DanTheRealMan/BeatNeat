@@ -171,7 +171,9 @@ def scaled(qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MainW
     reads = _Reads(items).install(monkeypatch)
     window = _window(qtbot, tmp_path)
     window.resize(1600, 1000)
-    reads.wait_for(qtbot, lambda: _settled(window, _ROWS))
+    # 0.9.8: the large queue's first load gets two minutes between steps; with eight test
+    # groups running at once, 30 s was too short (the program is not slower).
+    reads.wait_for(qtbot, lambda: _settled(window, _ROWS), idle_ms=120_000)
     return window
 
 

@@ -182,6 +182,9 @@ class LibraryCallbacks:
     open_release_fill: Callable[[], None] = lambda: None
     open_local_lyrics: Callable[[], None] = lambda: None
     open_tag_editor: Callable[[], None] = lambda: None
+    # 0.9.8: albums that no database knows.
+    open_track_list: Callable[[], None] = lambda: None
+    open_album_details: Callable[[], None] = lambda: None
     # 0.8.x (unreleased; part C): Files named as another format (Tools' five steps).
     open_content_mismatch: Callable[[], None] = lambda: None
     # 0.7.47: play the selected track in the built-in player, and stop it.
@@ -2382,6 +2385,25 @@ class LibraryWorkspace(QWidget):
             words.FILL_INTRO(),
             callbacks.open_release_fill,
         )
+        # 0.9.8: Paste a track list and Copy album details, beside Fill release details.
+        self.track_list_button = button(
+            words.LIBRARY_PASTE_LIST(),
+            "pasteTrackListButton",
+            words.PASTE_LIST_TITLE(),
+            words.LIBRARY_PASTE_LIST_TIP(),
+            callbacks.open_track_list,
+        )
+        self.track_list_button.setProperty("writeAction", True)
+        self.track_list_button.setEnabled(False)
+        self.album_details_button = button(
+            words.LIBRARY_COPY_DETAILS(),
+            "copyAlbumDetailsButton",
+            words.COPY_DETAILS_TITLE(),
+            words.LIBRARY_COPY_DETAILS_TIP(),
+            callbacks.open_album_details,
+        )
+        self.album_details_button.setProperty("writeAction", True)
+        self.album_details_button.setEnabled(False)
         self.lyrics_button = button(
             words.LIBRARY_LYRICS(),
             "libraryLyricsButton",
@@ -2571,6 +2593,8 @@ class LibraryWorkspace(QWidget):
             words.LIBRARY_TAGS_GROUP(),
             (
                 self.release_fill_button,
+                self.track_list_button,
+                self.album_details_button,
                 self.artist_names_button,
                 self.release_ids_button,
                 self.credits_button,

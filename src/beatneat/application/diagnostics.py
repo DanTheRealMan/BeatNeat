@@ -227,6 +227,8 @@ _SUPPORTED_SCHEMA_REVISIONS = frozenset(
         "0195_rename_move_receipts",
         "0196_navidrome_album_moves",
         "0197_decode_generation",
+        "0198_research_summary_kind",
+        "0199_cover_facts_matroska_reread",
     }
 )
 

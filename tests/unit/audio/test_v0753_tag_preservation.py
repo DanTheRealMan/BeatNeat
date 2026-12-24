@@ -228,7 +228,9 @@ def test_before_state_document_is_bounded_and_validated() -> None:
 # --- ID3 ----------------------------------------------------------------------------------------
 
 
-def _rich_mp3(tmp_path: Path, *, version: int = 4, v1_comment: bytes | None = None) -> Path:
+def _rich_mp3(
+    tmp_path: Path, *, version: int = 4, v1_comment: bytes | None = None, musicians: bool = True
+) -> Path:
     path = write_mp2(tmp_path / "source.mp3", layer=3, tags={"title": "Song", "artist": "Act"})
     tags = ID3(path)
     for frame in (
@@ -251,7 +253,8 @@ def _rich_mp3(tmp_path: Path, *, version: int = 4, v1_comment: bytes | None = No
         APIC(encoding=3, mime="image/jpeg", type=3, desc="front", data=_JPEG),
         APIC(encoding=3, mime="image/jpeg", type=4, desc="back", data=_BACK),
     ):
-        tags.add(frame)
+        if musicians or frame.FrameID != "TMCL":
+            tags.add(frame)
     tags.save(path, v2_version=version)
     if v1_comment is not None:
         trailer = (
@@ -270,7 +273,8 @@ def _rich_mp3(tmp_path: Path, *, version: int = 4, v1_comment: bytes | None = No
 
 
 def test_an_id3_write_keeps_every_frame_it_does_not_manage(tmp_path: Path) -> None:
-    source = _rich_mp3(tmp_path, v1_comment=b"ripped by me")
+    # Musician credits (TMCL) exist only in ID3v2.4 and would keep that version (0.9.8).
+    source = _rich_mp3(tmp_path, v1_comment=b"ripped by me", musicians=False)
     staged = tmp_path / ".song.stage.mp3"
     values = _values(source, title="Thank You Boys", album="Nothing's Shocking")
     scope = metadata_scope(values, read_id3_metadata(source))
@@ -342,7 +346,7 @@ def test_a_combined_tag_and_cover_write_keeps_the_back_cover(tmp_path: Path) -> 
 
 
 def test_managed_musicbrainz_ids_keep_their_id3v23_form(tmp_path: Path) -> None:
-    source = _rich_mp3(tmp_path)
+    source = _rich_mp3(tmp_path, musicians=False)
     staged = tmp_path / ".mb.stage.mp3"
     plan = MusicBrainzTags(artist_ids=(_ARTIST_ID_A, _ARTIST_ID_B))
 
@@ -351,6 +355,22 @@ def test_managed_musicbrainz_ids_keep_their_id3v23_form(tmp_path: Path) -> None:
     written = ID3(staged, translate=False)
     assert written["TXXX:MusicBrainz Artist Id"].text == [f"{_ARTIST_ID_A}/{_ARTIST_ID_B}"]
     assert written["TXXX:ARTISTS"].text == ["Perry Farrell", "Dave Navarro"]
+
+
+def test_musician_credits_keep_an_id3v24_tag_and_every_frame(tmp_path: Path) -> None:
+    """TMCL has no ID3v2.3 frame of its own: the tag keeps its version, as for TMOO."""
+    source = _rich_mp3(tmp_path)
+    staged = tmp_path / ".tmcl.stage.mp3"
+    values = _values(source, title="Thank You Boys")
+    scope = metadata_scope(values, read_id3_metadata(source))
+
+    stage_id3_copy(source, staged, values)
+
+    written = ID3(staged, translate=False)
+    assert written.version == (2, 4, 0)
+    assert written["TMCL"].people == [["guitar", "Dave Navarro"]]
+    assert "IPLS" not in written
+    assert _unmanaged(staged, ".mp3", scope) == _unmanaged(source, ".mp3", scope)
 
 
 def test_a_writer_that_drops_an_unmanaged_frame_is_refused(

@@ -104,6 +104,8 @@ _FIELDS = {
     "disc_title": msg.FIELD_WRITTEN_DISC_TITLE,
     "song_artists": msg.FIELD_SONG_ARTISTS,
     "conductor": msg.FIELD_CONDUCTOR,
+    "orchestra": msg.FIELD_ORCHESTRA,
+    "soloists": msg.FIELD_SOLOISTS,
 }
 
 

@@ -112,6 +112,79 @@ issuing a confirmation. For an exact `ready` preview, review before and after va
 its `confirmation_id` to `library.tags.apply`. Overwrites require `tag_names_allow_overwrite`
 and the current field write policy. A changed overwrite setting requires a new preview.
 
+## Albums that no database knows
+
+Two operations tag an album that no provider knows. Both use the tag editor's preview, field
+policies, backups and Undo, and both need `tag_editor_enabled`. One refused song refuses the
+whole preview, as in the tag editor.
+
+### Paste a track list
+
+`library.tags.track_list.preview` takes up to 256 exact `tracks` (the songs of one album) and
+the list in one of two forms:
+
+- `text`: the pasted list, one track per line. `artist_first` says whether lines start with the
+  artist; leave it out to read **Artist - Title** when every line has a spaced dash.
+- `entries`: the parsed list. Each entry has a `title` and an optional `number`, `disc`,
+  `artist` and `length_seconds`.
+
+The text form reads a disc and track from `1-03`, `d1t03`, three-digit numbers (`103`, when
+every number of the list has three digits) and `Disc 2` or `CD 2` headings. A four-digit number
+from 1000 up (`1999 - Opening`) looks like a year and stays in the title. Automatic
+**Artist - Title** reading is off when a part before a dash is only a number.
+
+`matches` pairs songs yourself: each item has an `inventory_id` and a `line` (from 1), or
+`null` to leave the song out. Other songs are paired by title, track number, a number in the
+file name, length (within two seconds) and then path order. Each step pairs only where one
+song and one line agree, and never across discs. The number steps use only the numbers the
+lines give. A song's disc is its disc number, else a `CD 2` or `Disc 2` folder, else a
+`2-03` or `d2t03` file name. A song on disc 2 or later pairs by number only with a line that
+names its disc: a list numbered through the whole album would otherwise give it another disc's
+line. Left without a line, such a song has `why_unpaired: "numbers_not_by_disc"`.
+
+`fields` chooses what each line writes: `title`, `track_number`, `track_total`, `disc_number`
+(only for a line with a disc) and `artist` (default all five). The track total is the highest
+track number on the line's disc. `album_fields` sets `album`, `album_artist`, `date`,
+`disc_number` and `disc_total` on every paired song; its disc wins over a line's. With
+`fields` empty, only `album_fields` are written.
+
+The result lists `entries` (with each `line`, `position` and `track_total`), `pairs` (each
+song's `line`, `how`, `disc`, `length_differs` and `why_unpaired`), `unpaired_lines`,
+`skipped_lines`
+(headings) and `track_total` (`null` when the list has several discs), next to the usual tag
+preview with old and new values. Pass a `ready` preview's `confirmation_id` to
+`library.tags.apply`; `library.tags.undo` reverses it.
+
+```json
+{
+  "tracks": [{"inventory_id": 12, "path": "M:\\Music\\Pier Tapes\\gd01t01.mp3"}],
+  "text": "1. Early Light 3:45",
+  "album_fields": {"album": "Live at the Pier", "date": "1977"}
+}
+```
+
+### Copy album details
+
+`library.tags.album_details.preview` copies the ticked `fields` from one `source` song to the
+other `tracks`: `album`, `album_artist`, `date`, `genre`, `publisher` (the label),
+`disc_number`, `disc_total`, `track_total` and `cover` (default all but `disc_number`). The
+values are read from the source file. A field that is empty there is listed in
+`skipped_fields` and never cleared on the other songs.
+
+The cover is the source's front picture. `cover` in the result gives its size and SHA-256 and,
+for each song, the current picture (`before`, or `null`) and the one the write embeds (`after`,
+after the reduction to `artwork_max_dimension` and any conversion the format needs). A song
+that already carries that picture is `unchanged`. A cover needs `embed_artwork` and follows
+`field_policy_cover`. A song the write would refuse is a refusal of the preview: a format
+without covers (WebM), a picture that cannot be decoded, or a last frame that needs a repair.
+
+`library.tags.album_details.execute` takes the preview's `confirmation_id` once. It checks the
+source still holds the picture, writes the tags (one tag Undo, `library.tags.undo`) and then the
+cover (`artwork.undo` for each operation in `cover.undo`). `undo_order` lists the Undo calls in
+the order they work: the covers first, then the tags. `status` `partly_written` means a cover
+was not written: `cover.written` and `cover.planned` count the covers and `cover.reason` says
+why.
+
 ## Large tag edits
 
 A tag edit of more than 256 tracks, up to Unlimited (`tag_editor_batch_size`), runs as two
@@ -137,7 +210,9 @@ The confirmation lasts as long as `operation_run_retention_days` keeps the previ
 <a id="artist-names-0746"></a>
 ## Research conductors
 
-Call `library.conductor_research.run` with `{"whole_library":true}` or the same
+One lookup per recording saves all its performance credits: the conductor, the
+orchestra and the soloists. Call `library.conductor_research.run` with
+`{"whole_library":true}` or the same
 `tracks` as the Fill preview. Add `"conductor_only_manual":true` to exclude automatic
 approvals. This counts approved recordings in the database, including pending manual
 approvals. No file opens or provider requests are needed. The HTTP route is
@@ -164,7 +239,8 @@ answers can now inform a separate Apply or Fill preview. Research never changes 
 ## Fill missing disc titles, sort names, artist lists and conductors
 
 For finished songs, enable any combination of `fill_missing_disc_titles`,
-`fill_missing_sort_names`, `fill_missing_song_artists` and `fill_missing_conductor`. Each starts off. The Tag editor
+`fill_missing_sort_names`, `fill_missing_song_artists`, `fill_missing_conductor`,
+`fill_missing_orchestra` and `fill_missing_soloists`. Each starts off. The Tag editor
 setting and its selection limit are independent. Check each `song_artists` preview for
 the ordered names or a reason. Fill can add a list only when the saved recording credit
 matches the Artist and ordered artist IDs in the file. It never changes those IDs.
@@ -211,6 +287,29 @@ Read the preview’s `conductor_counts` as follows.
 | `retired` | Songs whose approved recording is no longer at MusicBrainz. Research counts distinct recordings instead. |
 | `present`, `conflict`, `unsupported`, `excluded` | A name already present, a case for Review, an unsupported format or a proven automatic approval skipped by the manual-only choice. |
 | `manual`, `full_auto`, `unproven` | The first two count approvals and can overlap the status counts. An uncertain automatic match counts only as `unproven`, even though its row keeps the `conflict` status. |
+
+**Orchestras and soloists.** With `fill_missing_orchestra` or `fill_missing_soloists`
+enabled, each row can carry `orchestra` and `soloists` with `notes.orchestra` and
+`notes.soloists`. They use the conductor’s statuses, `proof` and `conductor_only_manual`
+choice. A `ready` row adds a `changes` entry for `orchestra` (one name) or `soloists`
+(each value “Name (instrument or voice)”, in MusicBrainz order). The preview counts them in
+`orchestra_counts` and `soloist_counts` with the conductor’s keys; `soloist_counts.id3v23`
+counts MP3 and MP2 files whose ID3v2.3 tags have no musician-credits field, and
+`soloist_counts.not_classical` counts recordings that are not classical: the saved answer
+names no conductor or orchestra and no work by a classical composer (the built-in list or
+`credit_model_composer_names`). Neither status raises `needs_research_count`. Their
+`conflict` codes are `orchestras` (two orchestras), `duplicate` (one orchestra credited
+twice), `qualified` (a guest orchestra), `roles` (an instrument that cannot follow a name),
+`many` (more than 32 soloists), and `spellings`, `partial`, `medley`, `works` and
+`exact_values` as for the conductor. A credit in another field, such as `ENSEMBLE`,
+`TMCL` or `PERFORMER`, keeps its value, and the `reason` names the field. An `alias_`
+code, such as `alias_soloists`, names a known alias field as its format writes it, for
+example `TXXX:SOLOISTS` or the Vorbis comment `SOLOISTS`.
+
+BeatNeat writes the orchestra to `TXXX:ORCHESTRA` (ID3), `ORCHESTRA` (Vorbis comments) or
+`----:com.apple.iTunes:ORCHESTRA` (MP4). Soloists go to `TMCL` (ID3v2.4 only), `PERFORMER`
+(Vorbis comments) or `----:com.apple.iTunes:PERFORMER` (MP4), as MusicBrainz Picard writes
+performer credits.
 
 For a Full Auto approval, the row’s `proof` shows how the exact recording was confirmed.
 It can be `fingerprint` for an unambiguous strong AcoustID match or `position` for the
@@ -276,7 +375,32 @@ artist id), and Plex's agent guids (`plex://artist/...`).
 3. MusicBrainz's name when it is a spelling of the identity (`musicbrainz`);
 4. the spelling most files use without a look-alike (`majority`).
 
-`"musicbrainz"` swaps 2 and 3. A spelling with a look-alike stand-in is never canonical. A
+`"musicbrainz"` swaps 2 and 3. A spelling with a look-alike stand-in is never canonical.
+
+**Artist names in your own alphabet (0.9.8).** With `artist_names_alphabet: true` (off by
+default), an artist written in an alphabet outside `artist_names_alphabet_scripts` (default
+`Latin`) takes its MusicBrainz primary alias for the first language of
+`artist_names_alphabet_languages` (default `en`) that has one (`source: alphabet`, with
+`alternatives.original`). It comes after a user override and the band's preferred spellings and
+before Plex (step 2); the order lives in `domain/artist_alphabet.ALPHABET_BEFORE_PLEX`. The rule
+converts every spelling of the identity at once (variant `kinds: ["alphabet"]`, class `auto`).
+A pair converts one MusicBrainz artist only, and stands only when the library's evidence allows
+it: research naming the original for another artist too (`two_artists`), or the name in your
+alphabet taken (`name_taken`: research proves a file of that name is another artist, another
+pair's artist takes it, a file of that name is one nothing proves, or Plex's agent matched the
+two names to two different artists) keeps the name. The evidence is per file and is checked on
+every read, so another artist proven for the name after a conversion stops the pair. Without
+such an alias the name stays: nothing is derived from the sort name. The converted spelling is
+never recorded in the authority; a confirmed conversion records the files it wrote (provider
+cache `artist-alphabet`/`converted:v1`, by inventory record, which a later Rename or move keeps)
+as proof of who exactly those files are. Pruning the database keeps saved aliases, and a lookup
+counts a converted artist whose aliases are gone as `missing`. With the setting
+off, only those files, while they still hold the written name, are offered their original name
+back (`canonical_source: musicbrainz`, the converted name as `alternatives.alphabet`, variant kind
+`alphabet`, class `auto`); no other file of that name is offered anything. Approvals convert a name only when the pair's
+artist is one of the candidate's MusicBrainz artists; in Full Auto the album artist follows the
+artist. A saved answer stays in effect after its cache days. A file whose separate list of
+artists is in another alphabet is refused (`reason: separate_artists_list`). A
 recorded spelling (a confirmed unification) stays canonical while the sources still name the same
 identity (`alternatives.computed` shows the current choice when it differs).
 
@@ -300,6 +424,26 @@ spelling variants unify. A tag with several values ("A; B") is never unified.
 - `identity_ids` (`"k:<key>"`, 1-100);
 - `limit` (1-500, default 100), `offset` and `report`;
 - `refresh` (rebuild the model instead of the 10-minute cache).
+
+`classes: ["alphabet"]` (0.9.8) lists the artists written in another alphabet, also those with
+nothing to change yet. Each such item has `alphabet` (`status`: `in_your_alphabet`,
+`needs_lookup`, `no_name`, `two_artists`, `name_taken`, `no_artist_id`, `kept` or `restore`;
+`original`, `name`, `artist_id`, `musicbrainz_url`, `message`; a `two_artists` or `name_taken`
+item also has `blocking`: `files`, how many files keep the name, and `paths`, the first ten), and
+the response's `alphabet` counts them and lists
+up to 100 artists without a name in your languages, each with its MusicBrainz page.
+
+**Look up names in your alphabet (0.9.8).** `library.artist_names.alphabet_lookup.run` without
+arguments counts the artists in another alphabet whose MusicBrainz aliases are not saved yet
+(`artists`, `missing`, `refresh`: saved answers past their cache days, also of the artists
+behind converted names, `cached`, `names_in_your_alphabet`, `without_name`) and returns a
+single-use `confirmation_id` (one hour). Sending it back runs the lookup: one
+`GET /ws/2/artist/{id}?inc=aliases` per artist at MusicBrainz's rate, saved in the provider cache
+(fixed-ID cache days) and in the alias graph. It needs online lookups and the setting on, writes
+no file, and stops at an outage (the next run goes on). An artist is looked up only when research
+or the alias graph ties the library name to one MusicBrainz artist (research naming two artists
+proves nothing). Both steps save the evidence of the library's names approvals check pairs
+against. An answer for another artist (MusicBrainz merged the two) is kept for the asked ID.
 
 The model reads current inventory rows once, skipping tracks in the configured intake folders
 and their subfolders. It also reads the Plex artist catalog
@@ -355,6 +499,15 @@ metadata write renders it (a standardized name that another file holds keeps the
 confirmation binds every file's path, size, modification time, current and written values and
 target, the classes, the naming settings, the backup root, the canonical decisions and the Plex
 flags.
+
+A unification does not update local M3U and M3U8 playlists. When it moves files, the preview
+lists the playlists that name a moved file as the playlist index's last check found them
+(`playlists_not_updated`, the first 100, `playlists_not_updated_count`, `playlists_checked_at`),
+the ones that check could not read (`playlists_not_checked`), and a `playlist_warning`: those
+lines stop working. It never lists a folder or reads a playlist: with no check yet, a check
+running, or the index off, `playlists_checked` is false and the warning says so. Keep current
+path and filename for the change, then the naming pattern again (`standardized`) and
+`library.rename`, keeps them current. This is not part of the confirmation.
 
 `library.artist_names.unify.execute` with the same arguments and `confirmation_id` re-plans and
 refuses on any difference. It then:
@@ -470,7 +623,8 @@ counts, ratings, history and playlist entries.
 single-file) metadata Undo restores every file's bytes and path from its verified backup, the
 spellings the unification recorded are forgotten, and Plex is synchronized for the restored files
 (with the files' own track credits written exactly again, `plex_sync.exact_credits`).
-A Plex artist merge has no automatic Undo: Plex documents Split Apart for artists in Plex Web,
+A file moved since (by a Rename, for example) is refused ("the file is gone"): undo that move
+first. A Plex artist merge has no automatic Undo: Plex documents Split Apart for artists in Plex Web,
 which creates new items rather than restoring the merged one; the journal keeps every merged item's
 rating key, title, guid, albums and track rating keys.
 

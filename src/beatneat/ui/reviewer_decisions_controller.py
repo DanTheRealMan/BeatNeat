@@ -404,6 +404,9 @@ class ReviewerDecisionsController(WindowController):
         from beatneat.ui.write_cover_page import WriteCoverTool
 
         window = self._window
+        routed = (
+            origin in {Workspace.TOOLS, Workspace.LIBRARY, Workspace.REVIEW} and prepared is None
+        )
         tool = WriteCoverTool(
             window._user_settings,
             window._create_ui_automation_service,
@@ -411,12 +414,9 @@ class ReviewerDecisionsController(WindowController):
             anchor=anchor,
             prefill=prefill,
             stand_in=stand_in,
-            blocked=blocker or self.cover_only_write_blocker,
+            blocked=blocker or (lambda paths: self.cover_write_blocker(paths, routed=routed)),
             server_file_only=(
-                window.writer_lease_controller.tool_server_connected
-                if origin in {Workspace.TOOLS, Workspace.LIBRARY, Workspace.REVIEW}
-                and prepared is None
-                else None
+                window.writer_lease_controller.tool_server_connected if routed else None
             ),
             record_ids=record_ids,
             prepared=prepared,
@@ -454,6 +454,19 @@ class ReviewerDecisionsController(WindowController):
             ) or self.cover_only_write_blocker(paths)
 
         return blocker
+
+    def cover_write_blocker(self, paths: Sequence[Path], *, routed: bool) -> str | None:
+        """0.9.8 (owner ruling): Write a cover from Library, Albums and Review too: a read-only
+        window says why at Write and asks whether to switch to writing (the shared page asks),
+        unless the background server writes the covers (``routed``). Then the checks of
+        ``cover_only_write_blocker``."""
+
+        window = self._window
+        menu = window.track_menu_controller
+        reason = menu.server_change_blocker("files") if routed else menu.change_blocker("files")
+        if reason:
+            return window.writer_lease_controller.read_only_reason_for("write covers") or reason
+        return self.cover_only_write_blocker(paths)
 
     def cover_only_write_blocker(self, paths: Sequence[Path]) -> str | None:
         """Why the desktop may not write these files now (the service checks the rest)."""

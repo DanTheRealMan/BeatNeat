@@ -33,6 +33,8 @@ from typing import Any, Final, Literal
 MATCH_DISTANCE: Final = 8
 # Stored with every fact row: a change to what or how facts are read bumps it, and rows of an
 # older version stop being current (they are read again).
+# Version 1 stays: migration 0199 marks stale only the Matroska rows that an earlier reader
+# could have stored as an unreadable tag, so the rest of the library is not read again.
 FACTS_VERSION: Final = 1
 
 type CoverFactStatus = Literal["picture", "no_picture", "picture_unreadable", "tag_unreadable"]

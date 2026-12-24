@@ -56,6 +56,12 @@
   can work (`plex-attention-<profile>`). An artist Plex keeps offers Open in Review and Keep
   Plex's artist, with Undo; the overnight check keeps the kept artists
   (`plex.followup.get`, `plex.followup.keep_artist`, `plex.followup.reopen`).
+- **The Plex tools** (0.9.8). Sync to Plex compares only the selection, lists split-album
+  merges and the artists it will check, and keeps Synchronize off when nothing differs.
+  Previews state their limits (256 rows). Plex playlists and playlist repeats undo only the
+  playlist shown; Plex playlists show the proposed order, preview again after Save, keep a
+  history per recipe and refuse more than 500 selected tracks. With artist names in your
+  alphabet on, an artist under Plex's spelling in another alphabet is the same artist.
 - **Former folders.** After a write moved files to other folders, Plex is asked to scan the folders
   they left (`plex_rescan_former_folders`, on; 0.8.37): the desktop's automatic sync,
   `review.apply.execute` and Full Auto (`plex_former_folder_rescan`) request the scans, not

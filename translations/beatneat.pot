@@ -8789,6 +8789,75 @@ msgctxt "apply.conductor_unsupported"
 msgid "This file does not support a conductor tag."
 msgstr ""
 
+#. Review and Fill. The same orchestra has several credits on one recording.
+#: src/beatneat/ui/review_messages.py:CREDIT_CONFLICT_DUPLICATE
+msgctxt "apply.credit_conflict_duplicate"
+msgid "MusicBrainz credits the same orchestra more than once. Check the recording in Review."
+msgstr ""
+
+#. Review and Fill. The approval covers specific tags only, without identifying a performance.
+#: src/beatneat/ui/review_messages.py:CREDIT_CONFLICT_EXACT_VALUES
+msgctxt "apply.credit_conflict_exact_values"
+msgid "This approval specifies exact tag values. It cannot supply credits."
+msgstr ""
+
+#. Arguments: field=text
+#. Review and Fill. Keep the technical field name unchanged.
+#: src/beatneat/ui/review_messages.py:CREDIT_CONFLICT_FIELD
+msgctxt "apply.credit_conflict_field"
+msgid "The file already has this credit in another field ({field})."
+msgstr ""
+
+#. Arguments: n=number
+#. Why Review and Fill skip these soloists. Review is a workspace.
+#: src/beatneat/ui/review_messages.py:CREDIT_CONFLICT_MANY
+msgctxt "apply.credit_conflict_many"
+msgid "MusicBrainz credits more than {n} soloists. Check the recording in Review."
+msgstr ""
+
+#. Why Review and Fill skip these credits. Review is a workspace.
+#: src/beatneat/ui/review_messages.py:CREDIT_CONFLICT_MEDLEY
+msgctxt "apply.credit_conflict_medley"
+msgid "This recording is a medley. Check the credits in Review."
+msgstr ""
+
+#. Why Review and Fill skip this orchestra. Review is a workspace.
+#: src/beatneat/ui/review_messages.py:CREDIT_CONFLICT_ORCHESTRAS
+msgctxt "apply.credit_conflict_orchestras"
+msgid "At least two orchestras are credited on this recording. Check it in Review."
+msgstr ""
+
+#. Why Review and Fill skip this orchestra. Review is a workspace.
+#: src/beatneat/ui/review_messages.py:CREDIT_CONFLICT_QUALIFIED
+msgctxt "apply.credit_conflict_qualified"
+msgid "The orchestra has a special role, such as guest. Check it in Review."
+msgstr ""
+
+#. Why Review and Fill skip these soloists. The instrument is written in parentheses.
+#: src/beatneat/ui/review_messages.py:CREDIT_CONFLICT_ROLES
+msgctxt "apply.credit_conflict_roles"
+msgid "One instrument or voice can't be written after a name. Check it in Review."
+msgstr ""
+
+#. Why Review and Fill skip these credits. Artist name spellings is a page in Settings.
+#: src/beatneat/ui/review_messages.py:CREDIT_CONFLICT_SPELLINGS
+msgctxt "apply.credit_conflict_spellings"
+msgid "At least two spellings in your library match one of these names. Choose one in Artist name spellings."
+msgstr ""
+
+#. Why Review and Fill skip these credits. Review is a workspace.
+#: src/beatneat/ui/review_messages.py:CREDIT_CONFLICT_WORKS
+msgctxt "apply.credit_conflict_works"
+msgid "This recording has at least two linked works. Check the credits in Review."
+msgstr ""
+
+#. Arguments: changed=number, credit=text, kept=number
+#. Review. How many songs gain this credit and how many stay as they are.
+#: src/beatneat/ui/review_messages.py:CREDIT_COUNTS
+msgctxt "apply.credit_counts"
+msgid "{credit} · Added {changed} · Left as they are {kept}"
+msgstr ""
+
 #. The album or disc changed and the old title belonged to the previous disc.
 #: src/beatneat/ui/review_messages.py:DISC_TITLE_CLEARED
 msgctxt "apply.disc_title_cleared"
@@ -8911,6 +8980,18 @@ msgctxt "apply.field_genre"
 msgid "Genre"
 msgstr ""
 
+#. The orchestra that performed this recording.
+#: src/beatneat/ui/review_messages.py:FIELD_ORCHESTRA
+msgctxt "apply.field_orchestra"
+msgid "Orchestra"
+msgstr ""
+
+#. The featured performers of this recording, each with an instrument or voice.
+#: src/beatneat/ui/review_messages.py:FIELD_SOLOISTS
+msgctxt "apply.field_soloists"
+msgid "Soloists"
+msgstr ""
+
 #. Review and Fill. Separate names in the order credited on the recording.
 #: src/beatneat/ui/review_messages.py:FIELD_SONG_ARTISTS
 msgctxt "apply.field_song_artists"
@@ -8974,6 +9055,36 @@ msgctxt "apply.mixed_steps"
 msgid "Keep the backups of files with fields removed. Release the other temporary backups."
 msgstr ""
 
+#. The credit is uncertain. Review is the name of the workspace.
+#: src/beatneat/ui/review_messages.py:CREDIT_ORCHESTRA_CONFLICT
+msgctxt "apply.orchestra_conflict"
+msgid "Check the recording and orchestra credits in Review."
+msgstr ""
+
+#. Review and Fill. The existing name stays.
+#: src/beatneat/ui/review_messages.py:CREDIT_ORCHESTRA_PRESENT
+msgctxt "apply.orchestra_present"
+msgid "The file already has an orchestra."
+msgstr ""
+
+#. Review and Fill. The recording has one unambiguous orchestra credit.
+#: src/beatneat/ui/review_messages.py:CREDIT_ORCHESTRA_READY
+msgctxt "apply.orchestra_ready"
+msgid "One orchestra on the approved MusicBrainz recording."
+msgstr ""
+
+#. Review and Fill. Research is complete but no orchestra was found.
+#: src/beatneat/ui/review_messages.py:CREDIT_ORCHESTRA_UNKNOWN
+msgctxt "apply.orchestra_unknown"
+msgid "MusicBrainz lists no orchestra for this recording."
+msgstr ""
+
+#. Review and Fill. No writable orchestra field.
+#: src/beatneat/ui/review_messages.py:CREDIT_ORCHESTRA_UNSUPPORTED
+msgctxt "apply.orchestra_unsupported"
+msgid "This file does not support an orchestra tag."
+msgstr ""
+
 #. Unchanged name and folder.
 #: src/beatneat/ui/review_messages.py:PATH
 msgctxt "apply.path"
@@ -9034,6 +9145,48 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:REVERSIBLE
 msgctxt "apply.reversible"
 msgid "Undo restores the exact backup and the original path."
+msgstr ""
+
+#. The credits are uncertain. Review is the name of the workspace.
+#: src/beatneat/ui/review_messages.py:CREDIT_SOLOISTS_CONFLICT
+msgctxt "apply.soloists_conflict"
+msgid "Check the recording and soloist credits in Review."
+msgstr ""
+
+#. Review and Fill. Keep the technical name ID3v2.3 unchanged.
+#: src/beatneat/ui/review_messages.py:CREDIT_SOLOISTS_ID3V23
+msgctxt "apply.soloists_id3v23"
+msgid "This file's tag version (ID3v2.3) has no field for musician credits. Nothing was added."
+msgstr ""
+
+#. Review and Fill. A pop or rock song keeps its musician credits out of the soloist tags.
+#: src/beatneat/ui/review_messages.py:CREDIT_SOLOISTS_NOT_CLASSICAL
+msgctxt "apply.soloists_not_classical"
+msgid "Soloists are added only to classical recordings. This one names no conductor, orchestra or classical composer."
+msgstr ""
+
+#. Review and Fill. Musician credits list performers with their instruments. They stay.
+#: src/beatneat/ui/review_messages.py:CREDIT_SOLOISTS_PRESENT
+msgctxt "apply.soloists_present"
+msgid "The file already has musician credits."
+msgstr ""
+
+#. Review and Fill. Each soloist is followed by an instrument or voice.
+#: src/beatneat/ui/review_messages.py:CREDIT_SOLOISTS_READY
+msgctxt "apply.soloists_ready"
+msgid "The soloists on the approved MusicBrainz recording."
+msgstr ""
+
+#. Review and Fill. Research is complete but no soloist was found.
+#: src/beatneat/ui/review_messages.py:CREDIT_SOLOISTS_UNKNOWN
+msgctxt "apply.soloists_unknown"
+msgid "MusicBrainz lists no soloists for this recording."
+msgstr ""
+
+#. Review and Fill. No writable field for performers with their instruments.
+#: src/beatneat/ui/review_messages.py:CREDIT_SOLOISTS_UNSUPPORTED
+msgctxt "apply.soloists_unsupported"
+msgid "This file does not support musician credits."
 msgstr ""
 
 #. Arguments: main=text, name=text
@@ -9624,6 +9777,12 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:CHANGED_NEEDS_LOOK
 msgctxt "changed_files.needs_look"
 msgid "Needs a look ({count})"
+msgstr ""
+
+#. Files that changed by themselves. Said in each question before a saved record is replaced; that has no Undo.
+#: src/beatneat/ui/review_messages.py:CHANGED_NO_UNDO
+msgctxt "changed_files.no_undo"
+msgid "There is no Undo: the earlier record is replaced. Your music stays untouched."
 msgstr ""
 
 #. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
@@ -26330,6 +26489,12 @@ msgctxt "home.refused"
 msgid "The password was refused"
 msgstr ""
 
+#. Home running jobs. What Missing albums counts: MusicBrainz release groups (an album, an EP or a single with all its editions).
+#: src/beatneat/ui/review_messages.py:HOME_RELEASE_GROUPS
+msgctxt "home.release_groups"
+msgid "release groups"
+msgstr ""
+
 #. Arguments: left=number
 #. Home running jobs and schedule.
 #: src/beatneat/ui/review_messages.py:HOME_REMAINING
@@ -31201,6 +31366,118 @@ msgctxt "library.copy"
 msgid "Copy"
 msgstr ""
 
+#. Library, Copy album details: copy ticked fields and the cover from one selected song to the others. Empty fields are skipped; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:LIBRARY_COPY_DETAILS
+msgctxt "library.copy_details"
+msgid "Copy album details…"
+msgstr ""
+
+#. Arguments: n=number
+#. Library, Copy album details: copy ticked fields and the cover from one selected song to the others. Empty fields are skipped; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:COPY_DETAILS_CONFIRM
+msgctxt "library.copy_details.confirm"
+msgid "Copy album details to {n} song"
+msgid_plural "Copy album details to {n} songs"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Library, Copy album details: copy ticked fields and the cover from one selected song to the others. Empty fields are skipped; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:COPY_DETAILS_COVER
+msgctxt "library.copy_details.cover"
+msgid "Cover"
+msgstr ""
+
+#. Arguments: covers=number, planned=number, reason=text
+#. Library, Copy album details: copy ticked fields and the cover from one selected song to the others. Empty fields are skipped; nothing changes before the write confirmation. Some covers were not written; what was written keeps its Undo.
+#: src/beatneat/ui/review_messages.py:COPY_DETAILS_COVER_PARTLY
+msgctxt "library.copy_details.cover_partly"
+msgid "Covers written: {covers} of {planned}. {reason}"
+msgstr ""
+
+#. Library, Copy album details: copy ticked fields and the cover from one selected song to the others. Empty fields are skipped; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:COPY_DETAILS_INTRO
+msgctxt "library.copy_details.intro"
+msgid "Pick the song whose album details are right. The ticked fields go to the other selected songs. A field that is empty on that song is skipped, never cleared."
+msgstr ""
+
+#. Library, Copy album details: copy ticked fields and the cover from one selected song to the others. Empty fields are skipped; nothing changes before the write confirmation. The record label (publisher tag).
+#: src/beatneat/ui/review_messages.py:COPY_DETAILS_LABEL
+msgctxt "library.copy_details.label"
+msgid "Label"
+msgstr ""
+
+#. Library, Copy album details: copy ticked fields and the cover from one selected song to the others. Empty fields are skipped; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:COPY_DETAILS_NO_FIELD
+msgctxt "library.copy_details.no_field"
+msgid "Tick at least one field."
+msgstr ""
+
+#. Arguments: covers=number, planned=number, reason=text, tags=number
+#. Library, Copy album details: copy ticked fields and the cover from one selected song to the others. Empty fields are skipped; nothing changes before the write confirmation. Some covers were not written; what was written keeps its Undo.
+#: src/beatneat/ui/review_messages.py:COPY_DETAILS_PARTLY
+msgctxt "library.copy_details.partly"
+msgid "Tags written: {tags} · Covers written: {covers} of {planned}. {reason}"
+msgstr ""
+
+#. Library, Copy album details: copy ticked fields and the cover from one selected song to the others. Empty fields are skipped; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:COPY_DETAILS_PICK
+msgctxt "library.copy_details.pick"
+msgid "Select the song to copy from and at least one other song."
+msgstr ""
+
+#. Arguments: fields=text
+#. Library, Copy album details: copy ticked fields and the cover from one selected song to the others. Empty fields are skipped; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:COPY_DETAILS_SKIPPED
+msgctxt "library.copy_details.skipped"
+msgid "Skipped, empty on the song to copy from: {fields}"
+msgstr ""
+
+#. Library, Copy album details: copy ticked fields and the cover from one selected song to the others. Empty fields are skipped; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:COPY_DETAILS_SOURCE
+msgctxt "library.copy_details.source"
+msgid "Copy from"
+msgstr ""
+
+#. Arguments: n=number
+#. Library, Copy album details: copy ticked fields and the cover from one selected song to the others. Empty fields are skipped; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:COPY_DETAILS_TARGETS
+msgctxt "library.copy_details.targets"
+msgid "Changes {n} other song."
+msgid_plural "Changes {n} other songs."
+msgstr[0] ""
+msgstr[1] ""
+
+#. Library, Copy album details: copy ticked fields and the cover from one selected song to the others. Empty fields are skipped; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:COPY_DETAILS_TITLE
+msgctxt "library.copy_details.title"
+msgid "Copy album details"
+msgstr ""
+
+#. Library, Copy album details: copy ticked fields and the cover from one selected song to the others. Empty fields are skipped; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:COPY_DETAILS_UNDO
+msgctxt "library.copy_details.undo"
+msgid "To undo, undo the cover writes in Activity first, then the tags."
+msgstr ""
+
+#. Arguments: field=text, value=text
+#. Library, Copy album details: copy ticked fields and the cover from one selected song to the others. Empty fields are skipped; nothing changes before the write confirmation. A field and the value it has on the song to copy from.
+#: src/beatneat/ui/review_messages.py:COPY_DETAILS_VALUE
+msgctxt "library.copy_details.value"
+msgid "{field}: {value}"
+msgstr ""
+
+#. Library, Copy album details: copy ticked fields and the cover from one selected song to the others. Empty fields are skipped; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:COPY_DETAILS_WRITE
+msgctxt "library.copy_details.write"
+msgid "Copy details"
+msgstr ""
+
+#. Library, Copy album details: copy ticked fields and the cover from one selected song to the others. Empty fields are skipped; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:LIBRARY_COPY_DETAILS_TIP
+msgctxt "library.copy_details_tip"
+msgid "Copy album details and the cover from one selected song to the others."
+msgstr ""
+
 #. Track context menu. Commands keep their original IDs, permissions and shortcuts.
 #: src/beatneat/ui/review_messages.py:LIBRARY_COPY_PATHS_TIP
 msgctxt "library.copy_paths_tip"
@@ -33238,6 +33515,229 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:LIBRARY_PAGE_UNKNOWN
 msgctxt "library.page_unknown"
 msgid "Page {page}"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:LIBRARY_PASTE_LIST
+msgctxt "library.paste_list"
+msgid "Paste a track list…"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_ALBUM
+msgctxt "library.paste_list.album"
+msgid "For every paired song (empty: keep as it is)"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_ARTIST
+msgctxt "library.paste_list.artist"
+msgid "Track artist"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_ARTIST_FIRST
+msgctxt "library.paste_list.artist_first"
+msgid "Lines start with the artist"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_BY_CHOICE
+msgctxt "library.paste_list.by_choice"
+msgid "your choice"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_BY_FILE
+msgctxt "library.paste_list.by_file"
+msgid "file name"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_BY_LENGTH
+msgctxt "library.paste_list.by_length"
+msgid "length"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_BY_NUMBER
+msgctxt "library.paste_list.by_number"
+msgid "track number"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_BY_ORDER
+msgctxt "library.paste_list.by_order"
+msgid "file order"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_BY_TITLE
+msgctxt "library.paste_list.by_title"
+msgid "title"
+msgstr ""
+
+#. Arguments: n=number
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_CONFIRM
+msgctxt "library.paste_list.confirm"
+msgid "Write tags to {n} song"
+msgid_plural "Write tags to {n} songs"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Arguments: lines=number, paired=number, songs=number
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_COUNTS
+msgctxt "library.paste_list.counts"
+msgid "{lines} lines read · {paired} of {songs} songs paired"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_DATE
+msgctxt "library.paste_list.date"
+msgid "Year or date"
+msgstr ""
+
+#. Arguments: file=text, listed=text
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation. The lengths differ by more than five seconds: check the pair.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_DIFFERS
+msgctxt "library.paste_list.differs"
+msgid "{file} · list {listed} · differs"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_DISCS
+msgctxt "library.paste_list.discs"
+msgid "Number of discs"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_EMPTY
+msgctxt "library.paste_list.empty"
+msgid "Paste the track list first."
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_FROM_LINES
+msgctxt "library.paste_list.from_lines"
+msgid "Write from each line"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_INTRO
+msgctxt "library.paste_list.intro"
+msgid "Paste the album's track list, one track per line. Numbers, artists and lengths are optional. Check which line goes with each song, then preview."
+msgstr ""
+
+#. Arguments: file=text, listed=text
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation. The song's length, then the length the list gives.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_LENGTHS
+msgctxt "library.paste_list.lengths"
+msgid "{file} · list {listed}"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_LINE
+msgctxt "library.paste_list.line"
+msgid "Line"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_NO_LINE
+msgctxt "library.paste_list.no_line"
+msgid "No line: leave as it is"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation. Shown for a song on disc 2 or later that was left without a line.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_NOT_BY_DISC
+msgctxt "library.paste_list.not_by_disc"
+msgid "no line: the list names no disc"
+msgstr ""
+
+#. Arguments: disc=number
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_NOT_BY_DISC_TIP
+msgctxt "library.paste_list.not_by_disc_tip"
+msgid "This song is on disc {disc}. The list's numbers don't say which disc they count, so they could be numbers for the whole album. Choose this song's line, or put a line such as “Disc 2” above each disc's tracks."
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_NOTHING
+msgctxt "library.paste_list.nothing"
+msgid "Nothing to change: the songs already have these values."
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_PAIRED_BY
+msgctxt "library.paste_list.paired_by"
+msgid "Paired by"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_STEPS
+msgctxt "library.paste_list.steps"
+msgid "Check that each file is unchanged, back it up, write the tags and verify them."
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_SUMMARY
+msgctxt "library.paste_list.summary"
+msgid "Each song is backed up and checked before its tags change."
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_TEXT
+msgctxt "library.paste_list.text"
+msgid "Track list"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_TITLE
+msgctxt "library.paste_list.title"
+msgid "Paste a track list"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_TRACK_NUMBER
+msgctxt "library.paste_list.track_number"
+msgid "Track number"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_TRACK_TOTAL
+msgctxt "library.paste_list.track_total"
+msgid "Number of tracks"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_UNDO
+msgctxt "library.paste_list.undo"
+msgid "One Undo in Activity restores the tags."
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_WRITE
+msgctxt "library.paste_list.write"
+msgid "Write tags"
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_WRITER
+msgctxt "library.paste_list.writer"
+msgid "The writer changed. Preview again."
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:PASTE_LIST_WRITTEN
+msgctxt "library.paste_list.written"
+msgid "Written. Undo is in Activity."
+msgstr ""
+
+#. Library, Paste a track list: tag the selected songs of one album from a pasted list. Each line is paired with one song; nothing changes before the write confirmation.
+#: src/beatneat/ui/review_messages.py:LIBRARY_PASTE_LIST_TIP
+msgctxt "library.paste_list_tip"
+msgid "Tag the selected songs of one album from a pasted track list."
 msgstr ""
 
 #. Library inventory, column or value. The English header remains the saved layout key.
@@ -36495,7 +36995,7 @@ msgstr ""
 #. Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.
 #: src/beatneat/ui/review_messages.py:LOOK_TO_TOOLS
 msgctxt "look.to_tools"
-msgid "Return to the Library check-up."
+msgid "Return to the list of tools."
 msgstr ""
 
 #. Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.
@@ -36519,7 +37019,7 @@ msgstr ""
 #. Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.
 #: src/beatneat/ui/review_messages.py:LOOK_UNDO_HINT
 msgctxt "look.undo_hint"
-msgid "Restore the last network duplicate moved into the recovery folder this session. Open Activity > Duplicates to restore earlier managed removal batches."
+msgid "Restore the last copy moved into the recovery folder this session. Open Activity > Duplicates to restore earlier managed removal batches."
 msgstr ""
 
 #. Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.
@@ -37925,7 +38425,7 @@ msgstr ""
 #. Read-only MusicBrainz check. Changes become proposals for the user to review.
 #: src/beatneat/ui/review_messages.py:RECHECK_ERROR
 msgctxt "recheck.error"
-msgid "The matched tracks could not be counted: {error}"
+msgid "The matched tracks could not be counted: {error} Trying again in 15 seconds."
 msgstr ""
 
 #. Read-only MusicBrainz check. Changes become proposals for the user to review.
@@ -37938,6 +38438,12 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:RECHECK_FAILED
 msgctxt "recheck.failed"
 msgid "The check stopped with an error."
+msgstr ""
+
+#. Read-only MusicBrainz check. Where the check runs.
+#: src/beatneat/ui/review_messages.py:RECHECK_HERE
+msgctxt "recheck.here"
+msgid "It runs in this window."
 msgstr ""
 
 #. Read-only MusicBrainz check. Changes become proposals for the user to review.
@@ -37964,6 +38470,12 @@ msgctxt "recheck.musicbrainz_unavailable"
 msgid "MusicBrainz is not answering, so the check paused. Continue when it answers again."
 msgstr ""
 
+#. Read-only MusicBrainz check. Where the check runs.
+#: src/beatneat/ui/review_messages.py:RECHECK_ON_SERVER
+msgctxt "recheck.on_server"
+msgid "It runs on the background server."
+msgstr ""
+
 #. Read-only MusicBrainz check. Changes become proposals for the user to review.
 #: src/beatneat/ui/review_messages.py:RECHECK_PAUSE
 msgctxt "recheck.pause"
@@ -37974,6 +38486,12 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:RECHECK_PAUSED
 msgctxt "recheck.paused"
 msgid "The check is paused. Continue checks the tracks left."
+msgstr ""
+
+#. Read-only MusicBrainz check. Why Start is unavailable while a check is paused.
+#: src/beatneat/ui/review_messages.py:RECHECK_PAUSED_START
+msgctxt "recheck.paused_start"
+msgid "Paused: Continue goes on from where it stopped. To start over, cancel it first."
 msgstr ""
 
 #. Read-only MusicBrainz check. Changes become proposals for the user to review.
@@ -38054,6 +38572,12 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:RECHECK_STATUS
 msgctxt "recheck.status"
 msgid "MusicBrainz check status"
+msgstr ""
+
+#. Read-only MusicBrainz check. Its first step: it always checks every matched track, so there is nothing to choose.
+#: src/beatneat/ui/review_messages.py:RECHECK_STEP_READY
+msgctxt "recheck.step_ready"
+msgid "Ready to check"
 msgstr ""
 
 #. Read-only MusicBrainz check. Changes become proposals for the user to review.
@@ -40532,6 +41056,13 @@ msgctxt "release_fill.conductor_without_work"
 msgid "No linked work {n} of {ready}. Some may be songs with an orchestra."
 msgstr ""
 
+#. Arguments: conflict=number, credit=text, excluded=number, present=number, ready=number, research=number, unknown=number, unsupported=number
+#. Library, Fill. Counts of songs by status for the orchestra or the soloists.
+#: src/beatneat/ui/review_messages.py:FILL_CREDIT_COUNTS
+msgctxt "release_fill.credit_counts"
+msgid "{credit}: to add {ready} · Need research {research} · Not on the recording {unknown} · Already present {present} · Check in Review {conflict} · Unsupported {unsupported} · Filtered out {excluded}"
+msgstr ""
+
 #. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_DISC_CHANGED
 msgctxt "release_fill.disc_changed"
@@ -41207,6 +41738,287 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:LETTERS_WRITE
 msgctxt "review.letters_write"
 msgid "Saving originals and writing the letters…"
+msgstr ""
+
+#. Review > Mood. An energy band: high energy.
+#: src/beatneat/ui/review_messages.py:MOOD_BAND_HIGH
+msgctxt "review.mood.band_high"
+msgid "High"
+msgstr ""
+
+#. Review > Mood. An energy band: low energy.
+#: src/beatneat/ui/review_messages.py:MOOD_BAND_LOW
+msgctxt "review.mood.band_low"
+msgid "Low"
+msgstr ""
+
+#. Review > Mood. A valence band: a negative feeling.
+#: src/beatneat/ui/review_messages.py:MOOD_BAND_NEGATIVE
+msgctxt "review.mood.band_negative"
+msgid "Negative"
+msgstr ""
+
+#. Arguments: band=text, percent=number
+#. Review > Mood. A table cell: the band and its confidence.
+#: src/beatneat/ui/review_messages.py:MOOD_BAND_PERCENT
+msgctxt "review.mood.band_percent"
+msgid "{band} · {percent}%"
+msgstr ""
+
+#. Review > Mood. A valence band: a positive feeling.
+#: src/beatneat/ui/review_messages.py:MOOD_BAND_POSITIVE
+msgctxt "review.mood.band_positive"
+msgid "Positive"
+msgstr ""
+
+#. Review > Mood. No band measured or confirmed.
+#: src/beatneat/ui/review_messages.py:MOOD_BAND_UNKNOWN
+msgctxt "review.mood.band_unknown"
+msgid "Unknown"
+msgstr ""
+
+#. Arguments: axis=text
+#. Review > Mood. Screen-reader name of a confidence bar; axis is Energy or Valence.
+#: src/beatneat/ui/review_messages.py:MOOD_CALIBRATED
+msgctxt "review.mood.calibrated"
+msgid "Calibrated {axis} confidence"
+msgstr ""
+
+#. Review > Mood. Screen-reader name of the selected track's card.
+#: src/beatneat/ui/review_messages.py:MOOD_CARD
+msgctxt "review.mood.card"
+msgid "Mood Proposal"
+msgstr ""
+
+#. Review > Mood. A confidence under 80 %: worth a listen.
+#: src/beatneat/ui/review_messages.py:MOOD_CHECK
+msgctxt "review.mood.check"
+msgid "Check"
+msgstr ""
+
+#. Arguments: axis=text
+#. Review > Mood. Tooltip of Unknown: removes the user's confirmation.
+#: src/beatneat/ui/review_messages.py:MOOD_CLEAR_TIP
+msgctxt "review.mood.clear_tip"
+msgid "Clear the confirmed {axis} band."
+msgstr ""
+
+#. Arguments: axis=text
+#. Review > Mood. Local mood measurements, their confidence and the user's confirmation.
+#: src/beatneat/ui/review_messages.py:MOOD_CLEARED
+msgctxt "review.mood.cleared"
+msgid "Cleared the confirmed {axis} band."
+msgstr ""
+
+#. Arguments: percent=number, word=text
+#. Review > Mood. Local mood measurements, their confidence and the user's confirmation.
+#: src/beatneat/ui/review_messages.py:MOOD_CONFIDENCE
+msgctxt "review.mood.confidence"
+msgid "{word} · {percent}%"
+msgstr ""
+
+#. Arguments: axis=text, band=text
+#. Review > Mood. Screen-reader name of a band button.
+#: src/beatneat/ui/review_messages.py:MOOD_CONFIRM_AS
+msgctxt "review.mood.confirm_as"
+msgid "Confirm {axis} as {band}"
+msgstr ""
+
+#. Review > Mood. Local mood measurements, their confidence and the user's confirmation.
+#: src/beatneat/ui/review_messages.py:MOOD_CONFIRMED
+msgctxt "review.mood.confirmed"
+msgid "Confirmed"
+msgstr ""
+
+#. Arguments: axis=text
+#. Review > Mood. Screen-reader name; axis is Energy or Valence.
+#: src/beatneat/ui/review_messages.py:MOOD_CONFIRMED_AXIS
+msgctxt "review.mood.confirmed_axis"
+msgid "Confirmed {axis}"
+msgstr ""
+
+#. Arguments: axis=text, band=text
+#. Review > Mood. Local mood measurements, their confidence and the user's confirmation.
+#: src/beatneat/ui/review_messages.py:MOOD_CONFIRMED_DONE
+msgctxt "review.mood.confirmed_done"
+msgid "Confirmed {axis} as {band}."
+msgstr ""
+
+#. Arguments: axis=text
+#. Review > Mood. Local mood measurements, their confidence and the user's confirmation.
+#: src/beatneat/ui/review_messages.py:MOOD_CONFIRMING
+msgctxt "review.mood.confirming"
+msgid "Checking this track and confirming {axis}…"
+msgstr ""
+
+#. Review > Mood. Screen-reader name of the cover.
+#: src/beatneat/ui/review_messages.py:MOOD_COVER
+msgctxt "review.mood.cover"
+msgid "Current embedded cover art"
+msgstr ""
+
+#. Review > Mood. A measured axis: how energetic a track sounds.
+#: src/beatneat/ui/review_messages.py:MOOD_ENERGY
+msgctxt "review.mood.energy"
+msgid "Energy"
+msgstr ""
+
+#. Review > Mood. A confidence of 80 % to 94 %.
+#: src/beatneat/ui/review_messages.py:MOOD_GOOD
+msgctxt "review.mood.good"
+msgid "Good"
+msgstr ""
+
+#. Review > Mood. The job's name in the activity strip.
+#: src/beatneat/ui/review_messages.py:MOOD_JOB
+msgctxt "review.mood.job"
+msgid "Mood Review"
+msgstr ""
+
+#. Review > Mood. Local mood measurements, their confidence and the user's confirmation.
+#: src/beatneat/ui/review_messages.py:MOOD_MEASURE_FIRST
+msgctxt "review.mood.measure_first"
+msgid "Measure tracks in Tools → Mood to review your results here."
+msgstr ""
+
+#. Review > Mood. Local mood measurements, their confidence and the user's confirmation.
+#: src/beatneat/ui/review_messages.py:MOOD_MEASURED
+msgctxt "review.mood.measured"
+msgid "Measured"
+msgstr ""
+
+#. Arguments: axis=text
+#. Review > Mood. Screen-reader name; axis is Energy or Valence.
+#: src/beatneat/ui/review_messages.py:MOOD_MEASURED_AXIS
+msgctxt "review.mood.measured_axis"
+msgid "Measured {axis}"
+msgstr ""
+
+#. Review > Mood. Screen-reader name of the measured mood.
+#: src/beatneat/ui/review_messages.py:MOOD_MEASURED_MOOD
+msgctxt "review.mood.measured_mood"
+msgid "Measured mood"
+msgstr ""
+
+#. Review > Mood. Local mood measurements, their confidence and the user's confirmation.
+#: src/beatneat/ui/review_messages.py:MOOD_NO_ESTIMATE
+msgctxt "review.mood.no_estimate"
+msgid "No estimate"
+msgstr ""
+
+#. Review > Mood. Why panel: an axis without a confidence; lower case inside a line.
+#: src/beatneat/ui/review_messages.py:MOOD_NO_ESTIMATE_DETAIL
+msgctxt "review.mood.no_estimate_detail"
+msgid "no estimate"
+msgstr ""
+
+#. Review > Mood. Local mood measurements, their confidence and the user's confirmation.
+#: src/beatneat/ui/review_messages.py:MOOD_NONE_LOW
+msgctxt "review.mood.none_low"
+msgid "No tracks on this page need low-confidence review."
+msgstr ""
+
+#. Review > Mood. Local mood measurements, their confidence and the user's confirmation.
+#: src/beatneat/ui/review_messages.py:MOOD_PAUSE_NOTE
+msgctxt "review.mood.pause_note"
+msgid "Mood Review reads one track or writes one verified tag at a time, in a moment: there is no point to pause at."
+msgstr ""
+
+#. Arguments: percent=number
+#. Review > Mood. Why panel: an axis's confidence.
+#: src/beatneat/ui/review_messages.py:MOOD_PERCENT_CONFIDENCE
+msgctxt "review.mood.percent_confidence"
+msgid "{percent}% confidence"
+msgstr ""
+
+#. Review > Mood. Opens the exact preview of the mood tag write.
+#: src/beatneat/ui/review_messages.py:MOOD_PREVIEW_TAG
+msgctxt "review.mood.preview_tag"
+msgid "Preview mood tag…"
+msgstr ""
+
+#. Review > Mood. Heading of the selected track's card.
+#: src/beatneat/ui/review_messages.py:MOOD_PROPOSAL
+msgctxt "review.mood.proposal"
+msgid "Proposal"
+msgstr ""
+
+#. Review > Mood. Local mood measurements, their confidence and the user's confirmation.
+#: src/beatneat/ui/review_messages.py:MOOD_READING
+msgctxt "review.mood.reading"
+msgid "Reading local mood measurements…"
+msgstr ""
+
+#. Review > Mood. Local mood measurements, their confidence and the user's confirmation.
+#: src/beatneat/ui/review_messages.py:MOOD_SELECT
+msgctxt "review.mood.select"
+msgid "Select a track to confirm its mood."
+msgstr ""
+
+#. Review > Mood. A track's state: both axes confirmed.
+#: src/beatneat/ui/review_messages.py:MOOD_STATE_BOTH
+msgctxt "review.mood.state_both"
+msgid "Confirmed"
+msgstr ""
+
+#. Review > Mood. A track's state: one of its two axes confirmed.
+#: src/beatneat/ui/review_messages.py:MOOD_STATE_ONE
+msgctxt "review.mood.state_one"
+msgid "1 confirmed"
+msgstr ""
+
+#. Review > Mood. A track's state: no axis confirmed.
+#: src/beatneat/ui/review_messages.py:MOOD_STATE_OPEN
+msgctxt "review.mood.state_open"
+msgid "To confirm"
+msgstr ""
+
+#. Review > Mood. Screen-reader name of the status line.
+#: src/beatneat/ui/review_messages.py:MOOD_STATUS
+msgctxt "review.mood.status"
+msgid "Mood Review status"
+msgstr ""
+
+#. Review > Mood. Local mood measurements, their confidence and the user's confirmation.
+#: src/beatneat/ui/review_messages.py:MOOD_STOP_NOTE
+msgctxt "review.mood.stop_note"
+msgid "One read or one verified tag write: it can't be cancelled part-way, and Undo reverses a written tag."
+msgstr ""
+
+#. Review > Mood. A confidence of 95 % or more.
+#: src/beatneat/ui/review_messages.py:MOOD_STRONG
+msgctxt "review.mood.strong"
+msgid "Strong"
+msgstr ""
+
+#. Review > Mood. Screen-reader name of the track table.
+#: src/beatneat/ui/review_messages.py:MOOD_TABLE
+msgctxt "review.mood.table"
+msgid "Review tracks with local mood measurements"
+msgstr ""
+
+#. Review > Mood. A filter: tracks with a low-confidence axis.
+#: src/beatneat/ui/review_messages.py:MOOD_TO_CONFIRM
+msgctxt "review.mood.to_confirm"
+msgid "Mood to confirm"
+msgstr ""
+
+#. Review > Mood. Local mood measurements, their confidence and the user's confirmation.
+#: src/beatneat/ui/review_messages.py:MOOD_TO_CONFIRM_TIP
+msgctxt "review.mood.to_confirm_tip"
+msgid "Show tracks with an unresolved low-confidence axis."
+msgstr ""
+
+#. Review > Mood. A measured axis: how positive or negative a track feels.
+#: src/beatneat/ui/review_messages.py:MOOD_VALENCE
+msgctxt "review.mood.valence"
+msgid "Valence"
+msgstr ""
+
+#. Review > Mood. Local mood measurements, their confidence and the user's confirmation.
+#: src/beatneat/ui/review_messages.py:MOOD_WAIT
+msgctxt "review.mood.wait"
+msgid "Available when the mood review request finishes."
 msgstr ""
 
 #. Arguments: n=number
@@ -42880,6 +43692,18 @@ msgctxt "settings.field.fill_missing_disc_titles"
 msgid "Disc titles"
 msgstr ""
 
+#. Optional setting to fill an empty orchestra field for an approved recording.
+#: src/beatneat/ui/review_messages.py:FILL_ORCHESTRA_FIELD
+msgctxt "settings.field.fill_missing_orchestra"
+msgid "Fill missing orchestra"
+msgstr ""
+
+#. Optional setting to fill empty musician credits (soloists with their instrument or voice) for an approved recording.
+#: src/beatneat/ui/review_messages.py:FILL_SOLOISTS_FIELD
+msgctxt "settings.field.fill_missing_soloists"
+msgid "Fill missing soloists"
+msgstr ""
+
 #. Settings switch for storing the individual artists on a collaboration.
 #: src/beatneat/ui/review_messages.py:FILL_SONG_ARTISTS_FIELD
 msgctxt "settings.field.fill_missing_song_artists"
@@ -43028,6 +43852,18 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:FILL_CONDUCTOR_SWITCH
 msgctxt "settings.fill_conductor_switch"
 msgid "Use one confirmed conductor from the approved recording in manual Apply and Fill."
+msgstr ""
+
+#. Below the orchestra setting. Apply and Fill are the two commands.
+#: src/beatneat/ui/review_messages.py:FILL_ORCHESTRA_SWITCH
+msgctxt "settings.fill_orchestra_switch"
+msgid "Use one confirmed orchestra from the approved recording in manual Apply and Fill."
+msgstr ""
+
+#. Below the soloists setting. Soloists are performers with their instrument or voice.
+#: src/beatneat/ui/review_messages.py:FILL_SOLOISTS_SWITCH
+msgctxt "settings.fill_soloists_switch"
+msgid "Use the confirmed soloists from the approved recording in manual Apply and Fill."
 msgstr ""
 
 #. Separate artists switch. Prefer non-standard artists tag is a Jellyfin option.
@@ -45517,11 +46353,11 @@ msgctxt "sync_dialog.update_stopped"
 msgid "The update stopped before it finished; Activity shows what Plex received."
 msgstr ""
 
-#. Arguments: attention=number, failed=number, fallbacks=number, refreshes=number, scans=number, updates=number
-#. Plex result. Keep every count, fallback scan, service detail and limited verification explicit.
+#. Arguments: fallbacks=number, refreshes=number, scans=number, updates=number
+#. Plex result, shown only when no track needs attention and no request failed. Keep every count, fallback scan, service detail and limited verification explicit.
 #: src/beatneat/ui/review_messages.py:SYNC_DIALOG_VERIFIED
 msgctxt "sync_dialog.verified"
-msgid "Plex Sync verified · {scans} root scan(s) · {updates} direct update(s) · {refreshes} artwork refresh(es) · {fallbacks} library fallback scan(s) · {attention} track(s) need attention · {failed} request failure(s)"
+msgid "Plex Sync verified · {scans} root scan(s) · {updates} direct update(s) · {refreshes} artwork refresh(es) · {fallbacks} library fallback scan(s)"
 msgstr ""
 
 #. Tools adapter, static column, filter or option. Never translate user data.
@@ -45546,6 +46382,30 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:TOOL_ADAPTER_ALL_SPELLED
 msgctxt "tools.adapter.all_spelled"
 msgid "Every artist has one spelling"
+msgstr ""
+
+#. Tools adapter, static column, filter or option. Never translate user data.
+#: src/beatneat/ui/review_messages.py:TOOL_ADAPTER_ALPHABET
+msgctxt "tools.adapter.alphabet"
+msgid "Written in another alphabet"
+msgstr ""
+
+#. Tools adapter, static column, filter or option. Never translate user data.
+#: src/beatneat/ui/review_messages.py:TOOL_ADAPTER_ALPHABET_COUNTING
+msgctxt "tools.adapter.alphabet_counting"
+msgid "Counting the artists to look up…"
+msgstr ""
+
+#. Tools adapter, static column, filter or option. Never translate user data.
+#: src/beatneat/ui/review_messages.py:TOOL_ADAPTER_ALPHABET_LOOKUP
+msgctxt "tools.adapter.alphabet_lookup"
+msgid "Look up names in your alphabet…"
+msgstr ""
+
+#. Tools adapter, static column, filter or option. Never translate user data.
+#: src/beatneat/ui/review_messages.py:TOOL_ADAPTER_ALPHABET_LOOKUP_TIP
+msgctxt "tools.adapter.alphabet_lookup_tip"
+msgid "Count the artists written in another alphabet whose MusicBrainz name in your language is not saved yet, then look them up after you confirm. No file changes."
 msgstr ""
 
 #. Arguments: files_text=text
@@ -47123,7 +47983,7 @@ msgstr ""
 #. Tools. Format conversion, its preview and exact file placement.
 #: src/beatneat/ui/review_messages.py:AUDIO_CONVERT_FILTER
 msgctxt "tools.audio.convert.filter"
-msgid "Library filter"
+msgid "Whole Library"
 msgstr ""
 
 #. Tools. Format conversion, its preview and exact file placement.
@@ -47541,6 +48401,12 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:AUDIO_CONVERT_UNDO
 msgctxt "tools.audio.convert.undo"
 msgid "Undo selected conversion…"
+msgstr ""
+
+#. Tools. Format conversion. The button of the Undo confirmation.
+#: src/beatneat/ui/review_messages.py:AUDIO_CONVERT_UNDO_LABEL
+msgctxt "tools.audio.convert.undo_label"
+msgid "Undo conversion"
 msgstr ""
 
 #. Tools. Format conversion, its preview and exact file placement.
@@ -49039,6 +49905,12 @@ msgctxt "tools.audio.repair.available"
 msgid " · Undo is in Activity"
 msgstr ""
 
+#. Tools. Repair audio files on a page that has its own Undo button. Starts with a separator.
+#: src/beatneat/ui/review_messages.py:AUDIO_REPAIR_AVAILABLE_HERE
+msgctxt "tools.audio.repair.available_here"
+msgid " · Undo is on this page and in Activity"
+msgstr ""
+
 #. Tools. Repair audio files. Preserve codec names, verified originals and Undo.
 #: src/beatneat/ui/review_messages.py:AUDIO_REPAIR_BACKUP
 msgctxt "tools.audio.repair.backup"
@@ -49623,6 +50495,12 @@ msgid "not an M4A or MP4 file"
 msgstr ""
 
 #. Tools. Repair audio files. Preserve codec names, verified originals and Undo.
+#: src/beatneat/ui/review_messages.py:AUDIO_REPAIR_NOT_PROVEN
+msgctxt "tools.audio.repair.not_proven"
+msgid "can't tell if the backup copy is the same recording (no audio fingerprint)"
+msgstr ""
+
+#. Tools. Repair audio files. Preserve codec names, verified originals and Undo.
 #: src/beatneat/ui/review_messages.py:AUDIO_REPAIR_ONLY_LENGTH
 msgctxt "tools.audio.repair.only_length"
 msgid " Only the listed length tags (TLEN) change."
@@ -49732,6 +50610,12 @@ msgid "its header describes a shorter file: listen to it first"
 msgstr ""
 
 #. Tools. Repair audio files. Preserve codec names, verified originals and Undo.
+#: src/beatneat/ui/review_messages.py:AUDIO_REPAIR_SHORTER_COPY
+msgctxt "tools.audio.repair.shorter_copy"
+msgid "the backup copy is shorter than this file"
+msgstr ""
+
+#. Tools. Repair audio files. Preserve codec names, verified originals and Undo.
 #: src/beatneat/ui/review_messages.py:AUDIO_REPAIR_SIZE
 msgctxt "tools.audio.repair.size"
 msgid "MP4 container size"
@@ -49776,11 +50660,23 @@ msgctxt "tools.audio.repair.undo"
 msgid "Undo in Activity puts the original back from managed recovery."
 msgstr ""
 
+#. Tools. Repair audio files on a page that has its own Undo button.
+#: src/beatneat/ui/review_messages.py:AUDIO_REPAIR_UNDO_HERE
+msgctxt "tools.audio.repair.undo_here"
+msgid "Undo on this page, or later in Activity, puts the original back from managed recovery."
+msgstr ""
+
 #. Arguments: count=text
 #. Tools. Repair audio files. Preserve codec names, verified originals and Undo.
 #: src/beatneat/ui/review_messages.py:AUDIO_REPAIR_UNFINISHED
 msgctxt "tools.audio.repair.unfinished"
 msgid ", {count} not finished (the reason is in Activity)"
+msgstr ""
+
+#. Tools. Repair audio files. Preserve codec names, verified originals and Undo.
+#: src/beatneat/ui/review_messages.py:AUDIO_REPAIR_UNPROVEN
+msgctxt "tools.audio.repair.unproven"
+msgid "encoded again · audio doesn't match its checksum, may already be damaged"
 msgstr ""
 
 #. Tools. Repair audio files. Preserve codec names, verified originals and Undo.
@@ -49861,6 +50757,12 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:AUDIO_TEMPO_ADDON
 msgctxt "tools.audio.tempo.addon"
 msgid "Mood analysis needs the optional mood add-on. Open Add or remove add-ons in Settings to use the guided uv installer."
+msgstr ""
+
+#. Tools. Local tempo, key and mood analysis. Why Count and Measure are unavailable.
+#: src/beatneat/ui/review_messages.py:AUDIO_TEMPO_ADDON_NEEDED
+msgctxt "tools.audio.tempo.addon_needed"
+msgid "Measuring tempo and key needs the optional audio-analysis add-on. Open Add or remove add-ons in Settings to add it."
 msgstr ""
 
 #. Tools. Local tempo, key and mood analysis and the optional tag write.
@@ -51545,6 +52447,12 @@ msgctxt "tools.audio.trim.undo_activity"
 msgid " Undo is in Activity."
 msgstr ""
 
+#. Tools. Trim beginnings and ends. Undo confirmation: the song's length once its original file is back.
+#: src/beatneat/ui/review_messages.py:AUDIO_TRIM_UNDO_BACK
+msgctxt "tools.audio.trim.undo_back"
+msgid "Original length"
+msgstr ""
+
 #. Tools. Trim beginnings and ends. Compare copies before changing a file.
 #: src/beatneat/ui/review_messages.py:AUDIO_TRIM_UNDO_HELP
 msgctxt "tools.audio.trim.undo_help"
@@ -51555,6 +52463,12 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:AUDIO_TRIM_UNDO_LABEL
 msgctxt "tools.audio.trim.undo_label"
 msgid "Undo this trim"
+msgstr ""
+
+#. Tools. Trim beginnings and ends. Undo confirmation: a song's length now, after the trim.
+#: src/beatneat/ui/review_messages.py:AUDIO_TRIM_UNDO_NOW
+msgctxt "tools.audio.trim.undo_now"
+msgid "Trimmed"
 msgstr ""
 
 #. Tools. Trim beginnings and ends. Compare copies before changing a file.
@@ -52132,7 +53046,7 @@ msgstr ""
 #. Purpose of this tool or group. Keep read-only guarantees explicit.
 #: src/beatneat/ui/review_messages.py:TOOLS_CATALOG_INTEGRITY_DESCRIPTION
 msgctxt "tools.catalog.integrity.description"
-msgid "Check the tracks selected in Library for damage; read-only"
+msgid "Check the tracks selected in Library for damage; saves what it finds, changes no file"
 msgstr ""
 
 #. Name shown in the Tools catalog.
@@ -53322,8 +54236,8 @@ msgstr ""
 #. Tools. Read embedded cover facts. This operation never modifies files.
 #: src/beatneat/ui/review_messages.py:COVERS_FACTS_BEGIN
 msgctxt "tools.covers.facts.begin"
-msgid "Reading the cover facts of {n} file."
-msgid_plural "Reading the cover facts of {n} files."
+msgid "Reading the cover facts of {n} track."
+msgid_plural "Reading the cover facts of {n} tracks."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -53451,7 +54365,7 @@ msgstr ""
 #. Tools. Read embedded cover facts. This operation never modifies files.
 #: src/beatneat/ui/review_messages.py:COVERS_FACTS_PAUSING
 msgctxt "tools.covers.facts.pausing"
-msgid "Pausing after the files being read; what was read is kept, and Continue reads the rest."
+msgid "Pausing after the tracks being read; what was read is kept, and Continue reads the rest."
 msgstr ""
 
 #. Tools. Read embedded cover facts. This operation never modifies files.
@@ -53464,7 +54378,7 @@ msgstr ""
 #. Tools. Read embedded cover facts. This operation never modifies files.
 #: src/beatneat/ui/review_messages.py:COVERS_FACTS_READ
 msgctxt "tools.covers.facts.read"
-msgid "Read {done} of {total} files."
+msgid "Read {done} of {total} tracks."
 msgstr ""
 
 #. Tools. Read embedded cover facts. This operation never modifies files.
@@ -53527,7 +54441,7 @@ msgstr[1] ""
 #. Tools. Read embedded cover facts. This operation never modifies files.
 #: src/beatneat/ui/review_messages.py:COVERS_FACTS_STOPPING
 msgctxt "tools.covers.facts.stopping"
-msgid "Cancelling after the files being read…"
+msgid "Cancelling after the tracks being read…"
 msgstr ""
 
 #. Tools. Read embedded cover facts. This operation never modifies files.
@@ -53551,7 +54465,7 @@ msgstr ""
 #. Tools. Read embedded cover facts. This operation never modifies files.
 #: src/beatneat/ui/review_messages.py:COVERS_FACTS_WRITING
 msgctxt "tools.covers.facts.writing"
-msgid "Waiting for a write to finish before reading more files."
+msgid "Waiting for a write to finish before reading more tracks."
 msgstr ""
 
 #. Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.
@@ -54614,6 +55528,12 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:FOLDER_ART_SUMMARY
 msgctxt "tools.covers.folder.summary"
 msgid "Every track is backed up and its cover is verified after writing."
+msgstr ""
+
+#. Folder artwork. Confirmation when some tracks keep no backup (no Undo for those).
+#: src/beatneat/ui/review_messages.py:FOLDER_ART_SUMMARY_SOME
+msgctxt "tools.covers.folder.summary_some"
+msgid "Each cover is verified after writing. Tracks without a backup can't be undone."
 msgstr ""
 
 #. Arguments: n=number
@@ -55941,6 +56861,12 @@ msgctxt "tools.covers.write.info"
 msgid "Review the current and new front covers before writing."
 msgstr ""
 
+#. Write a cover. After More options while folded away, when that option is on. Starts with a separator.
+#: src/beatneat/ui/review_messages.py:COVERS_WRITE_KEEPS_FOLDER
+msgctxt "tools.covers.write.keeps_folder"
+msgid " · keeps the full-size Folder image"
+msgstr ""
+
 #. Tools. Compare and write front covers. Preserve scope, file checks and recovery information.
 #: src/beatneat/ui/review_messages.py:COVERS_WRITE_KEPT
 msgctxt "tools.covers.write.kept"
@@ -56427,7 +57353,7 @@ msgstr ""
 #. Tools. Compare and write front covers. Preserve scope, file checks and recovery information.
 #: src/beatneat/ui/review_messages.py:COVERS_WRITE_WAIT_CHECK
 msgctxt "tools.covers.write.wait_check"
-msgid "Available when the validating the selected cover finishes."
+msgid "Available when checking the selected cover finishes."
 msgstr ""
 
 #. Tools. Compare and write front covers. Preserve scope, file checks and recovery information.
@@ -56463,7 +57389,7 @@ msgstr ""
 #. Tools. Compare and write front covers. Preserve scope, file checks and recovery information.
 #: src/beatneat/ui/review_messages.py:COVERS_WRITE_WRITE_BUTTON
 msgctxt "tools.covers.write.write_button"
-msgid "Write…"
+msgid "Write covers…"
 msgstr ""
 
 #. Tools. Compare and write front covers. Preserve scope, file checks and recovery information.
@@ -56497,6 +57423,12 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:GENRE_APPLY_TIP
 msgctxt "tools.genres.apply_tip"
 msgid "Confirm and write the previewed genre changes."
+msgstr ""
+
+#. Genre repair. Shown after Pause or Cancel during the audit, which writes no files.
+#: src/beatneat/ui/review_messages.py:GENRE_AUDIT_STOPPING
+msgctxt "tools.genres.audit_stopping"
+msgid "Stopping the audit; what it read so far is shown."
 msgstr ""
 
 #. Genre repair. Preserve track names, genre values, paths and supplied evidence.
@@ -56619,8 +57551,8 @@ msgstr ""
 #. Genre repair confirmation. Only the separate confirmed action writes files.
 #: src/beatneat/ui/review_messages.py:GENRE_CONFIRM
 msgctxt "tools.genres.confirm"
-msgid "Repair {n} genres"
-msgid_plural "Repair {n} genres"
+msgid "Repair the genres of {n} track"
+msgid_plural "Repair the genres of {n} tracks"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -56854,10 +57786,22 @@ msgctxt "tools.genres.more"
 msgid "{n} get their most applicable genre; their evidence names more, which Choose genres… adds."
 msgstr ""
 
+#. Genre repair. The pick of a track's genres: moves the selected genre one place down.
+#: src/beatneat/ui/review_messages.py:GENRE_MOVE_DOWN
+msgctxt "tools.genres.move_down"
+msgid "Move down"
+msgstr ""
+
+#. Genre repair. The pick of a track's genres: moves the selected genre one place up.
+#: src/beatneat/ui/review_messages.py:GENRE_MOVE_UP
+msgctxt "tools.genres.move_up"
+msgid "Move up"
+msgstr ""
+
 #. Genre repair. Preserve track names, genre values, paths and supplied evidence.
 #: src/beatneat/ui/review_messages.py:GENRE_MULTIPLE
 msgctxt "tools.genres.multiple"
-msgid "Tick the genres this track gets, in this order; the first is its main genre."
+msgid "Tick the genres this track gets and put them in order with Move up and Move down (or drag them); the first is its main genre."
 msgstr ""
 
 #. Arguments: size=text
@@ -56957,6 +57901,12 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:GENRE_ORDER_AUDIT
 msgctxt "tools.genres.order_audit"
 msgid "Audit genre order"
+msgstr ""
+
+#. Genre repair. Why Audit genre order is unavailable; names the setting and its choice.
+#: src/beatneat/ui/review_messages.py:GENRE_ORDER_OFF
+msgctxt "tools.genres.order_off"
+msgid "Available when Settings > Tags and names > Genres > Genre order is More specific genres first."
 msgstr ""
 
 #. Genre repair. Preserve track names, genre values, paths and supplied evidence.
@@ -57377,7 +58327,7 @@ msgstr ""
 #. Genre repair confirmation. Only the separate confirmed action writes files.
 #: src/beatneat/ui/review_messages.py:GENRE_TITLE
 msgctxt "tools.genres.title"
-msgid "Repair the genres of {n} tracks"
+msgid "Repair the genres of {n} track"
 msgid_plural "Repair the genres of {n} tracks"
 msgstr[0] ""
 msgstr[1] ""
@@ -57422,6 +58372,12 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:GENRE_UNDO_VERIFY
 msgctxt "tools.genres.undo_verify"
 msgid "Verify the recovery copies and restore the batch."
+msgstr ""
+
+#. Genre repair. Shown while the Undo of the last batch runs.
+#: src/beatneat/ui/review_messages.py:GENRE_UNDOING
+msgctxt "tools.genres.undoing"
+msgid "Undoing the last genre repair batch: restoring its files from their backups…"
 msgstr ""
 
 #. Genre repair confirmation. Only the separate confirmed action writes files.
@@ -58303,7 +59259,7 @@ msgstr[1] ""
 #. Compare with backup copies. The audit reads only. Restoration uses managed recovery, never the mirror.
 #: src/beatneat/ui/review_messages.py:TOOL_META_BACKUP_INTRO
 msgctxt "tools.metadata.backup_intro"
-msgid "Looks for every audio file of your backup copies (the mirror folders in Settings) in the Library and says what happened to each one that is missing, changed or empty: removed by the app, a poorer duplicate, gone before the first scan, or unexpected. Nothing is written; a file managed recovery still holds can be restored after a preview."
+msgid "Looks for every audio file of your backup copies (the mirror folders in Settings) in the Library and says what happened to each one that is missing, changed or empty: removed by the app, a poorer duplicate, gone before the first scan, or unexpected. The comparison only reads. A file that managed recovery still holds can be restored after a preview; a restore has no Undo of its own (the file is a Library file again)."
 msgstr ""
 
 #. Arguments: path=text
@@ -58631,6 +59587,12 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:TOOL_META_INCOMPLETE
 msgctxt "tools.metadata.incomplete"
 msgid "Not exported: the report did not read the whole discography. Continue it to the end first; a stopped report is never exported."
+msgstr ""
+
+#. Missing albums. Shown when Continue goes on with the first run's filters while the filters on the page changed since.
+#: src/beatneat/ui/review_messages.py:TOOL_META_KEPT_FILTERS
+msgctxt "tools.metadata.kept_filters"
+msgid "Continued with the filters it started with; start a new check to use the filters shown now"
 msgstr ""
 
 #. Arguments: path=text
@@ -59030,6 +59992,12 @@ msgctxt "tools.metadata.restore_move"
 msgid "Move each copy back to its path and verify it."
 msgstr ""
 
+#. Compare with backup copies (0.9.8): the restore confirmation says in view that there is no Undo step. A restored file can be removed again like any Library file.
+#: src/beatneat/ui/review_messages.py:TOOL_META_RESTORE_NO_UNDO
+msgctxt "tools.metadata.restore_no_undo"
+msgid "A restore has no Undo of its own: the restored files are Library files again."
+msgstr ""
+
 #. Managed recovery preview. Verify the record, never replace an existing file, include companions.
 #: src/beatneat/ui/review_messages.py:TOOL_META_RESTORE_NONE
 msgctxt "tools.metadata.restore_none"
@@ -59093,6 +60061,12 @@ msgstr[1] ""
 #: src/beatneat/ui/review_messages.py:TOOL_META_RESTORED
 msgctxt "tools.metadata.restored"
 msgid "Restored"
+msgstr ""
+
+#. Missing albums actions. Export clicked before any check ran.
+#: src/beatneat/ui/review_messages.py:TOOL_META_RUN_FIRST
+msgctxt "tools.metadata.run_first"
+msgid "Not exported: there is no report yet. Run the check to the end first."
 msgstr ""
 
 #. Arguments: albums=text
@@ -59706,6 +60680,13 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:TOOL_NFO_XML
 msgctxt "tools.nfo.xml"
 msgid "Exact sidecar XML"
+msgstr ""
+
+#. Arguments: n=number
+#. Tools > Plex playlists (0.9.8): the Library selection is larger than a playlist of selected tracks takes, so the page opened on rules. Say why and what to do instead.
+#: src/beatneat/ui/review_messages.py:TOOL_PLAYLISTS_TOO_MANY
+msgctxt "tools.playlists.too_many"
+msgid "{n} tracks are selected in Library, more than the 500 a playlist of selected tracks takes, so this page builds the playlist from rules. Select fewer tracks to use them instead."
 msgstr ""
 
 #. Plex artist details. Keep service notes, titles, spelling examples and identifiers verbatim.
@@ -61299,6 +62280,12 @@ msgctxt "tools.research.no_proposal"
 msgid "No current proposal was produced"
 msgstr ""
 
+#. Research tool. Shown when the research of the selected tracks was handed to the background server.
+#: src/beatneat/ui/review_messages.py:TOOLS_RESEARCH_ON_SERVER
+msgctxt "tools.research.on_server"
+msgid "This window can't change the library now, so the background server researches these tracks. Follow it in the activity strip; open Research again to see its results."
+msgstr ""
+
 #. Research tool. Fingerprints compare audio recordings. The original album is the first release.
 #: src/beatneat/ui/review_messages.py:TOOLS_RESEARCH_OPEN
 msgctxt "tools.research.open"
@@ -61410,7 +62397,7 @@ msgstr ""
 #. Shared Tools page, button, status or explanatory hint for a read or write.
 #: src/beatneat/ui/review_messages.py:TOOL_RUN_ANOTHER_TIP
 msgctxt "tools.run.another_tip"
-msgid "Choose the value this row uses (a decision; nothing is written until Apply)."
+msgid "Choose the value this row uses. Your choice is saved at once; files change only after Preview and Apply."
 msgstr ""
 
 #. Tools step or spoken write warning. The original step key determines file changes.
@@ -61458,7 +62445,13 @@ msgstr ""
 #. Shared Tools page, button, status or explanatory hint for a read or write.
 #: src/beatneat/ui/review_messages.py:TOOL_RUN_AUDIT_NOTE
 msgctxt "tools.run.audit_note"
-msgid "Audit reads your files (and Plex); it never writes."
+msgid "Audit only reads; it never writes."
+msgstr ""
+
+#. Shared Tools page (0.9.8): a tool whose audit stores what it finds in the library database. Do not say that it never writes.
+#: src/beatneat/ui/review_messages.py:TOOL_RUN_AUDIT_NOTE_KEEPS
+msgctxt "tools.run.audit_note_keeps"
+msgid "Audit reads your files and keeps what it finds; it changes no file."
 msgstr ""
 
 #. Shared Tools page, button, status or explanatory hint for a read or write.
@@ -61476,7 +62469,13 @@ msgstr ""
 #. Shared Tools page, button, status or explanatory hint for a read or write.
 #: src/beatneat/ui/review_messages.py:TOOL_RUN_AUDIT_TIP
 msgctxt "tools.run.audit_tip"
-msgid "Read the library (and Plex) again; nothing is written."
+msgid "Read again; nothing is written."
+msgstr ""
+
+#. Shared Tools page (0.9.8): the audit button's tooltip for a tool whose audit stores what it finds (it needs writing to the library database, never to music files).
+#: src/beatneat/ui/review_messages.py:TOOL_RUN_AUDIT_TIP_KEEPS
+msgctxt "tools.run.audit_tip_keeps"
+msgid "Read again and keep what is found; no file changes."
 msgstr ""
 
 #. Arguments: note=text, when=text
@@ -61586,12 +62585,14 @@ msgctxt "tools.run.cancel_note"
 msgid "No more files are written. {note}"
 msgstr ""
 
-#. Arguments: count=number
+#. Arguments: n=number
 #. Tools progress or restart prompt. Distinguish a paused job from a cancelled one.
 #: src/beatneat/ui/review_messages.py:TOOL_RUN_CANCEL_RESULTS
 msgctxt "tools.run.cancel_results"
-msgid "Cancelled · the {count} results found so far stay listed · Audit starts over from the first item"
-msgstr ""
+msgid "Cancelled · the {n} result found so far stays listed · Audit starts over from the first item"
+msgid_plural "Cancelled · the {n} results found so far stay listed · Audit starts over from the first item"
+msgstr[0] ""
+msgstr[1] ""
 
 #. Tools progress or restart prompt. Distinguish a paused job from a cancelled one.
 #: src/beatneat/ui/review_messages.py:TOOL_RUN_CANCEL_STEP
@@ -61624,12 +62625,14 @@ msgctxt "tools.run.cancelled_apply"
 msgid "Cancelled · {message}"
 msgstr ""
 
-#. Arguments: count=number, done=number, total=number
+#. Arguments: done=number, n=number, total=number
 #. Tools, audit summary or failure banner. Do not promise that a failed write made no changes.
 #: src/beatneat/ui/review_messages.py:TOOL_RUN_CANCELLED_NOTE
 msgctxt "tools.run.cancelled_note"
-msgid "Cancelled after reading {done} of {total} · the {count} results found so far stay listed · Audit starts over from the first item"
-msgstr ""
+msgid "Cancelled after reading {done} of {total} · the {n} result found so far stays listed · Audit starts over from the first item"
+msgid_plural "Cancelled after reading {done} of {total} · the {n} results found so far stay listed · Audit starts over from the first item"
+msgstr[0] ""
+msgstr[1] ""
 
 #. Tools progress or restart prompt. Distinguish a paused job from a cancelled one.
 #: src/beatneat/ui/review_messages.py:TOOL_RUN_CANCELLING
@@ -61729,21 +62732,35 @@ msgstr[1] ""
 #. Tools, selection or progress message. Keep user values and service details intact.
 #: src/beatneat/ui/review_messages.py:TOOL_RUN_EMPTY_READ
 msgctxt "tools.run.empty_read"
-msgid "Nothing listed yet. Run reads your files (and Plex) and lists what it finds; it never writes."
+msgid "Nothing listed yet. Run reads and lists what it finds; it never writes."
+msgstr ""
+
+#. Shared Tools page (0.9.8): the empty results of a check that stores its findings.
+#: src/beatneat/ui/review_messages.py:TOOL_RUN_EMPTY_READ_KEEPS
+msgctxt "tools.run.empty_read_keeps"
+msgid "Nothing listed yet. Run reads your files, keeps what it finds and lists it; it changes no file."
 msgstr ""
 
 #. Tools, selection or progress message. Keep user values and service details intact.
 #: src/beatneat/ui/review_messages.py:TOOL_RUN_EMPTY_WRITE
 msgctxt "tools.run.empty_write"
-msgid "Nothing listed yet. The audit reads your files (and Plex) and lists what this tool would change; it never writes."
+msgid "Nothing listed yet. The audit reads and lists what this tool would change; it never writes."
 msgstr ""
 
-#. Arguments: count=number, done=number, total=number
+#. Shared Tools page (0.9.8): the empty results of a tool whose audit stores what it finds.
+#: src/beatneat/ui/review_messages.py:TOOL_RUN_EMPTY_WRITE_KEEPS
+msgctxt "tools.run.empty_write_keeps"
+msgid "Nothing listed yet. The audit reads your files, keeps what it finds and lists what this tool would change; it changes no file."
+msgstr ""
+
+#. Arguments: done=number, n=number, total=number
 #. Tools, audit summary or failure banner. Do not promise that a failed write made no changes.
 #: src/beatneat/ui/review_messages.py:TOOL_RUN_ENDED_NOTE
 msgctxt "tools.run.ended_note"
-msgid "Ended after reading {done} of {total} · the {count} results found so far stay listed · Audit reads every item again"
-msgstr ""
+msgid "Ended after reading {done} of {total} · the {n} result found so far stays listed · Audit reads every item again"
+msgid_plural "Ended after reading {done} of {total} · the {n} results found so far stay listed · Audit reads every item again"
+msgstr[0] ""
+msgstr[1] ""
 
 #. Arguments: detail=text
 #. Tools, audit summary or failure banner. Do not promise that a failed write made no changes.
@@ -62081,12 +63098,14 @@ msgctxt "tools.run.pause_tip"
 msgid "Pause the audit after the items it is reading; what it found stays listed."
 msgstr ""
 
-#. Arguments: count=number, done=number, next=number, total=number
+#. Arguments: done=number, n=number, next=number, total=number
 #. Tools, audit summary or failure banner. Do not promise that a failed write made no changes.
 #: src/beatneat/ui/review_messages.py:TOOL_RUN_PAUSED_NOTE
 msgctxt "tools.run.paused_note"
-msgid "Paused after reading {done} of {total} · the {count} results found so far stay listed · Continue goes on with item {next}"
-msgstr ""
+msgid "Paused after reading {done} of {total} · the {n} result found so far stays listed · Continue goes on with item {next}"
+msgid_plural "Paused after reading {done} of {total} · the {n} results found so far stay listed · Continue goes on with item {next}"
+msgstr[0] ""
+msgstr[1] ""
 
 #. Tools progress or restart prompt. Distinguish a paused job from a cancelled one.
 #: src/beatneat/ui/review_messages.py:TOOL_RUN_PAUSING
@@ -62146,6 +63165,13 @@ msgstr[1] ""
 #: src/beatneat/ui/review_messages.py:TOOL_RUN_PREVIEW_FIRST
 msgctxt "tools.run.preview_first"
 msgid "Choose changes to preview first."
+msgstr ""
+
+#. Arguments: limit=number, n=number
+#. Tools selection line (0.9.8): the tool's preview plans at most this many of the checked rows. Say that the others are not lost, only planned later.
+#: src/beatneat/ui/review_messages.py:TOOL_RUN_PREVIEW_LIMIT
+msgctxt "tools.run.preview_limit"
+msgid "Preview plans the first {limit} of these {n}; the rest wait for the next preview"
 msgstr ""
 
 #. Arguments: count=number, unit=text
@@ -62277,7 +63303,13 @@ msgstr ""
 #. Shared Tools page, button, status or explanatory hint for a read or write.
 #: src/beatneat/ui/review_messages.py:TOOL_RUN_RUN_NOTE
 msgctxt "tools.run.run_note"
-msgid "Run reads your files (and Plex); it never writes."
+msgid "Run only reads; it never writes."
+msgstr ""
+
+#. Shared Tools page (0.9.8): a check that stores its findings in the library database. Do not say that it never writes.
+#: src/beatneat/ui/review_messages.py:TOOL_RUN_RUN_NOTE_KEEPS
+msgctxt "tools.run.run_note_keeps"
+msgid "Run reads your files and keeps what it finds; it changes no file."
 msgstr ""
 
 #. Arguments: value=text
@@ -62456,6 +63488,13 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:TOOL_RUN_UNDO_RESTORE
 msgctxt "tools.run.undo_restore"
 msgid "Restoring the files from their verified backups…"
+msgstr ""
+
+#. Arguments: item=text
+#. Tools Undo button tooltip (0.9.8): the last change belongs to this listed item (a Plex playlist); Undo acts only while it is selected. Keep the item's name intact.
+#: src/beatneat/ui/review_messages.py:TOOL_RUN_UNDO_SELECT
+msgctxt "tools.run.undo_select"
+msgid "Select “{item}” to undo its last change."
 msgstr ""
 
 #. Arguments: value=text
@@ -63879,6 +64918,12 @@ msgid_plural "{n} folder scans in this preview."
 msgstr[0] ""
 msgstr[1] ""
 
+#. Sync to Plex (0.9.8): after a comparison that found no tag difference and no track to add, the Synchronize button stays off.
+#: src/beatneat/ui/review_messages.py:TOOL_SYNC_IN_STEP
+msgctxt "tools.sync.in_step"
+msgid "Plex already matches: nothing to synchronize"
+msgstr ""
+
 #. Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.
 #: src/beatneat/ui/review_messages.py:TOOL_SYNC_LOADING
 msgctxt "tools.sync.loading"
@@ -63947,6 +64992,12 @@ msgctxt "tools.sync.paused_compare"
 msgid "Keep paused and compare only"
 msgstr ""
 
+#. Sync to Plex (0.9.8), Field column: Plex lists the track under an artist that is not its album artist; the sync checks that artist and repairs it when it safely can.
+#: src/beatneat/ui/review_messages.py:TOOL_SYNC_PLEX_ARTIST
+msgctxt "tools.sync.plex_artist"
+msgid "Plex artist"
+msgstr ""
+
 #. Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.
 #: src/beatneat/ui/review_messages.py:TOOL_SYNC_PLEX_VALUE
 msgctxt "tools.sync.plex_value"
@@ -63981,12 +65032,6 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:TOOL_SYNC_SAFE
 msgctxt "tools.sync.safe"
 msgid "Safe Mode blocks requests to Plex."
-msgstr ""
-
-#. Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.
-#: src/beatneat/ui/review_messages.py:TOOL_SYNC_SAME
-msgctxt "tools.sync.same"
-msgid "No Differences"
 msgstr ""
 
 #. Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.
@@ -64046,11 +65091,47 @@ msgctxt "tools.sync.selected"
 msgid "Selected Library tracks"
 msgstr ""
 
+#. Sync to Plex (0.9.8): nothing was compared, because the selected tracks are no longer the ones the page showed.
+#: src/beatneat/ui/review_messages.py:TOOL_SYNC_SELECTION_CHANGED
+msgctxt "tools.sync.selection_changed"
+msgid "Your selection in Library changed since this page opened. Check the count above, then click Compare again."
+msgstr ""
+
 #. Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.
 #: src/beatneat/ui/review_messages.py:TOOL_SYNC_SETTINGS
 msgctxt "tools.sync.settings"
 msgid "Open Plex settings"
 msgstr ""
+
+#. Sync to Plex (0.9.8), Field column: Plex lists one album as several; the sync merges them.
+#: src/beatneat/ui/review_messages.py:TOOL_SYNC_SPLIT_FIELD
+msgctxt "tools.sync.split_field"
+msgid "Split album"
+msgstr ""
+
+#. Sync to Plex (0.9.8), File value column of a split album: the files make one album.
+#: src/beatneat/ui/review_messages.py:TOOL_SYNC_SPLIT_ONE
+msgctxt "tools.sync.split_one"
+msgid "One album"
+msgstr ""
+
+#. Arguments: n=number
+#. Sync to Plex (0.9.8), Plex value column of a split album: how many albums Plex shows.
+#: src/beatneat/ui/review_messages.py:TOOL_SYNC_SPLIT_PLEX
+msgctxt "tools.sync.split_plex"
+msgid "{n} Plex album"
+msgid_plural "{n} Plex albums"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Arguments: album=text, n=number
+#. Sync to Plex (0.9.8), File column of a comparison row: an album that Plex splits over several albums, with how many of its tracks were compared. {album} is the album's title.
+#: src/beatneat/ui/review_messages.py:TOOL_SYNC_SPLIT_TRACKS
+msgctxt "tools.sync.split_tracks"
+msgid "{album} · {n} track"
+msgid_plural "{album} · {n} tracks"
+msgstr[0] ""
+msgstr[1] ""
 
 #. Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.
 #: src/beatneat/ui/review_messages.py:TOOL_SYNC_STATUS
@@ -64062,12 +65143,6 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:TOOL_SYNC_SYNC
 msgctxt "tools.sync.sync"
 msgid "Synchronize"
-msgstr ""
-
-#. Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.
-#: src/beatneat/ui/review_messages.py:TOOL_SYNC_SYNCED
-msgctxt "tools.sync.synced"
-msgid "Synchronized"
 msgstr ""
 
 #. Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.
@@ -64098,21 +65173,9 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.
-#: src/beatneat/ui/review_messages.py:TOOL_SYNC_TRACKS
-msgctxt "tools.sync.tracks"
-msgid "Selected Tracks"
-msgstr ""
-
-#. Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.
 #: src/beatneat/ui/review_messages.py:TOOL_SYNC_TRACKS_NEEDED
 msgctxt "tools.sync.tracks_needed"
 msgid "Select between 1 and 100,000 tracks in Library to compare."
-msgstr ""
-
-#. Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.
-#: src/beatneat/ui/review_messages.py:TOOL_SYNC_VALUES
-msgctxt "tools.sync.values"
-msgid "Metadata"
 msgstr ""
 
 #. Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.

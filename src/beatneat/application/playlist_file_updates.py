@@ -168,7 +168,13 @@ class PlaylistEdit:
 
     0.8.64: ``kodi`` is set for a playlist in a Kodi device's playlist folder: its entries are
     in Kodi's path form (``application/kodi_playlists``), ``library_root`` is that folder and
-    the playlist sits directly in it. The form is journaled with the edit."""
+    the playlist sits directly in it. The form is journaled with the edit.
+
+    0.9.8: ``shared_base`` is set for a playlist that other albums of the same whole-library
+    Rename change too: the size and SHA-256 of the playlist as that Rename's preview read it.
+    The edit holds only this album's entries. Its Undo puts back only these entries when the
+    other albums of that Rename (their edits name the same playlist and base) have changed
+    theirs since; nothing else may differ. It is journaled."""
 
     library_root: Path
     original: NfoFileSnapshot
@@ -176,8 +182,20 @@ class PlaylistEdit:
     updated_sha256: str
     entries: tuple[PlaylistEntryChange, ...]
     kodi: KodiPlaylistForm | None = None
+    shared_base: tuple[int, str] | None = None
 
     def __post_init__(self) -> None:
+        base = self.shared_base
+        if base is not None and (
+            not isinstance(base, tuple)
+            or len(base) != 2
+            or type(base[0]) is not int
+            or not 0 <= base[0] <= MAX_PLAYLIST_BYTES
+            or not isinstance(base[1], str)
+            or re.fullmatch(r"[0-9a-f]{64}", base[1]) is None
+            or any(entry.after is None for entry in self.entries)
+        ):
+            raise ValueError("The shared playlist edit is outside its exact bounded scope.")
         if self.kodi is not None and (
             not isinstance(self.kodi, KodiPlaylistForm)
             or self.path.parent != self.library_root
@@ -222,6 +240,12 @@ class PlaylistEdit:
     def path(self) -> Path:
         return self.original.identity.path
 
+    @property
+    def shared(self) -> bool:
+        """0.9.8: other albums of the same whole-library Rename change this playlist too."""
+
+        return self.shared_base is not None
+
     def source_key(self, entry: PlaylistEntryChange) -> str | None:
         """The path key of the file ``entry`` named before the change, in the edit's form."""
 
@@ -245,17 +269,25 @@ class PlaylistEdit:
         }
         if self.kodi is not None:
             document["kodi"] = self.kodi.document()
+        # 0.9.8: only when set, so every earlier journal reads and hashes as before.
+        if self.shared_base is not None:
+            size, sha256 = self.shared_base
+            document["shared"] = {"size": size, "sha256": sha256}
         return document
 
     @classmethod
     def from_document(cls, value: object) -> PlaylistEdit:
         keys = {"library_root", "original", "updated_size", "updated_sha256", "entries"}
-        if isinstance(value, dict) and "kodi" in value:
-            keys.add("kodi")
+        if isinstance(value, dict):
+            keys.update(key for key in ("kodi", "shared") if key in value)
         fields = _require_exact_dict(value, keys)
         entries = fields["entries"]
         if not isinstance(entries, list) or len(entries) > _MAX_REPLACEMENTS:
             raise ValueError("Invalid playlist edit entries.")
+        base = None
+        if "shared" in fields:
+            shared = _require_exact_dict(fields["shared"], {"size", "sha256"})
+            base = _require_int(shared["size"]), _require_text(shared["sha256"])
         return cls(
             library_root=Path(_require_text(fields["library_root"])),
             original=NfoFileSnapshot.from_document(fields["original"]),
@@ -263,6 +295,7 @@ class PlaylistEdit:
             updated_sha256=_require_text(fields["updated_sha256"]),
             entries=tuple(_entry_from_document(entry) for entry in entries),
             kodi=KodiPlaylistForm.from_document(fields["kodi"]) if "kodi" in fields else None,
+            shared_base=base,
         )
 
 
@@ -565,6 +598,7 @@ def plan_playlist_review(
     cancelled: Callable[[], bool] | None = None,
     progress: Callable[[int], None] | None = None,
     search: PlaylistSearch | None = None,
+    limit_edits: bool = True,
 ) -> PlaylistReview:
     """Read the exact edits and report what cannot be reviewed or safely updated.
 
@@ -581,6 +615,10 @@ def plan_playlist_review(
     (``application/kodi_playlists``), read in Kodi's path form; a device whose files weren't
     checked gets a plain line in ``notes``, and so does a smart playlist whose rules name a
     changed file.
+
+    0.9.8: ``limit_edits`` false lifts the limit of :data:`MAX_PLAYLIST_EDITS` playlists. A
+    whole-library Rename reviews every album at once and gives each album its own edits, so the
+    limit of one Rename applies to each album there.
     """
     problems: list[PlaylistProblem] = []
     notes: list[PlaylistProblem] = []
@@ -592,6 +630,7 @@ def plan_playlist_review(
         progress=progress,
         search=search,
         notes=notes,
+        limit_edits=limit_edits,
     )
     return PlaylistReview(edits, tuple(problems), tuple(notes))
 
@@ -605,6 +644,7 @@ def _plan_playlist_edits(
     progress: Callable[[int], None] | None = None,
     search: PlaylistSearch | None = None,
     notes: list[PlaylistProblem] | None = None,
+    limit_edits: bool = True,
 ) -> tuple[PlaylistEdit, ...]:
     if not changes:
         return ()
@@ -623,7 +663,7 @@ def _plan_playlist_edits(
         for library_root, path in paths
         if _normalized(path) not in kodi_keys
     )
-    return _planned_from(itertools.chain(kodi, library), changes, problems)
+    return _planned_from(itertools.chain(kodi, library), changes, problems, limit_edits=limit_edits)
 
 
 def plan_listed_playlists(
@@ -672,6 +712,8 @@ def _planned_from(
     paths: Iterable[tuple[Path, Path, KodiPlaylistForm | None]],
     changes: Mapping[Path, Path | None],
     problems: list[PlaylistProblem] | None,
+    *,
+    limit_edits: bool = True,
 ) -> tuple[PlaylistEdit, ...]:
     """The exact edits of ``paths`` (library root, playlist, Kodi's form or None) for
     ``changes``, within the read limits."""
@@ -722,7 +764,7 @@ def _planned_from(
             )
             if edit is None:
                 continue
-            if len(planned) >= MAX_PLAYLIST_EDITS:
+            if limit_edits and len(planned) >= MAX_PLAYLIST_EDITS:
                 raise PlaylistFormatError("The limit on playlist file changes was reached.")
             planned.append(edit)
         except PlaylistFormatError as exc:

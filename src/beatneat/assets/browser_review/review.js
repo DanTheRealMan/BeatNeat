@@ -838,6 +838,8 @@
     if (row.cover) { card.appendChild(el("p", null, row.cover)); }
     if (row.song_artists_note) { card.appendChild(el("p", null, row.song_artists_note)); }
     if (row.conductor_note) { card.appendChild(el("p", null, row.conductor_note)); }
+    if (row.orchestra_note) { card.appendChild(el("p", null, row.orchestra_note)); }
+    if (row.soloists_note) { card.appendChild(el("p", null, row.soloists_note)); }
     if (row.sort_names_note) { card.appendChild(el("p", null, row.sort_names_note)); }
     (row.repairs || []).forEach(function (text) { card.appendChild(el("p", null, text)); });
     row.playlists.forEach(function (playlist) {

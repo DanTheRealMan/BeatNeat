@@ -226,6 +226,8 @@ class _PlaylistStatus(QLabel):
     """The first list response can retire its own notice only."""
 
     _loading = False
+    # 0.9.8: a line about how the page opened that its first list response shows again.
+    notice = ""
 
     def setText(self, text: str, /) -> None:
         self._loading = False
@@ -244,6 +246,9 @@ class _PlaylistStatus(QLabel):
             self.clear()
             if targets_unavailable:
                 self.setText(words.RECIPE_EDITOR_UNAVAILABLE())
+            elif self.notice:
+                self.setText(self.notice)
+            self.notice = ""
 
 
 class PlexPlaylistsDialog(QDialog):
@@ -302,6 +307,8 @@ class PlexPlaylistsDialog(QDialog):
         self._showing_change = False
         self._empty_orders: dict[str, QLabel] = {}
         self._order_cards: dict[str, QWidget] = {}
+        # 0.9.8: each order's heading (a new playlist's order is not its "Current order").
+        self._order_headings: dict[str, QLabel] = {}
         self._recipe_cancel = Event()
         self._recipe_can_cancel = Event()
         self._closing = Event()
@@ -701,6 +708,13 @@ class PlexPlaylistsDialog(QDialog):
         self.status.clear()
         self._refresh()
 
+    def show_notice(self, text: str) -> None:
+        """0.9.8: say how the page opened (more tracks were selected than a playlist of selected
+        tracks takes). The line stays past the page's first read."""
+
+        self.status.notice = text
+        self.status.setText(text)
+
     def _label(self, text: str) -> QLabel:
         label = QLabel(text, self)
         label.setWordWrap(True)
@@ -799,6 +813,7 @@ class PlexPlaylistsDialog(QDialog):
         column.setContentsMargins(0, 0, 0, 0)
         heading = self._label(title)
         heading.setProperty("typeStyle", "heading")
+        self._order_headings[role] = heading
         column.addWidget(heading)
         columns = _PLAYLIST_COLUMNS + _MEASUREMENT_COLUMNS
         table = QTableWidget(0, len(columns), self)
@@ -1018,6 +1033,7 @@ class PlexPlaylistsDialog(QDialog):
         self._updating = False
         self._dirty = False
         self._clear_preview()
+        self._select_recipe_change()
 
     def _new_recipe(self) -> None:
         if self.recipe.currentIndex() < 0:
@@ -1612,6 +1628,9 @@ class PlexPlaylistsDialog(QDialog):
                     else words.M3U_REMOVED()
                 )
             if phase == "save":
+                # 0.9.8: Save kept what the preview showed: the saved recipe is previewed again
+                # at once (now it can be applied), instead of an emptied comparison.
+                previewed = bool(self._preview)
                 self._recipes[result["recipe_id"]] = result
                 self.recipe.blockSignals(True)
                 index = self.recipe.findData(result["recipe_id"])
@@ -1624,11 +1643,16 @@ class PlexPlaylistsDialog(QDialog):
                 self.recipe.setCurrentIndex(index)
                 self.recipe.blockSignals(False)
                 self._choose()
+                if previewed:
+                    QTimer.singleShot(0, self, self._make_preview)
             else:
                 change_id = result.get("change_id")
                 if phase == "execute" and isinstance(change_id, str):
                     title = str(self._preview.get("name") or words.RECIPE_EDITOR_CONFIRMED())
-                    item: Document = {"id": change_id, "started": {"title": title}}
+                    item: Document = {
+                        "id": change_id,
+                        "started": {"title": title, "recipe_id": self._preview.get("recipe_id")},
+                    }
                     if m3u_applied:
                         item["started"]["source"] = "m3u"
                     if file_path := result.get("file_path"):
@@ -1683,8 +1707,6 @@ class PlexPlaylistsDialog(QDialog):
                     else words.RECIPE_EDITOR_RECOVER()
                 )
                 self.changes.addItem(f"{item['started']['title']} · {state}", item)
-        if self.changes.count():
-            self.changes.setCurrentIndex(0)
         self.recipe.setCurrentIndex(self.recipe.findData(old) if old else -1)
         self.recipe.setVisible(bool(self._recipes))
         self._updating = False
@@ -1694,6 +1716,38 @@ class PlexPlaylistsDialog(QDialog):
         if m3u:
             self.source.setCurrentIndex(self.source.findData("m3u"))
         self._showing_change = showing_change
+        self._select_recipe_change()
+
+    def _select_recipe_change(self) -> None:
+        """0.9.8: Undo change… acts on the history's current change. By default that is the
+        newest change of the recipe shown (of an M3U import: the newest import), never another
+        playlist's newest finished change; without one, an unfinished change (it waits for Undo
+        or Keep), else nothing. Another change is chosen in the history list, where its playlist
+        is named."""
+
+        recipe_id = self.recipe.currentData()
+        # 0.9.8 (review): a list with changes never says that there are none.
+        self.changes.setPlaceholderText(
+            (
+                words.RECIPE_EDITOR_CHOOSE_UNDO
+                if self.changes.count()
+                else words.RECIPE_EDITOR_NO_UNDO
+            )()
+        )
+        unfinished = -1
+        for index in range(self.changes.count()):
+            item = self.changes.itemData(index) or {}
+            started = item.get("started", {})
+            if (self._from_m3u and started.get("source") == "m3u") or (
+                recipe_id and started.get("recipe_id") == recipe_id
+            ):
+                self.changes.setCurrentIndex(index)
+                return
+            if unfinished < 0 and item.get("state") != "EDITED":
+                unfinished = index
+        # 0.9.8 (review): an unfinished change waits here for Undo or Keep (the guide sends
+        # people here to settle it): it is chosen, and the list names its playlist.
+        self.changes.setCurrentIndex(unfinished)
 
     def _show_preview(self, result: Document) -> None:
         self._preview = result
@@ -1832,6 +1886,13 @@ class PlexPlaylistsDialog(QDialog):
             self.status.setText(words.RECIPE_EDITOR_UNSAVED_PREVIEW())
 
     def _layout_orders(self) -> None:
+        # 0.9.8: a new playlist has no current order: its first table shows the order it gets.
+        creating = self.target.currentData() is None
+        heading = (words.RECIPE_EDITOR_PROPOSED if creating else words.RECIPE_EDITOR_CURRENT)()
+        before = self._order_headings.get("before")
+        if before is not None:
+            before.setText(heading)
+            self.before.setAccessibleName(heading)
         measured = self._preview.get("order_summary") is not None
         measured_table = self.before if self.target.currentData() is None else self.after
         for table in (self.before, self.after):

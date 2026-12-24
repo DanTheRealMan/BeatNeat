@@ -40,7 +40,7 @@ def test_the_setting_lives_everywhere() -> None:
     assert UserSettings().duration_header_handling == "repair"
     with pytest.raises(ValueError):
         UserSettings.model_validate({"duration_header_handling": "trim"})
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v113"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
     assert set(V08XD_PROFILE_FIELDS) == {"duration_header_handling"}
     details = SETTING_DETAILS["duration_header_handling"]
     assert details.option_values() == {"repair", "write_as_is", "skip"}
@@ -103,6 +103,7 @@ def test_v76_profiles_predate_it(tmp_path: Path) -> None:
         | _settings_profile.V0940_PROFILE_FIELDS
         | _settings_profile.V0950_PROFILE_FIELDS
         | _settings_profile.V0960_PROFILE_FIELDS
+        | _settings_profile.V0980_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["settings"]["duplicate_copies_analysis_workers"] = 3

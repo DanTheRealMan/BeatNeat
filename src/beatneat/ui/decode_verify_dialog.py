@@ -828,7 +828,11 @@ class DecodeVerifyDialog(QDialog):
     def _mode_changed(self) -> None:
         self.since.setVisible(self.mode.currentData() == "not_verified_since")
         self.workers.setVisible(self.mode.currentData() == "stream_only")
-        # Choosing other files starts over at the first step.
+        # Choosing other files starts over at the first step; the last run's summary is about
+        # other files (0.9.8: it stayed).
+        if self._finished:
+            self.status_label.setText("")
+            self.status_label.setToolTip("")
         self._finished = False
         self._update_buttons()
 
@@ -1255,10 +1259,13 @@ class DecodeVerifyDialog(QDialog):
     def _update_buttons(self) -> None:
         busy = self._runner.busy
         running = self.running
-        step = STEP_RUN if running else STEP_RESULTS if self._finished else STEP_CHOOSE
+        paused_run = self._paused_run is not None
+        # 0.9.8: a paused check is still on Run (it showed Results).
+        step = (
+            STEP_RUN if running or paused_run else STEP_RESULTS if self._finished else STEP_CHOOSE
+        )
         if step != self.steps.current:
             self.steps.set_current(step)
-        paused_run = self._paused_run is not None
         ready = not busy and not paused_run
         stopping = self._token is not None and self._token.stopped
         pausing = running and self._verify_on_server and self.paused

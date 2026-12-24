@@ -123,6 +123,8 @@ class BackupCompareTool:
 
     key = "backup_compare"
     name = "Compare with backup copies"
+    # 0.9.8: a restore has no Undo of its own: no Undo step on the step rail.
+    has_undo = False
     description = words.TOOL_META_BACKUP_INTRO.text
     help_topic = "tool-backup-compare"
     columns = (
@@ -344,6 +346,9 @@ class BackupCompareTool:
                 words.TOOL_META_UNCHANGED_BACKUPS(),
             ),
             confirm_label=words.TOOL_META_RESTORE_TITLE(n=count),
+            # 0.9.8: in view, as the page shows no Undo step for it.
+            reversibility=words.TOOL_META_RESTORE_NO_UNDO(),
+            no_undo=True,
         )
         return PreviewOutcome(
             spec,
@@ -383,7 +388,7 @@ class BackupCompareTool:
 
     def undo(self, service: Any, operation_id: str) -> str:
         del service, operation_id
-        return "A restore has no Undo of its own; the restored files are Library files again."
+        return words.TOOL_META_RESTORE_NO_UNDO()
 
     def undo_spec(self, outcome: ApplyOutcome) -> WriteConfirmationSpec:
         return WriteConfirmationSpec(

@@ -2432,7 +2432,12 @@ class ScanJobRepository:
 # 0.8.61: providers whose provider-cache rows are records, not cached answers: the check stamps
 # of Check matched tracks against MusicBrainz (when each match was checked, MusicBrainz's data
 # for the next check and the values offered). No cache prune removes them.
-PRUNE_EXEMPT_PROVIDERS: Final = frozenset({RECHECK_PROVIDER})
+# 0.9.8: "artist-alphabet" holds artist names in your own alphabet: the files a conversion wrote
+# and the library's evidence (``db/artist_alphabet.LIBRARY_PROVIDER``), records too.
+PRUNE_EXEMPT_PROVIDERS: Final = frozenset({RECHECK_PROVIDER, "artist-alphabet"})
+# 0.9.8: saved MusicBrainz artist aliases stay in effect past their cache days (artist names in
+# your own alphabet; a lookup refreshes them), so no prune deletes them: (provider, key prefix).
+PRUNE_KEPT_KEYS: Final = (("musicbrainz", "artist-aliases:v1:"),)
 
 
 class ProviderCacheRepository:
@@ -2562,7 +2567,7 @@ class ProviderCacheRepository:
         MusicBrainz lookups by a fixed id keep their own, longer retention).
 
         The rows of :data:`PRUNE_EXEMPT_PROVIDERS` are records, not cached answers: never
-        deleted here (0.8.61).
+        deleted here (0.8.61); nor are the answers :data:`PRUNE_KEPT_KEYS` names (0.9.8).
         """
 
         timestamp = _as_utc(cutoff)
@@ -2571,6 +2576,15 @@ class ProviderCacheRepository:
         condition = and_(
             ProviderCacheEntryModel.retrieved_at < timestamp,
             ProviderCacheEntryModel.provider.not_in(sorted(PRUNE_EXEMPT_PROVIDERS)),
+            *(
+                not_(
+                    and_(
+                        ProviderCacheEntryModel.provider == provider,
+                        ProviderCacheEntryModel.cache_key.startswith(prefix, autoescape=True),
+                    )
+                )
+                for provider, prefix in PRUNE_KEPT_KEYS
+            ),
         )
         if keep is not None:
             provider, prefixes, keep_cutoff = keep

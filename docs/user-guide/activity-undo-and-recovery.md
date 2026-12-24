@@ -10,7 +10,9 @@ The record alone cannot authorize a write. Recovery tools explain interrupted wr
 and finish them when safe.
 
 [Rename whole library](review-and-apply.md#renaming-files-and-the-naming-patterns) has
-its own copy choice, even with full backups. Undo works one album at a time. If the
+its own copy choice, even with full backups. Undo works one album at a time. In a
+playlist other albums share, it puts back only that album's lines. It refuses if
+anything else in that playlist changed since. If the
 preview shows a move without a copy, Undo needs the unchanged song at its new path.
 The diagram below covers changes that make a backup.
 

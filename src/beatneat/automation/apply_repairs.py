@@ -700,6 +700,13 @@ def _plan_step(
             "from Tools > FLAC repair if that loss is acceptable, then apply again."
         )
     method = str(plan.get("method"))
+    if _audio_unproven(plan):
+        return None, (
+            "FLAC repair would encode this file again, but its audio does not match the checksum "
+            "stored in the file (or it has none), so some of the audio may already be damaged. It "
+            "is not run automatically. Listen to the file or compare it with a backup, run the "
+            "repair yourself from Tools > FLAC repair if it sounds right, then apply again."
+        )
     text = (
         "Repair: fix the FLAC metadata chain (every frame and tag kept)"
         if method == "metadata_block_repair"
@@ -719,6 +726,13 @@ def _plan_step(
         ),
         None,
     )
+
+
+def _audio_unproven(plan: Mapping[str, Any]) -> bool:
+    """A FLAC to encode again whose audio is not proven by its stored checksum. One damaged byte
+    can decode to wrong samples in the right number, and the new file's checksum would hide it."""
+
+    return plan.get("method") == "re_encode" and not plan.get("streaminfo_md5_matches")
 
 
 def _not_ready(kind: RepairKind, item: Mapping[str, Any]) -> str:
@@ -1509,6 +1523,7 @@ def _run_lossless(
         decode = (item.get("facts") or {}).get("decode") or {}
         if (
             int(plan.get("dropped_samples") or 0)
+            or _audio_unproven(plan)
             or plan.get("method") != step.plan.get("method")
             or decode.get("sha256") != step.plan.get("decode_sha256")
         ):

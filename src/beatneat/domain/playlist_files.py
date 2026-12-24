@@ -12,7 +12,7 @@ import locale
 import os
 import re
 from codecs import BOM_UTF8, BOM_UTF16_BE, BOM_UTF16_LE
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Protocol
@@ -71,6 +71,12 @@ def playlist_entry_source_key(
 ) -> str | None:
     before = _entry_path(playlist, entry.before, form)
     return None if before is None else _path_key(before)
+
+
+def playlist_path_key(path: Path) -> str:
+    """0.9.8: how an entry's file and a changed file are compared (the key of
+    :func:`playlist_entry_source_key`)."""
+    return _path_key(path)
 
 
 def playlist_entry_matches_change(
@@ -201,6 +207,71 @@ def rewrite_playlist(
         raise PlaylistFormatError(
             "The new path cannot use the existing playlist encoding."
         ) from exc
+
+
+def replace_playlist_lines(
+    playlist: Path, data: bytes, lines: Mapping[int, tuple[Collection[str], str]]
+) -> bytes:
+    """0.9.8: ``data`` with numbered lines replaced (one-based, as :class:`PlaylistEntryChange`
+    counts them). Each line's text must be one of the texts given for it, and it becomes the
+    new text. The line endings, the encoding, a byte-order mark and every other byte stay."""
+
+    bom, encoding, records = _records(playlist, data)
+    rewritten = [line + ending for line, ending in records]
+    for number, (allowed, text) in lines.items():
+        if not 1 <= number <= len(records) or records[number - 1][0] not in allowed:
+            raise PlaylistFormatError("A playlist entry is no longer as BeatNeat read it.")
+        rewritten[number - 1] = text + records[number - 1][1]
+    return _encoded(bom, encoding, "".join(rewritten))
+
+
+def split_playlist_lines(
+    playlist: Path, data: bytes, groups: Iterable[Mapping[int, tuple[str, str]]]
+) -> Iterator[bytes]:
+    """0.9.8: ``data`` once for each group of line changes (line: before, after), with only
+    that group's lines changed, one version at a time. The playlist is read once, however many
+    groups there are, and only one version is held at a time."""
+
+    bom, encoding, records = _records(playlist, data)
+    encoded = [bom, *((line + ending).encode(encoding) for line, ending in records)]
+    if b"".join(encoded) != data:
+        raise PlaylistFormatError("The existing playlist bytes cannot be preserved.")
+    for group in groups:
+        parts = list(encoded)
+        for number, (before, after) in group.items():
+            if not 1 <= number <= len(records) or records[number - 1][0] != before:
+                raise PlaylistFormatError("A playlist entry is no longer as BeatNeat read it.")
+            parts[number] = _encoded(b"", encoding, after + records[number - 1][1])
+        yield b"".join(parts)
+
+
+def _records(playlist: Path, data: bytes) -> tuple[bytes, str, list[tuple[str, str]]]:
+    """The playlist's byte-order mark, encoding and lines, read as :func:`rewrite_playlist`
+    reads them."""
+
+    decoded = _decode(playlist, data)
+    if decoded is None or "\x00" in decoded[2]:
+        raise PlaylistFormatError("The playlist needs a supported text encoding.")
+    bom, encoding, text = decoded
+    if text.encode(encoding) != data[len(bom) :]:
+        raise PlaylistFormatError("The existing playlist bytes cannot be preserved.")
+    return (
+        bom,
+        encoding,
+        [(line, ending) for line, ending in _RECORD.findall(text) if line or ending],
+    )
+
+
+def _encoded(bom: bytes, encoding: str, text: str) -> bytes:
+    try:
+        updated = text.encode(encoding)
+    except UnicodeEncodeError as exc:
+        raise PlaylistFormatError(
+            "The new path cannot use the existing playlist encoding."
+        ) from exc
+    if updated.decode(encoding) != text:
+        raise PlaylistFormatError("The new path cannot use the existing playlist encoding.")
+    return bom + updated
 
 
 def relocate_playlist(playlist: Path, data: bytes, target: Path, *, folder: Path) -> bytes:

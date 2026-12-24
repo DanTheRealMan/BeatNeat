@@ -60,6 +60,7 @@ from PySide6.QtWidgets import (
 
 from beatneat.messages import viewing_draft
 from beatneat.ui import review_messages as words
+from beatneat.ui.action_availability import set_action_blocker
 from beatneat.ui.operation_run_job import OperationRunJob, ServerFactory
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.tool_catalog import tool_steps
@@ -118,9 +119,9 @@ def _read_line(job: OperationRunJob) -> str:
     if detail == words.COVERS_FACTS_WRITING.text:
         display = words.COVERS_FACTS_WRITING()
     elif type(total) is int and total >= 0:
-        if detail == f"Reading the cover facts of {total:,} {'file' if total == 1 else 'files'}.":
+        if detail == f"Reading the cover facts of {total:,} {'track' if total == 1 else 'tracks'}.":
             display = words.COVERS_FACTS_BEGIN(n=total)
-        elif type(done) is int and detail == f"Read {done:,} of {total:,} files.":
+        elif type(done) is int and detail == f"Read {done:,} of {total:,} tracks.":
             display = words.COVERS_FACTS_READ(done=done, total=total)
     return f"{display} · {line}"
 
@@ -370,7 +371,22 @@ class CoverFactsDialog(QDialog):
             self.steps.set_current(step)
         controls = self._controls()
         pending = self._job.command_pending
-        self.start_button.setEnabled(not running and not self._closed)
+        missing = None
+        if self._coverage:
+            missing = int(self._coverage.get("tracks_without_facts") or 0)
+        # 0.9.8: Start is off while a read runs, while one is paused (its Continue goes on; two
+        # ways to continue were offered) and when every track has cover facts.
+        set_action_blocker(
+            self.start_button,
+            words.COVERS_FACTS_WAIT()
+            if running
+            else words.COVERS_FACTS_PAUSED()
+            if paused
+            else words.COVERS_FACTS_ALREADY()
+            if missing == 0
+            else "",
+            enabled=not self._closed,
+        )
         if paused:
             self.pause_button.setText(words.TOOL_RUN_CONTINUE())
             self.pause_button.setEnabled(not pending and bool(controls.get("resume")))
@@ -378,12 +394,14 @@ class CoverFactsDialog(QDialog):
             self.pause_button.setText(words.TOOL_RUN_PAUSE())
             self.pause_button.setEnabled(running and not pending and bool(controls.get("pause")))
         self.cancel_button.setEnabled(not pending and bool(controls.get("cancel")))
-        missing = None
-        if self._coverage:
-            missing = int(self._coverage.get("tracks_without_facts") or 0)
         if running:
             self.start_button.setText(words.COVERS_FACTS_READING())
-        elif missing and self._coverage and int(self._coverage.get("tracks_with_facts") or 0):
+        elif (
+            missing
+            and not paused
+            and self._coverage
+            and int(self._coverage.get("tracks_with_facts") or 0)
+        ):
             self.start_button.setText(words.COVERS_FACTS_REST(n=missing))
         else:
             self.start_button.setText(words.TOOLS_CATALOG_COVER_FACTS_NAME())

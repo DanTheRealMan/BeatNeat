@@ -143,9 +143,15 @@ _INVOKE: Final = frozenset(
         "library.tags.names.preview",
         "library.tags.import.preview",
         "library.tags.apply",
+        # 0.9.8: Paste a track list and Copy album details.
+        "library.tags.track_list.preview",
+        "library.tags.album_details.preview",
+        "library.tags.album_details.execute",
         "review.letters.preview",
         "review.letters.execute",
         "library.conductor_research.run",
+        # 0.9.8: names in your alphabet: the count, then the confirmed lookup.
+        "library.artist_names.alphabet_lookup.run",
         "library.tags.release.preview",
         "library.tags.batch.preview",
         "library.tags.batch.items",
@@ -202,6 +208,7 @@ _LONG_PLEX_REPEAT_CALLS: Final = frozenset(
     }
 )
 
+_ALPHABET_LOOKUP: Final = "library.artist_names.alphabet_lookup.run"
 _SUBMIT_RUNS: Final = frozenset(
     {
         "media_servers.kodi.album_covers.scan",
@@ -214,6 +221,7 @@ _SUBMIT_RUNS: Final = frozenset(
         "library.tempo_key.batch.execute",
         "library.mood.batch.measure",
         "library.conductor_research.run",
+        "library.artist_names.alphabet_lookup.run",
         "library.tags.release.preview",
         "library.tags.batch.preview",
         "library.tags.batch.apply",
@@ -251,6 +259,17 @@ class ToolServerService:
         if operation not in _INVOKE:
             raise DesktopServerUnavailable(server_read_only_reason("run this action"))
         if operation in {"review.letters.preview", "library.conductor_research.run"}:
+            return self._server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
+        if operation == _ALPHABET_LOOKUP:
+            # 0.9.8: the confirmed lookup runs on the server that holds writing, with progress
+            # and Stop; the count is one long call.
+            if arguments.get("confirmation_id") and controls is not None:
+                return self._server.run_operation(
+                    operation,
+                    arguments,
+                    progress=controls.progress,
+                    control=lambda: server_control(controls.is_cancelled),
+                )
             return self._server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
         if operation == "review.letters.execute":
             receipt = self._server.run_operation(

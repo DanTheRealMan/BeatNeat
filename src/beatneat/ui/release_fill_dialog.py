@@ -37,6 +37,12 @@ from beatneat.automation.conductor_research import OPERATION as RESEARCH
 from beatneat.automation.release_fill import PREVIEW
 from beatneat.automation.tag_editor_batches import TAG_BATCH_APPLY, TAG_BATCH_ITEMS
 from beatneat.ui import review_messages as words
+from beatneat.ui.classical_credits import (
+    credit_label,
+    credit_note,
+    credit_reason,
+    recorded_credit,
+)
 from beatneat.ui.conductor import conductor_note, conductor_reason, recorded_conductor
 from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.page_controls import PageControls
@@ -68,18 +74,26 @@ def _can_continue(run: Document) -> bool:
     )
 
 
-def _fields(*, artists: bool = True, conductor: bool = True) -> dict[str, str]:
+_CREDITS = ("orchestra", "soloists")
+
+
+def _fields(
+    *, artists: bool = True, conductor: bool = True, credits: Iterable[str] = _CREDITS
+) -> dict[str, str]:
     return {
         "disc_title": words.FIELD_WRITTEN_DISC_TITLE(),
         "artist_sort": words.FIELD_ARTIST_SORT(),
         "album_artist_sort": words.FIELD_ALBUM_ARTIST_SORT(),
         **({"song_artists": words.FIELD_SONG_ARTISTS()} if artists else {}),
         **({"conductor": words.FIELD_CONDUCTOR()} if conductor else {}),
+        **{role: credit_label(role) for role in _CREDITS if role in credits},
     }
 
 
 def _after(change: Document) -> str:
     values = change["after"]
+    if change["field"] in _CREDITS:
+        return "; ".join(str(value) for value in values)
     return artist_list(values) if change["field"] == "song_artists" else str(values[0])
 
 
@@ -129,6 +143,35 @@ def _conductor_counts(report: Document) -> str:
     return "\n".join(lines)
 
 
+def _credit_counts(report: Document) -> str:
+    """The orchestra and soloist totals for the whole preview, beside the conductor's."""
+    lines = []
+    for role, key in (("orchestra", "orchestra_counts"), ("soloists", "soloist_counts")):
+        counts = report.get(key)
+        if not counts:
+            continue
+        lines.append(
+            words.FILL_CREDIT_COUNTS(
+                credit=credit_label(role),
+                ready=counts["ready"],
+                research=counts["needs_research"],
+                # Not on the recording: no soloist, or a song that is not classical.
+                unknown=counts["unknown"] + counts.get("not_classical", 0),
+                present=counts["present"],
+                conflict=counts["conflict"],
+                unsupported=counts["unsupported"] + counts.get("id3v23", 0),
+                excluded=counts["excluded"],
+            )
+        )
+        if counts.get("retired"):
+            lines.append(words.CONDUCTOR_RETIRED_SONGS(n=counts["retired"]))
+    return "\n".join(lines)
+
+
+def _all_counts(report: Document) -> str:
+    return "\n".join(text for text in (_conductor_counts(report), _credit_counts(report)) if text)
+
+
 def _notes(item: Document, *, detailed: bool = False) -> str:
     labels = _fields()
     translations = {
@@ -149,6 +192,11 @@ def _notes(item: Document, *, detailed: bool = False) -> str:
                 notes.append(conductor_note(plan))
                 continue
             reason = conductor_reason(plan)
+        if key in _CREDITS and (credit := recorded_credit(item.get(key))):
+            if detailed:
+                notes.append(credit_note(credit))
+                continue
+            reason = credit_reason(credit)
         notes.append(f"{labels[key]} — {reason}" if key in labels else reason)
     return " · ".join(notes) or str(item.get("reason") or "")
 
@@ -159,6 +207,8 @@ def _change_tooltip(row: Document, field: str) -> str:
         parts.append(_artist_detail(row))
     elif field == "conductor" and (plan := recorded_conductor(row.get("conductor"))):
         parts.append(conductor_note(plan))
+    elif field in _CREDITS and (credit := recorded_credit(row.get(field))):
+        parts.append(credit_note(credit))
     return "\n".join(parts)
 
 
@@ -187,6 +237,7 @@ class ReleaseFillDialog(QDialog):
         sorts: bool,
         artists: bool = False,
         conductor: bool = False,
+        credits: tuple[str, ...] = (),
         confirm: Callable[[QWidget, WriteConfirmationSpec], bool] = confirm_write,
         write_blocker: Callable[[Sequence[Path]], str | None] = lambda _: None,
         parent: QWidget | None = None,
@@ -200,8 +251,11 @@ class ReleaseFillDialog(QDialog):
         self._track_source = track_source
         self._selected = selected_count
         self._artists = artists
-        self._conductor = conductor
-        self._enabled = disc or sorts or artists or conductor
+        # The only-manual choice and research cover every recording credit.
+        self._conductor = conductor or bool(credits)
+        self._shows_conductor = conductor
+        self._credits = tuple(role for role in _CREDITS if role in credits)
+        self._enabled = disc or sorts or artists or conductor or bool(credits)
         self._confirm = confirm
         self._blocker = write_blocker
         self._runner = TaskRunner(self)
@@ -228,8 +282,15 @@ class ReleaseFillDialog(QDialog):
         layout.addWidget(title)
         fields = [
             label
-            for key, label in _fields(artists=artists, conductor=conductor).items()
-            if {"disc_title": disc, "song_artists": artists, "conductor": conductor}.get(key, sorts)
+            for key, label in _fields(
+                artists=artists, conductor=conductor, credits=self._credits
+            ).items()
+            if {
+                "disc_title": disc,
+                "song_artists": artists,
+                "conductor": conductor,
+                **{role: True for role in self._credits},
+            }.get(key, sorts)
         ]
         self.intro = _label(
             words.FILL_INTRO() + "\n" + " · ".join(fields) if self._enabled else words.FILL_OFF()
@@ -245,7 +306,7 @@ class ReleaseFillDialog(QDialog):
         self.research.setAccessibleName(words.FILL_RESEARCH_ACTION())
         self.research.setMinimumHeight(24)
         self.research.setAutoDefault(False)
-        if conductor:
+        if self._conductor:
             options = QHBoxLayout()
             options.addWidget(self.only_manual)
             options.addWidget(_label(words.FILL_CONDUCTOR_SCOPE()), 1)
@@ -445,7 +506,11 @@ class ReleaseFillDialog(QDialog):
         self._rows.replace(
             (
                 words.WHY_SONG(),
-                *_fields(artists=self._artists, conductor=self._conductor).values(),
+                *_fields(
+                    artists=self._artists,
+                    conductor=self._shows_conductor,
+                    credits=self._credits,
+                ).values(),
                 words.FILL_NOTES(),
             ),
             [],
@@ -777,7 +842,7 @@ class ReleaseFillDialog(QDialog):
                 )
             )
             self.status.setText(str(report.get("navidrome_wait_note") or ""))
-            counts = _conductor_counts(report)
+            counts = _all_counts(report)
             self.conductor_counts.setText(counts)
             self.conductor_counts.setVisible(bool(counts))
             if left := report.get("deferred_count"):
@@ -844,7 +909,12 @@ class ReleaseFillDialog(QDialog):
         fields = _fields(
             artists=self._artists
             or any("song_artists" in row or _artist_detail(row) for row in self._page),
-            conductor=self._conductor or any("conductor" in row for row in self._page),
+            conductor=self._shows_conductor or any("conductor" in row for row in self._page),
+            credits=tuple(
+                role
+                for role in _CREDITS
+                if role in self._credits or any(role in row for row in self._page)
+            ),
         )
         headers = (
             (words.WHY_SONG(), *fields.values(), words.FILL_NOTES())
@@ -899,7 +969,7 @@ class ReleaseFillDialog(QDialog):
         if warning := report.get("navidrome_wait_note"):
             problems.append(warning)
         summary = self.summary.text()
-        if counts := _conductor_counts(report):
+        if counts := _all_counts(report):
             summary += "\n" + counts
         if report.get("deferred_count"):
             summary += "\n" + self.limit_note.text()

@@ -13,7 +13,7 @@ den Albuminterpreten auswählt. Siehe [Regeln zur Albumauswahl](album-choice-rul
 '''
 
 [sections."recovery.intro"]
-source_sha256 = "fc4a44e31f2afb793abf5900c4be381f978286d57b18774e1f0017f82df02d0b"
+source_sha256 = "b2fa4498a0452d5b3b215c01a0d47708d5a4d97432a7bc9f3f0404f30297d149"
 approved = false
 text = '''
 # Aktivität, Rückgängig machen und Wiederherstellung
@@ -30,7 +30,9 @@ Schreibvorgänge unterbrochen wurden, und schließen sie ab, wenn das gefahrlos 
 
 Bei [Gesamte Bibliothek umbenennen](review-and-apply.md#renaming-files-and-the-naming-patterns)
 entscheiden Sie auch bei vollständiger Sicherung gesondert über die Kopien. Sie können
-den Vorgang für jedes Album einzeln rückgängig machen. Zeigt die Vorschau eine
+den Vorgang für jedes Album einzeln rückgängig machen. In einer Wiedergabeliste, die
+sich mehrere Alben teilen, stellt das nur die Zeilen dieses Albums wieder her. Hat sich
+seither etwas anderes in der Liste geändert, lehnt BeatNeat das ab. Zeigt die Vorschau eine
 Verschiebung ohne Kopie, muss der Titel dazu am neuen Pfad unverändert sein.
 Das folgende Diagramm zeigt Änderungen mit Sicherung.
 
@@ -1789,6 +1791,60 @@ Das funktioniert mit MP3, MP2, FLAC, Ogg Vorbis, Opus, M4A und MP4. Ob Sie nach 
 suchen können, hängt von Ihrem Player ab. Die Vollautomatik ergänzt nie einen Dirigenten.
 '''
 
+[sections."review.fill-missing-orchestra-and-soloists"]
+source_sha256 = "6ac107c8ac424a6ba55b78cb19940dae1ff569674c772ff50b57b64e8187ee7f"
+approved = false
+text = '''
+## Fehlendes Orchester und fehlende Solisten ergänzen
+
+Eine Aufnahme kann auch ihr Orchester und ihre Solisten nennen. Aktivieren Sie **Fehlendes Orchester ergänzen**
+oder **Fehlende Solisten ergänzen** neben **Fehlenden Dirigenten ergänzen** unter
+**Einstellungen > Tags und Namen > Composers and classical (Komponisten und klassische Musik) > Erweitert**. Beide
+Optionen sind anfangs aus. Jede funktioniert für sich.
+
+Es gelten die Regeln für den Dirigenten:
+
+- Beim Anwenden kann nur eine Aufnahme, die Sie selbst freigegeben haben, diese Angaben ergänzen. Für fertige Titel
+  nutzen Sie [Ergänzen in der Bibliothek](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists).
+- Beim Ergänzen zählt eine Freigabe von Full Auto nur, wenn der Fingerabdruck oder die Position auf der
+  Veröffentlichung die Aufnahme belegt. **Nur Titel, die ich selbst freigegeben habe** lässt diese Titel aus.
+- Vorhandene Werte bleiben erhalten. Full Auto lässt diese Felder unverändert.
+- **Dirigenten recherchieren** fragt das Orchester und die Solisten gleich mit ab.
+  Anwenden und Ergänzen stellen keine neuen Abfragen.
+- Jede Änderung hat die übliche Vorschau, Bestätigung, geprüfte Sicherung und Rückgängig.
+
+**Orchester.** BeatNeat verwendet das aufführende Orchester der freigegebenen Aufnahme oder ein
+Ensemble, das MusicBrainz als Orchester führt. Zwei Orchester, eine Teilaufführung, ein Medley
+oder ein Gastorchester müssen Sie in der Überprüfung kontrollieren.
+
+**Solisten.** Jede Person mit einem Instrument oder einer Stimmlage wird zum Beispiel als
+„Ana Vale (violin)“ oder „Ben Ode (soprano vocals)“ ergänzt. Chöre, Bands und andere
+Gruppen bleiben außen vor. Mehr als 32 Solisten müssen Sie in der Überprüfung kontrollieren.
+
+Solisten erhalten nur klassische Aufnahmen. Die gespeicherte Recherche muss für die Aufnahme
+einen Dirigenten oder ein Orchester nennen oder sie mit einem Werk eines klassischen Komponisten
+verknüpfen. BeatNeat kennt die bekannten; weitere tragen Sie unter **More composers
+(Weitere Komponisten)** ein. Bei Pop- und Rocksongs bleiben die Mitwirkenden aus diesen Tags heraus.
+
+Wo BeatNeat sie speichert:
+
+| Format | Orchester | Solisten |
+|---|---|---|
+| MP3 und MP2, ID3v2.4 | `TXXX:ORCHESTRA` | `TMCL` (Mitwirkende) |
+| MP3 und MP2, ID3v2.3 | `TXXX:ORCHESTRA` | Nicht ergänzt |
+| FLAC, Ogg Vorbis, Opus | `ORCHESTRA` | Ein `PERFORMER`-Wert pro Solist |
+| M4A und MP4 | `----:com.apple.iTunes:ORCHESTRA` | `----:com.apple.iTunes:PERFORMER` |
+
+Die Solisten folgen den Mitwirkenden-Angaben von MusicBrainz Picard. ID3v2.3 hat kein Feld für
+Mitwirkende. Seine Liste beteiligter Personen mischt Musiker mit Toningenieuren und Produzenten,
+deshalb bleiben die Tags dieser Dateien unverändert. Spätere Änderungen behalten ID3v2.4 bei, wenn
+eine Datei Mitwirkende enthält. Eine Angabe in einem anderen Feld, etwa `ENSEMBLE`, `TXXX:SOLOISTS`,
+`PERFORMER (orchestra)` oder `APEv2`, bleibt erhalten, und die Vorschau nennt das Feld.
+
+Player zeigen unterschiedlich viel an. BeatNeat hat noch nicht getestet, ob Plex, Jellyfin,
+Emby, Navidrome oder Kodi diese Angaben anzeigen oder danach suchen lassen.
+'''
+
 [sections."review.classical-works-and-movements"]
 source_sha256 = "0e04131b337e5a69e648c039867c76cdf2e7baab3212f825a870fb339f758fa2"
 approved = false
@@ -1823,7 +1879,7 @@ Die Bestätigung nennt die ausgelassenen Titel, deren Freigabe nicht mehr aktuel
 '''
 
 [sections."review.damaged-files-at-apply"]
-source_sha256 = "8c676593a61f0ddda44dd501332dc7f2f40492bceae5781c613cf407f9ed0971"
+source_sha256 = "c099ff16855605fd792158fb3de064ce945e4ed059ed60b661ded711bda98b88"
 approved = false
 parts = 2
 continued_list = false
@@ -1880,7 +1936,7 @@ text = '''
 '''
 
 [sections."review.write-a-cover"]
-source_sha256 = "93474f49e08f7eb14931c3220adf09e418f6f40a576f2857f56269a9949007f8"
+source_sha256 = "b37d6c14d00b640661fc2eb9f88166ad5589e5b32e9765c1c427a16fc090d2c1"
 approved = false
 text = '''
 ## Ein Cover schreiben
@@ -1888,10 +1944,10 @@ text = '''
 Wählen Sie **Werkzeuge > Cover schreiben** oder öffnen Sie das Werkzeug mit ausgewählten Titeln aus „Bibliothek“, „Prüfen“ oder „Alben“. Es prüft die Auswahl und übernimmt bereits geprüfte Cover, sofern vorhanden. Mit **Zurück** gelangen Sie zum Ausgangsbereich. Sie können bis zu 500 Titel auf einmal prüfen.
 
 1. **Prüfen.** Lassen Sie die aktuellen Frontcover einlesen. Eine MP3-Datei ohne Tags kann ihr erstes Cover erhalten. Ist eine Datei leer oder nicht lesbar, nennt die Zeile den Grund für das Überspringen. Sie können an den übrigen Titeln weiterarbeiten. Bei einem einzelnen Titel können Sie sein Album in die nächste Prüfung einbeziehen. Damit sich ein Cover für das ganze Album verwenden lässt, müssen Album und Albuminterpret bekannt sein. Deuten der Titel oder die Katalogkennung auf eine Zusammenstellung hin, können Sie das Cover nur für einzelne Titel verwenden.
-2. **Ergebnisse prüfen.** Vergleichen Sie **Jetzt** und **Neu**. Wählen Sie eine lokale Bilddatei, eine zugelassene HTTPS-Bildadresse, ein gespeichertes Bild oder einen Suchtreffer. Mit **Ersatzbild suchen** können Sie nach einem [Ersatzbild](identification-and-research.md#representative-covers-0786) suchen. Jedes Album wartet auf Ihre Auswahl. Sie können auch ein ausgewähltes Cover für alle Alben in der aktuellen Prüfung verwenden.
+2. **Ergebnisse prüfen.** Vergleichen Sie **Jetzt** und **Neu**. Wählen Sie eine lokale Bilddatei, eine zugelassene HTTPS-Bildadresse, ein gespeichertes Bild oder einen Suchtreffer. Mit **Ersatzbild suchen** können Sie nach einem [Ersatzbild](identification-and-research.md#representative-covers-0786) suchen. Jedes Album wartet auf Ihre Auswahl. Sie können auch ein ausgewähltes Cover für alle Alben in der aktuellen Prüfung verwenden. **Abbrechen** schließt das Quellenfenster, auch während einer Suche. Solange **Weitere Optionen** zugeklappt ist, zeigt seine Schaltfläche an, ob **Ordnerbild in voller Größe behalten** aktiviert ist.
 3. **Vorschau.** Bei exakten Übereinstimmungen und Titeln, die durch die Feldregel für Cover geschützt sind, bleibt das Kontrollkästchen leer. Auch ein größeres vorhandenes Cover ist standardmäßig nicht markiert. Markieren Sie die Zeile, wenn Sie das Ersetzen prüfen möchten. Vergleichen Sie die Größe des ausgewählten Bildes mit der des eingebetteten Bildes und prüfen Sie die Dateinamen aller neuen Albumbilder. Die Voreinstellung für das Ordnerbild stammt aus **Einstellungen > Covers and art (Cover und Bilder)**.
    **Poster in Plex aktualisieren** erscheint, wenn Plex eingerichtet ist.
-4. **Anwenden.** **Schreiben…** öffnet eine gemeinsame Bestätigung für die markierten Titel und ihre Albumbilder. Jede Datei wird gesichert und geprüft. **Pausieren** und **Abbrechen…** warten das Ende der aktuellen Gruppe ab. **Fortsetzen** verwendet dieselben Pläne, solange der Dienst geöffnet bleibt.
+4. **Anwenden.** **Cover schreiben…** öffnet eine gemeinsame Bestätigung für die markierten Titel und ihre Albumbilder. Jede Datei wird gesichert und geprüft. **Pausieren** und **Abbrechen…** warten das Ende der aktuellen Gruppe ab. **Fortsetzen** verwendet dieselben Pläne, solange der Dienst geöffnet bleibt.
 5. **Ggf. rückgängig machen.** Die Bestätigung zeigt, welche Dateien Sie hier oder unter „Aktivität“ wiederherstellen können. **Vollständige Dateisicherung · Empfohlen** bewahrt die geprüften Originale auf. Bei **Nur Datenbankverlauf (Dateiänderungen nach dem Speichern nicht rückgängig zu machen)** können Sie eine gewöhnliche Coveränderung nicht rückgängig machen. Entfernt der Schreibvorgang einen unvollständigen letzten MP3-Frame oder fügt er ein verknüpftes Albumbild hinzu, bleibt die für die Rücknahme nötige Sicherung immer erhalten. Dieselben Regeln gelten unter **Ordnerbilder**. Ein Wechsel der Sicherungsstrategie nach der Vorschau ändert die bestätigte Auswahl nicht.
 
 Für eine Liveaufnahme aktivieren Sie **Look for show posters (Nach Konzertplakaten suchen)** unter **Einstellungen > Covers and art (Cover und Bilder) > Representative covers (Ersatzbilder) > Advanced (Erweitert)**.
@@ -4071,7 +4127,7 @@ parts = 2
 continued_list = true
 
 [sections."review.renaming-files-and-the-naming-patterns"]
-source_sha256 = "f150160919339457451529df491739d53d6a6f112f95ae75291476dbea0c3af3"
+source_sha256 = "3f8d149b8d1f77212ae509a818d446928c597f02dc9e56104e911ea2d4f28918"
 approved = false
 text = '''
 ## Dateien umbenennen und Namensmuster verwenden
@@ -4118,9 +4174,11 @@ bleiben Ihre Dateien unverändert.
    mit Kopien zurückgestellt. Bei zwei Schreibweisen für denselben Ordner zeigt die
    Vorschau beide an und stellt alle betroffenen Alben zurück. Korrigieren Sie die
    Namen und öffnen Sie die Vorschau erneut.
-   Verweist eine Wiedergabeliste auf Titel, die mit mehreren Alben verschoben werden,
-   sehen Sie unter **Warnungen** die Alben unter dieser Liste. Benennen Sie die Titel
-   gemeinsam in einer Auswahl von bis zu 256 Titeln um. Größere Gruppen bleiben am Ort.
+   Eine Wiedergabeliste mit Titeln mehrerer Alben ändert sich Album für Album. Jedes Album
+   ändert darin nur seine eigenen Zeilen. **Wiedergabelisten** zeigt die Zeilen jedes Albums.
+   Jedes Album sichert die ganze Wiedergabeliste für sich, daher braucht eine Liste, die
+   sich viele Alben teilen, entsprechend mehr Wiederherstellungsspeicher. Die Platzprüfung
+   berücksichtigt das. Ein Album, das in mehr als 64 Wiedergabelisten steht, bleibt am Ort.
    Teilen sich Alben einen Ordner, bleibt das Bild dort, solange Titel es brauchen.
    Prüfen Sie, ob es das richtige Cover für das zuletzt verschobene Album ist.
    Ohne die Titel vollständig zu lesen, zeigt die Vorschau die Datenmenge für einen
@@ -4141,7 +4199,13 @@ bleiben Ihre Dateien unverändert.
    bestätigt hat, kann ein Neustart diesen Lauf nicht mehr fortsetzen. Nach einer Pause beginnt die
    Vorschau von vorn, während das bestätigte Umbenennen Album für Album weiterläuft
    und BeatNeat nach jedem Album die Restzeit neu schätzt. Wählen Sie für ein fertiges Album
-   unter **Aktivität** die Option **Dieses Album rückgängig machen**.
+   unter **Aktivität** die Option **Dieses Album rückgängig machen**. In einer
+   Wiedergabeliste, die sich mehrere Alben teilen, stellt das nur die Zeilen dieses Albums
+   wieder her. Hat sich die Liste seither anders geändert, lehnt BeatNeat das ab und
+   ändert nichts. Das gilt auch, wenn ein späteres Umbenennen eine andere Zeile geändert
+   hat. Machen Sie dann zuerst dieses Umbenennen rückgängig.
+   Ändert sich eine Wiedergabeliste nach der Vorschau, bleiben die Alben, die sie nennt,
+   am Ort. Öffnen Sie die Vorschau erneut, um sie zu verschieben.
    Unter **Start** und **Aktivität** sehen Sie, welche Vorgänge
    [Ihre Aufmerksamkeit](activity-undo-and-recovery.md#recovery-attention) erfordern.
    Ist Navidrome verbunden, fordert BeatNeat nach dem Verschieben oder Rückgängigmachen

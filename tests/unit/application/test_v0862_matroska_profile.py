@@ -24,6 +24,7 @@ from beatneat.application.settings_profile import (
     V0940_PROFILE_FIELDS,
     V0950_PROFILE_FIELDS,
     V0960_PROFILE_FIELDS,
+    V0980_PROFILE_FIELDS,
     SettingsProfileError,
     SettingsProfileService,
 )
@@ -39,7 +40,7 @@ def test_the_setting_defaults_on_and_is_staged_for_the_release() -> None:
     assert {"matroska_ffmpeg_names"} == V0862_MATROSKA_TAGS_PROFILE_FIELDS
     # 0.8.62's other topics join their own sets (test_v0862_mka_rename_profile.py).
     assert V0862_MATROSKA_TAGS_PROFILE_FIELDS <= V0862_PROFILE_FIELDS
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v113"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
     assert not V0862_PROFILE_FIELDS & settings_profile._MACHINE_LOCAL_FIELDS
     assert not V0862_PROFILE_FIELDS & settings_profile.V0861_PROFILE_FIELDS
 
@@ -69,6 +70,7 @@ def test_an_older_profile_keeps_the_receiving_value() -> None:
         | V0940_PROFILE_FIELDS
         | V0950_PROFILE_FIELDS
         | V0960_PROFILE_FIELDS
+        | V0980_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     kept = service.preview_document(document, _CHOSEN).settings

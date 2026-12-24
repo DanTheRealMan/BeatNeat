@@ -232,6 +232,20 @@ class PlaylistRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class KnownPlaylists:
+    """0.9.8: what the index's last check found about some changed files, read without listing a
+    folder or reading a playlist (:meth:`PlaylistIndex.known_playlists`). ``checked_ns``: when
+    that check began (None: no check has looked at every folder yet); ``naming``: the paths of
+    the playlists that name a changed file; ``unreadable``: of those it could not read; ``busy``:
+    a search held the index, so nothing was read."""
+
+    checked_ns: int | None
+    naming: tuple[str, ...] = ()
+    unreadable: tuple[str, ...] = ()
+    busy: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class CatchUpRecord:
     """0.8.64: a playlist a whole check read new or changed that still names moved files' old
     places (``old_paths``, as History recorded them)."""
@@ -936,6 +950,45 @@ class PlaylistIndex:
                     if summary is not None:
                         return summary
             return self._state.whole_check_ns, dict(self._state.catch_up)
+        finally:
+            self._lock.release()
+
+    def known_playlists(self, changes: Mapping[Path, Path | None]) -> KnownPlaylists:
+        """0.9.8: the playlists the last check found naming a changed file, without listing a
+        folder or reading a playlist (Artist names' preview, which does not carry playlists).
+        Never waits for a search that holds the index (``busy``)."""
+
+        if not self._lock.acquire(blocking=False):
+            return KnownPlaylists(None, busy=True)
+        try:
+            self._load()
+            state = self._state
+            checked = max(
+                (ns for ns in (state.whole_check_ns, state.full_listing_ns) if ns is not None),
+                default=None,
+            )
+            if checked is None:
+                return KnownPlaylists(None)
+            reverse = self._reverse_index()
+            keys, _names = playlist_change_keys(changes)
+            naming = {
+                playlist
+                for key in {_lookup_key(key) for key in keys}
+                for playlist in reverse.paths.get(key, ())
+            }
+            return KnownPlaylists(
+                checked,
+                tuple(
+                    sorted(state.playlists[key].path for key in naming if key in state.playlists)
+                ),
+                tuple(
+                    sorted(
+                        state.playlists[key].path
+                        for key in reverse.unreadable
+                        if key in state.playlists
+                    )
+                ),
+            )
         finally:
             self._lock.release()
 
@@ -2471,6 +2524,7 @@ __all__ = [
     "WHOLE_CHECK_FRESH_SECONDS",
     "CatchUpRecord",
     "FolderRecord",
+    "KnownPlaylists",
     "PlaylistCheckBusy",
     "PlaylistIndex",
     "PlaylistRecord",

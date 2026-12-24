@@ -24,6 +24,7 @@ from beatneat.application.settings_profile import (
     V0840CXM_PROFILE_FIELDS,
     V0940_DISC_TITLE_PROFILE_FIELDS,
     V0960_CONDUCTOR_PROFILE_FIELDS,
+    V0980_CLASSICAL_CREDITS_PROFILE_FIELDS,
 )
 from beatneat.config import UserSettings
 from beatneat.db.engine import create_database, create_session_factory
@@ -56,6 +57,8 @@ _CHANGED: dict[str, Any] = {
     "fill_missing_disc_titles": True,
     "classical_work_tags": True,
     "fill_missing_conductor": True,
+    "fill_missing_orchestra": True,
+    "fill_missing_soloists": True,
 }
 
 
@@ -108,6 +111,7 @@ def test_every_setting_has_a_row_a_reference_and_details() -> None:
             | V0840CXM_PROFILE_FIELDS
             | V0940_DISC_TITLE_PROFILE_FIELDS
             | V0960_CONDUCTOR_PROFILE_FIELDS
+            | V0980_CLASSICAL_CREDITS_PROFILE_FIELDS
         )
     )
     for row in ROWS:

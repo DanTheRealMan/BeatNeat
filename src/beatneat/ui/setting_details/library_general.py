@@ -775,7 +775,11 @@ DETAILS: dict[str, SettingDetails] = {
             on("Include matching playlist lines in the same Apply preview and Undo."),
             off("Keep existing playlist files as they are when changing track paths."),
         ),
-        default="On. Reviewed moves, renames and removals keep local playlist paths current.",
+        default=(
+            "On. Reviewed moves, renames and removals keep local playlist paths current, "
+            "except moves by Library > Artist names: its preview names the playlists whose "
+            "lines will stop working."
+        ),
         interactions=(
             "Uses saved library folders. This is separate from playlist entries stored in Plex. "
             "Apply keeps the exact audio and playlist backups for Undo. When a Recycle Bin "

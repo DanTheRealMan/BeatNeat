@@ -71,7 +71,7 @@ and **Open**:
 
 | Group | Tools |
 |---|---|
-| **Plex** | Plex music sidecars, [Plex playlists](plex.md#rule-based-plex-playlists), Other media servers. After Plex setup, this group also shows Sync to Plex, Plex artist items and Duplicate albums. |
+| **Plex** | [Plex playlists](plex.md#rule-based-plex-playlists), [Plex music sidecars](plex.md#plex-music-sidecars), Other media servers, Kodi library, Kodi album covers, Kodi playlists, JRiver playlists. After Plex setup, this group also shows [Sync to Plex](plex.md#connect-to-plex), [Plex artist items](plex.md#plex-artist-items), [Duplicate albums](plex.md#duplicate-albums-under-one-artist) and [Plex playlist repeats](plex.md#repeated-tracks-in-plex-playlists). |
 | **Tags and names** | Artist names, Release IDs, Credits, Comment frames, Genres, Research, Missing albums, Approvals put back by a failed Apply, Check matched tracks against MusicBrainz, Folder artwork, Write a cover, Read cover facts. |
 | **Audio files** | Fingerprint look-alikes, Integrity audit, Check files again, Files that changed by themselves, Full decode check, Audio leveling, Trim song starts and ends, BPM and key, Mood, Repair final frames, Repair MP3 duration headers, Repair FLAC files, Repair MP4 containers, Format conversion, Files named as another format, Compare with backup copies. |
 
@@ -86,6 +86,21 @@ Search for **Loudness tags** to open **Audio leveling** with **Tags only** selec
 Scope, compare with Plex, and review the file and Plex values. **Synchronize Plex…** asks for
 confirmation and then verifies the updates. Its last step shows what Plex accepted or still needs
 attention. The earlier Library shortcuts still open their original workflows.
+
+Sync to Plex:
+
+- opens on the selected Library tracks. With none selected, **Compare** waits until you select
+  tracks; the folders in Scan Scope are a choice of their own.
+- compares only the selection its page shows. When you change the Library selection after
+  opening it, **Compare** shows the new count first and compares when you click it again.
+- also compares in a read-only window. **Synchronize Plex…** then asks whether to switch the
+  window to writing.
+- also lists what the sync does besides the tag differences: an album Plex shows as several
+  (**Split album**, merged unless **Settings > Plex and media servers > Sync > Album containers a
+  sync split** is off) and a track Plex lists under another
+  artist (**Plex artist**, which the sync checks and repairs when it safely can).
+- turns **Synchronize Plex…** off only when the sync would change nothing: no difference, no
+  split album, no other Plex artist and no track to add.
 
 **Plex music sidecars** opens on Review when one scanned track is selected. An identical
 sidecar is already up to date. For other results, review the fields and destination, then preview
@@ -143,7 +158,7 @@ one way, following the genre settings (Settings > Tags and names > Genres).
   source. The line under the counts says how much space the backups need in the recovery folder.
 - **Audit genre order** shows where the track's existing genres could be ordered more specifically.
   Set **Genre order** to **More specific genres first** under **Settings > Tags and names > Genres**
-  to run the audit. It uses MusicBrainz's subgenre relationships and keeps the track's full genre
+  to run the audit; until then the button is unavailable and says so. It uses MusicBrainz's subgenre relationships and keeps the track's full genre
   list. Tracks whose full list has yet to be read count toward **Read every genre**. Review the
   current order, suggested order and evidence in the table. **Preview** checks the complete list
   in each selected file. **Apply** writes the confirmed order in place and keeps a verified backup
@@ -152,13 +167,16 @@ one way, following the genre settings (Settings > Tags and names > Genres).
   value naming several genres, a descriptor with its style and a Holiday with its holiday need
   several genre values. Until multi-genre writes are available they are listed as **needs several
   genres** and nothing is written for them; a junk or missing genre still gets its single most
-  applicable genre now. Under **One genre** each of them gets the genre the research evidence
+  applicable genre now. **Choose genres…** picks a row's genres yourself: tick them and put them
+  in order with **Move up** and **Move down** (or Alt+Up and Alt+Down, or drag them); the first
+  is the main genre. Opened again, the pick shows your genres first, in your order. Under **One genre** each of them gets the genre the research evidence
   supports most.
 - **Preview** checks the tracks the filters show again and displays the change count and backup
   space. **Apply…** opens one confirmation with examples from each source. Confirming writes the
   genres in batches. BeatNeat verifies a backup of each file first. **Keep the backup for Undo**
   (the default for **Frames-only write backups**) or **Full file backup** keeps those copies.
   While the backups are available, use **Undo last batch…** here or choose a batch in Activity.
+  The Undo button stays on the page after a new audit, and shows its progress while it restores.
   Plex synchronization follows the repairs when configured. A file that changed since the
   preview is left alone.
 - **One file never stops the repair.** A file whose path is too long to keep is renamed to fit
@@ -172,7 +190,9 @@ one way, following the genre settings (Settings > Tags and names > Genres).
 - **Progress.** The line shows the share of the whole repair and the time left: "31,700 of 85,738
   files done · 37% · about 1 h 20 min left · done around 15:40" (time paused does not count).
   **Pause** holds after the batch being written and keeps the rest; **Continue** goes on with the
-  confirmed repair. **Cancel…** asks first, ends after the batch and discards the rest. Finished
+  confirmed repair. During an audit, **Cancel…** stops the audit and shows what it read so far.
+  Changing **Show** on an audit you have only reads it again: in a read-only window it does not
+  ask to switch to writing. **Cancel…** asks first, ends after the batch and discards the rest. Finished
   changes stay in place. **Back to Tools** leaves a running repair in the activity strip. Closing
   BeatNeat pauses it after its batch.
 
@@ -229,8 +249,9 @@ track tagged Rock and Blues that was written for its title came out with Rock al
 Artist names, Release IDs, Credits, Comment frames, Plex artist items and Duplicate albums open
 in Tools as five steps, with a step indicator that shows where you are:
 
-1. **Audit.** Reads your files (and Plex); nothing is written. The line beside it says when it ran
-   and what it read. Artist names and Release IDs can be cancelled while they read
+1. **Audit.** Only reads; nothing is written. A check that keeps what it finds in BeatNeat's
+   database (the audio repairs) says so instead; it still changes no file. The line beside it
+   says when it ran and what it read. Artist names and Release IDs can be cancelled while they read
    (**Cancel…**); Credits and Comment frames can also be paused (**Pause**, then **Continue**
    goes on at the next file). Plex artist items can also pause, and **Continue** reads the paused
    page again. On a paused audit, **Audit** asks **Continue from N of M** or **Start over**.
@@ -243,19 +264,38 @@ in Tools as five steps, with a step indicator that shows where you are:
 2. **Review results.** A table of what the audit found, with **Why this** for each row. Check the
    rows to change. A row that needs your choice (two artists may share a name, an alias or a typo,
    an unverified release) stays unchecked until you decide; **Use another value…** saves which value
-   a row uses (for Artist names, your spelling), which writes no file, and audits again.
+   a row uses at once (for Artist names, your spelling), which writes no file, and audits again.
 3. **Preview.** Plans exactly the checked rows and writes nothing. A file that changed since the
    audit, or that the write would refuse, is listed as left out. This step remains highlighted
    while you check the preview. The bottom bar puts the next action next to the selection count.
+   A tool's preview has a limit (256 files for Release IDs, Credits, Comment frames and Files
+   named as another format; 256 items for Plex artist items and Duplicate albums): **Preview**
+   then counts only the first ones, and the bottom bar says how many wait for the next preview.
 4. **Apply…** becomes available after an exact preview. If the checked rows, filters or options
-   change, preview them again. The Review confirmation shows problems first, then each change
+   change, **Apply…** stays in view, off, and its tooltip says to preview again. Typing in a box
+   that only narrows the listed rows changes nothing unless it hides a checked row. The Review
+   confirmation shows problems first, then each change
    before and after, how it is done, and the amber button named for the action. The write uses
    the tool's own transaction: a verified backup, a staged and
    verified copy, the journal and Undo.
 5. **Undo if needed.** **Undo…** restores the files from their verified backups after the same
-   confirmation. Undo for Plex artist items puts back the titles, locks and matches. The change
-   and its Undo also appear in
+   confirmation. It stays in view while you make a new preview. Undo for Plex artist items puts
+   back the titles, locks and matches. The change and its Undo also appear in
    [Activity](activity-undo-and-recovery.md#activity).
+
+   Compare with backup copies, Duplicate albums, Media servers and Kodi library show no Undo
+   step: a restore, a Plex album merge and a media server change have no Undo of their own. The
+   confirmations of a restore and of a Plex merge (Duplicate albums, Plex artist items' merge and
+   the Various Artists repair) say so in view, above **How this is done**; Kodi's Clean says so
+   in its summary. Other media servers' **Refresh servers** has no confirmation: it sends the
+   previewed refresh requests, which change no file.
+
+In a read-only window, where another program writes, the steps that write (**Preview**,
+**Apply…**, **Undo…**, **Use another value…** and the **More** actions that save or change
+something) say who writes now and ask **Switch this window to writing?**. When the automation
+server writes, they run on it without asking. The actions that only read (**Show my choices**,
+**Show the journal**, **Show the merge journal**, Missing albums' **Use this artist** and
+**Export as CSV…**) run in a read-only window too.
 
 A tool can also have, on the same page:
 
@@ -272,19 +312,23 @@ A tool can also have, on the same page:
   **Include unverified files**). An option changed after a preview turns **Apply…** off until you
   preview again;
 - **More** in the footer: the tool's other actions (Artist names: **Remove my choice**, **Show my
-  choices**, **Show the journal**). An action
+  choices**, **Show the journal**, [**Look up names in your
+  alphabet…**](review-and-apply.md#artist-names-in-your-own-alphabet)). An action
   that writes is drawn in amber after a line and plans first, then asks with the same
   confirmation before anything changes. Plex
   artist items' **Merge duplicate items…** (it merges the checked duplicate items) and Duplicate
   albums' **Repair Various Artists splits** (a pilot or all). A Plex merge has no automatic Undo,
-  and its confirmation says so;
+  and its confirmation says so in view, above **How this is done**;
 - the selected row in full beside the results (every spelling and Plex item of an artist,
   or a file's identifiers, credits and evidence), and the **Results** tab, what
   each step read or wrote (every renamed file, merged Plex artist or failed file).
 
 Before the first audit, the empty results table explains what **Audit** in the bottom bar does.
+It names only what that tool reads: Plex only for a tool that reads Plex. A repair opened without
+files says how to choose them instead.
 After an audit, it describes what the audit found and read. If a filter hides all results, use
-**Clear the filter** to see them again.
+**Clear the filter** to see them again: a text box is emptied and a list goes back to its first
+choice. A list filter has its name beside it.
 
 **More about this tool** opens the tool's Help topic. No tool on the page keeps a window of its
 own any more: every option of the retired windows is on the page.
@@ -306,7 +350,8 @@ It uses three steps on the same step indicator, in the same colours and words:
 
 **Research** (its results become proposals that you decide in Review), **Missing albums**,
 **Read cover facts** and **Full decode check** show these three steps. The **Integrity audit**
-reads the tracks selected in Library and records the findings. **Pause** keeps the completed
+reads the tracks selected in Library and records the findings, so its page says that it keeps
+what it finds (it changes no file). **Pause** keeps the completed
 results, and **Continue** checks the rest. With a verified automation writer, progress
 and controls update between groups of up to 16 tracks. The Full decode check can offer
 **Replace from backup…** for a damaged file. That is a separate repair, with its own preview and
@@ -352,16 +397,23 @@ field empty to use the saved library roots. Opening the tool from an album audit
 folder immediately. The folder list shows its current and proposed covers side by side. Choose
 **Use this cover**, **Keep as is**, or **Skip for now**. You can also look up album covers, find
 a stand-in, or use your own image. Press **A**, **N**, or **S** for the three decisions and
-**J** or **K** to move between folders.
+**J** or **K** to move between folders. When a cover can't be used (too small, or already on
+every track), **A** says why.
+
+Your decisions stay while BeatNeat runs: a new audit, or opening the tool again, keeps them
+for folders whose pictures did not change. A folder whose cover was written starts over, so an
+Undo never leaves it approved for the next write. **Show: Approved** lists only the folders you
+approved.
 
 **Preview** lists the track and image paths your choices would change. The option to copy into
 other folders applies only to exact matches for the album. With **Also find the same album's
 folders outside the audit** enabled in Settings, candidates can include exact matches elsewhere
 in the indexed library. Check each folder you want to include. **Write covers…** asks for
-confirmation. Pause and Cancel let the current folder finish. Continue takes up the next folder,
+confirmation. When some tracks keep no backup, the confirmation says those can't be undone. Pause and Cancel let the current folder finish. Continue takes up the next folder,
 and Undo restores the verified original covers and removes newly created images.
 
 The tool also previews quarantine and Plex poster repairs for [mixed-album folders](plex.md#folder-artwork-in-mixed-album-folders).
+A folder you manage by hand gets no Plex poster repair.
 
 ## Tempo and initial key estimates
 
@@ -392,7 +444,8 @@ Count one track to see its last saved measurement and vote. A source install nee
 `uv sync --frozen --extra audio-analysis` and a working FFmpeg in **Settings > Audio and formats > Formats and conversion**.
 If the verified local automation server holds the writer lease, it runs measurement,
 Preview, Apply and Undo for **BPM and key**. Install the audio-analysis add-on in the server
-environment to enable measurement.
+environment to enable measurement. Without the add-on, **Count tracks** and **Measure tracks**
+are unavailable and say which add-on they need.
 
 1. Choose the Library selection, an album, a folder tree, or the entire Library. Select
    **Count tracks** to see how many tracks are in scope and how many have a supported tag format
@@ -516,8 +569,8 @@ Turn on **Show the low-confidence mood queue** in **Settings > Audio and formats
 **Mood to confirm** filter. It finds tracks that still need a decision on an axis below
 the bar.
 
-**Preview mood tag** opens the exact tag preview. You can also choose **Preview selected track**
-from the measurement results. **Apply tags** fills that exact empty mood field in MP3, FLAC, Ogg
+**Preview mood tag** opens the exact tag preview; its **Back** returns to Review. You can also
+choose **Preview selected track** from the measurement results. **Apply tags** fills that exact empty mood field in MP3, FLAC, Ogg
 Vorbis, Opus or M4A/MP4. A verified recovery copy backs each write. **Undo tag changes** or the
 corresponding History entry restores the original bytes.
 
@@ -673,7 +726,8 @@ selected.
    changing the files. Measurement and Apply show a percentage and an estimate in the
    tool and the activity strip. **Pause** and **Continue** use the saved run. Apply reaches a
    safe point between tracks or verified album batches. Select
-   **Preview changes** when measurement finishes.
+   **Preview changes** when measurement finishes. **Back** keeps the measurement: counting the
+   same scope and method again goes on with it, and a different choice starts a new one.
 4. **Preview.** Review ready, skipped and blocked files. Select a row to see its details
    beside the table, including the proposed track and album gains, any gain applied to the
    audio itself and the projected true peak. The gain can be lower than
@@ -837,7 +891,8 @@ damage.
 - **The [three steps](#the-three-steps-of-tools-that-only-read):** the count of files to check,
   the check, then the result.
 - **Pause, Continue and Cancel…:** Pause keeps every result so far, also after a restart, and
-  Continue checks the rest. Cancel… ends it; the results saved so far stay. The line under the
+  Continue checks the rest. Cancel… ends it; the results saved so far stay. The start button is
+  unavailable while a check is paused (Continue goes on) and when no file needs checking. The line under the
   bar says how many files are done and the time left.
 
 Repairs never wait for this job:
@@ -904,7 +959,8 @@ reports **Changed while this check ran** and keeps the earlier record. Removed s
 **No longer in the Library**. Continue keeps the original folders even if you add others.
 
 For one trusted save, choose **Remember this save…**. To use all ordinary saves in the filter,
-choose **Use the present files from now on…** and confirm the number. This includes all pages.
+choose **Use the present files from now on…** and confirm the number. These choices replace the
+earlier record and have no Undo, which the question says; your music stays untouched. This includes all pages.
 Pause and Continue work during this check too. Each file is read again. If another check
 saves a new result while you pause, BeatNeat skips that song even when the two checks show
 the same time. If you approved a filter before updating to 0.9.6, preview it again and confirm
@@ -968,8 +1024,9 @@ Full Auto never trims.
 3. **Trim.** **Trim selected…** lists every cut, the tags that go with it and the songs that can't be
    trimmed, and asks before anything is written.
    [What a trim changes in a song](#what-a-trim-changes-in-a-song)
-4. **Undo.** **Undo this trim…** puts the originals back, and so does **Undo** in Activity. Trimming
-   them once more shows a new preview first.
+4. **Undo.** **Undo this trim…** lists the songs it puts back and asks first; **Undo** in Activity
+   does the same. Trimming them once more shows a new preview first. **Esc** goes back, as
+   **Back** does.
 
 **When a trim can't start,** because a song or a setting changed while you were asked, nothing is
 trimmed. The page names the song and what changed.
@@ -1075,7 +1132,7 @@ Select the M4A or MP4 files in Library, then open **Repair MP4 containers** from
 
 Both open the same page. It uses the [five steps](#the-five-steps):
 
-1. **Audit** reads each selected file; nothing is written.
+1. **Audit** reads each selected file and keeps what it finds; no file changes.
 2. **Review results** checks the files the repair can correct and says why the others are left
    out. A copy cut short, whose audio is lost, is never "repaired".
 3. **Preview** shows the size each file declares and the size it really holds.
@@ -1167,6 +1224,8 @@ made. Nothing is written by the audit.
 - **Restore.** A removed file whose managed-recovery copy is still there can come back. Unexpected
   files are ticked; removals the app made on purpose wait for your choice. **Preview** plans the
   restore through the recovery's own restore, and **Apply…** asks once before anything moves.
+  There is no Undo step: a restore has no Undo of its own, and the restored files are Library
+  files again.
 - **Pause** keeps what was found; **Continue** goes on from the first file not yet compared. A
   mirror or Library folder that does not answer is left out and named, so a sleeping share never
   makes every file look missing.
@@ -1213,20 +1272,22 @@ Library record.
 - **Release types.** Interviews, audiobooks, spoken word, demos, DJ-mixes, mixtapes, remixes
   and field recordings are Other. An album MusicBrainz marks Live or Compilation is Live or a
   Compilation (a live EP stays an EP). The rest are Albums, EPs or Singles. The results are
-  grouped by type.
+  sorted by release type (the Release type column); sorting by another column changes that.
 - **Filters.** Release types, a year range ("1990-1999", "1990-" or "1994") and official releases
   only or all releases. **Show the albums you have too** lists your release groups as well, with
   how each was matched.
 - **Run.** The discography is read 100 release groups at a time from the MusicBrainz mirror when
   one is set, else from musicbrainz.org at its rate limit, with the percentage and the time left.
   **Pause** ends it between pages. When MusicBrainz does not answer, the run pauses the same way
-  and the Results tab says why. **Continue** goes on with the filters it started with, and
+  and the Results tab says why. **Continue** goes on with the filters it started with (when the
+  filters shown changed since, the results say so: start a new check to use them), and
   **Cancel…** (it asks first) ends it. The pages read are kept in the cache (in memory while this window only reads), so
   Continue and another filter do not download them again.
 - **Export.** **More > Export as CSV…** saves the listed report as a CSV file (artist, type,
   title, first release date, release group ID and link, whether your Library has it and how),
   with the filters of its run and without reading MusicBrainz again. Only a run that read the
-  whole discography is exported: a stopped run never leaves part of an export. The file is UTF-8
+  whole discography is exported: until one has, Export says so (before any run, that the check
+  must run first), and a stopped run never leaves part of an export. The file is UTF-8
   with a byte-order mark, so a spreadsheet shows accented titles.
 
 | Setting (Settings > Identification and research > Research) | Key | Default |
@@ -1266,7 +1327,8 @@ names > Approvals put back by a failed Apply** gives those approvals back.
   the database changes: no file is written. Each file is read again just before its record
   changes: one that changed since the preview, or got a newer decision, is left out with its
   reason. An error of one file leaves out that file only; one that every file would meet (another
-  process writes, a busy or failing database) ends the run. Undo is there for what was given
+  process writes, a busy or failing database) ends the run. **Cancel** in that confirmation says
+  **Cancelled** and changes nothing. Undo is there for what was given
   back. Apply the files in Review as usual. While the window is read-only and the automation
   server writes, approve them again before you apply them through the server: their earlier
   approval was used by the write that was put back.
@@ -1288,10 +1350,14 @@ to tracks that were matched and written earlier.
 
 - The window says how many tracks are matched to MusicBrainz, how many are due, where the
   requests go (your MusicBrainz mirror, or musicbrainz.org at one request per second) and about
-  how long the check takes.
-- **Check matched tracks** reads each due track's recording from MusicBrainz as it is today.
+  how long the check takes. Its first step is **Ready to check**: the check always reads every
+  due track. When the counts can't be read, the window says why and tries again after 15
+  seconds.
+- **Check matched tracks** reads each due track's recording from MusicBrainz as it is today. The
+  line under the bar says whether the check runs in this window or on the background server.
   **Pause** ends the check before the next track; **Continue** checks the tracks left, and
-  **Cancel…** (it asks first) ends it and discards its place. Closing the window leaves the check running: Home lists it with the same controls, and
+  **Cancel…** (it asks first) ends it and discards its place; while it is paused, **Check
+  matched tracks** is unavailable, so cancel first to start over. Closing the window leaves the check running: Home lists it with the same controls, and
   opening the window again shows it. Closing BeatNeat pauses it first; after a restart, Home
   lists the paused check and Continue goes on with the tracks left.
 - Each difference goes to Review as a normal proposal. **Open Review** shows them. Nothing
@@ -1322,22 +1388,24 @@ cover facts**, or from the offer Albums shows while the facts are missing.
   your Library is covered: **Covers read for 120,345 of 147,907 tracks · last read today 22:10**.
 - **Read cover facts** (or **Read the remaining 27,562**) reads every track that has no facts for
   its current file. Only the picture in the file's tags is read, never the audio, and no file
-  changes. A track whose file changed since its facts were read is read again; the others are
-  skipped.
+  changes. BeatNeat skips tracks with current facts. After the change to how oversized Matroska
+  pictures are reported, it reads Matroska and WebM files whose tag was unreadable once
+  more. Other facts stay current. When every track has cover facts, the button is
+  unavailable and says so.
 - The line shows the progress and the time left: "Reading cover facts · 4,210 of 27,562 tracks
   done · 15% · about 6 min left".
-- **Pause** ends the read after the files being read. What was read is stored, and the read lets
-  go of its workers. **Continue** (the same button) reads only the files still missing.
+- **Pause** ends the read after the tracks being read. What was read is stored, and the read lets
+  go of its workers. **Continue** (the same button) reads only the tracks still missing.
 - A paused read is kept, also after you close BeatNeat. At the next start the activity strip
-  and Home offer its **Continue**, and **Read cover facts** asks **Continue from N of M** or
-  **Start over**.
+  and Home offer its **Continue**. While it is paused, **Read cover facts** is unavailable:
+  **Continue** goes on, and **Cancel…** first starts over.
 - **Cancel…** asks first, then ends the read and forgets its place. What was read stays stored,
   so the next start reads only the rest.
-- **Close** hides the window and the read goes on. Closing BeatNeat pauses it. When the read
-  ends, a message says how many tracks were read.
+- Leaving the page does not stop the read; closing BeatNeat pauses it. When the read ends, a
+  message says how many tracks were read.
 - The read runs in this window while it holds the database writer, else on the automation
   server, like the automation interface's read.
-- While BeatNeat writes files (an Apply, Full Auto, a removal), the read waits between files,
+- While BeatNeat writes files (an Apply, Full Auto, a removal), the read waits between tracks,
   so the two never compete for your music drive.
 - Each read is one row in [Activity](activity-undo-and-recovery.md#activity) under **Scans**: "Reading cover facts finished".
 - A scan already reads each new or changed MP3's tags, so it records that file's cover facts too

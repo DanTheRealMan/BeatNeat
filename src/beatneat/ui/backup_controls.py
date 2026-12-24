@@ -77,6 +77,7 @@ from beatneat.application.recovery_capacity import (
     RECOVERY_USAGE_CACHE_SECONDS,
     RecoveryCapacityAssessment,
     RecoveryCapacityError,
+    RecoveryUsageCancelled,
     RecoveryUsageMeasurement,
     assess_recovery_capacity_for,
     evaluate_recovery_capacity,
@@ -136,6 +137,13 @@ class _UsageWalk:
 
     measurement: RecoveryUsageMeasurement
     mark_after: tuple[int, ...] | None
+
+
+@dataclass(frozen=True, slots=True)
+class _UsageStopped:
+    """Keep the reason for this walk across TaskRunner's text-only error boundary."""
+
+    reason: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -1395,12 +1403,17 @@ class BackupControls(JobController):
         cancelled = self.count_stop
         self.count_stop.reason = None
 
-        def work(_progress: object) -> _UsageWalk:
-            measurement = measure_recovery_usage(
-                root,
-                journal_mark=lambda: recovery_journal_mark(session_factory),
-                cancelled=cancelled,
-            )
+        def work(_progress: object) -> _UsageWalk | _UsageStopped:
+            try:
+                measurement = measure_recovery_usage(
+                    root,
+                    journal_mark=lambda: recovery_journal_mark(session_factory),
+                    cancelled=cancelled,
+                )
+            except RecoveryUsageCancelled:
+                if cancelled.reason is None:
+                    raise
+                return _UsageStopped(cancelled.reason)
             try:
                 after: tuple[int, ...] | None = recovery_journal_mark(session_factory)
             except SQLAlchemyError:
@@ -1548,6 +1561,17 @@ class BackupControls(JobController):
 
     @Slot(str, object)
     def _on_backup_usage_measured(self, _phase: str, result: object) -> None:
+        if isinstance(result, _UsageStopped):
+            self._backup_usage_requested = None
+            # Keep earlier figures. The next Settings visit, Review visit or Apply counts again.
+            if self._backup_usage_measurement is None:
+                status = self._window.settings_controls.backup_usage_status
+                status.setText(stopped_text(result.reason))
+                status.setToolTip(
+                    "The recovery folder's count stopped before it finished. It counts again "
+                    "when you open these settings, Review or an Apply."
+                )
+            return
         mark_after: tuple[int, ...] | None = None
         if isinstance(result, _UsageWalk):
             mark_after = result.mark_after
@@ -1571,17 +1595,6 @@ class BackupControls(JobController):
     @Slot(str, str)
     def _on_backup_usage_failed(self, _phase: str, message: str) -> None:
         self._backup_usage_requested = None
-        if self.count_stop.reason is not None and "cancelled" in message:
-            # 0.8.63: stopped (the window closing, a deploy): the figures shown before stay, and
-            # the next Settings visit, Review visit or Apply counts again.
-            status = self._window.settings_controls.backup_usage_status
-            if self._backup_usage_measurement is None:
-                status.setText(stopped_text(self.count_stop.reason))
-                status.setToolTip(
-                    "The recovery folder's count stopped before it finished. It counts again "
-                    "when you open these settings, Review or an Apply."
-                )
-            return
         self._backup_usage_measurement = None
         self._window.settings_controls.backup_usage_status.setText("Backup usage is unavailable")
         self._window.settings_controls.backup_usage_status.setToolTip(safe_status_error(message))

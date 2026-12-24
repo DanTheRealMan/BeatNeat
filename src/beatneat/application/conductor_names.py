@@ -30,10 +30,17 @@ def _usable(name: str) -> bool:
 
 def conductor_name(session: Session, evidence: ConductorEvidence) -> ConductorName | None:
     """Prefer owner choices, then one saved spelling of this ID. Never use loose keys."""
-    artist_id, main, credit = evidence.artist_id, evidence.name, evidence.credited_name
+    if evidence.status != "ready":
+        return None
+    return credited_spelling(session, evidence.artist_id, evidence.name, evidence.credited_name)
+
+
+def credited_spelling(
+    session: Session, artist_id: str | None, main: str | None, credit: str | None
+) -> ConductorName | None:
+    """The same spelling rule for a conductor, an orchestra or a soloist."""
     if (
-        evidence.status != "ready"
-        or not artist_id
+        not artist_id
         or canonical_uuid(artist_id) != artist_id
         or artist_id == VARIOUS_ARTISTS_ID
         or not main

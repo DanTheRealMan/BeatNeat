@@ -806,6 +806,17 @@ class TrackMenuController(WindowController):
             self._server_item(
                 mirror(page.release_fill_button, key="release_fill", group=TAGS, changes="files")
             ),
+            self._server_item(
+                mirror(page.track_list_button, key="paste_track_list", group=TAGS, changes="files")
+            ),
+            self._server_item(
+                mirror(
+                    page.album_details_button,
+                    key="copy_album_details",
+                    group=TAGS,
+                    changes="files",
+                )
+            ),
             mirror(page.lyrics_button, key="lyrics", group=TAGS),
             self._server_item(
                 mirror(

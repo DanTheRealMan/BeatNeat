@@ -527,6 +527,27 @@ FILL_CONDUCTOR_SWITCH = Message(
     "Use one confirmed conductor from the approved recording in manual Apply and Fill.",
     "Below the conductor setting. Apply and Fill are the two commands.",
 )
+FILL_ORCHESTRA_FIELD = Message(
+    "settings.field.fill_missing_orchestra",
+    "Fill missing orchestra",
+    "Optional setting to fill an empty orchestra field for an approved recording.",
+)
+FILL_ORCHESTRA_SWITCH = Message(
+    "settings.fill_orchestra_switch",
+    "Use one confirmed orchestra from the approved recording in manual Apply and Fill.",
+    "Below the orchestra setting. Apply and Fill are the two commands.",
+)
+FILL_SOLOISTS_FIELD = Message(
+    "settings.field.fill_missing_soloists",
+    "Fill missing soloists",
+    "Optional setting to fill empty musician credits (soloists with their instrument or "
+    "voice) for an approved recording.",
+)
+FILL_SOLOISTS_SWITCH = Message(
+    "settings.fill_soloists_switch",
+    "Use the confirmed soloists from the approved recording in manual Apply and Fill.",
+    "Below the soloists setting. Soloists are performers with their instrument or voice.",
+)
 FILL_SONG_ARTISTS_FIELD = Message(
     "settings.field.fill_missing_song_artists",
     "Save each song artist separately",
@@ -5914,6 +5935,12 @@ HOME_ITEMS = Message(
     "items",
     "Home running jobs and schedule.",
 )
+HOME_RELEASE_GROUPS = Message(
+    "home.release_groups",
+    "release groups",
+    "Home running jobs. What Missing albums counts: MusicBrainz release groups (an album, an EP "
+    "or a single with all its editions).",
+)
 HOME_PROGRESS = Message(
     "home.progress",
     "{done} of {total} {unit} done · {percent}%",
@@ -6361,6 +6388,245 @@ HOME_TEMPO_KEY = Message(
     "home.tempo_key",
     "Tempo and key",
     "Home scheduled checks and running estimates.",
+)
+# Review > Mood (0.9.8: the panel's words, English only before).
+MOOD_BAND_LOW = Message(
+    "review.mood.band_low",
+    "Low",
+    "Review > Mood. An energy band: low energy.",
+)
+MOOD_BAND_HIGH = Message(
+    "review.mood.band_high",
+    "High",
+    "Review > Mood. An energy band: high energy.",
+)
+MOOD_BAND_NEGATIVE = Message(
+    "review.mood.band_negative",
+    "Negative",
+    "Review > Mood. A valence band: a negative feeling.",
+)
+MOOD_BAND_POSITIVE = Message(
+    "review.mood.band_positive",
+    "Positive",
+    "Review > Mood. A valence band: a positive feeling.",
+)
+MOOD_BAND_UNKNOWN = Message(
+    "review.mood.band_unknown",
+    "Unknown",
+    "Review > Mood. No band measured or confirmed.",
+)
+MOOD_ENERGY = Message(
+    "review.mood.energy",
+    "Energy",
+    "Review > Mood. A measured axis: how energetic a track sounds.",
+)
+MOOD_VALENCE = Message(
+    "review.mood.valence",
+    "Valence",
+    "Review > Mood. A measured axis: how positive or negative a track feels.",
+)
+MOOD_STRONG = Message(
+    "review.mood.strong",
+    "Strong",
+    "Review > Mood. A confidence of 95 % or more.",
+)
+MOOD_GOOD = Message(
+    "review.mood.good",
+    "Good",
+    "Review > Mood. A confidence of 80 % to 94 %.",
+)
+MOOD_CHECK = Message(
+    "review.mood.check",
+    "Check",
+    "Review > Mood. A confidence under 80 %: worth a listen.",
+)
+MOOD_NO_ESTIMATE = Message(
+    "review.mood.no_estimate",
+    "No estimate",
+    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
+)
+MOOD_NO_ESTIMATE_DETAIL = Message(
+    "review.mood.no_estimate_detail",
+    "no estimate",
+    "Review > Mood. Why panel: an axis without a confidence; lower case inside a line.",
+)
+MOOD_CONFIDENCE = Message(
+    "review.mood.confidence",
+    "{word} · {percent}%",
+    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
+    fields={"word": "text", "percent": "number"},
+)
+MOOD_PERCENT_CONFIDENCE = Message(
+    "review.mood.percent_confidence",
+    "{percent}% confidence",
+    "Review > Mood. Why panel: an axis's confidence.",
+    fields={"percent": "number"},
+)
+MOOD_BAND_PERCENT = Message(
+    "review.mood.band_percent",
+    "{band} · {percent}%",
+    "Review > Mood. A table cell: the band and its confidence.",
+    fields={"band": "text", "percent": "number"},
+)
+MOOD_MEASURED = Message(
+    "review.mood.measured",
+    "Measured",
+    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
+)
+MOOD_MEASURED_AXIS = Message(
+    "review.mood.measured_axis",
+    "Measured {axis}",
+    "Review > Mood. Screen-reader name; axis is Energy or Valence.",
+    fields={"axis": "text"},
+)
+MOOD_CONFIRMED = Message(
+    "review.mood.confirmed",
+    "Confirmed",
+    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
+)
+MOOD_CONFIRMED_AXIS = Message(
+    "review.mood.confirmed_axis",
+    "Confirmed {axis}",
+    "Review > Mood. Screen-reader name; axis is Energy or Valence.",
+    fields={"axis": "text"},
+)
+MOOD_CALIBRATED = Message(
+    "review.mood.calibrated",
+    "Calibrated {axis} confidence",
+    "Review > Mood. Screen-reader name of a confidence bar; axis is Energy or Valence.",
+    fields={"axis": "text"},
+)
+MOOD_CONFIRM_AS = Message(
+    "review.mood.confirm_as",
+    "Confirm {axis} as {band}",
+    "Review > Mood. Screen-reader name of a band button.",
+    fields={"axis": "text", "band": "text"},
+)
+MOOD_CLEAR_TIP = Message(
+    "review.mood.clear_tip",
+    "Clear the confirmed {axis} band.",
+    "Review > Mood. Tooltip of Unknown: removes the user's confirmation.",
+    fields={"axis": "text"},
+)
+MOOD_TO_CONFIRM = Message(
+    "review.mood.to_confirm",
+    "Mood to confirm",
+    "Review > Mood. A filter: tracks with a low-confidence axis.",
+)
+MOOD_TO_CONFIRM_TIP = Message(
+    "review.mood.to_confirm_tip",
+    "Show tracks with an unresolved low-confidence axis.",
+    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
+)
+MOOD_TABLE = Message(
+    "review.mood.table",
+    "Review tracks with local mood measurements",
+    "Review > Mood. Screen-reader name of the track table.",
+)
+MOOD_STATUS = Message(
+    "review.mood.status",
+    "Mood Review status",
+    "Review > Mood. Screen-reader name of the status line.",
+)
+MOOD_CARD = Message(
+    "review.mood.card",
+    "Mood Proposal",
+    "Review > Mood. Screen-reader name of the selected track's card.",
+)
+MOOD_PROPOSAL = Message(
+    "review.mood.proposal",
+    "Proposal",
+    "Review > Mood. Heading of the selected track's card.",
+)
+MOOD_COVER = Message(
+    "review.mood.cover",
+    "Current embedded cover art",
+    "Review > Mood. Screen-reader name of the cover.",
+)
+MOOD_MEASURED_MOOD = Message(
+    "review.mood.measured_mood",
+    "Measured mood",
+    "Review > Mood. Screen-reader name of the measured mood.",
+)
+MOOD_PREVIEW_TAG = Message(
+    "review.mood.preview_tag",
+    "Preview mood tag…",
+    "Review > Mood. Opens the exact preview of the mood tag write.",
+)
+MOOD_JOB = Message(
+    "review.mood.job",
+    "Mood Review",
+    "Review > Mood. The job's name in the activity strip.",
+)
+MOOD_PAUSE_NOTE = Message(
+    "review.mood.pause_note",
+    "Mood Review reads one track or writes one verified tag at a time, in a moment: there is "
+    "no point to pause at.",
+    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
+)
+MOOD_STOP_NOTE = Message(
+    "review.mood.stop_note",
+    "One read or one verified tag write: it can't be cancelled part-way, and Undo reverses a "
+    "written tag.",
+    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
+)
+MOOD_WAIT = Message(
+    "review.mood.wait",
+    "Available when the mood review request finishes.",
+    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
+)
+MOOD_READING = Message(
+    "review.mood.reading",
+    "Reading local mood measurements…",
+    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
+)
+MOOD_SELECT = Message(
+    "review.mood.select",
+    "Select a track to confirm its mood.",
+    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
+)
+MOOD_CLEARED = Message(
+    "review.mood.cleared",
+    "Cleared the confirmed {axis} band.",
+    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
+    fields={"axis": "text"},
+)
+MOOD_CONFIRMED_DONE = Message(
+    "review.mood.confirmed_done",
+    "Confirmed {axis} as {band}.",
+    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
+    fields={"axis": "text", "band": "text"},
+)
+MOOD_CONFIRMING = Message(
+    "review.mood.confirming",
+    "Checking this track and confirming {axis}…",
+    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
+    fields={"axis": "text"},
+)
+MOOD_STATE_OPEN = Message(
+    "review.mood.state_open",
+    "To confirm",
+    "Review > Mood. A track's state: no axis confirmed.",
+)
+MOOD_STATE_ONE = Message(
+    "review.mood.state_one",
+    "1 confirmed",
+    "Review > Mood. A track's state: one of its two axes confirmed.",
+)
+MOOD_STATE_BOTH = Message(
+    "review.mood.state_both",
+    "Confirmed",
+    "Review > Mood. A track's state: both axes confirmed.",
+)
+MOOD_NONE_LOW = Message(
+    "review.mood.none_low",
+    "No tracks on this page need low-confidence review.",
+    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
+)
+MOOD_MEASURE_FIRST = Message(
+    "review.mood.measure_first",
+    "Measure tracks in Tools → Mood to review your results here.",
+    "Review > Mood. Local mood measurements, their confidence and the user's confirmation.",
 )
 HOME_MOOD = Message(
     "home.mood",
@@ -22980,7 +23246,7 @@ TOOLS_CATALOG_INTEGRITY_NAME = Message(
 )
 TOOLS_CATALOG_INTEGRITY_DESCRIPTION = Message(
     "tools.catalog.integrity.description",
-    "Check the tracks selected in Library for damage; read-only",
+    "Check the tracks selected in Library for damage; saves what it finds, changes no file",
     "Purpose of this tool or group. Keep read-only guarantees explicit.",
 )
 TOOLS_CATALOG_INTEGRITY_RECHECK_NAME = Message(
@@ -23964,8 +24230,14 @@ TOOL_RUN_RUN_AGAIN = Message(
 )
 TOOL_RUN_AUDIT_TIP = Message(
     "tools.run.audit_tip",
-    "Read the library (and Plex) again; nothing is written.",
+    "Read again; nothing is written.",
     "Shared Tools page, button, status or explanatory hint for a read or write.",
+)
+TOOL_RUN_AUDIT_TIP_KEEPS = Message(
+    "tools.run.audit_tip_keeps",
+    "Read again and keep what is found; no file changes.",
+    "Shared Tools page (0.9.8): the audit button's tooltip for a tool whose audit stores what it "
+    "finds (it needs writing to the library database, never to music files).",
 )
 TOOL_RUN_CONTINUE = Message(
     "tools.run.continue",
@@ -24049,7 +24321,8 @@ TOOL_RUN_ANOTHER = Message(
 )
 TOOL_RUN_ANOTHER_TIP = Message(
     "tools.run.another_tip",
-    "Choose the value this row uses (a decision; nothing is written until Apply).",
+    "Choose the value this row uses. Your choice is saved at once; files change only after "
+    "Preview and Apply.",
     "Shared Tools page, button, status or explanatory hint for a read or write.",
 )
 TOOL_RUN_APPLY_BUTTON = Message(
@@ -24074,13 +24347,25 @@ TOOL_RUN_NOT_RUN = Message(
 )
 TOOL_RUN_AUDIT_NOTE = Message(
     "tools.run.audit_note",
-    "Audit reads your files (and Plex); it never writes.",
+    "Audit only reads; it never writes.",
     "Shared Tools page, button, status or explanatory hint for a read or write.",
 )
 TOOL_RUN_RUN_NOTE = Message(
     "tools.run.run_note",
-    "Run reads your files (and Plex); it never writes.",
+    "Run only reads; it never writes.",
     "Shared Tools page, button, status or explanatory hint for a read or write.",
+)
+TOOL_RUN_AUDIT_NOTE_KEEPS = Message(
+    "tools.run.audit_note_keeps",
+    "Audit reads your files and keeps what it finds; it changes no file.",
+    "Shared Tools page (0.9.8): a tool whose audit stores what it finds in the library database. "
+    "Do not say that it never writes.",
+)
+TOOL_RUN_RUN_NOTE_KEEPS = Message(
+    "tools.run.run_note_keeps",
+    "Run reads your files and keeps what it finds; it changes no file.",
+    "Shared Tools page (0.9.8): a check that stores its findings in the library database. Do not "
+    "say that it never writes.",
 )
 TOOL_RUN_LAST_AUDIT = Message(
     "tools.run.last_audit",
@@ -24167,6 +24452,13 @@ TOOL_RUN_NO_UNDO = Message(
     "tools.run.no_undo",
     "There is no finished change to undo here.",
     "Tools, selection or progress message. Keep user values and service details intact.",
+)
+TOOL_RUN_UNDO_SELECT = Message(
+    "tools.run.undo_select",
+    "Select “{item}” to undo its last change.",
+    "Tools Undo button tooltip (0.9.8): the last change belongs to this listed item (a Plex "
+    "playlist); Undo acts only while it is selected. Keep the item's name intact.",
+    fields={"item": "text"},
 )
 TOOL_RUN_UNDO_CHECK = Message(
     "tools.run.undo_check",
@@ -24291,13 +24583,24 @@ TOOL_RUN_NONE_MATCH = Message(
 )
 TOOL_RUN_EMPTY_READ = Message(
     "tools.run.empty_read",
-    "Nothing listed yet. Run reads your files (and Plex) and lists what it finds; it never writes.",
+    "Nothing listed yet. Run reads and lists what it finds; it never writes.",
     "Tools, selection or progress message. Keep user values and service details intact.",
+)
+TOOL_RUN_EMPTY_READ_KEEPS = Message(
+    "tools.run.empty_read_keeps",
+    "Nothing listed yet. Run reads your files, keeps what it finds and lists it; it changes no "
+    "file.",
+    "Shared Tools page (0.9.8): the empty results of a check that stores its findings.",
+)
+TOOL_RUN_EMPTY_WRITE_KEEPS = Message(
+    "tools.run.empty_write_keeps",
+    "Nothing listed yet. The audit reads your files, keeps what it finds and lists what this "
+    "tool would change; it changes no file.",
+    "Shared Tools page (0.9.8): the empty results of a tool whose audit stores what it finds.",
 )
 TOOL_RUN_EMPTY_WRITE = Message(
     "tools.run.empty_write",
-    "Nothing listed yet. The audit reads your files (and Plex) and lists what this tool "
-    "would change; it never writes.",
+    "Nothing listed yet. The audit reads and lists what this tool would change; it never writes.",
     "Tools, selection or progress message. Keep user values and service details intact.",
 )
 TOOL_RUN_SELECTION = Message(
@@ -24327,6 +24630,13 @@ TOOL_RUN_WAITING = Message(
     "{count} need your choice",
     "Tools, selection count or warning that the preview must be repeated before applying.",
     fields={"count": "number"},
+)
+TOOL_RUN_PREVIEW_LIMIT = Message(
+    "tools.run.preview_limit",
+    "Preview plans the first {limit} of these {n}; the rest wait for the next preview",
+    "Tools selection line (0.9.8): the tool's preview plans at most this many of the checked "
+    "rows. Say that the others are not lost, only planned later.",
+    fields={"limit": "number", "n": "number"},
 )
 TOOL_RUN_CAP = Message(
     "tools.run.cap",
@@ -24563,6 +24873,27 @@ TOOL_ADAPTER_JOURNAL_TIP = Message(
 TOOL_ADAPTER_READING_JOURNAL = Message(
     "tools.adapter.reading_journal",
     "Reading the artist-name journal…",
+    "Tools adapter, static column, filter or option. Never translate user data.",
+)
+TOOL_ADAPTER_ALPHABET = Message(
+    "tools.adapter.alphabet",
+    "Written in another alphabet",
+    "Tools adapter, static column, filter or option. Never translate user data.",
+)
+TOOL_ADAPTER_ALPHABET_LOOKUP = Message(
+    "tools.adapter.alphabet_lookup",
+    "Look up names in your alphabet…",
+    "Tools adapter, static column, filter or option. Never translate user data.",
+)
+TOOL_ADAPTER_ALPHABET_LOOKUP_TIP = Message(
+    "tools.adapter.alphabet_lookup_tip",
+    "Count the artists written in another alphabet whose MusicBrainz name in your language is "
+    "not saved yet, then look them up after you confirm. No file changes.",
+    "Tools adapter, static column, filter or option. Never translate user data.",
+)
+TOOL_ADAPTER_ALPHABET_COUNTING = Message(
+    "tools.adapter.alphabet_counting",
+    "Counting the artists to look up…",
     "Tools adapter, static column, filter or option. Never translate user data.",
 )
 TOOL_ADAPTER_RELEASE_INFO = Message(
@@ -25344,10 +25675,11 @@ TOOL_RUN_CANCEL_FAILED = Message(
 )
 TOOL_RUN_CANCEL_RESULTS = Message(
     "tools.run.cancel_results",
-    "Cancelled · the {count} results found so far stay listed · Audit starts over from the "
-    "first item",
+    "Cancelled · the {n} result found so far stays listed · Audit starts over from the first item",
     "Tools progress or restart prompt. Distinguish a paused job from a cancelled one.",
-    fields={"count": "number"},
+    plural="Cancelled · the {n} results found so far stay listed · Audit starts over from the "
+    "first item",
+    fields={"n": "number"},
 )
 TOOL_RUN_PAUSE_GROUP = Message(
     "tools.run.pause_group",
@@ -25446,24 +25778,30 @@ TOOL_RUN_RAN = Message(
 )
 TOOL_RUN_PAUSED_NOTE = Message(
     "tools.run.paused_note",
-    "Paused after reading {done} of {total} · the {count} results found so far stay listed "
+    "Paused after reading {done} of {total} · the {n} result found so far stays listed "
     "· Continue goes on with item {next}",
     "Tools, audit summary or failure banner. Do not promise that a failed write made no changes.",
-    fields={"count": "number", "done": "number", "next": "number", "total": "number"},
+    plural="Paused after reading {done} of {total} · the {n} results found so far stay listed "
+    "· Continue goes on with item {next}",
+    fields={"n": "number", "done": "number", "next": "number", "total": "number"},
 )
 TOOL_RUN_CANCELLED_NOTE = Message(
     "tools.run.cancelled_note",
-    "Cancelled after reading {done} of {total} · the {count} results found so far stay "
+    "Cancelled after reading {done} of {total} · the {n} result found so far stays "
     "listed · Audit starts over from the first item",
     "Tools, audit summary or failure banner. Do not promise that a failed write made no changes.",
-    fields={"count": "number", "done": "number", "total": "number"},
+    plural="Cancelled after reading {done} of {total} · the {n} results found so far stay "
+    "listed · Audit starts over from the first item",
+    fields={"n": "number", "done": "number", "total": "number"},
 )
 TOOL_RUN_ENDED_NOTE = Message(
     "tools.run.ended_note",
-    "Ended after reading {done} of {total} · the {count} results found so far stay listed "
+    "Ended after reading {done} of {total} · the {n} result found so far stays listed "
     "· Audit reads every item again",
     "Tools, audit summary or failure banner. Do not promise that a failed write made no changes.",
-    fields={"count": "number", "done": "number", "total": "number"},
+    plural="Ended after reading {done} of {total} · the {n} results found so far stay listed "
+    "· Audit reads every item again",
+    fields={"n": "number", "done": "number", "total": "number"},
 )
 TOOL_RUN_FOUND = Message(
     "tools.run.found",
@@ -26294,6 +26632,14 @@ RECIPE_EDITOR_SELECT = Message(
     "recipe.editor.select",
     "Select 1 to 500 scanned tracks in Library.",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
+)
+TOOL_PLAYLISTS_TOO_MANY = Message(
+    "tools.playlists.too_many",
+    "{n} tracks are selected in Library, more than the 500 a playlist of selected tracks takes, "
+    "so this page builds the playlist from rules. Select fewer tracks to use them instead.",
+    "Tools > Plex playlists (0.9.8): the Library selection is larger than a playlist of "
+    "selected tracks takes, so the page opened on rules. Say why and what to do instead.",
+    fields={"n": "number"},
 )
 RECIPE_EDITOR_GONE = Message(
     "recipe.editor.gone",
@@ -27877,7 +28223,7 @@ AUDIO_CONVERT_SCOPE = Message(
 )
 AUDIO_CONVERT_FILTER = Message(
     "tools.audio.convert.filter",
-    "Library filter",
+    "Whole Library",
     "Tools. Format conversion, its preview and exact file placement.",
 )
 AUDIO_CONVERT_EMPTY = Message(
@@ -28220,6 +28566,11 @@ AUDIO_CONVERT_UNDO_TITLE = Message(
     "tools.audio.convert.undo_title",
     "Undo conversion?",
     "Tools. Format conversion, its preview and exact file placement.",
+)
+AUDIO_CONVERT_UNDO_LABEL = Message(
+    "tools.audio.convert.undo_label",
+    "Undo conversion",
+    "Tools. Format conversion. The button of the Undo confirmation.",
 )
 AUDIO_CONVERT_UNDO_RECOVERY = Message(
     "tools.audio.convert.undo_recovery",
@@ -29112,6 +29463,12 @@ AUDIO_TEMPO_EARLIER = Message(
     "Measured with the earlier method. The new one couldn't confirm it.",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
 )
+AUDIO_TEMPO_ADDON_NEEDED = Message(
+    "tools.audio.tempo.addon_needed",
+    "Measuring tempo and key needs the optional audio-analysis add-on. Open Add or remove "
+    "add-ons in Settings to add it.",
+    "Tools. Local tempo, key and mood analysis. Why Count and Measure are unavailable.",
+)
 AUDIO_TEMPO_ADDON = Message(
     "tools.audio.tempo.addon",
     (
@@ -29853,6 +30210,17 @@ AUDIO_TRIM_UNDO_SUMMARY = Message(
     "The songs of the last trim get their original files back.",
     "Tools. Trim beginnings and ends. Compare copies before changing a file.",
 )
+AUDIO_TRIM_UNDO_NOW = Message(
+    "tools.audio.trim.undo_now",
+    "Trimmed",
+    "Tools. Trim beginnings and ends. Undo confirmation: a song's length now, after the trim.",
+)
+AUDIO_TRIM_UNDO_BACK = Message(
+    "tools.audio.trim.undo_back",
+    "Original length",
+    "Tools. Trim beginnings and ends. Undo confirmation: the song's length once its original "
+    "file is back.",
+)
 AUDIO_TRIM_CHECK_BACKUP = Message(
     "tools.audio.trim.check_backup",
     "Check each song and its original before it is put back.",
@@ -30262,6 +30630,16 @@ AUDIO_REPAIR_DIFFERENT = Message(
     "the backup copy is another recording",
     "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
 )
+AUDIO_REPAIR_SHORTER_COPY = Message(
+    "tools.audio.repair.shorter_copy",
+    "the backup copy is shorter than this file",
+    "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
+)
+AUDIO_REPAIR_NOT_PROVEN = Message(
+    "tools.audio.repair.not_proven",
+    "can't tell if the backup copy is the same recording (no audio fingerprint)",
+    "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
+)
 AUDIO_REPAIR_NO_MIRROR = Message(
     "tools.audio.repair.no_mirror",
     "no mirror folder is set (Settings > Tags and names > Genres > Genre repair: mirror folders)",
@@ -30569,6 +30947,11 @@ AUDIO_REPAIR_ENCODED = Message(
     plural="encoded again · {n} samples lost",
     fields={"n": "number"},
 )
+AUDIO_REPAIR_UNPROVEN = Message(
+    "tools.audio.repair.unproven",
+    "encoded again · audio doesn't match its checksum, may already be damaged",
+    "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
+)
 AUDIO_REPAIR_SIZE = Message(
     "tools.audio.repair.size",
     "MP4 container size",
@@ -30794,6 +31177,11 @@ AUDIO_REPAIR_UNDO = Message(
     "Undo in Activity puts the original back from managed recovery.",
     "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
 )
+AUDIO_REPAIR_UNDO_HERE = Message(
+    "tools.audio.repair.undo_here",
+    "Undo on this page, or later in Activity, puts the original back from managed recovery.",
+    "Tools. Repair audio files on a page that has its own Undo button.",
+)
 AUDIO_REPAIR_DURATION_DONE = Message(
     "tools.audio.repair.duration_done",
     "Duration header repair complete",
@@ -30841,6 +31229,11 @@ AUDIO_REPAIR_AVAILABLE = Message(
     "tools.audio.repair.available",
     " · Undo is in Activity",
     "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
+)
+AUDIO_REPAIR_AVAILABLE_HERE = Message(
+    "tools.audio.repair.available_here",
+    " · Undo is on this page and in Activity",
+    "Tools. Repair audio files on a page that has its own Undo button. Starts with a separator.",
 )
 AUDIO_REPAIR_DURATION_SAVED = Message(
     "tools.audio.repair.duration_saved",
@@ -31412,6 +31805,13 @@ TOOLS_RESEARCH_WAITING = Message(
     "Pending",
     "Research tool. Fingerprints compare audio recordings. The original album is the first "
     "release.",
+)
+TOOLS_RESEARCH_ON_SERVER = Message(
+    "tools.research.on_server",
+    "This window can't change the library now, so the background server researches these "
+    "tracks. Follow it in the activity strip; open Research again to see its results.",
+    "Research tool. Shown when the research of the selected tracks was handed to the "
+    "background server.",
 )
 TOOLS_RESEARCH_WAITING_DETAIL = Message(
     "tools.research.waiting_detail",
@@ -37378,6 +37778,50 @@ TOOL_SYNC_SELECT = Message(
     "Choose tracks or saved folders in Library, then reopen Sync to Plex.",
     "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
 )
+TOOL_SYNC_SELECTION_CHANGED = Message(
+    "tools.sync.selection_changed",
+    "Your selection in Library changed since this page opened. Check the count above, then "
+    "click Compare again.",
+    "Sync to Plex (0.9.8): nothing was compared, because the selected tracks are no longer the "
+    "ones the page showed.",
+)
+TOOL_SYNC_IN_STEP = Message(
+    "tools.sync.in_step",
+    "Plex already matches: nothing to synchronize",
+    "Sync to Plex (0.9.8): after a comparison that found no tag difference and no track to add, "
+    "the Synchronize button stays off.",
+)
+TOOL_SYNC_SPLIT_TRACKS = Message(
+    "tools.sync.split_tracks",
+    "{album} · {n} track",
+    "Sync to Plex (0.9.8), File column of a comparison row: an album that Plex splits over "
+    "several albums, with how many of its tracks were compared. {album} is the album's title.",
+    plural="{album} · {n} tracks",
+    fields={"album": "text", "n": "number"},
+)
+TOOL_SYNC_SPLIT_FIELD = Message(
+    "tools.sync.split_field",
+    "Split album",
+    "Sync to Plex (0.9.8), Field column: Plex lists one album as several; the sync merges them.",
+)
+TOOL_SYNC_SPLIT_ONE = Message(
+    "tools.sync.split_one",
+    "One album",
+    "Sync to Plex (0.9.8), File value column of a split album: the files make one album.",
+)
+TOOL_SYNC_SPLIT_PLEX = Message(
+    "tools.sync.split_plex",
+    "{n} Plex album",
+    "Sync to Plex (0.9.8), Plex value column of a split album: how many albums Plex shows.",
+    plural="{n} Plex albums",
+    fields={"n": "number"},
+)
+TOOL_SYNC_PLEX_ARTIST = Message(
+    "tools.sync.plex_artist",
+    "Plex artist",
+    "Sync to Plex (0.9.8), Field column: Plex lists the track under an artist that is not its "
+    "album artist; the sync checks that artist and repairs it when it safely can.",
+)
 TOOL_SYNC_COMPARING = Message(
     "tools.sync.comparing",
     "Comparing the selected scope with Plex…",
@@ -37549,26 +37993,6 @@ TOOL_SYNC_MP3 = Message(
 TOOL_SYNC_DATABASE = Message(
     "tools.sync.database",
     "Plex Database",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_TRACKS = Message(
-    "tools.sync.tracks",
-    "Selected Tracks",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_VALUES = Message(
-    "tools.sync.values",
-    "Metadata",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_SAME = Message(
-    "tools.sync.same",
-    "No Differences",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_SYNCED = Message(
-    "tools.sync.synced",
-    "Synchronized",
     "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
 )
 TOOL_SYNC_CANCEL = Message(
@@ -40242,12 +40666,12 @@ COVERS_FACTS_RESUME = Message(
 )
 COVERS_FACTS_PAUSING = Message(
     "tools.covers.facts.pausing",
-    "Pausing after the files being read; what was read is kept, and Continue reads the rest.",
+    "Pausing after the tracks being read; what was read is kept, and Continue reads the rest.",
     "Tools. Read embedded cover facts. This operation never modifies files.",
 )
 COVERS_FACTS_STOPPING = Message(
     "tools.covers.facts.stopping",
-    "Cancelling after the files being read…",
+    "Cancelling after the tracks being read…",
     "Tools. Read embedded cover facts. This operation never modifies files.",
 )
 COVERS_FACTS_PAUSED_LINE = Message(
@@ -40332,19 +40756,19 @@ COVERS_FACTS_STARTING = Message(
 )
 COVERS_FACTS_WRITING = Message(
     "tools.covers.facts.writing",
-    "Waiting for a write to finish before reading more files.",
+    "Waiting for a write to finish before reading more tracks.",
     "Tools. Read embedded cover facts. This operation never modifies files.",
 )
 COVERS_FACTS_BEGIN = Message(
     "tools.covers.facts.begin",
-    "Reading the cover facts of {n} file.",
+    "Reading the cover facts of {n} track.",
     "Tools. Read embedded cover facts. This operation never modifies files.",
-    plural="Reading the cover facts of {n} files.",
+    plural="Reading the cover facts of {n} tracks.",
     fields={"n": "number"},
 )
 COVERS_FACTS_READ = Message(
     "tools.covers.facts.read",
-    "Read {done} of {total} files.",
+    "Read {done} of {total} tracks.",
     "Tools. Read embedded cover facts. This operation never modifies files.",
     fields={"done": "number", "total": "number"},
 )
@@ -41967,7 +42391,7 @@ COVERS_WRITE_RESULT = Message(
 )
 COVERS_WRITE_WRITE_BUTTON = Message(
     "tools.covers.write.write_button",
-    "Write…",
+    "Write covers…",
     (
         "Tools. Compare and write front covers. Preserve scope, file checks and "
         "recovery information."
@@ -42368,6 +42792,12 @@ COVERS_WRITE_REASON = Message(
         "recovery information."
     ),
 )
+COVERS_WRITE_KEEPS_FOLDER = Message(
+    "tools.covers.write.keeps_folder",
+    " · keeps the full-size Folder image",
+    "Write a cover. After More options while folded away, when that option is on. Starts "
+    "with a separator.",
+)
 COVERS_WRITE_MORE = Message(
     "tools.covers.write.more",
     "More options",
@@ -42624,7 +43054,7 @@ COVERS_WRITE_WAIT_SEARCH = Message(
 )
 COVERS_WRITE_WAIT_CHECK = Message(
     "tools.covers.write.wait_check",
-    "Available when the validating the selected cover finishes.",
+    "Available when checking the selected cover finishes.",
     (
         "Tools. Compare and write front covers. Preserve scope, file checks and "
         "recovery information."
@@ -42950,7 +43380,7 @@ LOOK_UNDO = Message(
 LOOK_UNDO_HINT = Message(
     "look.undo_hint",
     (
-        "Restore the last network duplicate moved into the recovery folder this session. Open "
+        "Restore the last copy moved into the recovery folder this session. Open "
         "Activity > Duplicates to restore earlier managed removal batches."
     ),
     "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
@@ -43078,7 +43508,7 @@ LOOK_TO_LIBRARY = Message(
 )
 LOOK_TO_TOOLS = Message(
     "look.to_tools",
-    "Return to the Library check-up.",
+    "Return to the list of tools.",
     "Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.",
 )
 LOOK_READING = Message(
@@ -43726,6 +44156,11 @@ FOLDER_ART_SUMMARY = Message(
     "tools.covers.folder.summary",
     "Every track is backed up and its cover is verified after writing.",
     "Folder artwork. Confirmation and Undo. Preserve exact destinations and any limitations.",
+)
+FOLDER_ART_SUMMARY_SOME = Message(
+    "tools.covers.folder.summary_some",
+    "Each cover is verified after writing. Tracks without a backup can't be undone.",
+    "Folder artwork. Confirmation when some tracks keep no backup (no Undo for those).",
 )
 FOLDER_ART_CHECK_SOURCE = Message(
     "tools.covers.folder.check_source",
@@ -44780,9 +45215,30 @@ RECHECK_CLOSE = Message(
 )
 RECHECK_ERROR = Message(
     "recheck.error",
-    "The matched tracks could not be counted: {error}",
+    "The matched tracks could not be counted: {error} Trying again in 15 seconds.",
     "Read-only MusicBrainz check. Changes become proposals for the user to review.",
     fields={"error": "text"},
+)
+RECHECK_STEP_READY = Message(
+    "recheck.step_ready",
+    "Ready to check",
+    "Read-only MusicBrainz check. Its first step: it always checks every matched track, so "
+    "there is nothing to choose.",
+)
+RECHECK_ON_SERVER = Message(
+    "recheck.on_server",
+    "It runs on the background server.",
+    "Read-only MusicBrainz check. Where the check runs.",
+)
+RECHECK_HERE = Message(
+    "recheck.here",
+    "It runs in this window.",
+    "Read-only MusicBrainz check. Where the check runs.",
+)
+RECHECK_PAUSED_START = Message(
+    "recheck.paused_start",
+    "Paused: Continue goes on from where it stopped. To start over, cancel it first.",
+    "Read-only MusicBrainz check. Why Start is unavailable while a check is paused.",
 )
 RECHECK_STARTING = Message(
     "recheck.starting",
@@ -47380,6 +47836,22 @@ GENRE_ORDER_TIP = Message(
     "Compare the order of stored genres using MusicBrainz relationships.",
     "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
 )
+GENRE_ORDER_OFF = Message(
+    "tools.genres.order_off",
+    "Available when Settings > Tags and names > Genres > Genre order is More specific genres "
+    "first.",
+    "Genre repair. Why Audit genre order is unavailable; names the setting and its choice.",
+)
+GENRE_UNDOING = Message(
+    "tools.genres.undoing",
+    "Undoing the last genre repair batch: restoring its files from their backups…",
+    "Genre repair. Shown while the Undo of the last batch runs.",
+)
+GENRE_AUDIT_STOPPING = Message(
+    "tools.genres.audit_stopping",
+    "Stopping the audit; what it read so far is shown.",
+    "Genre repair. Shown after Pause or Cancel during the audit, which writes no files.",
+)
 GENRE_PREVIEW_TIP = Message(
     "tools.genres.preview_tip",
     "Check the genre changes for the tracks the filters show.",
@@ -47536,8 +48008,19 @@ GENRE_SINGLE = Message(
 )
 GENRE_MULTIPLE = Message(
     "tools.genres.multiple",
-    "Tick the genres this track gets, in this order; the first is its main genre.",
+    "Tick the genres this track gets and put them in order with Move up and Move down (or "
+    "drag them); the first is its main genre.",
     "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
+)
+GENRE_MOVE_UP = Message(
+    "tools.genres.move_up",
+    "Move up",
+    "Genre repair. The pick of a track's genres: moves the selected genre one place up.",
+)
+GENRE_MOVE_DOWN = Message(
+    "tools.genres.move_down",
+    "Move down",
+    "Genre repair. The pick of a track's genres: moves the selected genre one place down.",
 )
 GENRE_CHECKING = Message(
     "tools.genres.checking",
@@ -47599,7 +48082,7 @@ GENRE_KEEP_RENAME = Message(
 )
 GENRE_TITLE = Message(
     "tools.genres.title",
-    "Repair the genres of {n} tracks",
+    "Repair the genres of {n} track",
     "Genre repair confirmation. Only the separate confirmed action writes files.",
     plural="Repair the genres of {n} tracks",
     fields={"n": "number"},
@@ -47627,9 +48110,9 @@ GENRE_RECORD = Message(
 )
 GENRE_CONFIRM = Message(
     "tools.genres.confirm",
-    "Repair {n} genres",
+    "Repair the genres of {n} track",
     "Genre repair confirmation. Only the separate confirmed action writes files.",
-    plural="Repair {n} genres",
+    plural="Repair the genres of {n} tracks",
     fields={"n": "number"},
 )
 GENRE_TAGS = Message(
@@ -48534,6 +49017,12 @@ TOOL_META_COMPLETE_HEAD = Message(
     "identifiers are data.",
     fields={"artist": "text"},
 )
+TOOL_META_KEPT_FILTERS = Message(
+    "tools.metadata.kept_filters",
+    "Continued with the filters it started with; start a new check to use the filters shown now",
+    "Missing albums. Shown when Continue goes on with the first run's filters while the "
+    "filters on the page changed since.",
+)
 TOOL_META_READ = Message(
     "tools.metadata.read",
     "{read} of {total} release groups read from MusicBrainz",
@@ -48569,6 +49058,11 @@ TOOL_META_INCOMPLETE = Message(
     "Not exported: the report did not read the whole discography. Continue it to the "
     "end first; a stopped report is never exported.",
     "Missing albums actions. The CSV file name and its contents are independent of the language.",
+)
+TOOL_META_RUN_FIRST = Message(
+    "tools.metadata.run_first",
+    "Not exported: there is no report yet. Run the check to the end first.",
+    "Missing albums actions. Export clicked before any check ran.",
 )
 TOOL_META_NO_FILE = Message(
     "tools.metadata.no_file",
@@ -48949,8 +49443,9 @@ TOOL_META_BACKUP_INTRO = Message(
     "Looks for every audio file of your backup copies (the mirror folders in "
     "Settings) in the Library and says what happened to each one that is missing, "
     "changed or empty: removed by the app, a poorer duplicate, gone before the first "
-    "scan, or unexpected. Nothing is written; a file managed recovery still holds can "
-    "be restored after a preview.",
+    "scan, or unexpected. The comparison only reads. A file that managed recovery still "
+    "holds can be restored after a preview; a restore has no Undo of its own (the file is a "
+    "Library file again).",
     "Compare with backup copies. The audit reads only. Restoration uses managed "
     "recovery, never the mirror.",
 )
@@ -49222,6 +49717,12 @@ TOOL_META_RESTORE_CARRIES = Message(
     "Undo the carries its removal made (playlist entries, ratings) where all copies are back.",
     "Managed recovery preview. Verify the record, never replace an existing file, "
     "include companions.",
+)
+TOOL_META_RESTORE_NO_UNDO = Message(
+    "tools.metadata.restore_no_undo",
+    "A restore has no Undo of its own: the restored files are Library files again.",
+    "Compare with backup copies (0.9.8): the restore confirmation says in view that there is no "
+    "Undo step. A restored file can be removed again like any Library file.",
 )
 TOOL_META_RESTORE_SCAN = Message(
     "tools.metadata.restore_scan",
@@ -49904,6 +50405,12 @@ CHANGED_USE_FILTER = Message(
     "never changes music.",
     plural="Use the present versions of {n} saved files from this filter?",
     fields={"n": "number"},
+)
+CHANGED_NO_UNDO = Message(
+    "changed_files.no_undo",
+    "There is no Undo: the earlier record is replaced. Your music stays untouched.",
+    "Files that changed by themselves. Said in each question before a saved record is "
+    "replaced; that has no Undo.",
 )
 CHANGED_USE_FILTER_DETAIL = Message(
     "changed_files.use_filter_detail",
@@ -51782,17 +52289,14 @@ SYNC_DIALOG_NO_PREVIEW = Message(
 SYNC_DIALOG_VERIFIED = Message(
     "sync_dialog.verified",
     "Plex Sync verified · {scans} root scan(s) · {updates} direct update(s) · "
-    "{refreshes} artwork refresh(es) · {fallbacks} library fallback scan(s) · "
-    "{attention} track(s) need attention · {failed} request failure(s)",
-    "Plex result. Keep every count, fallback scan, service detail and limited "
-    "verification explicit.",
+    "{refreshes} artwork refresh(es) · {fallbacks} library fallback scan(s)",
+    "Plex result, shown only when no track needs attention and no request failed. Keep every "
+    "count, fallback scan, service detail and limited verification explicit.",
     fields={
         "scans": "number",
         "updates": "number",
         "refreshes": "number",
         "fallbacks": "number",
-        "attention": "number",
-        "failed": "number",
     },
 )
 # 0.9.7: a sync that left files needing you never reads as verified.
@@ -60550,6 +61054,153 @@ FILL_CONDUCTOR_WITHOUT_WORK = Message(
     "Library, Fill. A subset of the proposed conductors has no linked musical composition.",
     fields={"n": "number", "ready": "number"},
 )
+FIELD_ORCHESTRA = Message(
+    "apply.field_orchestra",
+    "Orchestra",
+    "The orchestra that performed this recording.",
+)
+FIELD_SOLOISTS = Message(
+    "apply.field_soloists",
+    "Soloists",
+    "The featured performers of this recording, each with an instrument or voice.",
+)
+CREDIT_ORCHESTRA_READY = Message(
+    "apply.orchestra_ready",
+    "One orchestra on the approved MusicBrainz recording.",
+    "Review and Fill. The recording has one unambiguous orchestra credit.",
+)
+CREDIT_SOLOISTS_READY = Message(
+    "apply.soloists_ready",
+    "The soloists on the approved MusicBrainz recording.",
+    "Review and Fill. Each soloist is followed by an instrument or voice.",
+)
+CREDIT_ORCHESTRA_UNKNOWN = Message(
+    "apply.orchestra_unknown",
+    "MusicBrainz lists no orchestra for this recording.",
+    "Review and Fill. Research is complete but no orchestra was found.",
+)
+CREDIT_SOLOISTS_UNKNOWN = Message(
+    "apply.soloists_unknown",
+    "MusicBrainz lists no soloists for this recording.",
+    "Review and Fill. Research is complete but no soloist was found.",
+)
+CREDIT_ORCHESTRA_PRESENT = Message(
+    "apply.orchestra_present",
+    "The file already has an orchestra.",
+    "Review and Fill. The existing name stays.",
+)
+CREDIT_SOLOISTS_PRESENT = Message(
+    "apply.soloists_present",
+    "The file already has musician credits.",
+    "Review and Fill. Musician credits list performers with their instruments. They stay.",
+)
+CREDIT_ORCHESTRA_CONFLICT = Message(
+    "apply.orchestra_conflict",
+    "Check the recording and orchestra credits in Review.",
+    "The credit is uncertain. Review is the name of the workspace.",
+)
+CREDIT_SOLOISTS_CONFLICT = Message(
+    "apply.soloists_conflict",
+    "Check the recording and soloist credits in Review.",
+    "The credits are uncertain. Review is the name of the workspace.",
+)
+CREDIT_ORCHESTRA_UNSUPPORTED = Message(
+    "apply.orchestra_unsupported",
+    "This file does not support an orchestra tag.",
+    "Review and Fill. No writable orchestra field.",
+)
+CREDIT_SOLOISTS_UNSUPPORTED = Message(
+    "apply.soloists_unsupported",
+    "This file does not support musician credits.",
+    "Review and Fill. No writable field for performers with their instruments.",
+)
+CREDIT_SOLOISTS_ID3V23 = Message(
+    "apply.soloists_id3v23",
+    "This file's tag version (ID3v2.3) has no field for musician credits. Nothing was added.",
+    "Review and Fill. Keep the technical name ID3v2.3 unchanged.",
+)
+CREDIT_SOLOISTS_NOT_CLASSICAL = Message(
+    "apply.soloists_not_classical",
+    "Soloists are added only to classical recordings. This one names no conductor, "
+    "orchestra or classical composer.",
+    "Review and Fill. A pop or rock song keeps its musician credits out of the soloist tags.",
+)
+CREDIT_CONFLICT_FIELD = Message(
+    "apply.credit_conflict_field",
+    "The file already has this credit in another field ({field}).",
+    "Review and Fill. Keep the technical field name unchanged.",
+    fields={"field": "text"},
+)
+CREDIT_CONFLICT_ORCHESTRAS = Message(
+    "apply.credit_conflict_orchestras",
+    "At least two orchestras are credited on this recording. Check it in Review.",
+    "Why Review and Fill skip this orchestra. Review is a workspace.",
+)
+CREDIT_CONFLICT_DUPLICATE = Message(
+    "apply.credit_conflict_duplicate",
+    "MusicBrainz credits the same orchestra more than once. Check the recording in Review.",
+    "Review and Fill. The same orchestra has several credits on one recording.",
+)
+CREDIT_CONFLICT_EXACT_VALUES = Message(
+    "apply.credit_conflict_exact_values",
+    "This approval specifies exact tag values. It cannot supply credits.",
+    "Review and Fill. The approval covers specific tags only, without identifying a performance.",
+)
+CREDIT_CONFLICT_SPELLINGS = Message(
+    "apply.credit_conflict_spellings",
+    "At least two spellings in your library match one of these names. "
+    "Choose one in Artist name spellings.",
+    "Why Review and Fill skip these credits. Artist name spellings is a page in Settings.",
+)
+CREDIT_CONFLICT_MEDLEY = Message(
+    "apply.credit_conflict_medley",
+    "This recording is a medley. Check the credits in Review.",
+    "Why Review and Fill skip these credits. Review is a workspace.",
+)
+CREDIT_CONFLICT_WORKS = Message(
+    "apply.credit_conflict_works",
+    "This recording has at least two linked works. Check the credits in Review.",
+    "Why Review and Fill skip these credits. Review is a workspace.",
+)
+CREDIT_CONFLICT_QUALIFIED = Message(
+    "apply.credit_conflict_qualified",
+    "The orchestra has a special role, such as guest. Check it in Review.",
+    "Why Review and Fill skip this orchestra. Review is a workspace.",
+)
+CREDIT_CONFLICT_ROLES = Message(
+    "apply.credit_conflict_roles",
+    "One instrument or voice can't be written after a name. Check it in Review.",
+    "Why Review and Fill skip these soloists. The instrument is written in parentheses.",
+)
+CREDIT_CONFLICT_MANY = Message(
+    "apply.credit_conflict_many",
+    "MusicBrainz credits more than {n} soloists. Check the recording in Review.",
+    "Why Review and Fill skip these soloists. Review is a workspace.",
+    fields={"n": "number"},
+)
+CREDIT_COUNTS = Message(
+    "apply.credit_counts",
+    "{credit} · Added {changed} · Left as they are {kept}",
+    "Review. How many songs gain this credit and how many stay as they are.",
+    fields={"credit": "text", "changed": "number", "kept": "number"},
+)
+FILL_CREDIT_COUNTS = Message(
+    "release_fill.credit_counts",
+    "{credit}: to add {ready} · Need research {research} · Not on the recording {unknown} · "
+    "Already present {present} · Check in Review {conflict} · Unsupported {unsupported} · "
+    "Filtered out {excluded}",
+    "Library, Fill. Counts of songs by status for the orchestra or the soloists.",
+    fields={
+        "credit": "text",
+        "ready": "number",
+        "research": "number",
+        "unknown": "number",
+        "present": "number",
+        "conflict": "number",
+        "unsupported": "number",
+        "excluded": "number",
+    },
+)
 FILL_SELECTION = Message(
     "release_fill.selection",
     "Selected songs ({n})",
@@ -61171,4 +61822,185 @@ WHOLE_EXTRA = Message(
     "library.whole_extra",
     "Making and checking copies takes extra time.",
     "Whole-library Rename. Read time covers the moving songs. Extra copies and checks take longer.",
+)
+
+# 0.9.8 (part K): albums that no database knows. Library > Tags and names.
+_PASTE_NOTE = (
+    "Library, Paste a track list: tag the selected songs of one album from a pasted list. "
+    "Each line is paired with one song; nothing changes before the write confirmation."
+)
+_COPY_NOTE = (
+    "Library, Copy album details: copy ticked fields and the cover from one selected song to "
+    "the others. Empty fields are skipped; nothing changes before the write confirmation."
+)
+LIBRARY_PASTE_LIST = Message("library.paste_list", "Paste a track list…", _PASTE_NOTE)
+LIBRARY_PASTE_LIST_TIP = Message(
+    "library.paste_list_tip",
+    "Tag the selected songs of one album from a pasted track list.",
+    _PASTE_NOTE,
+)
+LIBRARY_COPY_DETAILS = Message("library.copy_details", "Copy album details…", _COPY_NOTE)
+LIBRARY_COPY_DETAILS_TIP = Message(
+    "library.copy_details_tip",
+    "Copy album details and the cover from one selected song to the others.",
+    _COPY_NOTE,
+)
+PASTE_LIST_TITLE = Message("library.paste_list.title", "Paste a track list", _PASTE_NOTE)
+PASTE_LIST_INTRO = Message(
+    "library.paste_list.intro",
+    "Paste the album's track list, one track per line. Numbers, artists and lengths are "
+    "optional. Check which line goes with each song, then preview.",
+    _PASTE_NOTE,
+)
+PASTE_LIST_TEXT = Message("library.paste_list.text", "Track list", _PASTE_NOTE)
+PASTE_LIST_ARTIST_FIRST = Message(
+    "library.paste_list.artist_first", "Lines start with the artist", _PASTE_NOTE
+)
+PASTE_LIST_FROM_LINES = Message(
+    "library.paste_list.from_lines", "Write from each line", _PASTE_NOTE
+)
+PASTE_LIST_TRACK_NUMBER = Message("library.paste_list.track_number", "Track number", _PASTE_NOTE)
+PASTE_LIST_TRACK_TOTAL = Message("library.paste_list.track_total", "Number of tracks", _PASTE_NOTE)
+PASTE_LIST_ARTIST = Message("library.paste_list.artist", "Track artist", _PASTE_NOTE)
+PASTE_LIST_ALBUM = Message(
+    "library.paste_list.album", "For every paired song (empty: keep as it is)", _PASTE_NOTE
+)
+PASTE_LIST_DATE = Message("library.paste_list.date", "Year or date", _PASTE_NOTE)
+PASTE_LIST_DISCS = Message("library.paste_list.discs", "Number of discs", _PASTE_NOTE)
+PASTE_LIST_LINE = Message("library.paste_list.line", "Line", _PASTE_NOTE)
+PASTE_LIST_PAIRED_BY = Message("library.paste_list.paired_by", "Paired by", _PASTE_NOTE)
+PASTE_LIST_NO_LINE = Message("library.paste_list.no_line", "No line: leave as it is", _PASTE_NOTE)
+PASTE_LIST_BY_CHOICE = Message("library.paste_list.by_choice", "your choice", _PASTE_NOTE)
+PASTE_LIST_BY_TITLE = Message("library.paste_list.by_title", "title", _PASTE_NOTE)
+PASTE_LIST_BY_FILE = Message("library.paste_list.by_file", "file name", _PASTE_NOTE)
+PASTE_LIST_BY_NUMBER = Message("library.paste_list.by_number", "track number", _PASTE_NOTE)
+PASTE_LIST_BY_LENGTH = Message("library.paste_list.by_length", "length", _PASTE_NOTE)
+PASTE_LIST_BY_ORDER = Message("library.paste_list.by_order", "file order", _PASTE_NOTE)
+PASTE_LIST_NOT_BY_DISC = Message(
+    "library.paste_list.not_by_disc",
+    "no line: the list names no disc",
+    _PASTE_NOTE + " Shown for a song on disc 2 or later that was left without a line.",
+)
+PASTE_LIST_NOT_BY_DISC_TIP = Message(
+    "library.paste_list.not_by_disc_tip",
+    "This song is on disc {disc}. The list's numbers don't say which disc they count, so they "
+    "could be numbers for the whole album. Choose this song's line, or put a line such as "
+    "“Disc 2” above each disc's tracks.",
+    _PASTE_NOTE,
+    fields={"disc": "number"},
+)
+PASTE_LIST_LENGTHS = Message(
+    "library.paste_list.lengths",
+    "{file} · list {listed}",
+    _PASTE_NOTE + " The song's length, then the length the list gives.",
+    fields={"file": "text", "listed": "text"},
+)
+PASTE_LIST_DIFFERS = Message(
+    "library.paste_list.differs",
+    "{file} · list {listed} · differs",
+    _PASTE_NOTE + " The lengths differ by more than five seconds: check the pair.",
+    fields={"file": "text", "listed": "text"},
+)
+PASTE_LIST_COUNTS = Message(
+    "library.paste_list.counts",
+    "{lines} lines read · {paired} of {songs} songs paired",
+    _PASTE_NOTE,
+    fields={"lines": "number", "paired": "number", "songs": "number"},
+)
+PASTE_LIST_EMPTY = Message("library.paste_list.empty", "Paste the track list first.", _PASTE_NOTE)
+PASTE_LIST_WRITER = Message(
+    "library.paste_list.writer", "The writer changed. Preview again.", _PASTE_NOTE
+)
+PASTE_LIST_CONFIRM = Message(
+    "library.paste_list.confirm",
+    "Write tags to {n} song",
+    _PASTE_NOTE,
+    plural="Write tags to {n} songs",
+    fields={"n": "number"},
+)
+PASTE_LIST_SUMMARY = Message(
+    "library.paste_list.summary",
+    "Each song is backed up and checked before its tags change.",
+    _PASTE_NOTE,
+)
+PASTE_LIST_STEPS = Message(
+    "library.paste_list.steps",
+    "Check that each file is unchanged, back it up, write the tags and verify them.",
+    _PASTE_NOTE,
+)
+PASTE_LIST_UNDO = Message(
+    "library.paste_list.undo", "One Undo in Activity restores the tags.", _PASTE_NOTE
+)
+PASTE_LIST_WRITE = Message("library.paste_list.write", "Write tags", _PASTE_NOTE)
+PASTE_LIST_WRITTEN = Message(
+    "library.paste_list.written", "Written. Undo is in Activity.", _PASTE_NOTE
+)
+PASTE_LIST_NOTHING = Message(
+    "library.paste_list.nothing",
+    "Nothing to change: the songs already have these values.",
+    _PASTE_NOTE,
+)
+COPY_DETAILS_TITLE = Message("library.copy_details.title", "Copy album details", _COPY_NOTE)
+COPY_DETAILS_INTRO = Message(
+    "library.copy_details.intro",
+    "Pick the song whose album details are right. The ticked fields go to the other selected "
+    "songs. A field that is empty on that song is skipped, never cleared.",
+    _COPY_NOTE,
+)
+COPY_DETAILS_SOURCE = Message("library.copy_details.source", "Copy from", _COPY_NOTE)
+COPY_DETAILS_TARGETS = Message(
+    "library.copy_details.targets",
+    "Changes {n} other song.",
+    _COPY_NOTE,
+    plural="Changes {n} other songs.",
+    fields={"n": "number"},
+)
+COPY_DETAILS_LABEL = Message(
+    "library.copy_details.label", "Label", _COPY_NOTE + " The record label (publisher tag)."
+)
+COPY_DETAILS_COVER = Message("library.copy_details.cover", "Cover", _COPY_NOTE)
+COPY_DETAILS_VALUE = Message(
+    "library.copy_details.value",
+    "{field}: {value}",
+    _COPY_NOTE + " A field and the value it has on the song to copy from.",
+    fields={"field": "text", "value": "text"},
+)
+COPY_DETAILS_SKIPPED = Message(
+    "library.copy_details.skipped",
+    "Skipped, empty on the song to copy from: {fields}",
+    _COPY_NOTE,
+    fields={"fields": "text"},
+)
+COPY_DETAILS_PARTLY = Message(
+    "library.copy_details.partly",
+    "Tags written: {tags} · Covers written: {covers} of {planned}. {reason}",
+    _COPY_NOTE + " Some covers were not written; what was written keeps its Undo.",
+    fields={"tags": "number", "covers": "number", "planned": "number", "reason": "text"},
+)
+COPY_DETAILS_COVER_PARTLY = Message(
+    "library.copy_details.cover_partly",
+    "Covers written: {covers} of {planned}. {reason}",
+    _COPY_NOTE + " Some covers were not written; what was written keeps its Undo.",
+    fields={"covers": "number", "planned": "number", "reason": "text"},
+)
+COPY_DETAILS_CONFIRM = Message(
+    "library.copy_details.confirm",
+    "Copy album details to {n} song",
+    _COPY_NOTE,
+    plural="Copy album details to {n} songs",
+    fields={"n": "number"},
+)
+COPY_DETAILS_UNDO = Message(
+    "library.copy_details.undo",
+    "To undo, undo the cover writes in Activity first, then the tags.",
+    _COPY_NOTE,
+)
+COPY_DETAILS_WRITE = Message("library.copy_details.write", "Copy details", _COPY_NOTE)
+COPY_DETAILS_PICK = Message(
+    "library.copy_details.pick",
+    "Select the song to copy from and at least one other song.",
+    _COPY_NOTE,
+)
+COPY_DETAILS_NO_FIELD = Message(
+    "library.copy_details.no_field", "Tick at least one field.", _COPY_NOTE
 )

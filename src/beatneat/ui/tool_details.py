@@ -25,6 +25,8 @@ CLASS_LABELS: Final[Mapping[str, str]] = {
 }
 SOURCE_LABELS: Final[Mapping[str, str]] = {
     "user_override": "Your choice",
+    # 0.9.8: artist names in your own alphabet.
+    "alphabet": "Your alphabet (MusicBrainz)",
     "plex": "Plex",
     "musicbrainz": "MusicBrainz",
     "majority": "Most files",
@@ -37,69 +39,104 @@ CLASS_FILTERS: Final[tuple[tuple[str, str | None], ...]] = (
     ("Review", "review"),
     ("Needs a decision", "needs_decision"),
     ("Keep separate", "keep_separate"),
+    # 0.9.8: the artists written in another alphabet than yours (a filter, not a class).
+    ("Written in another alphabet", "alphabet"),
 )
 
 
+_PLEX_ROLES: Final[Mapping[str, str]] = {
+    "canonical": "the artist kept",
+    "duplicate": "a duplicate artist",
+}
+
+
 def identity_details_text(item: Mapping[str, Any]) -> str:
-    """A readable account of one identity: canonical spelling, sources, variants, Plex items."""
+    """A readable account of one identity: the spelling used, its sources, the changes and the
+    Plex artists (0.9.8: in plain words; it showed internal ids, quotes and raw states)."""
 
     alternatives = item.get("alternatives")
+    status = str(item.get("status") or "ok")
+    canonical = item.get("canonical")
     lines = [
-        f"{item.get('name')} ({item.get('identity_id')})",
-        "Canonical: "
-        + (repr(item.get("canonical")) if item.get("canonical") else "— (choose one)")
-        + f" · source: {SOURCE_LABELS.get(str(item.get('canonical_source')), '—')}"
-        + f" · status: {str(item.get('status', '')).replace('_', ' ')}",
+        str(item.get("name") or ""),
+        (f"Spelling used: {canonical}" if canonical else "Spelling used: none yet (choose one)")
+        + f" · chosen by: {SOURCE_LABELS.get(str(item.get('canonical_source')), '—')}",
     ]
+    if status != "ok":
+        lines.append(CLASS_LABELS.get(status, status.replace("_", " ").capitalize()))
     if isinstance(alternatives, Mapping) and alternatives:
         lines.append(
             "Sources: "
-            + "; ".join(f"{name}: {value!r}" for name, value in alternatives.items() if value)
+            + "; ".join(
+                f"{SOURCE_LABELS.get(str(name), str(name))}: {value}"
+                for name, value in alternatives.items()
+                if value
+            )
         )
+    alphabet = item.get("alphabet")
+    if isinstance(alphabet, Mapping):
+        # 0.9.8: artist names in your own alphabet.
+        lines.append(
+            f"Your alphabet: {alphabet.get('message')}"
+            + (f" Original: {alphabet.get('original')!r}." if alphabet.get("original") else "")
+            + (
+                f" MusicBrainz: {alphabet.get('musicbrainz_url')}"
+                if alphabet.get("musicbrainz_url")
+                else ""
+            )
+        )
+        blocking = alphabet.get("blocking")
+        if isinstance(blocking, Mapping) and blocking.get("files"):
+            # The songs that keep the name; right-click the row to open them.
+            count = int(blocking.get("files") or 0)
+            lines.append(
+                f"  The name stays because of {count} {'song' if count == 1 else 'songs'} "
+                "(right-click the row to open them):"
+            )
+            lines.extend(f"    {path}" for path in blocking.get("paths") or [])
+            if count > len(blocking.get("paths") or []):
+                lines.append("    …")
     for message in item.get("status_messages") or []:
         if isinstance(message, Mapping):
             lines.append(f"  • {message.get('message')}")
     lines.append("")
-    lines.append("Spellings in the library (files: artist / album artist):")
+    lines.append("Spellings in the library (files as artist / as album artist):")
     for spelling in item.get("spellings") or []:
         if not isinstance(spelling, Mapping):
             continue
-        marks = (" · canonical" if spelling.get("canonical") else "") + (
+        marks = (" · the spelling used" if spelling.get("canonical") else "") + (
             " · look-alike stand-in" if spelling.get("lookalike") else ""
         )
         lines.append(
-            f"  {spelling.get('value')!r}: {spelling.get('artist_files', 0)} / "
+            f"  {spelling.get('value')}: {spelling.get('artist_files', 0)} / "
             f"{spelling.get('album_artist_files', 0)}{marks}"
         )
     variants = [variant for variant in item.get("variants") or [] if isinstance(variant, Mapping)]
     if variants:
         lines.append("")
-        lines.append("Variants:")
+        lines.append("Changes:")
         for variant in variants:
             target = variant.get("target")
             reasons = "; ".join(str(text) for text in variant.get("reason_messages") or [])
             files = variant.get("files")
+            field = "album artist" if variant.get("field") == "album_artist" else "artist"
+            kinds = ", ".join(str(kind).replace("_", " ") for kind in variant.get("kinds") or [])
             lines.append(
-                f"  [{CLASS_LABELS.get(str(variant.get('class')), variant.get('class'))}] "
-                f"{variant.get('field')} {variant.get('value')!r} "
+                f"  {CLASS_LABELS.get(str(variant.get('class')), variant.get('class'))}: "
+                f"{field} {variant.get('value')} "
                 f"({files} {'file' if files == 1 else 'files'})"
-                + (f" → {target!r}" if target else "")
-                + (f" · {', '.join(variant.get('kinds') or [])}" if variant.get("kinds") else "")
+                + (f" → {target}" if target else "")
+                + (f" · {kinds}" if kinds else "")
                 + (f" · {reasons}" if reasons else "")
-                + (
-                    f" · proof: {' '.join(str(part) for part in variant.get('proof') or [])}"
-                    if variant.get("proof")
-                    else ""
-                )
             )
     plex = [entry for entry in item.get("plex_artists") or [] if isinstance(entry, Mapping)]
     if plex:
         lines.append("")
         lines.append("Plex artists:")
         for entry in plex:
+            role = str(entry.get("role") or "")
             lines.append(
-                f"  {entry.get('rating_key')} {entry.get('title')!r} · {entry.get('role')} · "
-                f"{entry.get('guid') or 'no guid'}"
+                f"  {entry.get('title')}" + (f" · {_PLEX_ROLES.get(role, role)}" if role else "")
             )
     return "\n".join(lines)
 

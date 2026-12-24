@@ -13,7 +13,7 @@ l’artiste de l’album. Voir les [règles de sélection de l’album](album-ch
 '''
 
 [sections."recovery.intro"]
-source_sha256 = "fc4a44e31f2afb793abf5900c4be381f978286d57b18774e1f0017f82df02d0b"
+source_sha256 = "b2fa4498a0452d5b3b215c01a0d47708d5a4d97432a7bc9f3f0404f30297d149"
 approved = false
 text = '''
 # Activité, annulation et récupération
@@ -31,7 +31,9 @@ quand ils peuvent le faire sans risque.
 
 La commande [Renommer toute la bibliothèque](review-and-apply.md#renaming-files-and-the-naming-patterns)
 vous laisse choisir de conserver des copies même avec la sauvegarde complète. L’annulation
-se fait album par album. Si l’aperçu indique un déplacement sans copie, le morceau doit
+se fait album par album. Dans une liste de lecture partagée avec d’autres albums, elle
+ne rétablit que les lignes de cet album. Elle est refusée si autre chose a changé dans
+cette liste depuis. Si l’aperçu indique un déplacement sans copie, le morceau doit
 être intact à son nouvel emplacement pour annuler ce déplacement. Le schéma ci-dessous
 présente les modifications qui créent une sauvegarde.
 
@@ -1911,6 +1913,60 @@ La recherche par chef d’orchestre dépend de votre lecteur. Le mode automatiqu
 jamais de chef d’orchestre.
 '''
 
+[sections."review.fill-missing-orchestra-and-soloists"]
+source_sha256 = "6ac107c8ac424a6ba55b78cb19940dae1ff569674c772ff50b57b64e8187ee7f"
+approved = false
+text = '''
+## Compléter l’orchestre et les solistes manquants
+
+Un enregistrement peut aussi indiquer son orchestre et ses solistes. Activez **Compléter l’orchestre manquant**
+ou **Compléter les solistes manquants** à côté de **Compléter le chef d’orchestre manquant** dans
+**Paramètres > Balises et noms > Composers and classical (Compositeurs et musique classique) > Avancé**. Les deux
+options sont désactivées au départ. Chacune fonctionne seule.
+
+Elles suivent les règles du chef d’orchestre :
+
+- Lors de l’application, seul un enregistrement que vous avez approuvé vous-même peut les ajouter. Pour les morceaux
+  terminés, utilisez [Compléter dans la bibliothèque](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists).
+- Lors du remplissage, une approbation de Full Auto ne compte que si l’empreinte audio ou la position sur
+  l’édition prouve l’enregistrement. **Uniquement les morceaux que j’ai approuvés moi-même** exclut ces morceaux.
+- Les valeurs déjà présentes restent. Full Auto ne touche pas à ces champs.
+- **Rechercher les chefs** interroge aussi l’orchestre et les solistes.
+  L’application et le remplissage ne lancent aucune nouvelle requête.
+- Chaque modification a l’aperçu, la confirmation, la sauvegarde vérifiée et l’annulation habituels.
+
+**Orchestre.** BeatNeat utilise l’orchestre qui joue sur l’enregistrement approuvé ou un ensemble
+que MusicBrainz classe comme orchestre. Deux orchestres, une exécution partielle, un pot-pourri
+ou un orchestre invité demandent une vérification.
+
+**Solistes.** Chaque personne créditée avec un instrument ou une voix est ajoutée, par exemple,
+sous la forme « Ana Vale (violin) » ou « Ben Ode (soprano vocals) ». Les chœurs, les groupes
+et les autres ensembles sont exclus. Plus de 32 solistes demandent une vérification.
+
+Seuls les enregistrements classiques reçoivent des solistes. La recherche enregistrée doit nommer un
+chef d’orchestre ou un orchestre pour l’enregistrement, ou le relier à une œuvre d’un compositeur
+classique. BeatNeat connaît les plus courants ; ajoutez les autres dans **More composers
+(Autres compositeurs)**. Une chanson pop ou rock garde ses crédits de musiciens hors de ces balises.
+
+Où BeatNeat les enregistre :
+
+| Format | Orchestre | Solistes |
+|---|---|---|
+| MP3 et MP2, ID3v2.4 | `TXXX:ORCHESTRA` | `TMCL` (crédits des musiciens) |
+| MP3 et MP2, ID3v2.3 | `TXXX:ORCHESTRA` | Non ajoutés |
+| FLAC, Ogg Vorbis, Opus | `ORCHESTRA` | Une valeur `PERFORMER` par soliste |
+| M4A et MP4 | `----:com.apple.iTunes:ORCHESTRA` | `----:com.apple.iTunes:PERFORMER` |
+
+Les solistes suivent les crédits d’interprètes de MusicBrainz Picard. ID3v2.3 n’a pas de champ pour
+les crédits des musiciens. Sa liste des participants mélange musiciens, ingénieurs du son et producteurs,
+donc les balises de ces fichiers ne changent pas. Les écritures suivantes gardent ID3v2.4 pour un
+fichier qui contient des crédits de musiciens. Un crédit dans un autre champ, comme `ENSEMBLE`,
+`TXXX:SOLOISTS`, `PERFORMER (orchestra)` ou `APEv2`, reste en place et l’aperçu nomme le champ.
+
+Les lecteurs n’affichent pas tous la même chose. BeatNeat n’a pas encore vérifié si Plex, Jellyfin,
+Emby, Navidrome ou Kodi affichent ces crédits ou permettent de les rechercher.
+'''
+
 [sections."review.classical-works-and-movements"]
 source_sha256 = "0e04131b337e5a69e648c039867c76cdf2e7baab3212f825a870fb339f758fa2"
 approved = false
@@ -1945,7 +2001,7 @@ La confirmation indique les morceaux écartés parce que leur approbation n’es
 '''
 
 [sections."review.damaged-files-at-apply"]
-source_sha256 = "8c676593a61f0ddda44dd501332dc7f2f40492bceae5781c613cf407f9ed0971"
+source_sha256 = "c099ff16855605fd792158fb3de064ce945e4ed059ed60b661ded711bda98b88"
 approved = false
 parts = 2
 continued_list = false
@@ -2046,7 +2102,7 @@ Vous n’avez pas besoin d’afficher d’abord l’aperçu.
 '''
 
 [sections."review.write-a-cover"]
-source_sha256 = "93474f49e08f7eb14931c3220adf09e418f6f40a576f2857f56269a9949007f8"
+source_sha256 = "b37d6c14d00b640661fc2eb9f88166ad5589e5b32e9765c1c427a16fc090d2c1"
 approved = false
 text = '''
 ## Écrire une pochette
@@ -2054,10 +2110,10 @@ text = '''
 Choisissez **Outils > Écrire une pochette** ou ouvrez cet outil avec des morceaux sélectionnés dans Bibliothèque, Vérification ou Albums. L’outil analyse la sélection et reprend les pochettes déjà vérifiées lorsqu’elles sont disponibles. **Retour** vous ramène à l’espace de travail initial. Vous pouvez examiner jusqu’à 500 morceaux à la fois.
 
 1. **Analyser.** Lancez la lecture des pochettes actuelles (face avant). Un MP3 sans tags peut recevoir sa première pochette. Si un fichier est vide ou illisible, la ligne indique pourquoi il a été ignoré. Vous pouvez continuer à travailler sur les autres morceaux. Pour un morceau seul, vous pouvez inclure son album lors de la prochaine analyse. La réutilisation d’une pochette pour tout l’album nécessite l’album et l’artiste de l’album. Si le titre ou l’identifiant de catalogue évoque une compilation, la réutilisation se limite aux morceaux individuels.
-2. **Examiner les résultats.** Comparez **Actuellement** et **Nouvelle**. Choisissez un fichier image local, une adresse HTTPS autorisée pour l’image, une image enregistrée ou un résultat de recherche. **Trouver une image représentative** permet de chercher une [image de remplacement](identification-and-research.md#representative-covers-0786). Chaque album attend votre choix. Vous pouvez aussi utiliser la même pochette pour tous les albums de l’examen en cours.
+2. **Examiner les résultats.** Comparez **Actuellement** et **Nouvelle**. Choisissez un fichier image local, une adresse HTTPS autorisée pour l’image, une image enregistrée ou un résultat de recherche. **Trouver une image représentative** permet de chercher une [image de remplacement](identification-and-research.md#representative-covers-0786). Chaque album attend votre choix. Vous pouvez aussi utiliser la même pochette pour tous les albums de l’examen en cours. **Annuler** ferme la fenêtre des sources, même pendant une recherche. Tant que **Plus d’options** est replié, son bouton indique si **Conserver l’image Folder en taille réelle** est activé.
 3. **Aperçu.** Les correspondances exactes et les morceaux protégés par la règle du champ de pochette restent décochés. Une pochette existante plus grande reste décochée par défaut. Cochez sa ligne pour examiner son remplacement. Vérifiez les dimensions de l’image sélectionnée et de l’image intégrée ainsi que les noms des fichiers des nouvelles images d’album. L’état initial de la case de l’image du dossier dépend de **Paramètres > Covers and art (Pochettes et images)**.
    **Mettre à jour l’affiche dans Plex** apparaît si Plex est configuré.
-4. **Appliquer.** **Écrire…** ouvre une seule confirmation pour les morceaux cochés et leurs images d’album. Chaque fichier est sauvegardé et vérifié. **Mettre en pause** et **Annuler…** attendent la fin du groupe en cours. **Reprendre** réutilise les mêmes plans tant que le service reste ouvert.
+4. **Appliquer.** **Écrire les pochettes…** ouvre une seule confirmation pour les morceaux cochés et leurs images d’album. Chaque fichier est sauvegardé et vérifié. **Mettre en pause** et **Annuler…** attendent la fin du groupe en cours. **Reprendre** réutilise les mêmes plans tant que le service reste ouvert.
 5. **Annuler si besoin.** La confirmation indique quels fichiers vous pouvez restaurer ici ou dans Activité. **Sauvegarde complète du fichier · Recommandé** conserve les originaux vérifiés. Avec **Historique de la base uniquement (les modifications du fichier ne peuvent plus être annulées après validation)**, vous ne pouvez pas annuler une écriture ordinaire de pochette. Si l’écriture retire une dernière trame MP3 incomplète ou ajoute une image d’album liée, elle conserve toujours la sauvegarde nécessaire à l’annulation. Les mêmes règles s’appliquent dans **Images des dossiers**. Modifier la stratégie de sauvegarde après l’aperçu ne change pas le choix confirmé.
 
 Pour un enregistrement en concert, activez **Look for show posters (Rechercher des affiches de concert)** dans **Paramètres > Covers and art (Pochettes et images) > Representative covers (Pochettes représentatives) > Advanced (Avancé)**.
@@ -4584,7 +4640,7 @@ parts = 2
 continued_list = true
 
 [sections."review.renaming-files-and-the-naming-patterns"]
-source_sha256 = "f150160919339457451529df491739d53d6a6f112f95ae75291476dbea0c3af3"
+source_sha256 = "3f8d149b8d1f77212ae509a818d446928c597f02dc9e56104e911ea2d4f28918"
 approved = false
 text = '''
 ## Renommer des fichiers et choisir un modèle de nommage
@@ -4655,9 +4711,12 @@ d’un modèle ne modifie aucun fichier.
    même avec des copies. Si des albums prévoient deux orthographes pour le même dossier,
    l’aperçu affiche les deux et met en attente tous les albums concernés. Corrigez les
    noms et relancez l’aperçu.
-   Si une liste de lecture contient des morceaux à déplacer avec plusieurs albums,
-   **Avertissements** affiche ces albums sous le nom de la liste. Renommez les morceaux
-   en une seule sélection de 256 morceaux au maximum. Les groupes plus grands restent en place.
+   Une liste de lecture qui contient des morceaux de plusieurs albums change album par
+   album. Chaque album n’y modifie que ses propres lignes. **Listes de lecture** affiche
+   les lignes de chaque album. Chaque album sauvegarde la liste entière pour lui-même,
+   si bien qu’une liste partagée par de nombreux albums demande d’autant plus d’espace
+   de récupération. La vérification de l’espace en tient compte. Un album cité par plus
+   de 64 listes de lecture reste en place.
    Si plusieurs albums partagent un dossier, l’image y reste tant que des morceaux
    en ont besoin. Vérifiez que la pochette convient au dernier album à quitter le dossier.
    Sans lire les morceaux en entier, l’aperçu indique le volume de données à lire en
@@ -4678,7 +4737,13 @@ d’un modèle ne modifie aucun fichier.
    BeatNeat, un redémarrage ne peut plus relancer la tâche. Après une pause, l’aperçu repart de
    zéro, mais le renommage confirmé reprend album par album et BeatNeat ajuste le temps
    restant après chaque album. Dans **Activité**, choisissez
-   **Annuler pour cet album** pour revenir sur un album traité.
+   **Annuler pour cet album** pour revenir sur un album traité. Dans une liste de lecture
+   partagée avec d’autres albums, l’annulation ne rétablit que les lignes de cet album.
+   Si la liste a changé autrement depuis, elle est refusée et ne modifie rien. C’est aussi
+   le cas après un renommage ultérieur qui a changé une autre ligne. Annulez d’abord ce
+   renommage.
+   Si une liste de lecture change après l’aperçu, les albums qu’elle cite restent en
+   place. Relancez l’aperçu pour les déplacer.
    Consultez **Accueil** ou **Activité** pour les déplacements qui demandent
    [votre attention](activity-undo-and-recovery.md#recovery-attention).
    Si Navidrome est connecté, BeatNeat lui demande d’analyser

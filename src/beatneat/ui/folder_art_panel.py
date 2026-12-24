@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Final
@@ -103,10 +103,15 @@ class FolderArtworkPanel(ToolPicturePanel):
     )
 
     def __init__(
-        self, page: ToolRunPage, *, recent_quarantine: Callable[[Any], ApplyOutcome | None]
+        self,
+        page: ToolRunPage,
+        *,
+        recent_quarantine: Callable[[Any], ApplyOutcome | None],
+        remember: Callable[[Mapping[str, FolderReview]], None] = lambda _changed: None,
     ) -> None:
         super().__init__()
         self.page = page
+        self._remember = remember
         self._review: FolderReview | None = None
         self._side = 192
         self._width_timer = deferred_layout_timer(self, self._widths)
@@ -228,7 +233,9 @@ class FolderArtworkPanel(ToolPicturePanel):
         self._candidate_buttons: list[QToolButton] = []
         self._shortcuts: list[QShortcut] = []
         for key, action in (
-            ("A", self.use.click),
+            # 0.9.8: A says why when the cover can't be approved (a click on the disabled
+            # button said nothing).
+            ("A", lambda: self._decide("approved")),
             ("N", self.keep.click),
             ("S", self.skip.click),
             ("U", self.reset.click),
@@ -419,7 +426,15 @@ class FolderArtworkPanel(ToolPicturePanel):
         self.find_original.setVisible(can_choose and bool(review and review.online_lookup))
         self.reset.setVisible(bool(review and review.decision in {"kept", "skipped", "approved"}))
         self.quarantine.setVisible(bool(review and review.facts["eligible_for_quarantine"]))
-        self.repair.setVisible(bool(review and review.mixed_albums and review.plex_enabled))
+        # 0.9.8: not for a hand-managed folder, which the repair refuses.
+        self.repair.setVisible(
+            bool(
+                review
+                and review.mixed_albums
+                and review.plex_enabled
+                and not review.facts["manual_lane"]
+            )
+        )
         similar = self._similar()
         self.similar.setVisible(bool(similar))
         self.similar.setText(words.FOLDER_ART_SIMILAR(n=len(similar)))
@@ -585,6 +600,8 @@ class FolderArtworkPanel(ToolPicturePanel):
             self.page.table.selectRow(row + delta)
 
     def _replace(self, changed: dict[str, FolderReview]) -> None:
+        # 0.9.8: the tool keeps the decisions for the next audit or the next opening.
+        self._remember(changed)
         self.page.update_review_rows(
             tuple(
                 review_row(changed[row.key]) if row.key in changed else row
@@ -598,7 +615,11 @@ class FolderArtworkPanel(ToolPicturePanel):
         if review is None:
             reason = reason or words.FOLDER_ART_PICK_FIRST()
         elif decision == "approved" and not review.can_approve:
-            reason = reason or words.FOLDER_ART_APPROVE_FIRST()
+            # 0.9.8: the cover's own reason (too small, already on every track...); "Choose a
+            # cover" only when there is none.
+            reason = reason or (
+                review.reason if review.proposed is not None else words.FOLDER_ART_APPROVE_FIRST()
+            )
         if report_blocker(reason, self.reason.setText) or review is None:
             return
         self._replace({str(review.folder): replace(review, decision=decision)})

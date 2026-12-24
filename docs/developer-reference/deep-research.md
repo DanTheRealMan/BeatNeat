@@ -984,7 +984,10 @@ Ten `AlbumChoicePolicy` fields (`V0784_PROFILE_FIELDS`):
 
 - `automation/research_completion.py`: `deferral_reason`, the completion pass in
   `identify(deep=True, complete_deferred=)` and `library.deep_research.deferred` (the deferred
-  rows).
+  rows). A new outcome carries `summary_kind` from the provider resolution, fingerprint
+  check, watchdog or exception. The saved run keeps the kind separately from the shortened
+  summary. A normal answer has an explicit kind so quoted error text cannot request a retry.
+  The older phrase checks apply only when the kind is absent.
 - `DeepResearchService(outage_wait_seconds=)`. Provider side: see "Service-unavailable
   slow-down and breaker policy" under [Providers and network](providers-and-network.md).
 - Settings: `deep_research_complete_deferred`, `deep_research_completion_wait_seconds`,

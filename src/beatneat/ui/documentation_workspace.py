@@ -3868,7 +3868,7 @@ DOCUMENTATION_SECTIONS = (
         blocks=(
             DocText(
                 "Missing albums reads an artist's discography from MusicBrainz and lists the "
-                "release groups your Library lacks, grouped by release type: albums, EPs, "
+                "release groups your Library lacks, sorted by release type: albums, EPs, "
                 "singles, live, compilations and other releases. It only reads: it never "
                 "downloads music and never changes a file or a Library record."
             ),

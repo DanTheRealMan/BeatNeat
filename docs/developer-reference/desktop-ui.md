@@ -570,6 +570,25 @@ The timer reads cached counts only. The desktop handles **Open backups** separat
   adapter shares in `ui/tool_common.py`); `ToolsWiring.open_tool` fills Artist names' find box
   and Release IDs' folder from Library's selection. Tests:
   `tests/ui/test_v0836rd_tool_pages.py`, `tests/ui/test_v0837rd2_tool_pages.py`.
+- 0.9.8 (part F1) adds, all optional: `previews(row)` (the checked rows Preview plans and
+  counts; Plex artist items keeps its duplicate items checked for the merge), `preview_limit`
+  (the most rows a preview plans: the button counts no more and the footer says how many wait),
+  `undo_row(outcome) -> (key, name)` (the Undo acts only while that row is selected; Plex
+  playlist repeats), `apply_style` ("write", "remove" or a function of `query()`: the Apply
+  button of a tool with `apply_kind = "read"` that changes another program, Kodi's Clean and
+  JRiver's Repair), `ToolRow.starts_unchecked` (unchecked without "needs your choice") and
+  `WriteConfirmationSpec.no_undo` (the reversibility shown in view,
+  `writeConfirmationNoUndo`). A live filter no longer makes a preview out of date
+  (`_planned_query`), an out-of-date preview keeps Apply in view, off, with its reason, and Undo
+  stays in view during a new preview. A choice filter has a caption
+  (`toolRunFilterLabel_<key>`); **Clear the filter** resets a live choice and the empty table
+  names its words, not its key. Tests: `tests/ui/test_v098f1_tool_page_steps.py`.
+  Also: `has_undo = False` drops the Undo step (`step_names(writes=, undo=)`: Compare with backup
+  copies, Duplicate albums, Media servers, Kodi library); an adapter with `audit_uses_writer`
+  gets the `*_KEEPS` notes and empty texts ("keeps what it finds; it changes no file", see
+  `ToolRunPage._keeps`); `audit_available = False` shows the description as the empty text;
+  a declined confirmation of an adapter with `apply_text` says `TOOL_RUN_CANCELLED`, not "Apply
+  cancelled". Tests: `tests/ui/test_v098f1_shared_words.py`.
 - 0.8.37 (part RD2, 6A stage 2) adds: **write actions** (`ToolAction.writes` "write" or
   "remove", `on_checked`: `run_action` returns a `PreviewOutcome`, the page asks its
   `WriteConfirmationSpec` through `confirm`, then `apply_action(service, key, preview, progress)
@@ -1057,7 +1076,9 @@ the engine from a GUI timer.
     which runs `walk_here` and answers one line of JSON; a cancel kills the child; the child ends
     itself when its input pipe closes, so it never outlives the desktop; a child that cannot
     start or answer is replaced by the walk in process). `measure_recovery_usage` waits for
-    a walk of the same root already in flight. `BackupControls._backup_usage_needs_walk`: a
+    a walk of the same root already in flight. The worker returns `_UsageStopped` only for
+    `RecoveryUsageCancelled` with a stop reason. A concurrent read error still makes the
+    figures unavailable regardless of its wording. `BackupControls._backup_usage_needs_walk`: a
     Settings visit keeps a measurement while the journal mark is unchanged and its walk ended less
     than `recovery_usage_refresh_minutes` ago; `_warm_through_usage_measurement`: a Review visit's
     warm-up joins Settings' measurement instead of a second walk.
@@ -1765,6 +1786,28 @@ sentinel from a daemon thread so the worker exits if its parent is killed.
   `LoudnessDialog(write_blocked=...)`, `MusicBrainzRecheckDialog(start_blocked=...)` and
   `CoverFactsDialog(start_blocked=...)` ask before a write; Research asks through
   `run_selected_on_server`.
+- 0.9.8 (part F1): the shared five-step page asks for every tool on it. `ToolRunPage(...,
+  write_blocker=...)` (from `ToolsWiring._tool_page_write_blocker`, through
+  `ToolsWorkspace(tool_write_blocker=...)`) returns `None` while this window writes or the
+  automation server writes (the step is routed there), else `unrouted_tool_reason(action)` whose
+  `ReadOnlyReason.ask` carries a `SameClick` retry. `ToolRunPage._write_refused(action, run,
+  button)` asks at Preview, Apply, Undo, Continue (a paused write), a chosen value and every
+  More action that is not `ToolAction.reads_only`; a `reads_only` action (Show my choices, the
+  journals, Show Various Artists splits, Show broken albums, Missing albums' Use this artist and
+  Export as CSV, Read original playlist order) runs on the page's read service. Sync to Plex's
+  Compare runs in a read-only window (a comparison only reads); its Apply asks
+  (`PlexSyncController.apply_tool_preview`). Audits in
+  `tests/ui/test_v098f1_tool_page_writes.py`: every `ToolRunPage` method that reaches the writer
+  (`_writer_for` or the write service factory) calls `_write_refused`; every `ToolRunPage` is
+  given `write_blocker`; every writing tool of `ADAPTERS` asks at Preview while an AI app's
+  helper writes; the `ToolAction(reads_only=True)` sites are an exact list, and `ToolAction`
+  refuses `reads_only` with `writes`.
+- 0.9.8 (part F1 review): Sync to Plex's rows are `_plex_sync_rows(result)`: the tag differences
+  and the preview's `album_split_merges` and `artist_container_checks`, so Synchronize stays on
+  while a sync would still merge or check something. Plex playlists' history placeholder says
+  "Choose a playlist change to undo." when it has changes, and with no change of the shown
+  recipe it chooses an unfinished change; more than 500 selected tracks open the page on rules
+  with `PlexPlaylistsDialog.show_notice` (kept past the first read).
 
 </details>
 

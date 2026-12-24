@@ -182,7 +182,7 @@ uv run --extra plugins python scripts/run_test_matrix.py --tier full --jobs 2
 
 | Flag | Values | Default | Effect |
 |---|---|---|---|
-| `--tier` | `fast`, `full` | `fast` | `fast` runs the four unit shards and integration for feedback without coverage. `full` runs all eleven shards, the performance proofs, coverage and timings. |
+| `--tier` | `fast`, `full` | `fast` | `fast` runs the four unit shards and integration for feedback without coverage. `full` runs all twelve shards, the performance proofs, coverage and timings. |
 | `--jobs` | 1 to 8 | the CPU count, at most 2 | Limit concurrent shards. The separate performance process can run alongside them. |
 | `--output-dir` | a path | `dist/test-evidence` | Where the disposable evidence goes |
 
@@ -191,9 +191,9 @@ The first group runs unit parts followed by stateful shards. The second runs int
 followed by Qt shards.
 
 With `--jobs 3` through `--jobs 8`, any eligible shards can run together. The fast tier has
-five shards. A full run with `--jobs 8` starts eight of the nine shards that may begin: the four
-unit shards, integration and three Qt shards. The fourth Qt shard takes the first slot that
-frees. Each Qt or stateful shard still uses one process.
+five shards. A full run with `--jobs 8` starts eight of the ten shards that may begin: the four
+unit shards, integration and three Qt shards. The fourth and fifth Qt shards take the first
+slots that free. Each Qt or stateful shard still uses one process.
 
 When you specify `--jobs`, the runner prints a memory reminder. Allow several GiB for each
 concurrent shard including its pytest workers. Reduce `--jobs` if memory runs low. The
@@ -311,9 +311,14 @@ equivalent evidence without a separate full-suite behavior run and coverage run.
 **Timing baseline.** The checked-in `.github/ci-test-durations.json` turns recorded durations into
 stable shard assignments.
 
-- The shard plugin assigns cases by longest processing time first, with stable tie-breakers. A test
-  the baseline does not know receives the median retained duration, so new tests stay exhaustive
-  and spread out before the baseline is refreshed.
+- The shard plugin assigns cases by longest processing time first, with stable tie-breakers.
+  Qt runs in five shards since 0.9.8. The 0.9.8 timings, measured on one Windows development PC
+  rather than on the Linux runners, put the Qt work at about 389 to 402 minutes, so four shards
+  were each expected at 97 to 100 minutes and five at about 78 to 80. Refresh the baseline from
+  the next representative CI run. For Qt it balances the measured work first. It then distributes untimed cases in file order,
+  using a stable hash within each file. Each gets the mean measured time for the selected Qt
+  tests, so quick parameter checks and slower window tests both contribute to the estimate.
+  Other lanes use the median for untimed cases and sort them alongside timed cases.
 - The plugin runs after `-m` and `-k` deselection, so a test another lane runs never counts toward
   this shard's balance.
 - Without a baseline (`--ci-shard-durations` empty) cases are assigned by a stable SHA-256 hash of
@@ -418,7 +423,7 @@ duplicate, missing or unexpected files and empty lanes or unit parts.
 
 | Lane | Files | Runs as |
 |---|---|---|
-| `serial-qt` | everything under `tests/ui/` | 4 single-process shards |
+| `serial-qt` | everything under `tests/ui/` | 5 single-process shards |
 | `serial-stateful` | `tests/performance/` and every file whose name contains a stateful marker (`STATEFUL_MARKERS`: `migration`, `recovery_`, `database`, `file_transaction`, `release_artifact`, `uat_seed` and others) | 2 single-process shards |
 | `parallel-integration` | the rest of `tests/integration/` | 1 shard, 2 xdist workers |
 | `parallel-unit` | everything else | 3 disjoint parts with 2, 2 and 3 xdist workers; the automation part runs as 2 case shards |
@@ -465,8 +470,8 @@ both counts and identities, including parameter sets, and require empty intersec
    `trg_cover_facts_stale_identity`.
 6. Exercise repositories and direct malformed SQL for every safety invariant.
 7. Update the bookkeeping:
-   - the schema head and revision count in the guides and `AGENTS.md` (165 revisions to
-     `0197_decode_generation`), plus `packaged_revision()` in `installer/native_backup.py`;
+   - the schema head and revision count in the guides and `AGENTS.md` (167 revisions to
+     `0199_cover_facts_matroska_reread`), plus `packaged_revision()` in `installer/native_backup.py`;
    - `_SUPPORTED_SCHEMA_REVISIONS` in `src/beatneat/application/diagnostics.py`;
    - `_REAL_MIGRATION_MODULES` in `tests/conftest.py` for the new migration test module;
    - `REQUIRED_TRIGGERS` in `src/beatneat/db/required_triggers.py` for a trigger added,
@@ -791,9 +796,9 @@ it consumes more runner time.
 ```mermaid
 flowchart LR
   T["branch push, pull request,<br/>workflow_dispatch"] --> S
-  subgraph S["11 test shards, 120 min each"]
+  subgraph S["12 test shards, 120 min each"]
     U["unit, unit-automation-1 and -2, unit-rest<br/>2 / 2 / 2 / 3 workers"]
-    I["integration with 2 workers<br/>and qt-1 to qt-4"]
+    I["integration with 2 workers<br/>and qt-1 to qt-5"]
     ST["stateful-1, -2<br/>serial-stateful"]
     U -->|all four finished| ST
   end
@@ -821,7 +826,7 @@ flowchart LR
 | `unit-rest` | `parallel-unit` | 3 | 1 of 1 |
 | `integration` | `parallel-integration` | 2 | 1 of 1 |
 | `stateful-1`, `stateful-2` | `serial-stateful` | none | 1, 2 of 2 |
-| `qt-1`, `qt-2`, `qt-3`, `qt-4` | `serial-qt` | none | 1, 2, 3, 4 of 4 |
+| `qt-1` to `qt-5` | `serial-qt` | none | 1 to 5 of 5 |
 
 - Every job runs on the [Linux CI runners](#linux-ci-runners) with
   `timeout-minutes: 120` and `fail-fast: false`. Each matrix uses the same condition as

@@ -398,6 +398,15 @@ uv run beatneat automation call plex.folder_sync.execute --input-file plex-folde
 The folder form pages up to 100,000 current inventory records and is not limited by the desktop
 table page. The operation never edits media bytes or changes Plex library-wide preferences.
 
+**What else a sync does (0.9.8).** Besides the comparison, a `plex.sync.preview` that is not an
+automatic follow-up returns `album_split_merges` (each album that Plex shows as several containers
+and that the sync merges: `album_artist`, `album`, `date`, `plex_album_count`, `paths`; empty while
+`merge_album_splits` is false) and `artist_container_checks` (each Plex artist that does not name
+the tracks' album artist, read once by rating key: `artist_rating_key`, `plex_artist`,
+`expected_album_artist`, `paths`; see the
+[album-artist container check](#plex-artist-container-check)). Neither is part of the confirmed
+scope; the sync reads both again. Sync to Plex lists them and keeps **Synchronize Plex…** on.
+
 **Tokens and preflight.** Plex tokens remain OS-keyring references and raw tokens are rejected by
 `settings.update`. Compare and Sync preflight the stored token and make a live server status request
 before any comparison or targeted refresh work; missing or rejected credentials fail immediately

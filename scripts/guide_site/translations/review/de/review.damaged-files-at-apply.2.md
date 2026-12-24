@@ -10,6 +10,7 @@
 - Sie haben **Skip it (Überspringen)** gewählt.
 - Eine Voraussetzung für die Reparatur fehlt, etwa ein Sicherungsordner, genügend Platz innerhalb der Grenzen für die Wiederherstellung oder ffmpeg zur Reparatur von Dauerangaben, FLAC-Dateien und MP4-Containern.
 - Bei der FLAC-Reparatur würden Abtastwerte verloren gehen, die der Decoder bereits auslässt. Wenn Sie diesen Verlust in Kauf nehmen, können Sie die Reparatur unter „Werkzeuge“ selbst starten.
+- Das Audio einer FLAC-Datei, die neu kodiert werden müsste, passt nicht zu der darin gespeicherten Prüfsumme, oder die Datei hat keine. Ein Teil des Audios könnte dann schon beschädigt sein. Hören Sie die Datei erst an und starten Sie die Reparatur dann selbst unter „Werkzeuge“.
 - Die Reparatur schlägt fehl oder die Prüfung stellt danach immer noch Schäden fest. In diesem Fall macht BeatNeat zuerst alle Reparaturen an dieser Datei rückgängig.
 
 **Stapel.** Bei einem Stapel repariert BeatNeat vor dem Schreiben der Tags eine Datei nach der anderen. Die Reparaturen gehören zum selben Vorgang. Sie sehen den Fortschritt und können **Pausieren**, **Fortsetzen** oder **Abbrechen…** wählen.

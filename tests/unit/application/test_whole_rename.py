@@ -251,20 +251,81 @@ def test_wait_for_the_departing_cover_then_rebuild_the_arriving_plan(tmp_path: P
             library.service.undo_filename_rename(result["operation_id"])
 
 
-def test_one_shared_playlist_does_not_authorise_two_different_rewrites(tmp_path: Path) -> None:
+def test_a_shared_playlist_gives_each_album_only_its_own_lines(tmp_path: Path) -> None:
+    """0.9.8: a playlist that names several albums no longer holds them."""
     with named_library(tmp_path, naming_template=PATTERN) as library:
-        library.song("Rip/a.mp3", title="First")
-        library.song("Next/b.mp3", title="Second", album="Other")
+        a = library.song("Rip/a.mp3", title="First")
+        b = library.song("Next/b.mp3", title="Second", album="Other")
         last = library.song("Last/c.mp3", title="Third", album="Calm")
         playlist = library.root / "Morning.m3u"
-        playlist.write_bytes(b"Rip/a.mp3\nNext/b.mp3\n")
-        albums = whole_rename.preview_library(
-            library.service.session_factory, naming_template=PATTERN
-        )
-        held = [album for album in albums if album.status == "held"]
-        assert len(held) == 2 and all(playlist.name in album.reason for album in held)
-        assert [album.paths for album in albums if album.status == "move"] == [(last,)]
-        assert not any(album.digest for album in held)
+        playlist.write_bytes(b"#EXTM3U\r\nRip/a.mp3\r\nNext/b.mp3\r\n")
+        factory = library.service.session_factory
+        albums = whole_rename.preview_library(factory, naming_template=PATTERN)
+        assert {album.status for album in albums} == {"move"}
+        by_path = {path: album for album in albums for path in album.paths}
+        assert by_path[last].preview and not by_path[last].preview.plan.playlist_edits
+        for path, line in ((a, 2), (b, 3)):
+            album = by_path[path]
+            assert album.preview and album.digest
+            (edit,) = album.preview.plan.playlist_edits
+            assert edit.shared and edit.path == playlist
+            assert [entry.line for entry in edit.entries] == [line]
+            (shared,) = album.shared_playlists
+            assert shared.entries == edit.entries
+            assert shared.size == playlist.stat().st_size
+            assert edit.shared_base == (shared.size, shared.sha256)
+            assert album.reviewed_id != album.preview.plan.plan_id
+            document = edit.document()
+            assert playlist_file_updates.PlaylistEdit.from_document(document) == edit
+            for bad in (True, {"size": shared.size}, {"size": -1, "sha256": shared.sha256}):
+                with pytest.raises(ValueError):
+                    playlist_file_updates.PlaylistEdit.from_document({**document, "shared": bad})
+
+
+def test_a_shared_playlist_rechecks_against_the_albums_before_it(tmp_path: Path) -> None:
+    from beatneat.application.filename_rename import FilenameRenameService
+
+    with named_library(tmp_path, naming_template=PATTERN) as library:
+        a = library.song("Rip/a.mp3", title="First")
+        b = library.song("Next/b.mp3", title="Second", album="Other")
+        playlist = library.root / "Morning.m3u"
+        playlist.write_bytes(b"#EXTM3U\r\nRip/a.mp3\r\nNext/b.mp3\r\n")
+        factory = library.service.session_factory
+        albums = whole_rename.preview_library(factory, naming_template=PATTERN)
+        first, second = (next(x for x in albums if path in x.paths) for path in (a, b))
+
+        def recheck(album, earlier=None, *, for_copy=False):
+            return whole_rename.recheck_album(
+                factory,
+                album.paths,
+                naming_template=PATTERN,
+                digest=album.digest,
+                expected_plan_id=album.reviewed_id,
+                for_copy=for_copy,
+                shared_playlists=album.shared_playlists,
+                earlier=earlier,
+            )
+
+        full = recheck(first, for_copy=True)
+        service = FilenameRenameService(factory)
+        receipt = service.execute(full.plan, confirmation_id=full.plan.plan_id)
+        renamed = playlist.read_bytes()
+        assert renamed == b"#EXTM3U\r\nThe Alders/Coastlines/First.mp3\r\nNext/b.mp3\r\n"
+        # The second album sees the first one's new line only when told it may be there.
+        with pytest.raises(FilenameRenameError, match=r"Morning\.m3u"):
+            recheck(second)
+        earlier = {playlist: first.shared_playlists[0].entries}
+        (edit,) = recheck(second, earlier).plan.playlist_edits
+        assert edit.shared and edit.original.identity.size_bytes == len(renamed)
+        assert [(entry.line, entry.before) for entry in edit.entries] == [(3, "Next/b.mp3")]
+        # Any other change in the playlist needs a new preview.
+        playlist.write_bytes(renamed + b"Last/c.mp3\r\n")
+        with pytest.raises(FilenameRenameError, match=r"Morning\.m3u"):
+            recheck(second, earlier)
+        playlist.write_bytes(renamed)
+        service.undo(receipt.operation_id)
+        assert playlist.read_bytes() == b"#EXTM3U\r\nRip/a.mp3\r\nNext/b.mp3\r\n"
+        assert recheck(second, earlier).plan.playlist_edits[0].shared
 
 
 def test_only_moving_approved_songs_reopen_review(tmp_path: Path) -> None:

@@ -473,6 +473,8 @@ class LibraryPage(WindowController):
                 open_release_fill=self.open_release_fill,
                 open_local_lyrics=self.open_local_lyrics,
                 open_tag_editor=self.open_tag_editor,
+                open_track_list=self.open_track_list,
+                open_album_details=self.open_album_details,
                 play_selected=self._window._play_selected_inventory_file,
                 stop_playback=self._window._stop_playback,
                 process_all=self._window.library_processing_controller.start_automatic_library_processing,
@@ -1160,6 +1162,120 @@ class LibraryPage(WindowController):
         dialog.exec()
         dialog.deleteLater()
 
+    def _album_text_records(self, action: str, retry: Callable[[], None]) -> list[Any] | None:
+        """The selected songs' records for Paste a track list or Copy album details (0.9.8),
+        after the same checks as Edit tags: the writer, the tag editor setting and the limit."""
+
+        from beatneat.domain.track_list import MAX_TRACK_LIST_ENTRIES
+
+        window = self._window
+        if reason := window.track_menu_controller.server_change_blocker("files"):
+            window.status_label.setText(reason)
+            window.writer_lease_controller.ask_to_write(
+                action,
+                retry=SameClick(
+                    retry, window.library_actions_controller.selected_inventory_paths, action
+                ),
+            )
+            return None
+        actions = window.library_actions_controller
+        count = actions.inventory_selection_count()
+        if count == 0:
+            window.status_label.setText(words.LIBRARY_EDITOR_PICK())
+            return None
+        settings = window._user_settings
+        limit = min(
+            settings.tag_editor_batch_size or MAX_TRACK_LIST_ENTRIES, MAX_TRACK_LIST_ENTRIES
+        )
+        if count > limit:
+            window.status_label.setText(words.LIBRARY_EDITOR_LIMIT(n=limit))
+            return None
+        if not settings.tag_editor_enabled:
+            if self._offer_tag_editor():
+                retry()
+            return None
+        records = list(actions.selected_inventory_records(limit=count))
+        if len(records) != count:
+            window.status_label.setText(words.LIBRARY_TRACK_SELECTION_CHANGED())
+            return None
+        return records
+
+    @Slot()
+    def open_track_list(self) -> None:
+        """0.9.8: Paste a track list for the selected songs of one album."""
+
+        from beatneat.domain.track_list import TrackListSong
+        from beatneat.ui.album_text_dialogs import TrackListDialog
+
+        records = self._album_text_records("paste a track list", self.open_track_list)
+        if records is None:
+            return
+        window = self._window
+        dialog = TrackListDialog(
+            [
+                TrackListSong(
+                    inventory_id=record.id,
+                    path=str(record.path),
+                    track_number=record.track_number,
+                    duration_seconds=record.duration_seconds,
+                    title=record.title,
+                )
+                for record in records
+            ],
+            window.tools_wiring._tool_workflow_service,
+            write_blocker=window.reviewer_decisions_controller.cover_only_write_blocker,
+            parent=window,
+        )
+        dialog.changed.connect(self._after_tag_write)
+        dialog.exec()
+        dialog.deleteLater()
+
+    @Slot()
+    def open_album_details(self) -> None:
+        """0.9.8: Copy album details from one selected song to the others."""
+
+        from beatneat.ui.album_text_dialogs import AlbumDetailsDialog, DetailsSong
+
+        records = self._album_text_records("copy album details", self.open_album_details)
+        if records is None:
+            return
+        window = self._window
+        if len(records) < 2:
+            window.status_label.setText(words.COPY_DETAILS_PICK())
+            return
+
+        def shown(record: Any) -> dict[str, str]:
+            values = {
+                "album": record.album,
+                "album_artist": record.album_artist,
+                "date": record.date or (str(record.year) if record.year else None),
+                "genre": record.genre,
+                "publisher": record.publisher,
+                "disc_number": record.disc_number,
+                "disc_total": record.disc_total,
+                "track_total": record.track_total,
+            }
+            return {key: str(value) for key, value in values.items() if value}
+
+        dialog = AlbumDetailsDialog(
+            [
+                DetailsSong(
+                    inventory_id=record.id,
+                    path=str(record.path),
+                    title=record.title,
+                    values=shown(record),
+                    has_cover=bool(record.artwork_count),
+                )
+                for record in records
+            ],
+            window.tools_wiring._tool_workflow_service,
+            write_blocker=window.reviewer_decisions_controller.cover_only_write_blocker,
+            parent=window,
+        )
+        dialog.changed.connect(self._after_tag_write)
+        dialog.exec()
+        dialog.deleteLater()
+
     @Slot()
     def open_release_fill(self) -> None:
         from beatneat.ui.release_fill_dialog import ReleaseFillDialog
@@ -1185,6 +1301,11 @@ class LibraryPage(WindowController):
             sorts=window._user_settings.fill_missing_sort_names,
             artists=window._user_settings.fill_missing_song_artists,
             conductor=window._user_settings.fill_missing_conductor,
+            credits=tuple(
+                role
+                for role in ("orchestra", "soloists")
+                if getattr(window._user_settings, f"fill_missing_{role}")
+            ),
             write_blocker=window.reviewer_decisions_controller.cover_only_write_blocker,
             parent=window,
         )

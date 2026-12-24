@@ -404,6 +404,9 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
     "library.conductor_research.run": RunKind(
         "Researching conductor credits", "recordings", "search", False
     ),
+    "library.artist_names.alphabet_lookup.run": RunKind(
+        "Looking up names in your alphabet", "artists", "search", False
+    ),
     "library.ai_research_report.run": RunKind(
         "Asking AI for research reports", "tracks", "assistant", False
     ),

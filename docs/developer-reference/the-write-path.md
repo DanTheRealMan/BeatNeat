@@ -210,6 +210,30 @@ checkpoint binds every moved file and authorizes startup to finish publishing ex
 The filename receipt and its inventory projection commit together. Recovery preserves backups and
 asks for attention when an interrupted rename lacks enough proof.
 
+A whole-library Rename gives each album its own edit of a playlist that several albums name. The
+edit is marked `shared` with the size and SHA-256 of the playlist as the preview read it, and holds
+only that album's lines:
+
+- The preview makes one album's version of the playlist at a time and keeps only its size and
+  SHA-256, so its memory does not grow with the number of albums.
+- Each album's Rename reads the playlist again just before it moves. It changes only its own lines,
+  in the bytes the albums before it left. `domain/playlist_files.py` changes single lines and keeps
+  the encoding, a byte-order mark, the line endings and every other byte.
+- An Undo journals its Rename's own plan, as the database requires. When the playlist is still
+  exactly what the Rename wrote, it restores the backup as usual.
+- When other albums changed the playlist since, `undo_shared_playlist` reads their lines from the
+  journal: the other albums of the same sealed preview (`rename_batch_receipts`) whose edits name
+  the same playlist and preview copy. Only those lines may differ, each with its old or new text.
+  With them at their old text, both the playlist and the backup must be the preview's copy. Any
+  other difference, such as a later Rename's line or a comment, refuses the Undo. The Undo then
+  stages the playlist as it is, with its own lines put back.
+- The evidence of that Undo binds the playlist it replaces and the rollback copy by content, and
+  the staged copy by the size the Rename's own lines change. Before startup publishes such a staged
+  copy, `require_shared_undo_stage` checks its bytes against the rollback copy.
+- Each album backs up and stages the whole playlist. Its backup space is the number of albums
+  times the playlist's size. Each album's plan counts it in `backup_bytes`, so the preview's
+  forecast and the capacity check before each album cover it.
+
 Library Delete binds orphaned companions alongside the audio selection. It rechecks ownership
 after the last selected owner is removed. On shares it keeps the exact verified recovery copy
 and retires the source by identity. Locally it submits the verified private stage to the Recycle
@@ -560,6 +584,63 @@ allow Undo. Database history alone cannot restore the file.
 | MP3 and MP2 | `TPE3` in ID3v2.3 or ID3v2.4. Preserve other role pairs. One conductor fits both versions. The separate artists option keeps an existing v2.4 tag. Otherwise the usual writer rules apply. |
 | FLAC, Ogg Vorbis and Opus | One `CONDUCTOR` comment. |
 | M4A and MP4 | One UTF-8 value in `----:com.apple.iTunes:CONDUCTOR`. |
+
+</details>
+
+<a id="recording-orchestra-and-soloists"></a>
+
+<details>
+<summary><strong>Recording orchestra and soloists</strong></summary>
+
+`application/classical_credits.py` plans the orchestra and the soloists with the conductor's
+rules. `check_approved_recording` in `application/conductor.py` is shared, so the approval,
+the finished-song checks and the Full Auto proof are the same. The settings
+`fill_missing_orchestra` and `fill_missing_soloists` default off and are independent.
+
+`providers/musicbrainz_works.stored_credits` reads the same validated
+`performance_roles_v1` answer as the conductor, so Research conductors refreshes all three.
+
+- **Orchestra:** the `performing orchestra` relationship, or an `instrument` or `performer`
+  relationship whose artist type is Orchestra. Two orchestras (`orchestras`), a repeated
+  credit (`duplicate`), a qualified credit (`qualified`), a partial span, a medley or two
+  works are conflicts.
+- **Soloists:** `instrument`, `vocal` and `performer` relationships of a person (or an
+  artist without a type), on a classical recording only. Choirs, groups and orchestras are
+  left out. The role is named like
+  Picard's performer credits ("guest cello", "soprano vocals", "piano and harpsichord"); the
+  attribute `solo` is dropped. Identical credits count once. A role with parentheses
+  (`roles`) or more than 32 soloists (`many`) is a conflict.
+
+`classical_credits.is_classical` keeps pop and rock musicians out: the same saved answer
+must name a conductor or an orchestra (`CreditEvidence.ensemble_led`), or one of its work
+composers must be a classical composer (`credit_model.classical_composer` with
+`credit_model_composer_names`). Otherwise the plan is `not_classical`. The composers come
+from the same cache row as the roles, so a refresh changes the evidence digest too.
+
+Each name takes the conductor's spelling rule (`conductor_names.credited_spelling`).
+`domain/classical_credits.CreditPlan` carries the role, status, native format, existing
+values, approval, proof, evidence digest, artist IDs and values. `ManagedID3Values.orchestra`
+and `ManagedID3Values.soloists` bind it to the manifest; disabled manifests omit them.
+A Fill patch uses the fields `orchestra` and `soloists` with exactly the planned values.
+
+`audio/classical_credits.py` refuses occupied, ambiguous and alternate fields and verifies
+the staged values. A planned soloist addition keeps ID3v2.4 (TMCL needs it), and the
+involved-people check expects exactly the planned musician pairs in the empty TMCL.
+`id3_writer._safe_output_version` keeps any v2.4 tag that holds TMCL, as it does for
+TMOO, so a later write never moves musician credits into ID3v2.3. Fill checks the 10-byte
+ID3 header (`soloists_need_id3v24`) before its database filter, so an ID3v2.3 file reports
+`id3v23` instead of asking for research.
+
+| Format | Orchestra | Soloists |
+|---|---|---|
+| MP3 and MP2 | One `TXXX:ORCHESTRA` value, ID3v2.3 or ID3v2.4. | One `TMCL` frame, one pair per soloist, ID3v2.4 only. ID3v2.3 has no musician-credits frame, so the plan stops with `id3v23`. |
+| FLAC, Ogg Vorbis and Opus | One `ORCHESTRA` comment. | One `PERFORMER` comment per soloist, "Name (role)". |
+| M4A and MP4 | One UTF-8 value in `----:com.apple.iTunes:ORCHESTRA`. | One UTF-8 value per soloist in `----:com.apple.iTunes:PERFORMER`. |
+
+An existing `ENSEMBLE`, `PERFORMER (orchestra)`, an orchestra pair in TMCL, TIPL or IPLS,
+a known TXXX or Vorbis alias (`alias_<label>`, shown as `TXXX:SOLOISTS` or `SOLOISTS`), an
+IPLS frame in an ID3v2.4 tag, an APEv2 credit or a differently cased freeform keeps its
+value and is named in the preview. Raw custom keys are never shown.
 
 </details>
 

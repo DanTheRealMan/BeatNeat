@@ -71,6 +71,8 @@ class _CleanScope:
 class KodiLibraryTool:
     key = "kodi_library"
     name = "Kodi library"
+    # 0.9.8: Kodi can't put cleaned songs back: no Undo step on the step rail.
+    has_undo = False
     description = f"Clean Kodi's library of songs whose files are gone. {COVER_GUIDANCE}"
     help_topic = "media-servers"
     columns: tuple[str, ...] = ("File", "Kodi", "What")
@@ -80,6 +82,14 @@ class KodiLibraryTool:
     takes_query = True
     apply_kind = "read"
     apply_text = "Run in Kodi"
+
+    @staticmethod
+    def apply_style(query: Mapping[str, Any]) -> str:
+        """0.9.8: Clean removes songs from Kodi's library with no Undo: the red button (a
+        folder's cover refresh stays the ordinary one)."""
+
+        return "remove" if (query.get("action") or "clean") == "clean" else ""
+
     show_footnote = False
     full_tool_key = "media_servers_settings"
     full_tool_label = "Set up Kodi"

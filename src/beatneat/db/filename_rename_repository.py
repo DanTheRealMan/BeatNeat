@@ -6,7 +6,7 @@ import json
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Final, Literal, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 from sqlalchemy import case, exists, func, select
 from sqlalchemy.orm import Session, aliased, sessionmaker
@@ -26,6 +26,10 @@ from beatneat.db.models import (
     PendingFileRecoveryModel,
 )
 from beatneat.db.recovery_resolution_fields import MARKED_RESOLVED, SUPERSEDED
+from beatneat.domain.playlist_files import PlaylistEntryChange
+
+if TYPE_CHECKING:
+    from beatneat.application.playlist_file_updates import PlaylistEdit
 
 FilenameRenameKind = Literal["filename_apply", "filename_undo"]
 FilenameRenameEventType = Literal[
@@ -235,6 +239,46 @@ class FilenameRenameEventStore:
             for operation, document in rows
             if wanted.intersection(json.loads(document)[FOLLOWS_APPLY])
         )
+
+    def shared_playlist_lines(
+        self, operation_id: str, edit: PlaylistEdit
+    ) -> tuple[PlaylistEntryChange, ...]:
+        """0.9.8: the lines the other albums of the same whole-library Rename (the same sealed
+        preview) have in a playlist ``operation_id`` shares with them: the entries of each
+        other finished album whose edit names the same playlist as the same preview read it
+        (``edit.shared_base``)."""
+
+        from beatneat.application.playlist_file_updates import PlaylistEdit
+        from beatneat.db.inventory_scope import normalize_path
+
+        if edit.shared_base is None:
+            return ()
+        _validate_operation_id(operation_id)
+        size, sha256 = edit.shared_base
+        key = normalize_path(edit.path)
+        lines: list[PlaylistEntryChange] = []
+        with self._session_factory() as session:
+            rows = session.connection().exec_driver_sql(
+                "SELECT e.payload_document FROM rename_batch_receipts mine "
+                "JOIN rename_batch_receipts other ON other.preview_id=mine.preview_id "
+                "AND other.operation_id IS NOT NULL AND other.operation_id<>mine.operation_id "
+                "JOIN filename_rename_events e ON e.operation_id=other.operation_id "
+                "AND e.transaction_kind='filename_apply' AND e.event_type='COMMITTED' "
+                "WHERE mine.operation_id=?",
+                (operation_id,),
+            )
+            for (document,) in rows:
+                try:
+                    plan = json.loads(unpacked_plan(json.loads(document)["plan_document"]))
+                except UnreadableEvidenceError:
+                    continue
+                for item in plan.get("playlist_edits", ()):
+                    if item.get("shared") != {"size": size, "sha256": sha256}:
+                        continue
+                    other = PlaylistEdit.from_document(item)
+                    if normalize_path(other.path) == key:
+                        lines.extend(other.entries)
+        return tuple(lines)
 
     def append_playlist_checkpoint(
         self, event: FilenameRenameEvent, phase: PlaylistCheckpoint, evidence: dict[str, object]

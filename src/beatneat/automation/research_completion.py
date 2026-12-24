@@ -83,7 +83,6 @@ _PROVIDER_UNAVAILABLE_PHRASES: Final = (
     "provider is temporarily unavailable",
     "Deferred provider jobs remain queued",
 )
-_TIMEOUT_PHRASE: Final = "exceeded its per-track safety budget"
 _FINGERPRINT_REQUIRED_PHRASE: Final = "requires a current fingerprint"
 # An unexpected error's reason names the exception (unexpected_research_error_reason).
 _NETWORK_MARKERS: Final = (
@@ -158,6 +157,20 @@ def deferral_reason(outcome: Mapping[str, Any]) -> str | None:
     """
 
     disposition = str(outcome.get("disposition") or "")
+    kind = outcome.get("summary_kind")
+    if kind is not None:
+        if disposition == "failed" and kind in (STALE_FINGERPRINT, NETWORK_FAILURE):
+            return str(kind)
+        if disposition == "failed_retryable" and outcome.get("timed_out") is True:
+            return BUDGET_TIMEOUT
+        if (
+            disposition == "unresolved"
+            and not outcome.get("candidate_count")
+            and kind in (PROVIDER_UNAVAILABLE, "provider_unavailable_refresh")
+        ):
+            return PROVIDER_UNAVAILABLE
+        return None
+    # Outcomes produced before the kind travelled with the summary.
     summary = _summary(outcome)
     if disposition == "failed" and _FINGERPRINT_REQUIRED_PHRASE in summary:
         return STALE_FINGERPRINT
@@ -175,9 +188,11 @@ def deferral_reason(outcome: Mapping[str, Any]) -> str | None:
 
 
 def needs_fingerprint_refresh(outcome: Mapping[str, Any]) -> bool:
-    """Whether research flagged the stored fingerprint as disagreeing with the AcoustID match
-    (A8's :data:`FINGERPRINT_REFRESH_NOTE` in the summary)."""
+    """Whether research flagged the stored fingerprint as disagreeing with the AcoustID match."""
 
+    kind = outcome.get("summary_kind")
+    if kind is not None:
+        return kind in (FINGERPRINT_REFRESH, "provider_unavailable_refresh")
     return FINGERPRINT_REFRESH_NOTE in _summary(outcome)
 
 
@@ -556,12 +571,26 @@ class _Report:
 
 
 def _run_reason(
-    status: str, disposition: str | None, summary: str, refresh_confirmed: bool
+    status: str,
+    disposition: str | None,
+    summary: str,
+    refresh_confirmed: bool,
+    kind: str | None,
 ) -> str | None:
     """The transient reason a saved Deep Research run is incomplete for, else ``None``."""
 
     if status == "failed" and disposition == "failed_retryable":
         return BUDGET_TIMEOUT
+    if kind is not None:
+        if status == "failed" and disposition == "failed_terminal" and kind == NETWORK_FAILURE:
+            return NETWORK_FAILURE
+        if status == "completed":
+            if kind in (PROVIDER_UNAVAILABLE, "provider_unavailable_refresh"):
+                return PROVIDER_UNAVAILABLE
+            if kind == FINGERPRINT_REFRESH and not refresh_confirmed:
+                return FINGERPRINT_REFRESH
+        return None
+    # Legacy rows have no kind. Never reinterpret the text of a classified answer.
     if status == "failed" and disposition == "failed_terminal" and _is_network_failure(summary):
         return NETWORK_FAILURE
     if status == "completed" and any(phrase in summary for phrase in _PROVIDER_UNAVAILABLE_PHRASES):
@@ -636,6 +665,7 @@ def deferred_research_audit(
                 run.fingerprint_id,
                 run.source_size_bytes,
                 run.source_modified_time_ns,
+                run.summary_kind,
             )
             .join(run, run.id == inventory.current_identification_run_id)
             .where(
@@ -656,7 +686,11 @@ def deferred_research_audit(
                 continue  # the run is not the current source's
             summary = str(row[9] or "")
             reason = _run_reason(
-                str(row[7]), row[8], summary, refresh_confirmed=_later(row[5], row[11])
+                str(row[7]),
+                row[8],
+                summary,
+                refresh_confirmed=_later(row[5], row[11]),
+                kind=row[15],
             )
             if reason is None:
                 continue

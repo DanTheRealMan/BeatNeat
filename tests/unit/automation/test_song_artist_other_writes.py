@@ -244,7 +244,8 @@ def test_credit_repair_preserves_the_artist_list_and_undo(tmp_path, monkeypatch,
             confirmation_id=preview["confirmation_id"], paths=[path]
         )
         tags = ID3(path, translate=False)
-        assert tags.version[1] == (4 if enabled else 3)
+        # The song has musician credits (TMCL), and those keep ID3v2.4 either way.
+        assert tags.version[1] == 4
         assert tags["TXXX:Artists"].text == NAMES
         assert credits._people(path) == credits.ROLES
         app.undo_credits_repair(result["undo"]["operation_id"])

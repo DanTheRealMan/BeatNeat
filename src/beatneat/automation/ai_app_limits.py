@@ -82,6 +82,8 @@ PREPARES: Final[frozenset[str]] = frozenset(
         "library.tags.import.preview",
         "library.tags.names.preview",
         "library.tags.preview",
+        "library.tags.track_list.preview",
+        "library.tags.album_details.preview",
         "library.tempo_key.batch.measure",
         "library.tempo_key.batch.preview",
         "library.tempo_key.preview",

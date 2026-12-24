@@ -419,7 +419,6 @@ class WholeRenameDialog(QDialog):
         )
         parent: QTreeWidgetItem | None = None
         group: object = None
-        playlists: dict[str, QTreeWidgetItem] = {}
         first: QTreeWidgetItem | None = None
         for row in items:
             album = str(row.get("album") or "")
@@ -427,26 +426,18 @@ class WholeRenameDialog(QDialog):
             status = row.get("status", "")
             label = _FILTERS.get(status)
             reason = " · ".join(str(row[k]) for k in ("reason", "copy_reason") if row.get(k))
-            playlist = str(row.get("shared_playlist") or "")
-            if playlist:
-                if playlist not in playlists:
-                    playlists[playlist] = QTreeWidgetItem(self.rows, [playlist, "", "", "", reason])
-                    playlists[playlist].setData(0, Qt.ItemDataRole.UserRole, True)
-                    playlists[playlist].setExpanded(True)
-                parent = playlists[playlist]
-                group = None
-            elif parent is None or group != key:
+            if parent is None or group != key:
                 group = key
                 parent = QTreeWidgetItem(self.rows, [album])
                 parent.setExpanded(True)
             child = QTreeWidgetItem(
                 parent,
                 [
-                    album if playlist else "",
+                    "",
                     label() if label else status,
                     row.get("source") or "",
                     row.get("target") or "",
-                    "" if playlist else reason,
+                    reason,
                 ],
             )
             if first is None:
@@ -461,8 +452,6 @@ class WholeRenameDialog(QDialog):
         row = self.rows.currentItem()
         lines: list[str] = []
         if row:
-            if (parent := row.parent()) and parent.data(0, Qt.ItemDataRole.UserRole):
-                lines.extend((parent.text(0), parent.text(4)))
             lines.extend(row.text(i) for i in range(5) if row.text(i))
         self.details.setPlainText("\n".join(lines))
 

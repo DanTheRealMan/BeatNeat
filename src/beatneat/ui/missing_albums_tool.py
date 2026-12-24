@@ -205,6 +205,8 @@ class MissingAlbumsTool:
     )
     why_column = words.TOOL_ADAPTER_WHY.text
     noun = "release group"
+    # 0.9.8: the progress counts release groups (it said "items").
+    progress_unit = "release groups"
     cancellable = True
     resumable = True
     takes_query = True
@@ -256,12 +258,14 @@ class MissingAlbumsTool:
             progress_text=words.TOOL_META_USE_PROGRESS.text,
             needs_row=True,
             applies=_is_candidate,
+            reads_only=True,
         ),
         ToolAction(
             EXPORT_CSV,
             words.TOOL_META_EXPORT.text,
             words.TOOL_META_EXPORT_TIP.text,
             progress_text=words.TOOL_META_EXPORT_PROGRESS.text,
+            reads_only=True,
         ),
     )
 
@@ -288,8 +292,15 @@ class MissingAlbumsTool:
         # A Continue (``offset`` past the first page) goes on with the first run's filters,
         # whatever the boxes say now; the report is read again from its first page, the pages
         # already read coming from the cache, and the whole list replaces the listed one.
+        changed = False
         if offset == 0 or self._run is None:
             self._run = report_arguments(query or {}, self._chosen)
+        else:
+            # 0.9.8: the results say so when the filters shown are not the ones it goes on with.
+            try:
+                changed = report_arguments(query or {}, self._chosen) != self._run
+            except ValueError:
+                changed = True
         arguments = dict(self._run)
         self._complete = None
         self._export_artist = str(arguments["artist"])
@@ -312,10 +323,11 @@ class MissingAlbumsTool:
             if missing
             else f"Nothing missing for {artist.get('name')} in the types you chose"
         )
+        kept = f"{words.TOOL_META_KEPT_FILTERS()} · " if changed else ""
         return AuditOutcome(
             rows=rows,
             headline=headline,
-            read_note=f"{read:,} of {total:,} release groups read from MusicBrainz",
+            read_note=f"{kept}{read:,} of {total:,} release groups read from MusicBrainz",
             found=missing,
             cancelled=stopped,
             next_offset=result.get("next_offset") if stopped else None,
@@ -327,7 +339,7 @@ class MissingAlbumsTool:
                 words.TOOL_META_MISSING_HEAD(n=missing, artist=str(artist.get("name")))
                 if missing
                 else words.TOOL_META_COMPLETE_HEAD(artist=str(artist.get("name"))),
-                words.TOOL_META_READ(read=read, total=total),
+                kept + words.TOOL_META_READ(read=read, total=total),
             ),
         )
 
@@ -455,6 +467,10 @@ class MissingAlbumsTool:
         report = self._complete
         target, self._export_to = self._export_to, None
         if report is None:
+            # 0.9.8: before any run it says to run the check (it spoke of a report that was
+            # not there).
+            if self._run is None:
+                return ActionOutcome(words.TOOL_META_RUN_FIRST())
             return ActionOutcome(words.TOOL_META_INCOMPLETE())
         if target is None:
             return ActionOutcome(words.TOOL_META_NO_FILE())

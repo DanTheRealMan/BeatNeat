@@ -217,6 +217,31 @@ def test_closing_the_window_stops_the_count_cleanly(
     assert walks.count == 1 and not recovery_capacity.recovery_walk_in_flight(root)
 
 
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (RecoveryUsageCancelled("Interrupted."), "Counting stopped: BeatNeat is being updated"),
+        (OSError("Volume cancelled the read."), "Backup usage is unavailable"),
+    ],
+)
+def test_a_stop_during_a_count_only_hides_a_real_cancellation(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception, expected: str
+) -> None:
+    _QueueReads([]).install(monkeypatch)
+
+    def interrupted(_root: Path, *, cancelled: Any, **kwargs: Any) -> None:
+        cancelled.reason = shared_count.STOPPED_DEPLOY
+        raise error
+
+    monkeypatch.setattr("beatneat.ui.backup_controls.measure_recovery_usage", interrupted)
+    window = _window(qtbot, tmp_path, _tree(tmp_path / "recovery"), defer=False)
+    controls = window.backup_controls
+    qtbot.waitUntil(lambda: controls.count_stop.reason is not None, timeout=_WAIT_MS)
+    qtbot.waitUntil(lambda: not controls._backup_usage_runner.busy, timeout=_WAIT_MS)
+    assert window.settings_controls.backup_usage_status.text() == expected
+    assert controls._backup_usage_requested is None
+
+
 def test_a_deploy_stops_the_count_and_says_so(
     qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

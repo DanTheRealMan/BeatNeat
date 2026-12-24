@@ -106,7 +106,7 @@ from beatneat.ui.table_widgets import (
     save_duplicates_preferences,
 )
 from beatneat.ui.theme import SPACE, table_row_height
-from beatneat.ui.tool_run import STEP_PREVIEW, StepIndicator
+from beatneat.ui.tool_run import STEP_PREVIEW, StepIndicator, bind_tool_keys
 from beatneat.ui.widget_paint import widget_painter
 
 
@@ -171,6 +171,8 @@ class LookAlikesView(QWidget):
         self.back_button.setProperty("kind", "quiet")
         self.back_button.setToolTip(msg.LOOK_BACK_HINT())
         self.back_button.clicked.connect(self.back_requested)
+        # 0.9.8: Esc goes back, as on the Tools pages.
+        bind_tool_keys(self, self.back_button)
         title_row.addWidget(self.back_button)
         title_row.addStretch(1)
         title_row.addWidget(

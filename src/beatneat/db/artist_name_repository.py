@@ -171,6 +171,26 @@ class RecordedArtistSpellings:
             entry = _entry(row)
             self._entries[entry.spelling_key] = entry
 
+    def plex_keys(self) -> frozenset[str]:
+        """0.9.8: the identities whose recorded spelling is Plex's (read when asked: the "Plex
+        first" order of artist names in your alphabet)."""
+
+        return self._keys("plex")
+
+    def override_keys(self) -> frozenset[str]:
+        """0.9.8: the identities whose spelling you chose (read when asked: a name in your
+        alphabet never replaces your choice)."""
+
+        return self._keys("user_override")
+
+    def _keys(self, source: str) -> frozenset[str]:
+        return frozenset(
+            str(key)
+            for (key,) in self._session.connection().exec_driver_sql(
+                "SELECT spelling_key FROM artist_name_authority WHERE source = ?", (source,)
+            )
+        )
+
     def entry(self, spelling_key: str) -> AuthorityEntry | None:
         if not 1 <= len(spelling_key) <= MAX_NAME_LENGTH:
             return None

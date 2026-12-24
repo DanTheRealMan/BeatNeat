@@ -10,7 +10,7 @@ and `song_artists` on applied results. The [artist list](review-and-apply.md)
 can change only alongside an existing tag write. A different or unclear list stays
 as it is without adding a Review hold. Replacements and removals keep the original for Undo.
 
-Full Auto never adds a conductor. Use a separate
+Full Auto never adds a conductor, an orchestra or soloists. Use a separate
 [Fill preview](tags-names-and-identifiers.md#fill-missing-disc-titles-sort-names-and-artist-lists)
 for earlier approvals. It checks the exact recording and needs a new confirmation.
 

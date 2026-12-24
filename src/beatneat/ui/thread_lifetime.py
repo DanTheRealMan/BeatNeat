@@ -278,6 +278,16 @@ def request_cancellations(tokens: Iterable[object]) -> int:
     return asked
 
 
+def _thread_of(worker: QObject) -> QThread | None:
+    """``worker``'s thread, or ``None`` once Qt has deleted it (0.9.8): a worker whose job
+    finished after the owner listed its live workers belongs to no thread to park it with."""
+
+    try:
+        return worker.thread()
+    except RuntimeError:
+        return None
+
+
 def release_threads_before_destruction(
     owner: QObject,
     *,
@@ -316,7 +326,7 @@ def release_threads_before_destruction(
         # Out of the owner's child list: deleting the owner can no longer destroy it.
         thread.setParent(None)
         _DETACHED.add(thread)
-        _park(thread, [worker for worker in live_workers if worker.thread() is thread])
+        _park(thread, [worker for worker in live_workers if _thread_of(worker) is thread])
         reaper = _reaper()
         thread.finished.connect(reaper.reap, Qt.ConnectionType.QueuedConnection)
         if not thread.isRunning():

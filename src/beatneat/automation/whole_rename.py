@@ -18,12 +18,18 @@ from beatneat.application.filename_playlist_recovery import recover_interrupted_
 from beatneat.application.filename_rename import FilenameRenameError
 from beatneat.application.folder_rest import FolderRestService
 from beatneat.application.volume_reachability import volume_roots
-from beatneat.application.whole_rename import LibraryAlbum, preview_library, recheck_album
+from beatneat.application.whole_rename import (
+    LibraryAlbum,
+    SharedPlaylist,
+    preview_library,
+    recheck_album,
+)
 from beatneat.automation import rename_route
 from beatneat.automation.tag_editor_batches import BatchControls
 from beatneat.db import rename_batches as store
 from beatneat.db.rename_batches import Document
 from beatneat.db.repositories import RootRepository
+from beatneat.domain.playlist_files import PlaylistEntryChange
 from beatneat.domain.rename_batch_requests import (
     RenameBatchExecuteRequest,
     RenameBatchItemsRequest,
@@ -82,24 +88,24 @@ def _page(album: LibraryAlbum, run: str, seen: set[Path]) -> Document:
     plan_id = None
     read_bytes = 0
     if preview := album.preview:
-        plan_id = preview.plan.plan_id
+        plan_id = album.reviewed_id or preview.plan.plan_id
         if album.status == "move":
             read_bytes = sum(member.source.size_bytes for member in preview.plan.members)
             move, copy_reason = rename_route.capture(
                 preview, album.digest, run, tracked_lyrics=album.tracked_lyrics
             )
+        # 0.9.8: each album has its own edits, also of a playlist other albums share.
         for edit in preview.plan.playlist_edits:
-            if edit.path not in seen:
-                seen.add(edit.path)
-                playlists.extend(
-                    dict(
-                        source=entry.before,
-                        target=entry.after or "",
-                        reason=f"{edit.path}, line {entry.line}",
-                        status=album.status,
-                    )
-                    for entry in edit.entries
+            seen.add(edit.path)
+            playlists.extend(
+                dict(
+                    source=entry.before,
+                    target=entry.after or "",
+                    reason=f"{edit.path}, line {entry.line}",
+                    status=album.status,
                 )
+                for entry in edit.entries
+            )
         notes.extend(preview.cue_sheet_notes)
         notes.extend(preview.folder_image_notes)
         notes.extend(preview.plan.lyrics_notes)
@@ -118,16 +124,6 @@ def _page(album: LibraryAlbum, run: str, seen: set[Path]) -> Document:
     warnings = [
         dict(source="", target="", status=album.status, reason=note) for note in notes if note
     ]
-    warnings.extend(
-        dict(
-            source=str(album.paths[0].parent),
-            target="",
-            status=album.status,
-            shared_playlist=str(path),
-            reason=reason,
-        )
-        for path, reason in album.playlist_holds
-    )
     counts = Counter(song.status for song in album.songs)
     counts.update(all=len(songs), playlists=len(playlists), warnings=len(warnings))
     return dict(
@@ -146,6 +142,8 @@ def _page(album: LibraryAlbum, run: str, seen: set[Path]) -> Document:
         },
         digest=album.digest,
         requires=[str(path) for path in album.requires],
+        # 0.9.8: the playlists it shares with other albums, read again before it moves.
+        shared_playlists=[item.document() for item in album.shared_playlists],
         move=move,
         move_digest=core.document_digest(move) if move else None,
         copy_reason=copy_reason,
@@ -376,6 +374,8 @@ class WholeRename:
         size = header["summary"]["read_bytes"]
         measured = read = skipped = 0
         seconds = 0.0
+        # 0.9.8: the lines of the albums before this one in each shared playlist.
+        earlier: dict[Path, list[PlaylistEntryChange]] = {}
 
         def progress(current: str) -> None:
             update = getattr(controls, "file_read_progress", None)
@@ -407,11 +407,23 @@ class WholeRename:
                     break
                 if epoch is None or self.service._writer_epoch() != epoch or self.scope() != scope:
                     raise ValueError(store.STALE)
+                shared = [
+                    SharedPlaylist.from_document(item) for item in page.get("shared_playlists", ())
+                ]
                 try:
                     started = time.monotonic()
                     if prior is None:
                         prior = self._attempt(
-                            page, key, index, paths, request.keep_copies, scope, succeeded, epoch
+                            page,
+                            key,
+                            index,
+                            paths,
+                            request.keep_copies,
+                            scope,
+                            succeeded,
+                            epoch,
+                            shared=shared,
+                            earlier={item.path: earlier.get(item.path, []) for item in shared},
                         )
                         attempted += 1
                     op, route, reason = prior
@@ -436,6 +448,9 @@ class WholeRename:
                         roots = volume_roots([*paths, Path(scope["settings"]["backup_directory"])])
                         pause["unreachable"] = {"roots": [str(root) for root in roots]}
                     break
+                finally:
+                    for item in shared:
+                        earlier.setdefault(item.path, []).extend(item.entries)
             if pause or controls.should_stop():
                 break
         remaining = total - completed - failed
@@ -468,6 +483,9 @@ class WholeRename:
         scope: Document,
         succeeded: set[str],
         epoch: tuple[str, int],
+        *,
+        shared: list[SharedPlaylist],
+        earlier: dict[Path, list[PlaylistEntryChange]],
     ) -> tuple[str | None, str, str]:
         move = None if copies else page["move"]
         route = "copy" if move is None else "move"
@@ -506,6 +524,8 @@ class WholeRename:
                 for_copy=move is None,
                 expected_plan_id=page["plan_id"],
                 voter_changes=page["voter_changes"],
+                shared_playlists=shared,
+                earlier=earlier,
             )
             if self.scope() != scope:
                 raise FilenameRenameError(store.STALE)

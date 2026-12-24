@@ -7,7 +7,7 @@
 | Builds | Wheel and sdist; a pinned PyInstaller 6.22.3 one-directory build and a non-elevating Inno Setup per-user installer with icon, migrations, assets, third-party notices and upstream license files |
 | Guided installer | `install.ps1`, `install.cmd`, `install.sh` and `src/beatneat/installer`: side-by-side versions behind a pointer file, a journaled transaction with undo per step, a validation checklist, verified GitHub, folder, archive or git sources ([Testing, CI and release](../testing-ci-release.md#the-guided-installer)) |
 | Supply chain | SHA-256 checksums, a CycloneDX 1.6 SBOM and in-toto/SLSA provenance; public-repository CI uses a commit-pinned attestation action |
-| CI | Ten shards across four lanes on GitHub-hosted Ubuntu 22.04 or an explicitly configured private pool, with branch coverage gates and checked-in duration balancing |
+| CI | Twelve shards across four lanes on GitHub-hosted Ubuntu 22.04 or an explicitly configured private pool, with branch coverage gates and checked-in duration balancing |
 | Release tooling | `scripts/release_labels.py`, `scripts/operation_reference.py`, `scripts/settings_details.py`, `scripts/check_sqlite_package.py`, the release-artifact verifier and Graphify verification |
 
 <details>
@@ -24,7 +24,7 @@
   Integration and Qt share a second group. Private pools run one job per matrix at a time.
   GitHub-hosted runners can run up to eight jobs per matrix. Unit and
   integration use xdist. Checked-in JUnit durations (`.github/ci-test-durations.json`) balance
-  serial stateful, Qt and automation cases. Every test has a timeout and a timing record. All eleven branch
+  serial stateful, Qt and automation cases. Every test has a timeout and a timing record. All twelve branch
   coverage files combine before the three coverage gates. A private pool runs one workflow at
   a time. Hosted runs cancel superseded same-branch runs. The Qt image includes `ffmpeg` for
   synthetic native fixtures.

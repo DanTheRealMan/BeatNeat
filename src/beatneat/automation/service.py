@@ -76,6 +76,14 @@ from beatneat.application.album_spelling import (
     release_group_memo,
 )
 from beatneat.application.apply_companions import plan_shared_album_companions
+from beatneat.application.artist_alphabet import (
+    AlphabetNames,
+    alphabet_names,
+    enter_full_auto,
+    in_full_auto,
+    leave_full_auto,
+    written_artist,
+)
 from beatneat.application.artist_image_transactions import artist_image_store
 from beatneat.application.artwork_mutation import (
     ArtworkMutationError,
@@ -132,6 +140,11 @@ from beatneat.application.bulk_metadata_mutation import (
     bind_bulk_playlist_updates,
 )
 from beatneat.application.cache_maintenance import CacheMaintenanceService
+from beatneat.application.classical_credits import (
+    credit_previews,
+    manual_credits,
+    recheck_manual_credits,
+)
 from beatneat.application.classical_work_tags import plan_classical_work_tags
 from beatneat.application.companion_files import (
     CompanionFileError,
@@ -782,6 +795,7 @@ from beatneat.audio.media import (
 )
 from beatneat.automation import (
     ai_app_limits,
+    artist_alphabet_operations,
     conductor_research,
     convert_first_capacity,
     release_fill,
@@ -977,6 +991,7 @@ from beatneat.automation.tempo_key_batch_write import (
     TEMPO_KEY_BATCH_PREVIEW,
     TempoKeyBatchWrite,
 )
+from beatneat.automation.track_list import TRACK_LIST_PREVIEW, preview_track_list
 from beatneat.config import (
     AUDD_DESKTOP_CONSENT_FIELDS,
     PLUGIN_DESKTOP_ONLY_FIELDS,
@@ -1062,6 +1077,7 @@ from beatneat.db.settings_repository import (
 from beatneat.db.sidecar_settlements import SettlementStore
 from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
 from beatneat.db.writer_lease import WriterLeaseUnavailableError, live_holder
+from beatneat.domain.album_details import AlbumDetailsExecuteRequest, AlbumDetailsPreviewRequest
 from beatneat.domain.album_frames import plan_album_frames
 from beatneat.domain.album_title import album_title_key
 from beatneat.domain.analytics import junk_genres_of
@@ -1187,6 +1203,7 @@ from beatneat.domain.source_damage import (
 )
 from beatneat.domain.spelling_splits import is_billing_form
 from beatneat.domain.tag_names import DEFAULT_FILE_PATTERN
+from beatneat.domain.track_list import TrackListPreviewRequest
 from beatneat.domain.various_artists import (
     VARIOUS_ARTISTS_NAMES,
     VARIOUS_ARTISTS_TITLE,
@@ -4228,6 +4245,61 @@ _CAPABILITIES = (
         "`tag_editor_batch_size` and `tag_names_allow_overwrite`." + _TAG_NOTICE,
         mutates_database=True,
     ),
+    # 0.9.8: albums that no database knows.
+    AutomationCapability(
+        TRACK_LIST_PREVIEW,
+        "library",
+        "Preview tags from a pasted track list for the selected songs of one album. "
+        "Arguments: `tracks` (1 to 256, each with `inventory_id` and exact `path`); either "
+        "`text` (the pasted list, one track per line, with or without numbers, artists and "
+        "lengths) with optional `artist_first` (true: lines start with the artist; default: "
+        "read when every line has a spaced dash and the parts after it differ), or `entries` "
+        "(the parsed list: `title`, optional `number`, `disc`, `artist` and `length_seconds`); "
+        "`matches` (optional pairs of `inventory_id` and `line`, from 1, or null to leave a song "
+        "out; other songs are paired by title, the numbers the lines give, file name number, "
+        "length, then path order, never across discs; a song on disc 2 or later pairs by number "
+        "only with a line that names its disc; a four-digit number from 1000 up is part of the "
+        "title); `fields` (default `title`, "
+        "`track_number`, `track_total` (per disc), `disc_number`, `artist`); `album_fields` "
+        "(`album`, `album_artist`, `date`, `disc_number`, `disc_total`, set on every paired "
+        "song). Result: `entries`, `pairs` (each song's `line`, `how`, `length_differs` and "
+        "`why_unpaired`), "
+        "`unpaired_lines`, `skipped_lines`, `track_total` and the exact tag preview with old "
+        "and new values. Safety: writes no files; one refused song refuses the preview; a "
+        "ready preview supplies one confirmation ID for `library.tags.apply`. Settings: "
+        "`tag_editor_enabled`, `tag_editor_batch_size`." + _TAG_NOTICE,
+        mutates_database=True,
+    ),
+    AutomationCapability(
+        "library.tags.album_details.preview",
+        "library",
+        "Preview copying album details from one song to other selected songs. Arguments: "
+        "`source` (`inventory_id` and exact `path` of the song to copy from); `tracks` (1 to "
+        "256 songs to change); `fields` (any of `album`, `album_artist`, `date`, `genre`, "
+        "`publisher` (the label), `disc_number`, `disc_total`, `track_total`, `cover`; default "
+        "all but `disc_number`). Result: the source's `values`, `skipped_fields` (empty on the "
+        "source: never cleared), the exact tag preview with old and new values, `cover` (the "
+        "picture's size and SHA-256 and each song's current and new picture) and one "
+        "`confirmation_id` for `library.tags.album_details.execute`. Safety: writes no files; "
+        "one refused song refuses the copy. Settings: `tag_editor_enabled`, "
+        "`tag_editor_batch_size`; a cover needs `embed_artwork` and follows "
+        "`field_policy_cover`." + _TAG_NOTICE,
+        mutates_database=True,
+    ),
+    AutomationCapability(
+        "library.tags.album_details.execute",
+        "library",
+        "Write one confirmed Copy album details preview. Arguments: `confirmation_id`. "
+        "Result: `tags` (the tag write with its `operation_id` and `undo_operation`), "
+        "`cover` (written and planned songs and `undo` with `artwork.undo` operation IDs) and "
+        "`undo_order` (the covers first, then the tags); `status` `partly_written` when a cover "
+        "was not written, with the reason. "
+        "Safety: spends the confirmation once; checks the picture's file and every song again; "
+        "backs up and verifies each file through the tag and artwork transactions.",
+        mutates_database=True,
+        mutates_media=True,
+        confirmation="preview_id",
+    ),
     AutomationCapability(
         "library.tags.apply",
         "library",
@@ -4245,15 +4317,18 @@ _CAPABILITIES = (
     AutomationCapability(
         release_fill.PREVIEW,
         "library",
-        "Fill missing disc titles, sort names, artist lists and conductors. Preview songs "
+        "Fill missing disc titles, sort names, artist lists, conductors, orchestras and "
+        "soloists. Preview songs "
         "from saved research and the last applied approval on the same album. Arguments: "
         "`tracks` with exact `inventory_id` and `path`, or `whole_library` true. "
         "Result: a run with progress, Pause and Continue. Read `needs_research_count`, "
         "`backup_note` and the planned changes before confirming. Page with "
         "`library.tags.batch.items`. Safety: no new lookup or file write. Only empty fields "
         "enabled by `fill_missing_disc_titles`, `fill_missing_sort_names`, "
-        "`fill_missing_song_artists` or `fill_missing_conductor` are eligible. "
-        "For conductors, set `conductor_only_manual` to limit additions to songs you approved "
+        "`fill_missing_song_artists`, `fill_missing_conductor`, `fill_missing_orchestra` or "
+        "`fill_missing_soloists` are eligible. "
+        "For these recording credits, set `conductor_only_manual` to limit additions to songs "
+        "you approved "
         "yourself. Otherwise a Full Auto choice needs a matching fingerprint or exact release "
         "position on the original edition. Check `conductor_counts`, including `without_work`, "
         "`retired` and `unproven`, and each song's "
@@ -4262,7 +4337,11 @@ _CAPABILITIES = (
         "on each page for the names, IDs and reason. Fill never edits the IDs. "
         "For MP3 and MP2, Fill writes `TXXX:ARTISTS` in ID3v2.4. It leaves ID3v2.3 lists and "
         "the tag version unchanged. Solo credits need no list. Only collaborations can be "
-        "left out because of the tag version.",
+        "left out because of the tag version. "
+        "`orchestra_counts` and `soloist_counts` count the orchestra and soloists like "
+        "`conductor_counts`; each song's `orchestra` and `soloists` give the values or reason. "
+        "Soloists are written as Name (instrument or voice): TMCL in ID3v2.4, PERFORMER in "
+        "Vorbis comments and MP4. ID3v2.3 files get no soloists (`soloist_counts.id3v23`).",
         mutates_database=True,
     ),
     AutomationCapability(
@@ -4924,7 +5003,8 @@ _CAPABILITIES = (
     AutomationCapability(
         "library.conductor_research.run",
         "library",
-        "Count distinct approved recordings without current performance credits. Arguments: choose "
+        "Count distinct approved recordings without current performance credits (conductor, "
+        "orchestra and soloists come from the same answer). Arguments: choose "
         "`whole_library` or exact `tracks` (Library inventory_id and path). "
         "`conductor_only_manual` excludes automatic approvals. Result: a database-only count "
         "returns `missing`, `cached`, `retired`, `message` and a possible `confirmation_id`. "
@@ -5626,12 +5706,13 @@ _CAPABILITIES = (
         "Look for copies of 1-256 MP3 or FLAC files in the folders that mirror their Library "
         "root (`genre_restore_mirror_roots`, machine-local): the copy at the same relative path, "
         "or a file of the same format whose name has the same title in the mirrored folder. Each "
-        "copy is decoded and compared with the Library file: the same recording (decoded lengths "
-        "within 1 s, or matching fingerprints) and fewer decode errors. Arguments: `paths`. "
-        "Result: per file its copies with their decode, why each is usable or not "
-        "(`identical_to_library`, `other_recording`, `not_cleaner`), the chosen copy, "
-        "`recovery_capacity` and the `confirmation_id`. Safety: preview; reads the mirror "
-        "folders; changes nothing. Limits: never run automatically.",
+        "copy is decoded and compared with the Library file: the same recording (the same "
+        "encoded audio or matching fingerprints, and not over 1 s shorter) and fewer decode "
+        "errors. Arguments: `paths`. Result: per file its copies with their decode, why each is "
+        "usable or not (`identical_to_library`, `other_recording`, `shorter_copy`, "
+        "`not_proven`, `not_cleaner`), the chosen copy, `recovery_capacity` and the "
+        "`confirmation_id`. Safety: preview; reads the mirror folders; changes nothing. "
+        "Limits: never run automatically.",
     ),
     AutomationCapability(
         "audio.replace_from_backup.execute",
@@ -6453,8 +6534,8 @@ _CAPABILITIES = (
         "`copy_confirmation_id` covers keeping a copy of every moving song. A missing ID "
         "means that choice cannot run. Safety: stores a plan and changes no music. "
         "To rename selected songs only, use `library.rename.preview`. "
-        "Limits: albums sharing a playlist edit need a separate preview. Unused confirmations "
-        "expire after `operation_run_retention_days`.",
+        "Albums that share a playlist file move one by one: each changes only its own lines. "
+        "Limits: unused confirmations expire after `operation_run_retention_days`.",
         mutates_database=True,
     ),
     AutomationCapability(
@@ -6464,7 +6545,6 @@ _CAPABILITIES = (
         "`library.rename.batch.preview`, `kind` (`all` by default, `move`, `unchanged`, "
         "`held`, `unavailable`, `playlists` or `warnings`), zero-based `offset` (default 0) "
         "and `limit` (1 to 500, default 100). Result: `total` and the page of `items`. "
-        "Group warning rows with the same `shared_playlist` path to list the albums it holds. "
         "Safety: read-only. Filters never narrow the scope of the confirmation.",
     ),
     AutomationCapability(
@@ -6475,7 +6555,9 @@ _CAPABILITIES = (
         "moving song, set `keep_copies` to true and pass the preview's `copy_confirmation_id` "
         "as `confirmation_id`. Result: a run with Pause, Continue and Cancel. "
         "Safety: either choice uses up the preview. No replacement paths are accepted. "
-        "Undo each completed album separately. Without a copy, Undo needs the unchanged song "
+        "Undo each completed album separately; in a playlist other albums share, it puts back "
+        "only that album's lines and refuses if anything else in it changed. "
+        "Without a copy, Undo needs the unchanged song "
         "at its new path. Connected music servers may follow the moves.",
         mutates_media=True,
         mutates_database=True,
@@ -7503,6 +7585,8 @@ _CAPABILITIES = (
         "With `fill_missing_conductor` on, `conductors` shows the recording, spelling and "
         "credit or skip reason. `conductor_counts.retired` counts songs whose recording is gone. "
         "Only a manual approval can add `managed_values.conductor`. "
+        "With `fill_missing_orchestra` or `fill_missing_soloists` on, `orchestras` and "
+        "`soloists` do the same for `managed_values.orchestra` and `managed_values.soloists`. "
         "With `fill_missing_sort_names` on, `managed_values.sort_names` binds each empty "
         "artist or album artist sort field to a matching artist ID and main name on the "
         "approved release. `sort_names` lists changes and skip reasons. When an artist "
@@ -7554,6 +7638,7 @@ _CAPABILITIES = (
         "role. Otherwise Apply checks the recording again. "
         "Settings: `rehearse_tag_writes`, `path_length_limit`, "
         "`over_long_paths`, `classical_work_tags`, `fill_missing_conductor`, "
+        "`fill_missing_orchestra`, `fill_missing_soloists`, "
         "`fill_missing_disc_titles`, `fill_missing_sort_names`, `fill_missing_song_artists`, "
         "`playlist_files_follow_changes` (the "
         "playlists are found with `playlist_index_enabled`, `playlist_index_full_listing_days` "
@@ -7591,7 +7676,8 @@ _CAPABILITIES = (
         "Write a confirmed Apply manifest through a verified staged copy, backup and journal. "
         "When enabled, `song_artists` reports the separate names before and after Apply. "
         "Read `conductors` for the confirmed recording credit or skip reason and "
-        "`conductor_counts.retired` for songs whose recording is gone. "
+        "`conductor_counts.retired` for songs whose recording is gone; `orchestras` and "
+        "`soloists` with their counts likewise. "
         "Rechecks the approved recording as in preview. A change to the confirmed bytes "
         "requires a fresh preview even when the recording matches. The "
         "source and the staged bytes must hold the audio their extension names (an `.mp3` verified "
@@ -7673,6 +7759,8 @@ _CAPABILITIES = (
         "is on, "
         "ordered `song_artists` and skip reasons when `fill_missing_song_artists` is on, "
         "`conductors` and recording credits when `fill_missing_conductor` is on, "
+        "`orchestras` and `soloists` when `fill_missing_orchestra` or `fill_missing_soloists` "
+        "is on, "
         "`skipped_occupied_destinations` and `filename_collisions` for renames skipped because "
         "another file holds the name, `renamed_to_fit` with `renamed_to_fit_count` (files "
         "renamed because their path is too long to keep, `over_long_paths` `shorten`), "
@@ -7727,7 +7815,8 @@ _CAPABILITIES = (
         "backup space, any path changes and companions. With `fill_missing_sort_names` on, "
         "`sort_names` shows each role's changes or skip reason. With `fill_missing_song_artists` "
         "on, check `song_artists` for each song's names and IDs. With `fill_missing_conductor` "
-        "on, check `conductors` for the recording and reason. Arguments: `path` and the "
+        "on, check `conductors` for the recording and reason, and `orchestras` and `soloists` "
+        "when those are on. Arguments: `path` and the "
         "approved `review_id`. Result: the plan and a `confirmation_id`, plus a separate "
         "confirmation when files move. Any `playlist_problems` have a separate "
         "`playlist_exception_confirmation_id` (none for a library folder the search could not "
@@ -7746,7 +7835,8 @@ _CAPABILITIES = (
         "review.album.apply.execute",
         "review",
         "Apply the confirmed album changes together. When enabled, `song_artists` lists "
-        "each member's separate credits. See `conductors` for the confirmed recording credits. "
+        "each member's separate credits. See `conductors`, `orchestras` and `soloists` for "
+        "the confirmed recording credits. "
         "Arguments: `path`, `review_id`, "
         "`confirmation_id` and `source_removal_confirmation_id` when files move. Pass the "
         "`playlist_exception_confirmation_id` after choosing Leave these playlists unchanged. "
@@ -7766,7 +7856,7 @@ _CAPABILITIES = (
         "review",
         "Execute a confirmed bulk plan of 2-256 files with the source and staged-copy guard of "
         "`review.apply.execute`. When enabled, `song_artists` shows each song's list. "
-        "See `conductors` for the confirmed recording credits. "
+        "See `conductors`, `orchestras` and `soloists` for the confirmed recording credits. "
         "Rechecks the recordings and requires a fresh preview if the "
         "confirmed selection changes. A stopped batch keeps completed writes with individual "
         "Undo when safe. Writes that need a shared Undo are put back. "
@@ -10695,14 +10785,42 @@ _CAPABILITIES = (
         "folded, using MusicBrainz research and the alias graph as evidence. Each identity's "
         "canonical spelling has its source (user override, Plex agent match, MusicBrainz, "
         "majority) and alternatives; a preferred spelling's variants are planned as kind "
-        "`preferred_spelling`. Arguments: `classes`, `identity_ids`, `query`, `limit`, `offset`, "
+        "`preferred_spelling`. With `artist_names_alphabet` on, an artist written in an "
+        "alphabet you don't read takes its saved MusicBrainz name in your alphabet: source "
+        "`alphabet`, variant kind `alphabet`, the old spelling as alternative `original`. "
+        "Arguments: `classes` (also `alphabet`: only artists written in another alphabet), "
+        "`identity_ids`, `query`, `limit`, `offset`, "
         "`refresh`, `report` (stream every identity to a JSON Lines report under the app's data "
         "folder). Result: the identities with their canonical spelling, source and alternatives, "
         "and every variant classified `auto`, `featured`, `review`, `needs_decision` or "
-        "`keep_separate`. Safety: read-only; uses the network for Plex. Settings: "
+        "`keep_separate`; each artist written in another alphabet has `alphabet` (`status`, "
+        "`message`, `name`, `original`, `artist_id`, `language`, `musicbrainz_url`) and the "
+        "result has `alphabet` (counts, `needs_lookup`, `without_name`). Safety: read-only; "
+        "uses the network for Plex. Settings: "
         "`artist_name_canonical_source` (approvals and Full Auto write the canonical spelling), "
-        "`artist_name_preferred_spellings`.",
+        "`artist_name_preferred_spellings`, `artist_names_alphabet`.",
         uses_network=True,
+    ),
+    AutomationCapability(
+        "library.artist_names.alphabet_lookup.run",
+        "library",
+        "Count, then look up, the artists whose name in your alphabet is not saved yet. "
+        "Arguments: none for a count; `confirmation_id` from the latest count to look up. "
+        "Result: `artists` (names outside your alphabets that research ties to one MusicBrainz "
+        "artist), `missing`, `refresh` (saved answers past their cache days, which stay in "
+        "effect until refreshed), `cached`, `names_in_your_alphabet`, `without_name` (each with "
+        "its MusicBrainz page), `message` and a possible `confirmation_id`; after the lookup "
+        "`looked_up`, `failed`, `retired` and `remaining`. Show the message, then repeat with the "
+        "ID only after consent; only the newest count can be confirmed, once within one hour. "
+        "Safety: the count reads the Library only and saves the names it found; the lookup sends "
+        "one request per artist (its ID only) to the configured MusicBrainz service and saves "
+        "the answers. No file changes: Library > Artist names previews and writes the names. "
+        "For a long lookup use an operation run; after Stop, count and confirm again. Settings: "
+        "`artist_names_alphabet` (must be on), `artist_names_alphabet_languages`, "
+        "`artist_names_alphabet_scripts`.",
+        mutates_database=True,
+        uses_network=True,
+        confirmation="preview_id",
     ),
     AutomationCapability(
         "library.artist_names.overrides.list",
@@ -15483,6 +15601,15 @@ class AutomationService(ReviewAlbumArtistRules):
                 _required_string(values, "confirmation_id"),
                 navidrome_write_now=_write_now(values.get("navidrome_write_now", False)),
             ),
+            "library.tags.track_list.preview": lambda: preview_track_list(
+                self, TrackListPreviewRequest.model_validate(values)
+            ),
+            "library.tags.album_details.preview": lambda: self.preview_album_details(
+                AlbumDetailsPreviewRequest.model_validate(values)
+            ),
+            "library.tags.album_details.execute": lambda: self.execute_album_details(
+                AlbumDetailsExecuteRequest.model_validate(values)
+            ),
             "library.tags.release.preview": lambda: (
                 self.submit_operation_run(
                     release_fill.PREVIEW,
@@ -16272,6 +16399,13 @@ class AutomationService(ReviewAlbumArtistRules):
                 offset=int(values.get("offset", 0)),
                 report=bool(values.get("report", False)),
                 refresh=bool(values.get("refresh", False)),
+            ),
+            # 0.9.8: names in your alphabet: count, then look up after consent.
+            "library.artist_names.alphabet_lookup.run": lambda: artist_alphabet_operations.lookup(
+                self.session_factory,
+                self._settings,
+                {"confirmation_id": values.get("confirmation_id")},
+                **_run_hooks(controls, "items"),
             ),
             "library.artist_names.overrides.list": self.artist_name_overrides,
             "library.artist_names.overrides.set": lambda: self.set_artist_name_override(
@@ -24954,6 +25088,9 @@ class AutomationService(ReviewAlbumArtistRules):
             )
             store_graphic_gate_token = _FULL_AUTO_STORE_GRAPHIC_GATE.set(store_graphic_gate)
             emby_token = _EMBY_REVIEW.set(source if str(source) in emby_checks else None)
+            # 0.9.8: within this track a name in your alphabet is written only in an artist
+            # value Full Auto writes anyway.
+            alphabet_token = enter_full_auto()
             try:
                 if source in source_recovery_preflight:
                     if source in missing_fpcalc:
@@ -26250,6 +26387,7 @@ class AutomationService(ReviewAlbumArtistRules):
                 )
             finally:
                 # 0.7.72: the store-graphic gate belongs to this track's decision only.
+                leave_full_auto(alphabet_token)
                 _EMBY_REVIEW.reset(emby_token)
                 _FULL_AUTO_STORE_GRAPHIC_GATE.reset(store_graphic_gate_token)
             if (
@@ -29232,6 +29370,8 @@ class AutomationService(ReviewAlbumArtistRules):
         self._library_spellings.get()
         self._library_albums.get()
         genre_policy_for(self.session_factory, self._settings())
+        # 0.9.8: the names in your alphabet (a small read, only while the setting is on).
+        alphabet_names(self.session_factory, self._settings())
 
     def _artist_identity_has_canonical(self, current: str | None, proposed: str | None) -> bool:
         """Research proposes another spelling of the file's artist identity, and the identity
@@ -34858,11 +34998,29 @@ class AutomationService(ReviewAlbumArtistRules):
             # artist-name authority) is written as the canonical spelling, so writes
             # converge instead of keeping "Bachman Turner Overdrive" or "AC<U+2044>DC". A
             # locked artist stays exactly as it is.
-            artist = self._converged_artist_spelling(
+            spelled = self._converged_artist_spelling(
                 artist,
                 current=(current.metadata.album_artist, current_artist),
                 file_name_credit=credit_from_file_name(candidate.provider, candidate.artist, path),
+                # 0.9.8: a name in your alphabet only of the candidate's own artists.
+                artist_ids=self._candidate_ids_reader(candidate.id),
             )
+            if in_full_auto() and self._settings().artist_names_alphabet:
+                # 0.9.8: Full Auto converts a name in your alphabet only in an artist value it
+                # writes anyway, and never writes the old name back over it.
+                spelled = written_artist(
+                    current_artist,
+                    self._converged_artist_spelling(
+                        artist,
+                        current=(current.metadata.album_artist, current_artist),
+                        file_name_credit=credit_from_file_name(
+                            candidate.provider, candidate.artist, path
+                        ),
+                        alphabet=False,
+                    ),
+                    spelled,
+                )
+            artist = spelled
         if not title or not artist:
             raise ValueError("Approved Review values require a title and artist.")
         album = (
@@ -36188,6 +36346,19 @@ class AutomationService(ReviewAlbumArtistRules):
             progress=progress,
         )
 
+    def preview_album_details(self, request: AlbumDetailsPreviewRequest) -> dict[str, Any]:
+        from beatneat.automation.album_details import preview_album_details
+
+        return preview_album_details(self, request)
+
+    @after_media_write
+    def execute_album_details(self, request: AlbumDetailsExecuteRequest) -> dict[str, Any]:
+        from beatneat.automation.album_details import execute_album_details
+
+        return execute_album_details(
+            self, request.confirmation_id, navidrome_write_now=request.navidrome_write_now
+        )
+
     @after_media_write
     def apply_tag_edits(
         self, confirmation_id: str, *, navidrome_write_now: bool = False
@@ -36360,6 +36531,7 @@ class AutomationService(ReviewAlbumArtistRules):
             **sort_name_previews([manifest]),
             **song_artist_previews([manifest]),
             **conductor_previews([manifest]),
+            **credit_previews([manifest]),
             "companions": [move.document() for move in manifest.companions],
             "moving_along": [folder.document() for folder in resolved.moving_along],
             "staying_files": [folder.document() for folder in resolved.staying_files],
@@ -36430,6 +36602,8 @@ class AutomationService(ReviewAlbumArtistRules):
                 or settings.fill_missing_sort_names
                 or settings.fill_missing_song_artists
                 or manifest.managed_values.conductor is not None
+                or manifest.managed_values.orchestra is not None
+                or manifest.managed_values.soloists is not None
                 else {}
             ),
             "lookalike_punctuation_repaired": self._lookalike_punctuation_repaired(manifest),
@@ -36956,6 +37130,7 @@ class AutomationService(ReviewAlbumArtistRules):
             with self.session_factory.begin() as session:
                 if include_classical_tags:
                     recheck_manual_conductor(session, manifest, candidate_id)
+                    recheck_manual_credits(session, manifest, candidate_id)
                 ReviewExecutionSnapshotRepository(session).bind(manifest, authorization)
                 # 0.8.65 verification: Keep this cover at the click is recorded in the Apply's
                 # own authorization, before the tags: the cover never becomes owed. 0.8.65
@@ -37013,6 +37188,7 @@ class AutomationService(ReviewAlbumArtistRules):
         result.update(sort_name_previews([manifest]))
         result.update(song_artist_previews([manifest]))
         result.update(document(conductor_previews([manifest])))
+        result.update(document(credit_previews([manifest])))
         if kept:
             result["backup_notices"] = [kept]
         result["companions"] = jsonable([move.document() for move in manifest.companions])
@@ -38480,6 +38656,7 @@ class AutomationService(ReviewAlbumArtistRules):
             **sort_name_previews([member.manifest for member in plan.members]),
             **song_artist_previews(member.manifest for member in plan.members),
             **conductor_previews(member.manifest for member in plan.members),
+            **credit_previews([member.manifest for member in plan.members]),
             "bulk_plan_id": plan.plan_id,
             "confirmation_id": apply_confirmation,
             "source_removal_confirmation_id": (
@@ -38542,6 +38719,8 @@ class AutomationService(ReviewAlbumArtistRules):
                 or settings.fill_missing_sort_names
                 or settings.fill_missing_song_artists
                 or settings.fill_missing_conductor
+                or settings.fill_missing_orchestra
+                or settings.fill_missing_soloists
                 else {}
             ),
             "lookalike_punctuation_repaired": sum(
@@ -39170,10 +39349,17 @@ class AutomationService(ReviewAlbumArtistRules):
                         "The confirmed album members changed. Preview the album again."
                     )
             repository = ReviewExecutionSnapshotRepository(session)
-            conductor_enabled = UserSettingsRepository(session).read().fill_missing_conductor
+            current_settings = UserSettingsRepository(session).read()
+            conductor_enabled = current_settings.fill_missing_conductor
             for member in plan.members:
                 recheck_manual_conductor(
                     session, member.manifest, member.review_candidate_id, enabled=conductor_enabled
+                )
+                recheck_manual_credits(
+                    session,
+                    member.manifest,
+                    member.review_candidate_id,
+                    settings=current_settings,
                 )
                 repository.bind(
                     member.manifest,
@@ -39253,6 +39439,7 @@ class AutomationService(ReviewAlbumArtistRules):
         result.update(sort_name_previews([member.manifest for member in plan.members]))
         result.update(song_artist_previews(member.manifest for member in plan.members))
         result.update(document(conductor_previews(member.manifest for member in plan.members)))
+        result.update(document(credit_previews([member.manifest for member in plan.members])))
         if notices:
             result["backup_notices"] = notices
         result["companions"] = jsonable([move.document() for move in plan.companions])
@@ -41408,6 +41595,12 @@ class AutomationService(ReviewAlbumArtistRules):
         if include_classical_tags and settings.fill_missing_conductor:
             with self.session_factory() as session:
                 conductor = manual_conductor(session, inventory, decision, enabled=True)
+        credits = {}
+        if include_classical_tags and (
+            settings.fill_missing_orchestra or settings.fill_missing_soloists
+        ):
+            with self.session_factory() as session:
+                credits = manual_credits(session, inventory, decision, settings)
         collision_safe = build_collision_safe_mutation_manifest(
             decision_id=decision.id,
             source=identity,
@@ -41438,6 +41631,8 @@ class AutomationService(ReviewAlbumArtistRules):
                 ),
                 classical_tags=classical_tags,
                 conductor=conductor,
+                orchestra=credits.get("orchestra"),
+                soloists=credits.get("soloists"),
                 sort_names=sort_names,
                 song_artists=song_artists,
                 keep_artist_list_version=keep_artist_list_version(source, settings),
@@ -50770,7 +50965,7 @@ class AutomationService(ReviewAlbumArtistRules):
 
         if _cancel_requested(is_cancelled):
             return _cancelled_plex_preview()
-        settings, _client, mapper = self._configured_plex()
+        settings, client, mapper = self._configured_plex()
         if _cancel_requested(is_cancelled):
             return _cancelled_plex_preview()
         records = self._inventory_records(paths, maximum=100_000)
@@ -50893,6 +51088,20 @@ class AutomationService(ReviewAlbumArtistRules):
             lookup.add(comparison.get("lookup_performance", {}))
             diagnostic_event(
                 "plex_automatic_lookup", stage="preview", path_count=len(paths), **lookup.document()
+            )
+        else:
+            # 0.9.8: what the sync also changes besides the listed differences, so a preview
+            # never says that Plex already matches while the sync would still merge a split
+            # album or check an artist Plex lists the tracks under. Not part of the confirmed
+            # scope (the sync reads both again).
+            items = cast(list[dict[str, Any]], comparison["items"])
+            result["album_split_merges"] = (
+                self._plex_album_split_merge_plan(items)
+                if scope.get("merge_album_splits", True) is not False
+                else []
+            )
+            result["artist_container_checks"] = self._plex_artist_container_plan(
+                client, items, is_cancelled=is_cancelled
             )
         self._store_plex_preview(
             result,
@@ -52338,6 +52547,66 @@ class AutomationService(ReviewAlbumArtistRules):
             progress=progress,
         )
 
+    @classmethod
+    def _plex_album_split_merge_plan(cls, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """0.9.8: the albums Plex splits over several containers that a sync merges (see
+        ``_consolidate_plex_album_parents``), for its preview."""
+
+        return [
+            {
+                "album_artist": group["identity"]["album_artist"],
+                "album": group["identity"]["album"],
+                "date": group["identity"]["date"],
+                "plex_album_count": len(group["parent_rating_keys"]),
+                "paths": [str(item.get("source_path", "")) for item in group["items"]],
+            }
+            for group in cls._plex_album_consolidation_groups({"items": items})
+        ]
+
+    def _plex_artist_container_plan(
+        self,
+        client: PlexClient,
+        items: list[dict[str, Any]],
+        *,
+        is_cancelled: Callable[[], bool] | None,
+    ) -> list[dict[str, Any]]:
+        """0.9.8: the Plex artists a sync checks because they do not name the tracks' album
+        artist (see ``_verify_plex_artist_containers``), for its preview. One read of the
+        artists; nothing changes."""
+
+        read_artists = getattr(client, "read_artists", None)
+        by_container, differing_paths = _plex_artist_container_candidates(items)
+        if not callable(read_artists) or not by_container or _cancel_requested(is_cancelled):
+            return []
+        try:
+            artists = {
+                artist.rating_key: artist
+                for artist in cast(tuple[PlexArtist, ...], read_artists(list(by_container)))
+            }
+        except (PlexIntegrationError, ValueError):
+            return []
+        billing = self._settings().artist_name_release_billing == "release_credit"
+        # The same artists the sync's check leaves alone (one artist in two alphabets).
+        alphabet = alphabet_names(self.session_factory, self._settings())
+        plan: list[dict[str, Any]] = []
+        for artist_key, container_items in by_container.items():
+            artist = artists.get(artist_key)
+            if artist is None:
+                continue
+            mismatched = _plex_artist_container_mismatched(
+                container_items, artist, differing_paths, billing=billing, alphabet=alphabet
+            )
+            if mismatched:
+                plan.append(
+                    {
+                        "artist_rating_key": artist_key,
+                        "plex_artist": artist.title,
+                        "expected_album_artist": _plex_expected_album_artist(mismatched[0]),
+                        "paths": [str(item.get("source_path", "")) for item in mismatched],
+                    }
+                )
+        return plan
+
     @staticmethod
     def _plex_album_consolidation_groups(
         verification: dict[str, Any],
@@ -53638,25 +53907,9 @@ class AutomationService(ReviewAlbumArtistRules):
         read_artists = getattr(client, "read_artists", None)
         if not callable(read_artists):
             return verification, 0, []
-        by_container: dict[str, list[dict[str, Any]]] = {}
-        differing_paths: set[str] = set()
-        for item in cast(list[dict[str, Any]], verification.get("items", [])):
-            artist_key = item.get("artist_rating_key")
-            differences = item.get("differences")
-            album_artist_differs = (
-                item.get("status") == "different"
-                and isinstance(differences, dict)
-                and "album_artist" in differences
-            )
-            if (
-                (item.get("status") == "synchronized" or album_artist_differs)
-                and isinstance(artist_key, str)
-                and artist_key
-                and _plex_expected_album_artist(item)
-            ):
-                by_container.setdefault(artist_key, []).append(item)
-                if album_artist_differs:
-                    differing_paths.add(str(item.get("source_path", "")))
+        by_container, differing_paths = _plex_artist_container_candidates(
+            cast(list[dict[str, Any]], verification.get("items", []))
+        )
         if not by_container or _cancel_requested(is_cancelled):
             return verification, 0, []
         try:
@@ -53670,31 +53923,22 @@ class AutomationService(ReviewAlbumArtistRules):
         mismatches: dict[str, dict[str, Any]] = {}
         reverify: list[Path] = []
         unmatched_count = 0
+        # 0.9.8: an artist written in your alphabet ("Tikhiy Lis") under Plex's own name for it
+        # ("Тихий Лис") is the same artist: no difference to report, no agent match to remove.
+        alphabet = alphabet_names(self.session_factory, self._settings())
         for artist_key, container_items in by_container.items():
             if _cancel_requested(is_cancelled):
                 break
             artist = artists.get(artist_key)
             if artist is None:
                 continue
-            billing = self._settings().artist_name_release_billing == "release_credit"
-            mismatched = [
-                item
-                for item in container_items
-                if not plex_artist_names_same_identity(
-                    _plex_expected_album_artist(item), artist.title
-                )
-                # 0.7.95 (ruling cg): the file's shorter billing of the act ("Nilsson"
-                # under Plex's "Harry Nilsson") is the release's own: no mismatch, the agent
-                # match is kept.
-                and not (
-                    billing and is_billing_form(_plex_expected_album_artist(item), artist.title)
-                )
-                # A still-different Album Artist under a local container is an ordinary
-                # difference that the sync already retried, not an agent rename (0.7.21).
-                and (
-                    str(item.get("source_path", "")) not in differing_paths or artist.agent_matched
-                )
-            ]
+            mismatched = _plex_artist_container_mismatched(
+                container_items,
+                artist,
+                differing_paths,
+                billing=self._settings().artist_name_release_billing == "release_credit",
+                alphabet=alphabet,
+            )
             if not mismatched:
                 continue
             expected = cast(str, _plex_expected_album_artist(mismatched[0]))
@@ -61479,6 +61723,63 @@ def _blank_plex_release_fields(item: dict[str, Any]) -> set[str]:
         if current is None or current.casefold() in _PLEX_BLANK_ALBUMS:
             blank.add(field)
     return blank
+
+
+def _plex_artist_container_candidates(
+    items: Sequence[dict[str, Any]],
+) -> tuple[dict[str, list[dict[str, Any]]], set[str]]:
+    """The tracks whose album-artist container a sync checks, by container, and the paths of
+    those whose Album Artist still differs (see ``_verify_plex_artist_containers``)."""
+
+    by_container: dict[str, list[dict[str, Any]]] = {}
+    differing_paths: set[str] = set()
+    for item in items:
+        artist_key = item.get("artist_rating_key")
+        differences = item.get("differences")
+        album_artist_differs = (
+            item.get("status") == "different"
+            and isinstance(differences, dict)
+            and "album_artist" in differences
+        )
+        if (
+            (item.get("status") == "synchronized" or album_artist_differs)
+            and isinstance(artist_key, str)
+            and artist_key
+            and _plex_expected_album_artist(item)
+        ):
+            by_container.setdefault(artist_key, []).append(item)
+            if album_artist_differs:
+                differing_paths.add(str(item.get("source_path", "")))
+    return by_container, differing_paths
+
+
+def _plex_artist_container_mismatched(
+    items: Sequence[dict[str, Any]],
+    artist: PlexArtist,
+    differing_paths: set[str],
+    *,
+    billing: bool,
+    alphabet: AlphabetNames | None = None,
+) -> list[dict[str, Any]]:
+    """The tracks of one Plex artist container whose expected album artist it does not name."""
+
+    return [
+        item
+        for item in items
+        if not plex_artist_names_same_identity(_plex_expected_album_artist(item), artist.title)
+        # 0.7.95 (ruling cg): the file's shorter billing of the act ("Nilsson" under Plex's
+        # "Harry Nilsson") is the release's own: no mismatch, the agent match is kept.
+        and not (billing and is_billing_form(_plex_expected_album_artist(item), artist.title))
+        # 0.9.8: an artist written in your alphabet ("Tikhiy Lis") under Plex's own name for it
+        # ("Тихий Лис") is the same artist.
+        and not (
+            alphabet is not None
+            and alphabet.same_artist(_plex_expected_album_artist(item), artist.title)
+        )
+        # A still-different Album Artist under a local container is an ordinary difference
+        # that the sync already retried, not an agent rename (0.7.21).
+        and (str(item.get("source_path", "")) not in differing_paths or artist.agent_matched)
+    ]
 
 
 def _plex_expected_album_artist(item: dict[str, Any]) -> str | None:

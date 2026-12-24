@@ -231,6 +231,7 @@ def test_a_genuinely_stalled_provider_request_still_times_out(tmp_path: Path) ->
     assert "no provider progress for 45 s" in outcome.summary  # type: ignore[attr-defined]
     assert "safety budget" in outcome.summary  # type: ignore[attr-defined]
     assert run.final_disposition == "failed_retryable"
+    assert run.summary_kind == "budget_timeout"
     assert run.summary is not None and "100.0 s queued" in run.summary
     with factory() as session:
         inventory = InventoryRepository(session).get_by_path(

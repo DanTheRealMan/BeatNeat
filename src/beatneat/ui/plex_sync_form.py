@@ -158,8 +158,20 @@ class PlexSyncForm(QWidget):
             return
         self._paths_count = tracks
         self._roots = roots
-        self.scope.setCurrentIndex(0 if tracks else 1)
+        # 0.9.8: always the selected tracks first. With none selected, Compare waits for a
+        # selection (it used to switch to every Scan Scope folder: the whole library at a click);
+        # the saved folders stay a choice of their own.
+        self.scope.setCurrentIndex(0)
         self._scope_changed()
+
+    def selection_changed(self, tracks: int) -> None:
+        """0.9.8: Library's selection changed since the page opened: show the new count and
+        compare nothing until Compare is clicked again."""
+
+        self._paths_count = tracks
+        self._scope_changed()
+        if tracks:
+            self.status.setText(msg.TOOL_SYNC_SELECTION_CHANGED())
 
     def _scope_changed(self) -> None:
         self._controller.clear_tool_preview(self)
@@ -177,8 +189,9 @@ class PlexSyncForm(QWidget):
         self.status.setText(msg.TOOL_SYNC_COMPARE_TIP() if count else msg.TOOL_SYNC_SELECT())
 
     def _compare(self) -> None:
+        folders = bool(self.scope.currentData() == "folders")
         self._controller.preview_tool_scope(
-            self, bool(self.scope.currentData() == "folders"), self._roots
+            self, folders, self._roots, tracks=None if folders else self._paths_count
         )
 
     def _change_page_size(self, size: int) -> None:
@@ -245,13 +258,17 @@ class PlexSyncForm(QWidget):
         self._rows = rows
         self._show_rows(0)
         self._set_idle()
-        self.apply_button.setEnabled(True)
+        # 0.9.8: Synchronize only when Plex would change: a tag differs, or a folder is scanned
+        # for tracks Plex does not list yet.
+        changes = bool(rows) or scan_folders > 0
+        self.apply_button.setEnabled(changes)
         self.status.setText(
             " · ".join(
                 (
                     msg.TOOL_SYNC_COMPARED(n=tracks),
                     msg.TOOL_SYNC_DIFFERENCE_COUNT(n=len(rows)),
                     msg.TOOL_SYNC_FOLDER_PREVIEW(n=scan_folders),
+                    *(() if changes else (msg.TOOL_SYNC_IN_STEP(),)),
                 )
             )
         )

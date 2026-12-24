@@ -85,6 +85,7 @@ from beatneat.application.bulk_metadata_mutation import (
     bind_bulk_album_companions,
     bind_bulk_playlist_updates,
 )
+from beatneat.application.classical_credits import manual_credits, recheck_manual_credits
 from beatneat.application.classical_work_tags import plan_classical_work_tags
 from beatneat.application.companion_creation import CompanionCreationService
 from beatneat.application.conductor import manual_conductor, recheck_manual_conductor
@@ -256,6 +257,7 @@ from beatneat.ui.background_workers import (
     FileMutationWorker,
     ScanCancellationToken,
 )
+from beatneat.ui.classical_credits import credit_details, credit_summary, has_credits
 from beatneat.ui.conductor import conductor_details, conductor_summary
 from beatneat.ui.desktop_writer import WriteRefused, refusing_lease, review_status_words
 from beatneat.ui.disc_titles import changes_disc_title, disc_title_details, disc_title_summary
@@ -1148,11 +1150,19 @@ class ReviewApplyController(JobController):
         saved while repairs were running. Refuse inside the repair's rollback boundary.
         """
         with self._window._session_factory() as session:
-            enabled = UserSettingsRepository(session).read().fill_missing_conductor
+            settings = UserSettingsRepository(session).read()
+            enabled = settings.fill_missing_conductor
+            credited = settings.fill_missing_orchestra or settings.fill_missing_soloists
             for manifest, candidate_id in members:
-                if enabled or manifest.managed_values.conductor is not None:
+                if (
+                    enabled
+                    or credited
+                    or has_credits(manifest)
+                    or (manifest.managed_values.conductor is not None)
+                ):
                     try:
                         recheck_manual_conductor(session, manifest, candidate_id, enabled=enabled)
+                        recheck_manual_credits(session, manifest, candidate_id, settings=settings)
                     except ValueError as exc:
                         if after_repair:
                             raise RepairRefused(
@@ -1677,6 +1687,11 @@ class ReviewApplyController(JobController):
                 if inventory is not None and approved_decision is not None
                 else None
             )
+            credits = (
+                manual_credits(session, inventory, approved_decision, self._window._user_settings)
+                if inventory is not None and approved_decision is not None
+                else {}
+            )
         if approved_decision is None:
             raise MetadataMutationError(
                 "Approve this exact Review proposal before applying file changes."
@@ -1909,6 +1924,8 @@ class ReviewApplyController(JobController):
                 ),
                 classical_tags=classical_tags,
                 conductor=conductor,
+                orchestra=credits.get("orchestra"),
+                soloists=credits.get("soloists"),
                 sort_names=sort_names,
                 song_artists=song_artists,
                 album_frames=album_frames,
@@ -2172,6 +2189,8 @@ class ReviewApplyController(JobController):
                 and not self._window._user_settings.fill_missing_disc_titles
                 and not self._window._user_settings.classical_work_tags
                 and not self._window._user_settings.fill_missing_conductor
+                and not self._window._user_settings.fill_missing_orchestra
+                and not self._window._user_settings.fill_missing_soloists
                 and not self._window._user_settings.fill_missing_sort_names
                 and not self._window._user_settings.fill_missing_song_artists
                 and len(selected) == 1
@@ -2710,6 +2729,7 @@ class ReviewApplyController(JobController):
                         or manifest.managed_values.sort_names is not None
                         or manifest.managed_values.song_artists is not None
                         or manifest.managed_values.conductor is not None
+                        or has_credits(manifest)
                     ),
                 ),
                 *warning_lines(history),
@@ -2767,6 +2787,7 @@ class ReviewApplyController(JobController):
             or manifest.managed_values.changes_sorts
             or manifest.managed_values.song_artists is not None
             or manifest.managed_values.conductor is not None
+            or has_credits(manifest)
             or repairs is not None
             or bool(preflight.unread_moves)
             or preflight.reduced_group
@@ -2794,6 +2815,7 @@ class ReviewApplyController(JobController):
                         or manifest.managed_values.sort_names is not None
                         or manifest.managed_values.song_artists is not None
                         or manifest.managed_values.conductor is not None
+                        or has_credits(manifest)
                     ),
                     cover_paths=(manifest.source.path,) if cover_detail is not None else (),
                 )
@@ -2801,6 +2823,7 @@ class ReviewApplyController(JobController):
                 + sort_name_summary((manifest,))
                 + song_artist_summary((manifest,))
                 + conductor_summary((manifest,))
+                + credit_summary((manifest,))
                 + repair_sentence((repairs,)),
                 scope=str(manifest.source.path),
                 rows=rows,
@@ -2818,6 +2841,7 @@ class ReviewApplyController(JobController):
                     *repair_steps((repairs,)),
                     *song_artist_details((manifest,)),
                     *conductor_details((manifest,)),
+                    *credit_details((manifest,)),
                     *apply_steps(
                         manifest.backup_path.parent.parent,
                         retain_backup=retain_backup,
@@ -3806,6 +3830,7 @@ class ReviewApplyController(JobController):
                     or m.managed_values.sort_names is not None
                     or m.managed_values.song_artists is not None
                     or m.managed_values.conductor is not None
+                    or has_credits(m)
                     for m in manifests
                 ),
             ),
@@ -3856,6 +3881,7 @@ class ReviewApplyController(JobController):
                 or member.manifest.managed_values.classical_tags is not None
                 or member.manifest.managed_values.song_artists is not None
                 or member.manifest.managed_values.conductor is not None
+                or has_credits(member.manifest)
                 for member in plan.members
             )
             or any(member.manifest.managed_values.changes_sorts for member in plan.members)
@@ -3886,6 +3912,7 @@ class ReviewApplyController(JobController):
                         or m.managed_values.sort_names is not None
                         or m.managed_values.song_artists is not None
                         or m.managed_values.conductor is not None
+                        or has_credits(m)
                         for m in manifests
                     ),
                     cover_paths=cover_details,
@@ -3894,6 +3921,7 @@ class ReviewApplyController(JobController):
                 + sort_name_summary(manifests)
                 + song_artist_summary(manifests)
                 + conductor_summary(manifests)
+                + credit_summary(manifests)
                 + repair_sentence(repair_plans),
                 rows=rows,
                 other_files=other_files_text(
@@ -3925,6 +3953,7 @@ class ReviewApplyController(JobController):
                     *sort_name_details(manifests),
                     *song_artist_details(manifests),
                     *conductor_details(manifests),
+                    *credit_details(manifests),
                     *apply_steps(
                         plan.members[0].manifest.backup_path.parent.parent,
                         retain_backup=kept == count,

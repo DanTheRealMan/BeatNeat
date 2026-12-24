@@ -83,7 +83,7 @@ def test_every_file_list_is_split_into_all_of_its_case_shards_once() -> None:
         "unit-rest": 1,
         "parallel-integration": 1,
         "serial-stateful": 2,
-        "serial-qt": 4,
+        "serial-qt": 5,
     }
     for shards in by_list.values():
         assert {shard.shard_count for shard in shards} == {len(shards)}
@@ -181,6 +181,29 @@ def test_case_shards_are_stable_disjoint_and_exhaustive() -> None:
     assert set().union(*partitions) == set(nodeids)
     assert sum(len(partition) for partition in partitions) == len(nodeids)
     assert max(map(len, partitions)) - min(map(len, partitions)) < 30
+
+
+def test_unmeasured_qt_cases_do_not_displace_measured_work() -> None:
+    measured = {
+        f"tests/ui/test_old.py::test_case_{i}": seconds
+        for i, seconds in enumerate([10, 10, 10, 6, 5, 5, 5, 5, 4])
+    }
+    extra = [f"tests/ui/test_new.py::test_case_{i}" for i in range(9)]
+    split = timing_balanced_shards([*measured, *extra], 4, measured)
+    assert [sum(v for k, v in measured.items() if split[k] == i) for i in range(4)] == [15] * 4
+    assert sorted(Counter(split[k] for k in extra).values()) == [2, 2, 2, 3]
+
+
+def test_unmeasured_qt_cases_share_their_files_cost_across_shards() -> None:
+    # Slow new window tests and cheap parametrized tests have the same estimate until measured.
+    slow = [f"tests/ui/test_window.py::test_open_{i}" for i in range(24)]
+    fast = [f"tests/ui/test_parser.py::test_split[{i}]" for i in range(80)]
+    measured = {f"tests/ui/test_old.py::test_known_{i}": 1.0 for i in range(4)}
+    cases = [*slow, *fast, *measured]
+    split = timing_balanced_shards(cases, 4, measured)
+    assert split == timing_balanced_shards(cases[::-1], 4, measured)
+    assert Counter(split[node] for node in slow) == dict.fromkeys(range(4), 6)
+    assert Counter(split[node] for node in fast) == dict.fromkeys(range(4), 20)
 
 
 def test_timing_balanced_shards_are_stable_disjoint_and_reduce_predicted_tail() -> None:

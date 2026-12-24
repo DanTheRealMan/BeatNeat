@@ -3287,6 +3287,22 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "Fill an empty conductor field from the approved recording in manual Apply and Fill.",
     ),
     _ref(
+        "fill_missing_orchestra",
+        "naming",
+        "fillMissingOrchestraCheckBox",
+        "Fill missing orchestra",
+        "Off",
+        "Fill an empty orchestra field from the approved recording in manual Apply and Fill.",
+    ),
+    _ref(
+        "fill_missing_soloists",
+        "naming",
+        "fillMissingSoloistsCheckBox",
+        "Fill missing soloists",
+        "Off",
+        "Fill empty musician credits of a classical recording in manual Apply and Fill.",
+    ),
+    _ref(
         "credit_model_length_tolerance_seconds",
         "naming",
         "creditModelLengthToleranceSpinBox",
@@ -4555,6 +4571,30 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "Save each song artist separately",
         "Off",
         "Save the names on a collaboration as a list alongside the usual Artist tag.",
+    ),
+    _ref(
+        "artist_names_alphabet",
+        "naming",
+        "artistNamesAlphabetCheckBox",
+        "Artist names in your alphabet",
+        "Off",
+        "Write names from other alphabets in yours, using MusicBrainz's name for your language.",
+    ),
+    _ref(
+        "artist_names_alphabet_languages",
+        "naming",
+        "artistNamesAlphabetLanguagesLineEdit",
+        "Language of the names",
+        "en",
+        "List language codes such as en or de, your first choice first.",
+    ),
+    _ref(
+        "artist_names_alphabet_scripts",
+        "naming",
+        "artistNamesAlphabetScriptsLineEdit",
+        "Alphabets you read",
+        "Latin",
+        "Names written only in these alphabets never change.",
     ),
     # Artwork
     _ref(
@@ -7956,6 +7996,30 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             ),
         ),
         DocCollapsible(
+            "the orchestra and soloists of a recording",
+            (
+                DocText(
+                    "Turn on "
+                    + _link("fill_missing_orchestra")
+                    + " and "
+                    + _link("fill_missing_soloists")
+                    + " to add them the same way as the conductor: from the approved "
+                    "recording's saved MusicBrainz credits, only to empty fields, with the same "
+                    "recording proof for Full Auto approvals and the same Only songs I "
+                    "approved myself."
+                ),
+                DocText(
+                    "A soloist is written with the instrument or voice, such as Ana Vale "
+                    "(violin). Only a classical recording gets soloists: one with a conductor "
+                    "or an orchestra, or a work by a classical composer. Choirs, bands and "
+                    "other groups are left out. MP3 files with "
+                    "ID3v2.3 tags get no soloists, because that version has no field for "
+                    "musician credits. Two orchestras, a partial performance or a medley "
+                    "need Review."
+                ),
+            ),
+        ),
+        DocCollapsible(
             "reviewer values in detail",
             (
                 DocText(
@@ -8067,7 +8131,10 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             "approved_credit_spelling",
             "fill_missing_sort_names",
             "fill_missing_song_artists",
+            "artist_names_alphabet",
             "fill_missing_conductor",
+            "fill_missing_orchestra",
+            "fill_missing_soloists",
             "album_change_track_numbers",
             "approve_values_without_research",
             "review_garbled_letters",

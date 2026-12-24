@@ -209,8 +209,9 @@ The duration header repair (`audio.repair_duration_header.execute`), the FLAC re
       comments, bytes after a picture, a picture that was cut short. Copied as it is, it would hide
       every tag after it from most programs.
     - Comments or a picture that cannot be read at all refuse the file, in the preview already.
-  - **audio from a backup copy**: the copy must be the same recording (decoded lengths within 1 s or
-    matching fingerprints) and decode with fewer errors; the new file keeps every tag of the
+  - **audio from a backup copy**: the copy must be proven to be the same recording (the same
+    encoded audio as the undamaged parts, or matching fingerprints), not over a second shorter, and
+    decode with fewer errors; the new file keeps every tag of the
     Library file (empty write scope) and decodes to the copy's PCM. The copy is only read.
 - The steps, a stop in the middle and Undo are [the same for every
   repair](#one-repair-from-start-to-undo). They are journaled in `audio_repair_events`, and the original

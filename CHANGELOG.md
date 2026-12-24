@@ -36,6 +36,142 @@ merges them into one `## 0.8.N (date)` entry. Past entries are history and are n
 
 <!-- changelog-archives:end -->
 
+## 0.9.8 (2026-12-24)
+
+**Orchestra and soloists for classical music, artist names in your own alphabet, track lists
+for albums no database knows, and a whole-library Rename that moves albums sharing a
+playlist. Tools in a read-only window ask before they write.**
+
+New writes are off at first or work only on the songs you choose. Each shows a preview and
+has Undo. Two migrations bring the database to `0199_cover_facts_matroska_reread`
+(167 revisions). The catalog has 616 operations and 845 settings. Settings profile v115.
+
+| Measured | 0.9.7 | 0.9.8 |
+|---|---|---|
+| Whole-library Rename preview (albums that share a playlist are now checked, not held) | 1.0 | 1.16 to 1.21 times as long |
+| Fill preview with the orchestra and soloists | 1.0 | about 1.1 times as long |
+| Artist spellings with Artist names in your alphabet on | 1.0 | about 1.17 times as long as off |
+
+### Orchestra and soloists
+
+[Fill missing orchestra and soloists](docs/user-guide/review-and-apply.md#fill-missing-orchestra-and-soloists)
+adds them from the MusicBrainz credits of the recording you approved.
+
+- **Two settings, both off.** **Fill missing orchestra** and **Fill missing soloists** sit
+  beside **Fill missing conductor** and follow its rules: manual Apply or Fill, an approval
+  you made yourself or one proven by fingerprint or release position, existing values stay.
+  Full Auto leaves these fields alone.
+- **Soloists with their part,** such as "Ana Vale (violin)", and only on classical
+  recordings: the research must name a conductor or an orchestra, or link the recording to
+  a work by a classical composer. A pop or rock song keeps its musician credits out.
+- **Where they go.** `TXXX:ORCHESTRA` and `TMCL` in ID3v2.4, `ORCHESTRA` and `PERFORMER` in
+  FLAC, Ogg Vorbis and Opus, freeform atoms in M4A. ID3v2.3 MP3s get no soloists, and later
+  writes keep ID3v2.4 for a file with musician credits.
+- **Research conductors** looks up the orchestra and the soloists at the same time.
+
+### Artist names in your own alphabet
+
+[Artist names in your own alphabet](docs/user-guide/review-and-apply.md#artist-names-in-your-own-alphabet),
+off at first, writes an artist's main MusicBrainz name in your language, for example
+"Tikhiy Lis" for "Тихий Лис".
+
+- **Look up names in your alphabet…** (Tools > Artist names > More) counts the artists it
+  would ask about, then looks them up after you confirm. No file changes.
+- **Artist names** changes an artist's spelling in all its songs at once, with preview and
+  Undo. When your file and folder names follow a pattern, it also moves the files and
+  folders to the new name. Approvals convert only the proposal's own MusicBrainz artist.
+  Full Auto converts only artist values it writes anyway.
+- **Playlists aren't updated yet.** M3U and M3U8 playlists that name the moved songs keep
+  their old lines; the preview lists them. Choose **Keep current path and filename** first
+  and Rename afterwards to keep them working.
+- **Undo after a later move.** Undo puts the original names back. If you moved the songs
+  since, for example with Rename, undo that Rename first.
+- **Your own spellings come first.** An artist without a name in your language keeps its
+  name, and so does a name another artist may already use. Both are listed with their
+  MusicBrainz page.
+- **Turning it off** offers the original names back, only for the songs BeatNeat changed,
+  also after a Rename moved them. Pruning the database keeps the saved names.
+- **New operation.** `library.artist_names.alphabet_lookup.run` works over HTTP, MCP and the
+  terminal.
+
+### Albums that no database knows
+
+Both are in **Library > More > Tags and names** and in the right-click menu.
+
+- **[Paste a track list](docs/user-guide/scanning-and-the-library.md#paste-a-track-list).**
+  BeatNeat pairs each line with a song by title, number, file name, length or order, and
+  shows old and new values for every pair before anything is written. It reads discs
+  (1-03, d1t03, Disc 2) and never pairs a song with another disc's line. Years in titles
+  stay. Undo is in Activity.
+- **[Copy album details](docs/user-guide/scanning-and-the-library.md#copy-album-details)**
+  from one song to others: album, album artist, date, genre, label, disc and track counts,
+  and the cover. Empty fields are never cleared.
+- **New operations.** `library.tags.track_list.preview`, `library.tags.album_details.preview`
+  and `library.tags.album_details.execute`; `library.tags.apply` writes a track list.
+
+### Rename whole library and shared playlists
+
+[Rename whole library](docs/user-guide/review-and-apply.md#renaming-files-and-the-naming-patterns)
+now moves albums whose songs share a playlist with other albums.
+
+- **One album at a time.** Each album changes only its own lines in the playlist. The
+  playlist keeps its encoding, line endings and relative or absolute form.
+- **Undo of one album** puts back only its lines. It refuses if anything else in that
+  playlist changed since; undo a later Rename first.
+- **Limits.** An album that more than 64 playlists name stays where it is. Each album backs
+  up the whole playlist, and the space check counts it.
+
+### Tools in a read-only window
+
+[When an action needs writing](docs/user-guide/automation-server.md#when-an-action-needs-writing),
+the tools now open in a read-only window and ask at the click that writes.
+
+- **Every tool.** The shared tool page, the Plex tools, the audio tools, Genres and Write a
+  cover ask to switch to writing, then continue with what you clicked. Checks that only
+  read don't ask.
+- **Sync to Plex** compares only your selection and lists split-album merges. Synchronize
+  stays off when nothing differs. Previews say their limits.
+- **Undo acts on what you see.** Plex playlists and playlist repeats undo only the playlist
+  shown. Plex playlists show the proposed order, preview again after Save and keep a history
+  per recipe.
+- **Confirmations** no longer promise an Undo that doesn't exist.
+
+### Fixes
+
+- **Genres** keep the order you gave them when you reopen the choice, and you can reorder
+  them with the keyboard. Genre checks can be paused and cancelled; Undo shows progress.
+- **Folder artwork** remembers your decisions when you check again or reopen it.
+  **Audio leveling**'s Back keeps your measurement.
+- **The MusicBrainz check** retries its count and says where it runs. The Mood panel's texts
+  are translated.
+- **Deep Research** saves each outcome's kind with the run, so a change in wording can't turn
+  an answer into a failure. Older runs keep their summaries.
+- **Cover facts.** Matroska and WebM files whose tag was stored as unreadable are read again
+  once. Other facts stay current.
+- **Stopping a backup** that you cancelled says so, instead of reporting a failure. Network
+  errors wrapped by another library are retried like the plain ones.
+- **Audio from a backup copy.** Replace from backup takes a copy only when it is proven to be
+  the same recording. Before, an equal length was enough, so another song of the same length or
+  a copy that ends sooner could be taken. Undo in Activity brings the original back.
+- **Damaged FLAC files.** Apply no longer encodes a FLAC again by itself when its audio
+  doesn't match the checksum stored in the file, or when it has none. That could hide damage. It
+  leaves the file out and says why; the FLAC repair in Tools now says so too.
+- Many smaller fixes in wording, counts and progress across the tools.
+
+### For developers
+
+- CI runs Qt in five shards (twelve shards in all), balanced on measured durations.
+
+### Updating
+
+- **Library data.** `0198_research_summary_kind` stores the Deep Research outcome kind
+  separately; `0199_cover_facts_matroska_reread` marks the affected Matroska and WebM cover
+  facts for one new read. BeatNeat backs up the database first.
+- **Settings.** Profile v115 carries the orchestra, soloist and alphabet choices. Importing
+  a v114 profile keeps this computer's alphabet choices; a v113 profile keeps all of them.
+- **Languages.** German, French and Spanish drafts of the new messages await native review.
+  Some new Help sections have no draft yet. BeatNeat 0.9.8 offers English only.
+
 ## 0.9.7 (2026-12-23)
 
 **Plex says why a song wasn't updated, a read-only window asks to switch to writing, and

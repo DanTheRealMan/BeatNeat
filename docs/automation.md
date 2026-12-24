@@ -489,7 +489,7 @@ This reference is generated from the code by `scripts/operation_reference.py` (a
 | [History operations](automation/reference/history-operations.md) | 15 |
 | [Artwork operations](automation/reference/artwork-operations.md) | 32 |
 | [Duplicate operations](automation/reference/duplicate-operations.md) | 31 |
-| [Tag and name operations](automation/reference/tag-and-name-operations.md) | 58 |
+| [Tag and name operations](automation/reference/tag-and-name-operations.md) | 62 |
 | [Audio repair and conversion operations](automation/reference/audio-repair-and-conversion-operations.md) | 43 |
 | [Playback operations](automation/reference/playback-operations.md) | 6 |
 | [Plex operations](automation/reference/plex-operations.md) | 97 |

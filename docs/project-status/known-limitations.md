@@ -594,6 +594,13 @@ drops, check the original request in Activity before starting a new one.
     you approved it. The approved tags then go onto the new recording. Undo takes them off again.
     - Scan the folder after you replaced songs, before you apply: the scan ends the approval.
     - Full Auto refuses a song that changed since its scan.
+23. Library > Artist names moves and renames songs by your file and folder names, but it doesn't
+    update local M3U and M3U8 playlists yet: their lines to the moved songs stop working. The
+    preview names those playlists as the last playlist check found them
+    (`playlists_not_updated`); it never searches the folders itself, so without a check, or with
+    **Use the playlist index** off, it only says they weren't checked. To keep them, choose
+    **Keep current path and filename** before the change; afterwards choose your naming pattern
+    again (Standardize paths) and use Rename, which updates playlists.
 
 ## Artwork limits
 

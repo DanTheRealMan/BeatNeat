@@ -115,14 +115,23 @@ def test_a_playlist_hold_also_stops_the_shared_cover_departure(tmp_path: Path) -
         service = library.service
         first = library.song("Incoming/a.mp3", title="A", album="One")
         last = library.song("Incoming/b.mp3", title="B", album="Two")
-        library.song("Other/c.mp3", title="C", album="Other")
+        other = library.song("Other/c.mp3", title="C", album="Other")
         cover = first.with_name("cover.jpg")
         cover.write_bytes(b"shared")
-        (library.root / "Set.m3u").write_bytes(b"Incoming/a.mp3\nOther/c.mp3\n")
+        playlist = library.root / "Set.m3u"
+        playlist.write_bytes(b"Incoming/a.mp3\nOther/c.mp3\n")
+        # 0.9.8: a playlist that names several albums holds none of them. One Rename changes
+        # at most 64 playlists, so the 65 that name "One" hold it.
+        for number in range(64):
+            (library.root / f"A {number:02d}.m3u").write_bytes(b"Incoming/a.mp3\n")
         report = _preview(service)
-        assert report["albums"]["held"] == 3
-        assert report["confirmation_id"] is report["copy_confirmation_id"] is None
+        assert report["albums"]["held"] == 2 and report["albums"]["move"] == 1
         rows = service.invoke(ITEMS, {"preview_id": report["preview_id"]})["items"]
         reasons = {Path(row["source"]): row["reason"] for row in rows}
-        assert "Set.m3u" in reasons[first]
+        assert "More than 64 playlists" in reasons[first]
         assert "shared picture" in reasons[last]
+        run = service.invoke(EXECUTE, {"confirmation_id": report["confirmation_id"]})
+        assert run["result"]["renamed_count"] == 1
+        assert first.exists() and last.exists() and not other.exists()
+        assert cover.read_bytes() == b"shared"
+        assert playlist.read_bytes() == b"Incoming/a.mp3\nThe Alders/Other/C.mp3\n"

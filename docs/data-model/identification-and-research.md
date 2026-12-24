@@ -115,6 +115,7 @@ One research pass over one exact file snapshot: the track, the fingerprint it st
 | `started_at` | `DATETIME` | no | When the run began asking providers, in UTC; empty while it waits in the queue. |
 | `completed_at` | `DATETIME` | no | When the run finished, in UTC; empty while it is open. Database retention only handles finished runs. |
 | `settled_values_json` | `TEXT` | no | The compared tag values when research settled the track. Review reopens the track after a change to those values or a new research result. |
+| `summary_kind` | `TEXT` | no | How Deep Research ended, including whether to retry a provider lookup or check the fingerprint again. An explicit `answer` needs no retry. Older runs and other kinds of identification can leave this empty. *Allowed: `answer`, `provider_unavailable`, `provider_unavailable_refresh`, `fingerprint_refresh`, `network_failure`, `budget_timeout`, `stale_fingerprint`.* |
 
 **Keys, indexes and triggers**
 

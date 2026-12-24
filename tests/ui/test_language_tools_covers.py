@@ -45,15 +45,15 @@ def test_read_cover_facts_renders_counts_but_keeps_the_job_and_progress(
 def test_cover_facts_only_translates_the_exact_operation_progress() -> None:
     from beatneat.ui.cover_facts_dialog import _read_line
 
-    progress = {"done": 5, "total": 12, "message": "Read 5 of 12 files."}
+    progress = {"done": 5, "total": 12, "message": "Read 5 of 12 tracks."}
     job = SimpleNamespace(
         run={"progress": progress},
         job=SimpleNamespace(line=lambda: "42 %"),
         line=lambda: progress["message"] + " · 42 %",
     )
     with using_catalog(load_catalog("fr")):
-        assert _read_line(job) == "5 fichiers lus sur 12. · 42 %"
-        for message in ("Read 5 of 19 files.", "Other {n}"):
+        assert _read_line(job) == "5 morceaux lus sur 12. · 42 %"
+        for message in ("Read 5 of 19 tracks.", "Other {n}"):
             progress["message"] = message
             assert _read_line(job) == job.line()
 
@@ -94,7 +94,8 @@ def test_credit_and_frame_rows_separate_their_data_from_shared_labels(language: 
         assert frame.cells[1:3] == ('"Credits lost"', '"{n}"')
         assert "Copied by a write" not in frame.why
         text = credit_details.frame_details_text(copied)
-        assert "Other {x}" in text and "[no_evidence]" in text
+        # 0.9.8: the details name no raw reason codes.
+        assert "Other {x}" in text and "no_evidence" not in text
         assert "ID3v1 trailer:" not in text
         assert credit_details.STATUS_LABELS["lost"] == title
 

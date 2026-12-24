@@ -1858,6 +1858,7 @@ def create_musicbrainz_artist_profile_gateway(
         now=_utc_now if now is None else now,
         cache_days=musicbrainz_fixed_id_cache_days(settings) or 180,
         base_url=web_service.base_url,
+        aliases_never_expire=musicbrainz_fixed_id_cache_days(settings) is None,
     )
 
 

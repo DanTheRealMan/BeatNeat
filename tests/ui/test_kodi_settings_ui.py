@@ -378,7 +378,8 @@ def test_clean_requires_consent_for_the_full_device_count(qtbot: Any) -> None:
     assert "ratings and plays" in spec.summary and "no Undo" in spec.summary
     assert [item.track for item in spec.rows] == ["gone-7.mp3", "gone-8.mp3"]
     assert "7 plays" in spec.rows[0].before
-    assert "nothing changed" in page.message_label.text()
+    # 0.9.8: a button named for its action ("Run in Kodi") is not called Apply when declined.
+    assert page.message_label.text() == "Cancelled · nothing was changed."
     page.apply_button.click()
     qtbot.waitUntil(lambda: not page.busy)
     assert len(specs) == 2 and specs[1] is spec

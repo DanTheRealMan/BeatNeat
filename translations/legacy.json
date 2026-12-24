@@ -454,10 +454,6 @@
     "literal": 2,
     "sha256": "e33b28bde8bef6fc2e56b73a8b1576d2a09851eb4e72bd2cc2a07bd6adb6f517"
   },
-  "src/beatneat/ui/mood_review_panel.py": {
-    "literal": 15,
-    "sha256": "30b4f0788d60e645514139b56c963bc19421421ebf6aaa3a6b4cda4f154b85b4"
-  },
   "src/beatneat/ui/mood_settings.py": {
     "literal": 3,
     "sha256": "3e08efb32e2bc483d80307604fe3882a6354bb2d046a9d347c0ef2b453343010"

@@ -284,7 +284,11 @@ tracks to check, the research run, then the results.
   candidates.
 - **Choose tracks in Library** returns to Library to pick other tracks.
 - **Pause**, **Continue** and **Cancel…** control the current research. The progress line counts the
-  selected tracks and estimates the time left.
+  selected tracks and estimates the time left. A paused research stays on the Run step, so its
+  **Continue** is at hand.
+- Tracks still waiting for research are listed too, marked as waiting, until their results come.
+- When this window can't change the library, the background server researches the tracks. The
+  page says so; follow it in the activity strip and open Research again for its results.
 - **Deep research unresolved tracks** starts [Deep Research](#deep-research) for the tracks shown.
 
 ## Deep Research

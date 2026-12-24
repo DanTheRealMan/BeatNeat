@@ -135,6 +135,7 @@ from beatneat.ui.shell_banners import BannerAction
 from beatneat.ui.table_fit import TableFit
 from beatneat.ui.window_jobs import NOTE_ONE_ITEM, JobController, JobControls, WindowJob
 from beatneat.ui.window_text import folder_art_attention_notice, safe_status_error
+from beatneat.ui.write_access_question import SameClick
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -566,6 +567,54 @@ def _plex_difference_rows(
                 )
             )
     return tuple(rows)
+
+
+def _plex_plan_rows(result: dict[str, object]) -> tuple[tuple[str, str, str, str], ...]:
+    """0.9.8: what the sync also changes besides the tag differences, as comparison rows: each
+    album Plex splits that it merges and each track listed under another Plex artist."""
+
+    rows: list[tuple[str, str, str, str]] = []
+    merges = result.get("album_split_merges")
+    for merge in merges if isinstance(merges, list) else ():
+        if not isinstance(merge, dict):
+            continue
+        paths = merge.get("paths")
+        albums = merge.get("plex_album_count")
+        rows.append(
+            (
+                msg.TOOL_SYNC_SPLIT_TRACKS(
+                    album=str(merge.get("album") or "—"),
+                    n=len(paths) if isinstance(paths, list) else 0,
+                ),
+                msg.TOOL_SYNC_SPLIT_FIELD(),
+                msg.TOOL_SYNC_SPLIT_ONE(),
+                msg.TOOL_SYNC_SPLIT_PLEX(n=albums if isinstance(albums, int) else 0),
+            )
+        )
+    checks = result.get("artist_container_checks")
+    for check in checks if isinstance(checks, list) else ():
+        if not isinstance(check, dict) or not isinstance(check.get("paths"), list):
+            continue
+        for path in check["paths"]:
+            source = str(path)
+            rows.append(
+                (
+                    PureWindowsPath(source).name or source,
+                    msg.TOOL_SYNC_PLEX_ARTIST(),
+                    str(check.get("expected_album_artist") or "—"),
+                    str(check.get("plex_artist") or "—"),
+                )
+            )
+    return tuple(rows)
+
+
+def _plex_sync_rows(result: dict[str, object]) -> tuple[tuple[str, str, str, str], ...]:
+    """Every row of a Sync to Plex comparison: the tag differences, then what else it changes."""
+
+    scope = result.get("preview")
+    return (_plex_difference_rows(scope) if isinstance(scope, dict) else ()) + _plex_plan_rows(
+        result
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1200,9 +1249,18 @@ class PlexSyncController(JobController):
             self._tool_preview = None
 
     def preview_tool_scope(
-        self, form: PlexSyncForm, folders: bool, roots: tuple[Path, ...]
+        self,
+        form: PlexSyncForm,
+        folders: bool,
+        roots: tuple[Path, ...],
+        *,
+        tracks: int | None = None,
     ) -> None:
-        """Compare exact Library paths or saved folder roots on the existing sync job."""
+        """Compare exact Library paths or saved folder roots on the existing sync job.
+
+        0.9.8: ``tracks`` is the selection count the page shows; when Library's selection
+        changed since, the page shows the new count and nothing is compared until Compare is
+        clicked again (it compared the new selection under the old count)."""
 
         self.clear_tool_preview(form)
         if self._window._safe_mode:
@@ -1223,6 +1281,9 @@ class PlexSyncController(JobController):
             roots = ()
             selection = self._window.library_actions_controller
             count = selection.inventory_selection_count()
+            if tracks is not None and count != tracks:
+                form.selection_changed(count)
+                return
             if 1 <= count <= 100_000:
                 paths = selection.selected_inventory_paths()
             if not paths:
@@ -1242,6 +1303,23 @@ class PlexSyncController(JobController):
         preview = self._tool_preview
         if preview is None or preview.form is not form or self.sync_job.active():
             form.show_result(msg.TOOL_SYNC_AGAIN())
+            return
+        # 0.9.8 (owner ruling of 0.9.7): a comparison made in this read-only window only read;
+        # its Apply needs writing: say why and ask whether to switch, keeping the comparison.
+        # Once the window writes, the same comparison is applied (after its confirmation).
+        if (
+            not preview.service.use_server
+            and self._window.database_writer_state != "ready"
+            and self._window.writer_lease_controller.change_refused(
+                form.status.setText,
+                action="synchronize Plex",
+                retry=SameClick(
+                    lambda: self.apply_tool_preview(form),
+                    lambda: self._tool_preview,
+                    "Synchronize Plex",
+                ),
+            )
+        ):
             return
         if not self._tool_writer_current(preview):
             self.clear_tool_preview(form)
@@ -1338,7 +1416,9 @@ class PlexSyncController(JobController):
         )
         if (
             not automatic
-            and service is None
+            # 0.9.8 (owner ruling of 0.9.7): a comparison only reads (media, database and
+            # Plex): it runs in a read-only window too; the write that follows it asks.
+            and phase != "preview"
             and not via_server
             and self._window.database_writer_state != "ready"
             and writer.change_refused(
@@ -1351,6 +1431,7 @@ class PlexSyncController(JobController):
                     roots=roots,
                     folder_mode=folder_mode,
                     scan_required=scan_required,
+                    service=service,
                     extras=extras,
                     tool_form=tool_form,
                 ),
@@ -1514,7 +1595,7 @@ class PlexSyncController(JobController):
                 if isinstance(result, dict) and isinstance(comparison, dict):
                     # The comparison is service evidence. Render only the table in this scope.
                     with using_catalog(catalog):
-                        return _ToolSyncComparison(result, _plex_difference_rows(comparison))
+                        return _ToolSyncComparison(result, _plex_sync_rows(result))
                 return result
 
             action = add_comparison
@@ -1722,15 +1803,9 @@ class PlexSyncController(JobController):
                     QStandardItem(plex_value),
                 ]
             )
-        if not rows:
-            model.appendRow(
-                [
-                    QStandardItem(msg.TOOL_SYNC_TRACKS()),
-                    QStandardItem(msg.TOOL_SYNC_VALUES()),
-                    QStandardItem(msg.TOOL_SYNC_SAME()),
-                    QStandardItem(msg.TOOL_SYNC_SYNCED()),
-                ]
-            )
+        # 0.9.8: no made-up "No Differences" row: without a tag difference the table is left
+        # out (the summary above says "0 differences" and what the sync still does).
+        table.setVisible(bool(rows))
         table.setModel(model)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -2066,6 +2141,7 @@ class PlexSyncController(JobController):
                         if self._confirm_plex_sync_preview(
                             cast(dict[str, object], preview_scope),
                             track_count=len(cast(list[object], preview_scope.get("sources", []))),
+                            difference_rows=_plex_sync_rows(result),
                         )
                         else QMessageBox.StandardButton.No
                     )
@@ -2164,14 +2240,13 @@ class PlexSyncController(JobController):
                         failed=failed,
                     )
                     if still or failed
+                    # 0.9.8: only while nothing needs you and nothing failed, so it no longer
+                    # says "0 track(s) need attention · 0 request failure(s)".
                     else msg.SYNC_DIALOG_VERIFIED(
                         scans=scans,
                         updates=updates,
                         refreshes=refreshes,
                         fallbacks=fallbacks,
-                        # An automatic sync's kept Plex artists need nothing.
-                        attention=still if automatic else attention,
-                        failed=failed,
                     )
                 )
             )

@@ -52,6 +52,7 @@ def test_the_credits_dialog_explains_what_is_not_repaired() -> None:
         }
     )
     assert "genres (TCON)" in text and "ID3v1 comment" in text
-    assert "genre values translated [genre_values_translated]" in text
+    # 0.9.8: plain words only, no raw reason code after them.
+    assert "genre values translated" in text and "genre_values_translated" not in text
     assert "would read as another name" in text
     assert "never adds one" in text

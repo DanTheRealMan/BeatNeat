@@ -50,10 +50,14 @@ TEST_SHARDS = (
     TestShard("integration", "parallel-integration", 2),
     TestShard("stateful-1", "serial-stateful", 0, 0, 2),
     TestShard("stateful-2", "serial-stateful", 0, 1, 2),
-    TestShard("qt-1", "serial-qt", 0, 0, 4),
-    TestShard("qt-2", "serial-qt", 0, 1, 4),
-    TestShard("qt-3", "serial-qt", 0, 2, 4),
-    TestShard("qt-4", "serial-qt", 0, 3, 4),
+    # 0.9.8: five Qt shards. The measured Qt work (about 389 to 402 minutes on the owner's PC,
+    # Windows) left four shards near 97 to 100 minutes each, too close to the 120-minute job
+    # timeout; five bring each to about 78 to 80.
+    TestShard("qt-1", "serial-qt", 0, 0, 5),
+    TestShard("qt-2", "serial-qt", 0, 1, 5),
+    TestShard("qt-3", "serial-qt", 0, 2, 5),
+    TestShard("qt-4", "serial-qt", 0, 3, 5),
+    TestShard("qt-5", "serial-qt", 0, 4, 5),
 )
 
 STATEFUL_MARKERS = (
@@ -183,8 +187,10 @@ def timing_balanced_shards(
     """Assign cases with longest-processing-time balancing and stable tie breaks.
 
     Every pytest process collects the same lane before deselection, so this produces an
-    exhaustive, disjoint assignment without a coordinator. Unknown cases receive the median
-    retained duration, preventing new tests from clustering on one shard.
+    exhaustive, disjoint assignment without a coordinator. Balance timed Qt cases first,
+    then spread untimed cases by file. Their cost is the measured mean because the many
+    quick parameter checks make the median a poor estimate of a whole window's tests.
+    Other lanes retain their median estimate and longest-first order.
     """
 
     if shard_count < 1:
@@ -195,7 +201,9 @@ def timing_balanced_shards(
         for nodeid in unique
         if nodeid in durations and float(durations[nodeid]) >= 0.0
     ]
-    default_duration = statistics.median(known) if known else 1.0
+    qt = all(nodeid.startswith("tests/ui/") for nodeid in unique)
+    average = statistics.fmean if qt else statistics.median
+    default_duration = average(known) if known else 1.0
 
     def estimate(nodeid: str) -> float:
         value = durations.get(nodeid, default_duration)
@@ -204,7 +212,9 @@ def timing_balanced_shards(
     ordered = sorted(
         unique,
         key=lambda nodeid: (
+            qt and nodeid not in durations,
             -estimate(nodeid),
+            nodeid.partition("::")[0] if qt and nodeid not in durations else "",
             hashlib.sha256(nodeid.encode("utf-8")).hexdigest(),
             nodeid,
         ),

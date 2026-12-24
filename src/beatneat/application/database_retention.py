@@ -91,6 +91,7 @@ from beatneat.application.release_policy import LIVE_SOURCE_MARKER, REMIX_SOURCE
 from beatneat.db import sqlite_library
 from beatneat.db.compressed_text import journal_document_sql
 from beatneat.db.engine import SessionFactory, register_sqlite_validation_functions
+from beatneat.db.repositories import PRUNE_KEPT_KEYS
 from beatneat.db.reviewed_cover_retry_repository import REVIEWED_COVER_RETRIES_KEY
 from beatneat.db.sqlite_uri import sqlite_file_uri
 
@@ -101,6 +102,16 @@ DEFAULT_OLDER_THAN_DAYS: Final = 30
 PLAN_LIFETIME: Final = timedelta(days=2)
 DELETE_BATCH_RUNS: Final = 200
 CACHE_DELETE_BATCH: Final = 5000
+# 0.9.8: saved MusicBrainz artist aliases stay in effect past their cache days (artist names in
+# your own alphabet; a lookup refreshes them), so pruning never deletes them.
+_KEPT_CACHE: Final = (
+    "AND NOT (provider = :kept_provider "
+    "AND substr(cache_key, 1, length(:kept_prefix)) = :kept_prefix)"
+)
+_KEPT_VALUES: Final = {
+    "kept_provider": PRUNE_KEPT_KEYS[0][0],
+    "kept_prefix": PRUNE_KEPT_KEYS[0][1],
+}
 # What execute reports to ``progress(done, total, phase)`` (0.7.81): the planned runs handled so
 # far, then the expired cache entries removed so far.
 PHASE_RESEARCH: Final = "research runs"
@@ -650,9 +661,9 @@ class DatabaseRetentionService:
                     .execute(
                         text(
                             "SELECT count(*) FROM provider_cache_entries "
-                            "WHERE expires_at IS NOT NULL AND expires_at <= :bound"
+                            "WHERE expires_at IS NOT NULL AND expires_at <= :bound " + _KEPT_CACHE  # nosec B608
                         ),
-                        {"bound": bound},
+                        {"bound": bound, **_KEPT_VALUES},
                     )
                     .scalar_one()
                 )
@@ -662,12 +673,13 @@ class DatabaseRetentionService:
                 connection = session.connection()
                 chosen = connection.execute(
                     text(
-                        "SELECT id, octet_length(provider) + octet_length(cache_key) + "
+                        "SELECT id, octet_length(provider) + octet_length(cache_key) + "  # nosec B608
                         "octet_length(payload) FROM provider_cache_entries "
                         "WHERE id > :after AND expires_at IS NOT NULL AND expires_at <= :bound "
-                        "ORDER BY id LIMIT :limit"
+                        + _KEPT_CACHE
+                        + " ORDER BY id LIMIT :limit"
                     ),
-                    {"after": after, "bound": bound, "limit": CACHE_DELETE_BATCH},
+                    {"after": after, "bound": bound, "limit": CACHE_DELETE_BATCH, **_KEPT_VALUES},
                 ).all()
                 if not chosen:
                     return rows, payload
@@ -676,9 +688,9 @@ class DatabaseRetentionService:
                     connection.execute(
                         text(
                             f"DELETE FROM provider_cache_entries WHERE id IN ({names}) "  # nosec B608 # bound placeholders only
-                            "AND expires_at IS NOT NULL AND expires_at <= :bound"
+                            "AND expires_at IS NOT NULL AND expires_at <= :bound " + _KEPT_CACHE
                         ),
-                        {**values, "bound": bound},
+                        {**values, "bound": bound, **_KEPT_VALUES},
                     )
                 rows += len(chosen)
                 payload += sum(int(row[1] or 0) for row in chosen)
@@ -1399,9 +1411,9 @@ def _expired_cache(connection: Connection, clock: datetime) -> tuple[int, int]:
         text(
             "SELECT count(*), coalesce(sum(octet_length(provider) + octet_length(cache_key) + "
             "octet_length(payload)), 0) FROM provider_cache_entries "
-            "WHERE expires_at IS NOT NULL AND expires_at <= :bound"
+            "WHERE expires_at IS NOT NULL AND expires_at <= :bound " + _KEPT_CACHE  # nosec B608
         ),
-        {"bound": _sql_time(clock)},
+        {"bound": _sql_time(clock), **_KEPT_VALUES},
     ).one()
     return int(count), int(payload)
 

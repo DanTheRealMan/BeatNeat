@@ -52,6 +52,7 @@ from beatneat.application.discogs_proof import (
 )
 from beatneat.application.exact_edition import ExactEditionGateway, with_exact_edition_evidence
 from beatneat.application.identification_service import (
+    CurrentFingerprintRequired,
     IdentificationOutcome,
     _duration_materially_conflicts,
     _edition_label,
@@ -381,7 +382,12 @@ from beatneat.domain.embedded_identity import (
     repeats_tags,
 )
 from beatneat.domain.genre import GenreSelection, select_preferred_genre
-from beatneat.domain.identification import CandidateProposal, CandidateRecord, EvidenceItem
+from beatneat.domain.identification import (
+    CandidateProposal,
+    CandidateRecord,
+    EvidenceItem,
+    ResearchSummaryKind,
+)
 from beatneat.domain.pipeline import FingerprintState
 from beatneat.domain.review_dates import (
     RELEASE_DATE_EVIDENCE_KIND,
@@ -2653,7 +2659,9 @@ class DeepResearchService:
         )
         if carried is not None:
             self._report_progress("Carried the values written to a byte-identical twin")
-            return IdentificationOutcome("review_required", 1, carried.run_id, carried.summary)
+            return IdentificationOutcome(
+                "review_required", 1, carried.run_id, carried.summary, summary_kind="answer"
+            )
         self._track_state.run_id = None
         _CREDITED_PERFORMER.value = None
         _SOURCE_PATH.value = None
@@ -2701,7 +2709,9 @@ class DeepResearchService:
             if inventory is None:
                 raise ValueError(f"Unknown inventory path: {path}")
             if inventory.current_fingerprint_id is None:
-                raise ValueError("Deep Research requires a current fingerprint for duration proof.")
+                raise CurrentFingerprintRequired(
+                    "Deep Research requires a current fingerprint for duration proof."
+                )
             cues = research_cues(inventory)
             work = IdentificationWorkRepository(session)
             # 0.7.90 (ruling ab): the file name and the tags name different acts and no AcoustID
@@ -3514,6 +3524,7 @@ class DeepResearchService:
             proposals=proposals,
             provider_state=provider_state,
             summary=summary,
+            provider_unavailable=resolution.provider_unavailable,
             timestamp=timestamp,
             watchdog=watchdog,
         )
@@ -4390,6 +4401,7 @@ class DeepResearchService:
             if failures or filename_fallback is not None or catalog_fallback is not None
             else ("completed" if hits else "no_match")
         )
+        provider_unavailable = False
         if catalog_fallback is not None:
             summary = (
                 "Catalog-only original album proposed after MusicBrainz research found no "
@@ -4418,6 +4430,7 @@ class DeepResearchService:
                 f"Deep Research created {len(proposals)} duration-checked candidate(s) for review."
             )
         elif "failed_retryable" in failures:
+            provider_unavailable = True
             summary = (
                 "Deep Research is incomplete because a provider is temporarily unavailable; "
                 f"retained {len(album_matches)} catalog result(s). Deferred provider jobs remain "
@@ -4432,6 +4445,7 @@ class DeepResearchService:
             proposals=proposals,
             provider_state=provider_state,
             summary=summary,
+            provider_unavailable=provider_unavailable,
             progress=tuple(progress),
             web_failures=web_failures,
             fallback_used=bool(
@@ -6998,6 +7012,7 @@ class DeepResearchService:
         completed_at = _as_utc(self._now())
         expiry = None if watchdog is None else watchdog.expiry
         timed_out = expiry is not None
+        kind: ResearchSummaryKind = "budget_timeout" if timed_out else "answer"
         summary = (
             _timeout_summary(expiry, watchdog)
             if expiry is not None and watchdog is not None
@@ -7010,6 +7025,7 @@ class DeepResearchService:
                 status="failed" if timed_out else "blocked",
                 final_disposition="failed_retryable" if timed_out else "cancelled",
                 summary=_run_summary_with_timing(summary, watchdog),
+                summary_kind=kind,
                 now=completed_at,
             )
             if timed_out:
@@ -7029,6 +7045,7 @@ class DeepResearchService:
             0,
             run_id,
             summary,
+            summary_kind=kind,
             **_outcome_timing(watchdog, timed_out=timed_out),
         )
 
@@ -7514,6 +7531,7 @@ class DeepResearchService:
         provider_state: str,
         summary: str,
         timestamp: datetime,
+        provider_unavailable: bool = False,
         watchdog: _ResearchWatchdog | None = None,
     ) -> IdentificationOutcome:
         del timestamp
@@ -7682,6 +7700,13 @@ class DeepResearchService:
             if current_metadata
             else ("review_required" if proposals else "unresolved")
         )
+        check = getattr(self._track_state, "identity_check", None)
+        refresh = identity_note is not None and check is not None and check.refresh is not None
+        kind: ResearchSummaryKind
+        if provider_unavailable and not proposals:
+            kind = "provider_unavailable_refresh" if refresh else "provider_unavailable"
+        else:
+            kind = "fingerprint_refresh" if refresh else "answer"
         with self._session_factory() as session:
             work = IdentificationWorkRepository(session)
             if not work.identification_run_is_current(
@@ -7695,6 +7720,7 @@ class DeepResearchService:
                     status="superseded",
                     final_disposition="stale_source",
                     summary=_run_summary_with_timing(stale_summary, watchdog),
+                    summary_kind="answer",
                     now=completed_at,
                 )
                 session.commit()
@@ -7703,6 +7729,7 @@ class DeepResearchService:
                     0,
                     run_id,
                     stale_summary,
+                    summary_kind="answer",
                     **_outcome_timing(watchdog, timed_out=False),
                 )
             _save_sort_page(work, run_id, sort_page)
@@ -7751,6 +7778,7 @@ class DeepResearchService:
                 status="completed",
                 final_disposition=disposition,
                 summary=_run_summary_with_timing(summary, watchdog),
+                summary_kind=kind,
                 now=completed_at,
             )
             work.set_inventory_provider_state(
@@ -7764,6 +7792,7 @@ class DeepResearchService:
             len(proposals),
             run_id,
             summary,
+            summary_kind=kind,
             **_outcome_timing(watchdog, timed_out=False),
         )
 
@@ -19802,6 +19831,7 @@ class _Resolution:
     web_failures: int
     fallback_used: bool
     filename_disagrees: bool
+    provider_unavailable: bool = False
     # When each opened recording was first released, for the later-album bonus-track rule.
     song_first_releases: tuple[tuple[str, str, int], ...] = ()
     # 0.7.26: (recording ID, its act's MusicBrainz artist ID), for the hits-collection rule.

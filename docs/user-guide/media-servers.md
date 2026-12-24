@@ -489,7 +489,8 @@ until they are given to a kept copy:
   gets a second copy.
 - **For past removals** (made while JRiver was off or not yet verified), open **Tools > JRiver
   playlists**. **Find** lists each place, the kept copy that takes it and the Smartlists.
-  **Repair…** shows one confirmation and runs in Activity with "X of Y playlists done", the time
+  **Repair…** (the amber write button) shows one confirmation and runs in Activity with "X of Y
+  playlists done", the time
   left, Pause, Continue and Cancel. **Undo the repair…** rebuilds each playlist exactly.
 - **Find checks only the removals since the last repair** by default, so it stays quick. Choose
   **Removals to check: All past removals** and Find again to look at older ones too, for example
@@ -809,7 +810,8 @@ runs on its own.
 1. Open **Tools > Kodi library** and choose **Clean the library**.
 2. Choose **Audit**. Review the songs and their history. A long list shows the first rows
    and the number of additional songs. Clean applies to the whole library on that device.
-3. Choose **Preview**, then **Run in Kodi**. Check the device, the total number of songs
+3. Choose **Preview**, then **Run in Kodi** (the red button: nothing undoes a clean). Check the
+   device, the total number of songs
    and the first rows in the confirmation. Removing the songs also removes their ratings
    and plays in Kodi. There is no Undo. Cancel to leave Kodi unchanged.
 4. If you confirm, Activity shows progress with **Pause**, **Continue** and **Cancel**.

@@ -54,6 +54,10 @@
   writing?"; Yes runs Take over writing and then the action again, No changes nothing. Fingerprint
   look-alikes, Read cover facts, Loudness tags, the MusicBrainz check and Research open
   read-only; only their write buttons ask.
+- **Tools in a read-only window** (0.9.8): the shared tool page, the Plex tools, the audio
+  tools (leveling, trim, BPM and key, mood, conversion), Genres and Write a cover open
+  read-only and ask at each click that writes, then run that click (`write_blocker`,
+  `write_blocked`). Steps that only read run on the read service and don't ask.
 - **Give writing back** (0.9.7, the **Writing here** chip menu and Settings' **Who writes** row,
   after Take over writing): starts the drained server again as the close does, waits until it
   answers and hands writing to it. The close starts that server on a background thread and says

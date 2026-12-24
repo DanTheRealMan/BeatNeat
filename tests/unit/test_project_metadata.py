@@ -182,7 +182,7 @@ def test_ci_runs_exhaustive_timed_shards_and_combines_coverage() -> None:
     assert re.search(r"(?m)^  quality:\s*$", workflow)
     assert "name: Tests (${{ matrix.shard }})" in workflow
     assert "name: Combined coverage, quality, security, and artifacts" in workflow
-    assert workflow.count("          - shard:") == 11
+    assert workflow.count("          - shard:") == 12
     assert "lane: parallel-unit" in workflow
     assert "lane: parallel-integration" in workflow
     assert "lane: serial-stateful" in workflow
@@ -225,7 +225,7 @@ def test_only_the_private_runner_pool_serializes_each_matrix() -> None:
 def test_only_unit_delays_the_stateful_shards_and_its_failure_does_not_skip_them() -> None:
     jobs = yaml.safe_load((PROJECT_ROOT / ".github/workflows/ci.yml").read_text("utf-8"))["jobs"]
     groups = {
-        "test-shards": ["integration", "qt-1", "qt-2", "qt-3", "qt-4"],
+        "test-shards": ["integration", "qt-1", "qt-2", "qt-3", "qt-4", "qt-5"],
         "test-unit": ["unit", "unit-automation-1", "unit-automation-2", "unit-rest"],
         "test-stateful": ["stateful-1", "stateful-2"],
     }
@@ -548,6 +548,7 @@ def test_ci_hands_shard_evidence_through_the_runners_shared_volume() -> None:
         "qt-2",
         "qt-3",
         "qt-4",
+        "qt-5",
         "unit",
         "unit-automation-1",
         "unit-automation-2",

@@ -1057,6 +1057,10 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
     ),
     # A fresh count and consent cover only the remaining recording IDs after Stop.
     "library.conductor_research.run": RunSpec(hooks="items", items=None, stop="between_items"),
+    # 0.9.8: likewise the artists whose name in your alphabet is not saved yet.
+    "library.artist_names.alphabet_lookup.run": RunSpec(
+        hooks="items", items=None, stop="between_items"
+    ),
     # 0.8.37 part AI: the AI research report and the cover reading stop between tracks (each
     # answer is stored as it arrives); Continue runs them again with the same arguments and the
     # answered tracks are skipped without sending anything.

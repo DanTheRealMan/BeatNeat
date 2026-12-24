@@ -20,6 +20,9 @@ le laisse intact.
   nécessaire pour réparer l’en-tête de durée, un fichier FLAC ou un conteneur MP4.
 - La réparation du fichier FLAC entraînerait la perte des échantillons que le décodeur écarte déjà
   (si vous acceptez cette perte, lancez vous-même la réparation depuis Outils).
+- L’audio d’un fichier FLAC à réencoder ne correspond pas à la somme de contrôle qu’il contient, ou le
+  fichier n’en a pas : une partie de l’audio est peut-être déjà endommagée. Écoutez-le d’abord, puis
+  lancez vous-même la réparation depuis les Outils.
 - La réparation échoue ou le contrôle qui suit détecte encore des dommages. BeatNeat commence par
   annuler toutes les réparations effectuées sur ce fichier.
 

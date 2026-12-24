@@ -144,9 +144,9 @@ a previously confirmed band for that axis.
   copies. `copy_confirmation_id` covers keeping a copy of every moving song. A missing ID means that
   choice cannot run.
 - **Safety:** stores a plan and changes no music. To rename selected songs only, use
-  `library.rename.preview`.
-- **Limits:** albums sharing a playlist edit need a separate preview. Unused confirmations expire
-  after `operation_run_retention_days`.
+  `library.rename.preview`. Albums that share a playlist file move one by one: each changes only its
+  own lines.
+- **Limits:** unused confirmations expire after `operation_run_retention_days`.
 - **Effect:** writes database.
 - **Interfaces:** MCP `library_rename_batch_preview` · HTTP `POST /v1/library/rename/batch/preview`
   · terminal `automation call library.rename.batch.preview`.
@@ -161,8 +161,7 @@ a previously confirmed band for that axis.
   `library.rename.batch.preview`, `kind` (`all` by default, `move`, `unchanged`, `held`,
   `unavailable`, `playlists` or `warnings`), zero-based `offset` (default 0) and `limit` (1 to 500,
   default 100).
-- **Result:** `total` and the page of `items`. Group warning rows with the same `shared_playlist`
-  path to list the albums it holds.
+- **Result:** `total` and the page of `items`.
 - **Safety:** read-only. Filters never narrow the scope of the confirmation.
 - **Effect:** read-only.
 - **Interfaces:** MCP `library_rename_batch_items` · HTTP `POST /v1/library/rename/batch/items` ·
@@ -179,8 +178,9 @@ a previously confirmed band for that axis.
   pass the preview's `copy_confirmation_id` as `confirmation_id`.
 - **Result:** a run with Pause, Continue and Cancel.
 - **Safety:** either choice uses up the preview. No replacement paths are accepted. Undo each
-  completed album separately. Without a copy, Undo needs the unchanged song at its new path.
-  Connected music servers may follow the moves.
+  completed album separately; in a playlist other albums share, it puts back only that album's lines
+  and refuses if anything else in it changed. Without a copy, Undo needs the unchanged song at its
+  new path. Connected music servers may follow the moves.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
   `confirmation_id`.
 - **Interfaces:** MCP `library_rename_batch_execute` · HTTP `POST /v1/library/rename/batch/execute`
@@ -1372,29 +1372,33 @@ cached MusicBrainz recording in `managed_values.classical_tags`. With `fill_miss
 `conductors` shows the recording, spelling and credit or skip reason.
 
 `conductor_counts.retired` counts songs whose recording is gone. Only a manual approval can add
-`managed_values.conductor`. With `fill_missing_sort_names` on, `managed_values.sort_names` binds
-each empty artist or album artist sort field to a matching artist ID and main name on the approved
-release.
+`managed_values.conductor`. With `fill_missing_orchestra` or `fill_missing_soloists` on,
+`orchestras` and `soloists` do the same for `managed_values.orchestra` and
+`managed_values.soloists`.
 
-`sort_names` lists changes and skip reasons. When an artist changes or album cleanup removes a
-Various Artists sort, it shows old and new values or `cleared` with a null `after`. Read
-`backup_note` before confirming.
+With `fill_missing_sort_names` on, `managed_values.sort_names` binds each empty artist or album
+artist sort field to a matching artist ID and main name on the approved release. `sort_names` lists
+changes and skip reasons. When an artist changes or album cleanup removes a Various Artists sort, it
+shows old and new values or `cleared` with a null `after`.
 
-With `fill_missing_song_artists` on, `managed_values.song_artists` binds the approved recording
-credit and ordered artist IDs. Read `song_artists` for the names before and after, including any
-list that stays. Only a list matching the earlier applied credit and IDs can be replaced or removed.
+Read `backup_note` before confirming. With `fill_missing_song_artists` on,
+`managed_values.song_artists` binds the approved recording credit and ordered artist IDs. Read
+`song_artists` for the names before and after, including any list that stays.
 
-Either keeps the original. ID3v2.4 uses `TXXX:ARTISTS`. Other spellings stay untouched.
+Only a list matching the earlier applied credit and IDs can be replaced or removed. Either keeps the
+original. ID3v2.4 uses `TXXX:ARTISTS`.
 
-In ID3v2.3 a proven stale list of separate values can be removed, including on a change of credited
-spelling. Joined strings stay. BeatNeat never upgrades a tag to add a list.
+Other spellings stay untouched. In ID3v2.3 a proven stale list of separate values can be removed,
+including on a change of credited spelling. Joined strings stay.
 
-On MP3 and MP2, `managed_values.keep_artist_list_version` binds the option and keeps ID3v2.4 even
-when there is no list. Stale compilation frames count as a write (`frames_only_write`);
-`album_frames` lists the album-level frames planned; `value_convergence` reports values converged to
-one spelling across the album. MP4 (`cpil`) and WMA (`WM/OriginalReleaseYear`,
-`WM/OriginalReleaseTime`, `WM/IsCompilation`, `WM/AlbumArtistSortOrder`) fields are written
-natively.
+BeatNeat never upgrades a tag to add a list. On MP3 and MP2,
+`managed_values.keep_artist_list_version` binds the option and keeps ID3v2.4 even when there is no
+list. Stale compilation frames count as a write (`frames_only_write`); `album_frames` lists the
+album-level frames planned; `value_convergence` reports values converged to one spelling across the
+album.
+
+MP4 (`cpil`) and WMA (`WM/OriginalReleaseYear`, `WM/OriginalReleaseTime`, `WM/IsCompilation`,
+`WM/AlbumArtistSortOrder`) fields are written natively.
 
 - **Arguments:** `candidate_id`, `path`, *`lock_album`*, *`lock_artist`*, *`lock_filename`*,
   *`lock_title`*, *`navidrome_write_now`*. `path`, `candidate_id`, `lock_title`, `lock_artist`,
@@ -1425,30 +1429,31 @@ natively.
   role. BeatNeat may keep a matching measurement in its records when it holds the writing role.
   Otherwise Apply checks the recording again.
 - **Settings:** `rehearse_tag_writes`, `path_length_limit`, `over_long_paths`,
-  `classical_work_tags`, `fill_missing_conductor`, `fill_missing_disc_titles`,
-  `fill_missing_sort_names`, `fill_missing_song_artists`, `playlist_files_follow_changes` (the
-  playlists are found with `playlist_index_enabled`, `playlist_index_full_listing_days` and
-  `nas_read_lanes`). `playlist_problems` gives paths and reasons for local playlists that cannot be
-  reviewed or updated. The preview supplies a `playlist_exception_confirmation_id` for the choice to
-  leave those playlists unchanged. A library folder the search could not look in (`kind` `folder`)
-  asks for no choice: with only those the id is null. `playlists_last_checked` says when every
-  library folder was last checked for new playlists ('Playlists last checked 2 h ago'; null under
-  Before each Apply, `playlist_index_check_mode`). `playlist_notes` holds plain lines that need no
-  confirmation, such as a Kodi device whose playlist files weren't checked. A file whose stored
-  integrity audit found damage follows When an approved file is damaged
-  (`approved_damage_handling`): `repairs` lists each repair Apply runs first (`steps`: `kind`
-  `final_frames`, `duration_header` or `flac_rebuild`, `text` such as 'Repair: trim 1 truncated
-  final frame (412 bytes)', `plan`, `undo_operation`), bound into the `confirmation_id`; or the file
-  is refused with its `reason` (`write_refusal` `damaged_source`, `writable` false). `repairs` is
-  null for an undamaged file. A finding from an older audit version is checked again first
-  (read-only, in memory); a file that cannot be checked again is refused as `integrity_outdated`
-  before any repair (next step `library.integrity_recheck.run`). MPEG Layer II audio under an .mp3
-  name follows When an approved file is MPEG Layer II under .mp3 (`approved_layer_ii_handling`):
-  `convert_first` lists the conversion as its one step (`kind` `mp2_conversion`, lossy, with the
-  source and target bit rates, `undo_operation` `library.mp2_in_mp3.undo`); otherwise, or when it
-  cannot convert, the file is refused as `not_writable_codec_mismatch` naming the conversion. For
-  mapped songs, `media_server_warning` and `media_server_risks` report counts by affected server for
-  playlist entries and for play counts and favourites.
+  `classical_work_tags`, `fill_missing_conductor`, `fill_missing_orchestra`,
+  `fill_missing_soloists`, `fill_missing_disc_titles`, `fill_missing_sort_names`,
+  `fill_missing_song_artists`, `playlist_files_follow_changes` (the playlists are found with
+  `playlist_index_enabled`, `playlist_index_full_listing_days` and `nas_read_lanes`).
+  `playlist_problems` gives paths and reasons for local playlists that cannot be reviewed or
+  updated. The preview supplies a `playlist_exception_confirmation_id` for the choice to leave those
+  playlists unchanged. A library folder the search could not look in (`kind` `folder`) asks for no
+  choice: with only those the id is null. `playlists_last_checked` says when every library folder
+  was last checked for new playlists ('Playlists last checked 2 h ago'; null under Before each
+  Apply, `playlist_index_check_mode`). `playlist_notes` holds plain lines that need no confirmation,
+  such as a Kodi device whose playlist files weren't checked. A file whose stored integrity audit
+  found damage follows When an approved file is damaged (`approved_damage_handling`): `repairs`
+  lists each repair Apply runs first (`steps`: `kind` `final_frames`, `duration_header` or
+  `flac_rebuild`, `text` such as 'Repair: trim 1 truncated final frame (412 bytes)', `plan`,
+  `undo_operation`), bound into the `confirmation_id`; or the file is refused with its `reason`
+  (`write_refusal` `damaged_source`, `writable` false). `repairs` is null for an undamaged file. A
+  finding from an older audit version is checked again first (read-only, in memory); a file that
+  cannot be checked again is refused as `integrity_outdated` before any repair (next step
+  `library.integrity_recheck.run`). MPEG Layer II audio under an .mp3 name follows When an approved
+  file is MPEG Layer II under .mp3 (`approved_layer_ii_handling`): `convert_first` lists the
+  conversion as its one step (`kind` `mp2_conversion`, lossy, with the source and target bit rates,
+  `undo_operation` `library.mp2_in_mp3.undo`); otherwise, or when it cannot convert, the file is
+  refused as `not_writable_codec_mismatch` naming the conversion. For mapped songs,
+  `media_server_warning` and `media_server_risks` report counts by affected server for playlist
+  entries and for play counts and favourites.
 - **Effect:** preview.
 - **Interfaces:** MCP `review_apply_preview` · HTTP `POST /v1/review/apply/preview` · terminal
   `automation call review.apply.preview`.
@@ -1461,7 +1466,8 @@ natively.
 
 When enabled, `song_artists` reports the separate names before and after Apply. Read `conductors`
 for the confirmed recording credit or skip reason and `conductor_counts.retired` for songs whose
-recording is gone. Rechecks the approved recording as in preview.
+recording is gone; `orchestras` and `soloists` with their counts likewise. Rechecks the approved
+recording as in preview.
 
 A change to the confirmed bytes requires a fresh preview even when the recording matches. The source
 and the staged bytes must hold the audio their extension names (an `.mp3` verified MPEG Layer III
@@ -1541,7 +1547,8 @@ Songs taking shared images out of a folder precede arrivals there.
   eligible work and movement values in each member's `managed_values.classical_tags`, `sort_names`
   with changes or reasons and `backup_note` when `fill_missing_sort_names` is on, ordered
   `song_artists` and skip reasons when `fill_missing_song_artists` is on, `conductors` and recording
-  credits when `fill_missing_conductor` is on, `skipped_occupied_destinations` and
+  credits when `fill_missing_conductor` is on, `orchestras` and `soloists` when
+  `fill_missing_orchestra` or `fill_missing_soloists` is on, `skipped_occupied_destinations` and
   `filename_collisions` for renames skipped because another file holds the name, `renamed_to_fit`
   with `renamed_to_fit_count` (files renamed because their path is too long to keep,
   `over_long_paths` `shorten`), `refused` with `refused_count` (files left out because their path
@@ -1608,7 +1615,8 @@ Songs taking shared images out of a folder precede arrivals there.
 
 With `fill_missing_sort_names` on, `sort_names` shows each role's changes or skip reason. With
 `fill_missing_song_artists` on, check `song_artists` for each song's names and IDs. With
-`fill_missing_conductor` on, check `conductors` for the recording and reason.
+`fill_missing_conductor` on, check `conductors` for the recording and reason, and `orchestras` and
+`soloists` when those are on.
 
 - **Arguments:** `path`, `review_id`, *`navidrome_write_now`*. `path` and the approved `review_id`.
 - **Result:** the plan and a `confirmation_id`, plus a separate confirmation when files move. Any
@@ -1634,8 +1642,8 @@ With `fill_missing_sort_names` on, `sort_names` shows each role's changes or ski
 <details>
 <summary><code>review.album.apply.execute</code>: Apply the confirmed album changes together.</summary>
 
-When enabled, `song_artists` lists each member's separate credits. See `conductors` for the
-confirmed recording credits.
+When enabled, `song_artists` lists each member's separate credits. See `conductors`, `orchestras`
+and `soloists` for the confirmed recording credits.
 
 - **Arguments:** `confirmation_id`, `path`, `review_id`, *`navidrome_write_now`*,
   *`playlist_exception_confirmation_id`*, *`source_removal_confirmation_id`*. `path`, `review_id`,
@@ -1656,8 +1664,9 @@ confirmed recording credits.
 <details>
 <summary><code>review.apply.bulk_execute</code>: Execute a confirmed bulk plan of 2-256 files with the source and staged-copy guard of <code>review.apply.execute</code>.</summary>
 
-When enabled, `song_artists` shows each song's list. See `conductors` for the confirmed recording
-credits. Rechecks the recordings and requires a fresh preview if the confirmed selection changes.
+When enabled, `song_artists` shows each song's list. See `conductors`, `orchestras` and `soloists`
+for the confirmed recording credits. Rechecks the recordings and requires a fresh preview if the
+confirmed selection changes.
 
 A stopped batch keeps completed writes with individual Undo when safe. Writes that need a shared
 Undo are put back.

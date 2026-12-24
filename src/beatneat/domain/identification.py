@@ -9,6 +9,17 @@ from typing import Literal
 from beatneat.domain.duration import DurationKind
 from beatneat.domain.metadata import Positions
 
+# A provider outage and a request to check the fingerprint can occur on the same track.
+type ResearchSummaryKind = Literal[
+    "answer",
+    "provider_unavailable",
+    "provider_unavailable_refresh",
+    "fingerprint_refresh",
+    "network_failure",
+    "budget_timeout",
+    "stale_fingerprint",
+]
+
 # Reviewer-supplied values approved in Review (0.7.17, ``review.approve_values``) are stored as a
 # durable candidate of this provider, bound to the track's current identification run, with the
 # reviewer's evidence note as a candidate evidence item of this kind.

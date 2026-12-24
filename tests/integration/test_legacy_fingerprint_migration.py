@@ -162,6 +162,8 @@ def test_0010_upgrade_and_downgrade_preserve_populated_identification_history(
         connection.execute(
             text("ALTER TABLE identification_runs ADD COLUMN settled_values_json TEXT")
         )
+        # 0.9.8 (0198): the Deep Research outcome kind, mapped by today's model too.
+        connection.execute(text("ALTER TABLE identification_runs ADD COLUMN summary_kind TEXT"))
     assert added, "revision 0009 already holds every inventory column the ORM maps"
     config.attributes.pop("connection", None)
 
@@ -223,6 +225,7 @@ def test_0010_upgrade_and_downgrade_preserve_populated_identification_history(
     with engine.begin() as connection:
         for column in reversed(added):
             connection.execute(text(f"alter table inventory_records drop column {column}"))
+        connection.execute(text("ALTER TABLE identification_runs DROP COLUMN summary_kind"))
         connection.execute(text("ALTER TABLE identification_runs DROP COLUMN settled_values_json"))
     engine.dispose()
     upgraded_engine = create_database(database_path)

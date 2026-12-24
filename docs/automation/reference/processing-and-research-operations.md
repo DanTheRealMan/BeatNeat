@@ -51,7 +51,7 @@ The 73 operations of this area, generated from the code like the rest of the [op
 | [`library.identify`](#op-library-identify) | writes database | yes | — | Identify the selected files from their fingerprints (AcoustID and MusicBrainz) and store the proposals. |
 | [`library.deep_research`](#op-library-deep_research) | writes database | yes | — | Research the selected files exhaustively for their original album, its release date and credits, within bounded provider budgets. |
 | [`library.deep_research.deferred`](#op-library-deep_research-deferred) | read-only |  | — | List the Library rows Deep Research left deferred for a transient reason, for a later pass. |
-| [`library.conductor_research.run`](#op-library-conductor_research-run) | writes database | yes | `preview_id` | Count distinct approved recordings without current performance credits. |
+| [`library.conductor_research.run`](#op-library-conductor_research-run) | writes database | yes | `preview_id` | Count distinct approved recordings without current performance credits (conductor, orchestra and soloists come from the same answer). |
 | [`library.ai_research_report.run`](#op-library-ai_research_report-run) | writes database | yes | — | Ask the provider chosen in `ai_research_report_provider` (Claude, OpenAI or Grok with web search, or uncited hints through Ollama, LM Studio or a custom endpoint) for a research report on each hard track still unresolved, or on the named `paths`: candidate recordings and releases, each with the sources its searches returned. |
 | [`library.ai_research_report.list`](#op-library-ai_research_report-list) | read-only |  | — | The stored AI research reports of the named tracks, newest first: provider, model, status (`answered`, `unreadable`, `refused`, `failed`), when, the cost, the web searches, the exact text that was sent (`sent`) and the report (summary, candidates with their verified sources, the searches run). |
 | [`library.ai_evidence.spend`](#op-library-ai_evidence-spend) | read-only |  | — | This calendar month's (UTC) use of the AI evidence per feature (`research_report`, `cover_reading`): the provider and model chosen, requests, input and output tokens, web searches, the cost in US dollars, and the caps with what is left this month. |
@@ -911,7 +911,7 @@ without a fingerprint (`missing_fingerprint`). Rows a reviewer approved and gone
 
 <a id="op-library-conductor_research-run"></a>
 <details>
-<summary><code>library.conductor_research.run</code>: Count distinct approved recordings without current performance credits.</summary>
+<summary><code>library.conductor_research.run</code>: Count distinct approved recordings without current performance credits (conductor, orchestra and soloists come from the same answer).</summary>
 
 - **Arguments:** *`conductor_only_manual`*, *`confirmation_id`*, *`tracks`*, *`whole_library`*.
   choose `whole_library` or exact `tracks` (Library inventory_id and path). `conductor_only_manual`

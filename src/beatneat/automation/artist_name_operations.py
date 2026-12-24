@@ -53,6 +53,21 @@ from sqlalchemy.orm import Session
 
 from beatneat.application import gui_yield, move_warnings
 from beatneat.application.album_name_parts import album_namer
+from beatneat.application.artist_alphabet import (
+    ALPHABET_CLASS,
+    AlphabetChoice,
+    AlphabetNames,
+    add_restores,
+    alphabet_names,
+    alphabet_summary,
+    describe_alphabet,
+    evidence_keys,
+    invalidate_alphabet_names,
+    library_names_to_look_up,
+    name_evidence,
+    names_from,
+    restore_plans,
+)
 from beatneat.application.artist_names import (
     ArtistNameModel,
     IdentityAnalysis,
@@ -116,6 +131,7 @@ from beatneat.automation.plex_album_split_repair import (
     summarize as summarize_album_consolidation,
 )
 from beatneat.config import UserSettings
+from beatneat.db import artist_alphabet as saved_alphabet
 from beatneat.db.artist_name_repository import (
     ArtistNameAuthorityStore,
     ArtistNameEventStore,
@@ -179,6 +195,31 @@ ORDER_NOTE: Final = (
     "(plex.album_duplicates.*): once the album artists agree, Plex files the albums of "
     "'Eagles' and 'The Eagles' under one artist, and the duplicate-album audit groups them."
 )
+# 0.9.8: Artist names moves files but does not update local playlists (M3U, M3U8).
+PLAYLISTS_NOT_UPDATED: Final = (
+    "Artist names does not update playlist files, so those lines will stop working."
+)
+PLAYLISTS_ADVICE: Final = (
+    "To keep them, choose Keep current path and filename before this change; afterwards "
+    "choose your naming pattern again (Standardize paths) and use Rename, which updates "
+    "playlists."
+)
+PLAYLISTS_NOT_CHECKED: Final = (
+    "Local playlists haven't been checked yet, so this preview can't say which of them name "
+    "the songs it moves. Artist names does not update playlist files. To see them, use Check "
+    "for new playlists now in Settings > Tags and names > File and folder names, then preview "
+    "again."
+)
+PLAYLISTS_BUSY: Final = (
+    "A playlist check is running, so this preview doesn't say which local playlists name the "
+    "songs it moves. Artist names does not update playlist files. Preview again when the "
+    "check is done."
+)
+PLAYLISTS_INDEX_OFF: Final = (
+    "Use the playlist index is off, so this preview doesn't check local playlists. Artist "
+    "names does not update playlist files: lines naming the songs it moves will stop working."
+)
+
 UNDO_NOTE: Final = (
     "Undo artist-name unification restores every file of a unification from its verified "
     "backups and synchronizes Plex again. A Plex artist merge has no automatic Undo: Split "
@@ -370,9 +411,52 @@ class ArtistNameOperations:
                 ],
                 # 0.7.90 (ruling af): the band's preferred spellings.
                 "preferred": preferred_spellings_of(settings).digest(),
+                # 0.9.8: the names in your alphabet (saved MusicBrainz answers), and while the
+                # setting is off what puts converted names back.
+                "alphabet": _alphabet_digest(
+                    alphabet_names(self._service.session_factory, settings)
+                ),
+                "alphabet_saved": self._saved_alphabet_mark(settings),
             }
         )
         return os.path.normcase(str(self._service.paths.database_path)), digest
+
+    def _saved_alphabet_mark(self, settings: UserSettings) -> object:
+        if settings.artist_names_alphabet:
+            return None
+        with self._service.session_factory() as session:
+            return saved_alphabet.watermark(session)
+
+    def _record_conversions(self, planned: dict[str, Any], written: dict[str, Any]) -> None:
+        """0.9.8: the files written in your alphabet are recorded as that artist (proof without
+        research, and the only files that go back when the setting is off). A record whose file
+        no longer holds the written name proves and restores nothing. Local data; no tag."""
+
+        done = {normalize_path(str(item.get("target"))) for item in written.get("files", [])}
+        converted: dict[str, saved_alphabet.ConvertedName] = {}
+        decisions = {decision["key"]: decision for decision in planned["decisions"]}
+        for plan in cast(list[FilePlan], planned["files"]):
+            if normalize_path(plan.target_path) not in done:
+                continue
+            for variant in plan.plans.values():
+                decision = decisions.get(variant.identity_key)
+                if decision is None or not variant.target:
+                    continue
+                if decision["source"] == "alphabet" and decision.get("alphabet_artist_id"):
+                    key = artist_spelling_key(variant.target)
+                    known = converted.get(key) or saved_alphabet.ConvertedName(
+                        str(decision["alphabet_artist_id"]),
+                        decision.get("alternatives", {}).get("original"),
+                    )
+                    converted[key] = known._replace(
+                        paths=known.paths | {normalize_path(plan.target_path)},
+                        records=known.records | {plan.record_id},
+                    )
+        if not converted:
+            return
+        with self._service.session_factory.begin() as session:
+            saved_alphabet.record_converted(session, converted)
+        invalidate_alphabet_names()
 
     def model(
         self,
@@ -458,6 +542,33 @@ class ArtistNameOperations:
         if progress is not None:
             progress(3, 4, "musicbrainz")
         authority = {entry.spelling_key: entry for entry in self._authority().entries()}
+        overrides = [key for key, entry in authority.items() if entry.is_override]
+        preferred = preferred_spellings_of(settings)
+        # 0.9.8: the names in your alphabet, below the band's list: the library names research
+        # ties to a looked-up artist join the saved ones, and only the pairs the library's own
+        # evidence allows stand (research, confirmed conversions, Plex's agent matches).
+        names = alphabet_names(self._service.session_factory, settings)
+        live: dict[str, str] = {}
+        values = [*library.counts["artist"], *library.counts["album_artist"]]
+        with self._service.session_factory() as session:
+            converted = saved_alphabet.read_converted(session)
+        evidence = None
+        if names is not None:
+            live = library_names_to_look_up(
+                values, research.by_value, aliases.unique_artist, names.choice
+            )
+            evidence = name_evidence(
+                library,
+                research,
+                converted=converted,
+                plex_items=plex_items,
+                keys=evidence_keys(values, names.choice, names.artists),
+            )
+            names = names_from(
+                names.choice, names.artists, {**names.library_names, **live}, evidence
+            )
+            # Your own choice of an artist's spelling stays (an override).
+            preferred = names.preferred(preferred, overrides=overrides)
         model = build_model(
             library=library,
             plex_items=plex_items,
@@ -468,8 +579,14 @@ class ArtistNameOperations:
             featured_policy=settings.featured_artist_policy,
             join_style=settings.featured_artist_join_style,
             # 0.7.90 (ruling af): "98°", not "98 Degrees".
-            preferred=preferred_spellings_of(settings),
+            preferred=preferred,
         )
+        if names is not None:
+            describe_alphabet(model, names, live, evidence)
+        elif converted:
+            # 0.9.8, the setting off: exactly the files a confirmed conversion wrote, still
+            # holding the written name, are offered their original name back.
+            add_restores(model, restore_plans(library, converted, research))
         timings.update(model.performance)
         sources = {
             "library_rows": len(library.rows),
@@ -491,7 +608,9 @@ class ArtistNameOperations:
                 "featured_artist_policy": settings.featured_artist_policy,
                 "featured_artist_join_style": settings.featured_artist_join_style,
                 "artist_name_preferred_spellings": settings.artist_name_preferred_spellings,
+                "artist_names_alphabet": settings.artist_names_alphabet,
             },
+            "alphabet": None if names is None else alphabet_summary(model, names),
             "timings": timings,
         }
         if progress is not None:
@@ -519,7 +638,8 @@ class ArtistNameOperations:
     ) -> dict[str, Any]:
         """Read-only: one page of identities (or every identity streamed to a report)."""
 
-        selected_classes = _classes(classes, allowed=set(VARIANT_CLASSES))
+        # 0.9.8: "alphabet" lists the artists written in another alphabet than yours.
+        selected_classes = _classes(classes, allowed={*VARIANT_CLASSES, ALPHABET_CLASS})
         if not 1 <= limit <= MAX_AUDIT_LIMIT or offset < 0:
             raise ValueError(f"Artist-name audit pages hold 1-{MAX_AUDIT_LIMIT} identities.")
         keys = _identity_keys(identity_ids)
@@ -577,7 +697,12 @@ class ArtistNameOperations:
                 ),
                 "needs_decision": "Choose the canonical spelling (an override).",
                 "keep_separate": "Distinct artists (MusicBrainz or Plex); never unified.",
+                ALPHABET_CLASS: (
+                    "A filter, not a class: artists written in an alphabet you don't read, with "
+                    "their name in your alphabet or why they keep their own."
+                ),
             },
+            "alphabet": sources.get("alphabet"),
             "order_note": ORDER_NOTE,
             "undo": {"available": True, "note": UNDO_NOTE},
             "read_only": True,
@@ -758,6 +883,13 @@ class ArtistNameOperations:
         if keys is None:
             raise AssertionError("files are selected by paths or by keys")
         values: set[tuple[ArtistField, str]] = set()
+        # 0.9.8: an original name going back is planned for the converted files only, never
+        # for the other files of the written name.
+        restore_variants = {
+            (plan.identity_key, plan.field, plan.value)
+            for fields in model.restore.values()
+            for plan in fields.values()
+        }
         for key in keys:
             identity = model.identities.get(key)
             if identity is None:
@@ -778,11 +910,27 @@ class ArtistNameOperations:
                     }
                 )
             for variant in identity.variants:
-                if variant.changes and variant.variant_class in classes:
+                if (
+                    variant.changes
+                    and variant.variant_class in classes
+                    and (key, variant.field, variant.value) not in restore_variants
+                ):
                     values.add((variant.field, variant.value))
         indices: set[int] = set()
         for value in sorted(values):
             indices.update(model.library.rows_by_value.get(value, []))
+        restoring = {
+            record_id
+            for record_id, fields in model.restore.items()
+            if any(
+                plan.identity_key in keys and plan.variant_class in classes
+                for plan in fields.values()
+            )
+        }
+        if restoring:
+            indices.update(
+                index for index, row in enumerate(model.library.rows) if row.record_id in restoring
+            )
         rows = sorted(
             (model.library.rows[index] for index in indices),
             key=lambda row: (row.path.casefold(), row.record_id),
@@ -982,6 +1130,12 @@ class ArtistNameOperations:
         artist = clean_spelling("; ".join(metadata.artists)) or None
         album_artist = clean_spelling(metadata.album_artist) or None
         plans = plan_file(model, artist=artist, album_artist=album_artist, classes=classes)
+        # 0.9.8: a file a confirmed conversion wrote goes back to its original name (the setting
+        # off), only while its tag still holds the written name.
+        current_values = {"artist": artist, "album_artist": album_artist}
+        for field_name, restore in model.restore.get(record_id, {}).items():
+            if restore.variant_class in classes and current_values[field_name] == restore.value:
+                plans[field_name] = restore
         if keys is not None:
             plans = {name: plan for name, plan in plans.items() if plan.identity_key in keys}
         if not plans:
@@ -994,6 +1148,12 @@ class ArtistNameOperations:
         written_album_artist = (
             plans["album_artist"].target if "album_artist" in plans else album_artist
         )
+        if separate_list_in_another_alphabet(path, plans.values(), settings):
+            return refuse(
+                "separate_artists_list",
+                "This song's separate list of artists is in another alphabet. It keeps its "
+                "names, so the list and the Artist tag agree.",
+            )
         if not metadata.title or not written_artist:
             return refuse(
                 "missing_title_or_artist",
@@ -1161,12 +1321,75 @@ class ArtistNameOperations:
         planned = self._plan(
             paths=paths, identity_ids=identity_ids, classes=classes, refresh=refresh
         )
-        return self._preview_document(
+        document = self._preview_document(
             planned,
             synchronize_plex=synchronize_plex,
             merge_plex_artists=merge_plex_artists,
             merge_album_splits=merge_album_splits,
         )
+        if document["confirmation_id"] is not None:
+            document.update(
+                self._playlists_left_behind(
+                    cast(list[FilePlan], planned["files"]), cast(UserSettings, planned["settings"])
+                )
+            )
+        return document
+
+    def _playlists_left_behind(
+        self, files: Sequence[FilePlan], settings: UserSettings
+    ) -> dict[str, Any]:
+        """0.9.8: the local playlists (M3U, M3U8) that name a song this unification moves.
+        Artist names does not change playlist files, so their lines stop working; the preview
+        names them (not part of the confirmation). It reads what the playlist index's last check
+        found and never lists a folder or reads a playlist: without such a check it says so."""
+
+        moves = {plan.path: plan.target_path for plan in files if plan.renamed}
+        if not moves:
+            return {}
+        if not settings.playlist_index_enabled:
+            return {
+                "playlists_not_updated": [],
+                "playlists_checked": False,
+                "playlist_warning": PLAYLISTS_INDEX_OFF,
+            }
+        from beatneat.application.playlist_index import playlist_index_for
+
+        known = playlist_index_for(self._service.session_factory).known_playlists(moves)
+        if known.checked_ns is None:
+            return {
+                "playlists_not_updated": [],
+                "playlists_checked": False,
+                "playlist_warning": PLAYLISTS_BUSY if known.busy else PLAYLISTS_NOT_CHECKED,
+            }
+        when = datetime.fromtimestamp(known.checked_ns / 1e9).strftime("%Y-%m-%d %H:%M")
+        document: dict[str, Any] = {
+            "playlists_not_updated": list(known.naming[:100]),
+            "playlists_checked": True,
+            "playlists_checked_at": when,
+        }
+        lines: list[str] = []
+        if known.naming:
+            names = ", ".join(Path(path).name for path in known.naming[:5])
+            more = f" and {len(known.naming) - 5} more" if len(known.naming) > 5 else ""
+            document["playlists_not_updated_count"] = len(known.naming)
+            lines.append(
+                f"{len(known.naming)} local "
+                f"{'playlist names' if len(known.naming) == 1 else 'playlists name'} songs this "
+                f"moves (as of the last playlist check, {when}): {names}{more}. "
+                f"{PLAYLISTS_NOT_UPDATED} {PLAYLISTS_ADVICE}"
+            )
+        if known.unreadable:
+            names = ", ".join(Path(path).name for path in known.unreadable[:5])
+            more = f" and {len(known.unreadable) - 5} more" if len(known.unreadable) > 5 else ""
+            document["playlists_not_checked"] = list(known.unreadable[:100])
+            lines.append(
+                f"{len(known.unreadable)} local "
+                f"{'playlist' if len(known.unreadable) == 1 else 'playlists'} could not be "
+                f"checked: {names}{more}."
+            )
+        if lines:
+            document["playlist_warning"] = " ".join(lines)
+        return document
 
     def _preview_document(
         self,
@@ -1373,10 +1596,13 @@ class ArtistNameOperations:
                     decision["plex_guid"],
                 )
                 for decision in planned["decisions"]
-                if decision["source"] != "user_override"
+                # 0.9.8: a name in your alphabet follows the setting and is never recorded.
+                if decision["source"] not in {"user_override", "alphabet"}
+                and "alphabet" not in decision.get("alternatives", {})
             ),
             operation_id=operation_id,
         )
+        self._record_conversions(planned, written)
         invalidate_artist_name_model_cache()
         failures = outcome.failure_details()
         unwritten = len(outcome.failed_files) + len(outcome.not_written)
@@ -2361,9 +2587,19 @@ def _selected(
 ) -> bool:
     if keys is not None and identity.key not in keys:
         return False
-    if keys is None and not identity.reportable:
+    # 0.9.8: the alphabet filter also lists an artist with nothing to change yet (one that still
+    # needs a lookup, or has no name in your languages).
+    wants_alphabet = classes is not None and ALPHABET_CLASS in classes
+    if (
+        keys is None
+        and not identity.reportable
+        and not (wants_alphabet and identity.alphabet is not None)
+    ):
         return False
-    if classes is not None and not classes.intersection(identity.classes):
+    if classes is not None and not (
+        classes.intersection(identity.classes)
+        or (ALPHABET_CLASS in classes and identity.alphabet is not None)
+    ):
         return False
     if needle is not None:
         names = [
@@ -2387,6 +2623,12 @@ def _identity_decision(identity: IdentityAnalysis) -> dict[str, Any]:
         "musicbrainz_id": decision.musicbrainz_id,
         "plex_guid": decision.plex_guid,
         "alternatives": dict(decision.alternatives),
+        # 0.9.8: the MusicBrainz artist a name in your alphabet belongs to.
+        **(
+            {"alphabet_artist_id": (identity.alphabet or {}).get("artist_id")}
+            if decision.source == "alphabet"
+            else {}
+        ),
     }
 
 
@@ -2671,6 +2913,32 @@ def _same_file(left: Path, right: Path) -> bool:
         return os.path.samefile(left, right)
     except OSError:
         return False
+
+
+def separate_list_in_another_alphabet(
+    path: Path, plans: Iterable[VariantPlan], settings: UserSettings
+) -> bool:
+    """0.9.8: a write converts a name into your alphabet, and the song's separate list of
+    artists (0.9.5) holds a name outside it: the two would disagree, so the song is left out."""
+
+    if not settings.artist_names_alphabet:
+        return False
+    choice = AlphabetChoice.of(settings)
+    if not any(
+        plan.target and not choice.readable(plan.value) and choice.readable(plan.target)
+        for plan in plans
+    ):
+        return False
+    from beatneat.audio.song_artists import read_song_artists
+
+    stored = read_song_artists(path)
+    return any(not choice.readable(name) for name in stored.names)
+
+
+def _alphabet_digest(names: AlphabetNames | None) -> object:
+    if names is None:
+        return None
+    return [names.choice.digest(), sorted(names.spelling_pairs())]
 
 
 def preferred_spellings_of(settings: UserSettings) -> PreferredSpellings:

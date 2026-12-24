@@ -18,7 +18,7 @@ Voici ce que corrige chaque réparation.
 |---|---|---|
 | La dernière trame MP3 est tronquée | **Réparer les dernières trames** | Seule la dernière trame, incomplète, est retirée (au plus 26 ms environ, qu’aucun lecteur ne peut décoder). Toutes les trames complètes et tous les tags sont conservés. |
 | L’en-tête d’un MP3 indique une durée de lecture erronée | **Repair duration header (Réparer l’en-tête de durée)** | L’en-tête est corrigé. Toutes les trames audio sont conservées et BeatNeat vérifie que l’audio décodé est identique. |
-| Des trames ou des blocs de métadonnées d’un fichier FLAC échouent aux contrôles | **FLAC repair (Réparation FLAC)** | BeatNeat corrige la chaîne de métadonnées ou réencode l’audio avec les mêmes échantillons. La commande Appliquer n’effectue cette réparation que si aucun échantillon n’est perdu. |
+| Des trames ou des blocs de métadonnées d’un fichier FLAC échouent aux contrôles | **FLAC repair (Réparation FLAC)** | BeatNeat corrige la chaîne de métadonnées ou réencode l’audio avec les mêmes échantillons. La commande Appliquer n’effectue cette réparation que si aucun échantillon n’est perdu et que l’audio correspond à la somme de contrôle enregistrée dans le fichier. |
 | La taille du conteneur MP4 tient encore compte d’une piste vidéo supprimée (simple remarque, sans dommage pour le fichier). Tous les échantillons audio sont présents, mais le module d’écriture MP4 refuse le fichier. | **MP4 container repair (Réparation du conteneur MP4)** | Seul le champ de taille est corrigé. Tous les échantillons, tags et pochettes sont conservés et BeatNeat vérifie que l’audio décodé est identique. |
 
 **BeatNeat revérifie les résultats des anciens contrôles.** Si le résultat enregistré pour un fichier

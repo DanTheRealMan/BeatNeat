@@ -29,13 +29,15 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Final, Literal
 
 VariantClass = Literal["auto", "featured", "review", "needs_decision", "keep_separate"]
-CanonicalSource = Literal["user_override", "plex", "musicbrainz", "majority"]
+# 0.9.8: "alphabet" is a name in your alphabet (``domain/artist_alphabet``); it is never recorded
+# in the artist-name authority, so the setting alone decides it.
+CanonicalSource = Literal["user_override", "alphabet", "plex", "musicbrainz", "majority"]
 CanonicalPreference = Literal["plex", "musicbrainz"]
 IdentityStatus = Literal["ok", "needs_decision", "keep_separate"]
 ArtistField = Literal["artist", "album_artist"]
@@ -49,6 +51,7 @@ VARIANT_CLASSES: Final[tuple[VariantClass, ...]] = (
 )
 CANONICAL_SOURCES: Final[tuple[CanonicalSource, ...]] = (
     "user_override",
+    "alphabet",
     "plex",
     "musicbrainz",
     "majority",
@@ -344,6 +347,11 @@ class PreferredSpellings:
 
     by_key: Mapping[str, str] = field(default_factory=dict)
     remap: Mapping[str, str] = field(default_factory=dict)
+    # 0.9.8: the identity keys whose spelling is a name in your alphabet
+    # (``artist_names_alphabet``), not one the band's list gives.
+    alphabet: frozenset[str] = frozenset()
+    # 0.9.8: the MusicBrainz artist of each of those keys.
+    artist_ids: Mapping[str, str] = field(default_factory=dict)
 
     @classmethod
     def of(cls, pairs: Iterable[tuple[str, str]]) -> PreferredSpellings:
@@ -373,7 +381,92 @@ class PreferredSpellings:
         return self.by_key.get(artist_spelling_key(value)) if value else None
 
     def digest(self) -> list[list[str]]:
-        return sorted([key, value] for key, value in self.by_key.items())
+        return sorted(
+            [
+                key,
+                value,
+                *(["alphabet"] if key in self.alphabet else []),
+                *([self.artist_ids[key]] if key in self.artist_ids else []),
+            ]
+            for key, value in self.by_key.items()
+        )
+
+    def from_alphabet(self, value: str | None) -> bool:
+        """0.9.8: ``value``'s preferred spelling is a name in your alphabet."""
+
+        return bool(value) and artist_spelling_key(value) in self.alphabet
+
+    def with_alphabet(
+        self,
+        pairs: Iterable[tuple[str, str]],
+        *,
+        keep: Iterable[str] = (),
+        overridden: Iterable[str] = (),
+        ids: Mapping[str, str] | None = None,
+    ) -> PreferredSpellings:
+        """0.9.8: these preferred spellings and, below them, names in your alphabet.
+
+        ``pairs`` are (original name, name in your alphabet). The band's own list wins: a pair
+        whose original or name is already listed is left out. So is a pair whose original
+        identity key is in ``keep`` (a spelling that stays first, such as Plex's under "Plex
+        first"), or whose original or name has your own choice of spelling (``overridden``).
+        ``ids`` gives each pair's MusicBrainz artist by its original name's key."""
+
+        by_key = dict(self.by_key)
+        remap = dict(self.remap)
+        alphabet = set(self.alphabet)
+        artist_ids = dict(self.artist_ids)
+        kept = set(keep)
+        chosen = set(overridden)
+        for original, name in pairs:
+            clean = repair_lookalikes(clean_spelling(name))
+            original_key = artist_spelling_key(original)
+            name_key = artist_spelling_key(clean)
+            if (
+                not clean
+                or not original_key
+                or not name_key
+                or original_key == name_key
+                or original_key in kept
+                or original_key in chosen
+                or name_key in chosen
+                or original_key in self.by_key
+                or original_key in self.remap
+                or name_key in self.remap
+                or (name_key in self.by_key and self.by_key[name_key] != clean)
+            ):
+                continue
+            by_key.setdefault(name_key, clean)
+            by_key[original_key] = clean
+            remap[original_key] = name_key
+            alphabet.add(original_key)
+            if name_key not in self.by_key:
+                alphabet.add(name_key)
+            artist_id = (ids or {}).get(original_key)
+            if artist_id:
+                artist_ids[original_key] = artist_id
+                if name_key not in self.by_key:
+                    artist_ids.setdefault(name_key, artist_id)
+        return PreferredSpellings(
+            by_key=by_key,
+            remap=remap,
+            alphabet=frozenset(alphabet),
+            artist_ids=artist_ids,
+        )
+
+    def only_artists(self, artist_ids: Container[str]) -> PreferredSpellings:
+        """0.9.8: these spellings with only the names in your alphabet of these MusicBrainz
+        artists (an approval's candidate artists): another artist's name is never converted."""
+
+        drop = {key for key in self.alphabet if self.artist_ids.get(key) not in artist_ids}
+        if not drop:
+            return self
+        return PreferredSpellings(
+            by_key={key: value for key, value in self.by_key.items() if key not in drop},
+            remap={key: value for key, value in self.remap.items() if key not in drop},
+            alphabet=self.alphabet - drop,
+            artist_ids={key: value for key, value in self.artist_ids.items() if key not in drop},
+        )
 
 
 NO_PREFERRED_SPELLINGS: Final = PreferredSpellings()

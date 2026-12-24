@@ -95,6 +95,8 @@ class JRiverPlaylistsTool:
     cancellable = True
     apply_kind = "read"
     apply_text = "Repair…"
+    # 0.9.8: the repair changes JRiver's playlists (with Undo): the amber write button.
+    apply_style = "write"
     undo_text = "Undo the repair…"
     show_footnote = False
     full_tool_key = "media_servers_settings"

@@ -42,6 +42,11 @@ def test_desktop_command_has_no_language_switch() -> None:
     assert error.value.code == 2
 
 
+# Settings whose name says "language" but that never choose the interface's language: the
+# languages whose MusicBrainz artist names are written in your own alphabet (0.9.8).
+NOT_INTERFACE_LANGUAGES = frozenset({"artist_names_alphabet_languages"})
+
+
 def test_settings_and_portable_profiles_cannot_select_a_draft() -> None:
     from beatneat.application.settings_profile import SettingsProfileError, SettingsProfileService
     from beatneat.config import AppSettings, UserSettings
@@ -59,7 +64,11 @@ def test_settings_and_portable_profiles_cannot_select_a_draft() -> None:
         WORKSPACE_FIELDS,
         portable,
     ):
-        assert not [key for key in keys if "language" in key or "locale" in key]
+        assert not [
+            key
+            for key in keys
+            if ("language" in key or "locale" in key) and key not in NOT_INTERFACE_LANGUAGES
+        ]
 
     portable["language"] = "de"
     with pytest.raises(SettingsProfileError, match="field set"):

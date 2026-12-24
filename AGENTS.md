@@ -27,10 +27,10 @@ without finding it in this tree.
 
 | Item | Value | Check it in |
 |---|---|---|
-| Version | `0.9.7` | `pyproject.toml` |
+| Version | `0.9.8` | `pyproject.toml` |
 | Platform | Windows desktop; Python 3.12 or newer (CI uses 3.12.10) | `pyproject.toml`, `ci.yml` |
 | Tooling | `uv` 0.12.1 with the committed `uv.lock` | `ci.yml` |
-| Schema head | `0197_decode_generation` (165 revisions) | `src/beatneat/db/migrations/versions/` |
+| Schema head | `0199_cover_facts_matroska_reread` (167 revisions) | `src/beatneat/db/migrations/versions/` |
 | Interfaces | PySide6 desktop, CLI, HTTP API and MCP server over one `AutomationService` | `src/beatneat/automation/` |
 | External tools | Chromaprint `fpcalc` (fingerprints), `ffmpeg` (conversions and audio checks) | Settings > Identification and research > Fingerprints; Settings > Audio and formats > Formats and conversion |
 
@@ -139,7 +139,7 @@ files, and the standing checks below. Report any platform skip with its reason.
 - `tests/integration/test_installer_end_to_end.py`
 - `tests/ui/test_v08xl_library_refresh.py`
 
-CI runs every test once across eleven shards (four unit shards and integration use xdist, while
+CI runs every test once across twelve shards (four unit shards and integration use xdist, while
 stateful and Qt stay serial), then combines coverage and enforces 85.0 % statements, 67.0 % branches
 and 81.5 % combined (`scripts/verify_coverage.py`), followed by Ruff, mypy, pip-audit, Bandit, the
 wheel and sdist build, exact-tree artifact verification and an isolated wheel smoke test. Run the

@@ -91,6 +91,41 @@ class ConductorEvidence:
 
 
 @dataclass(frozen=True, slots=True)
+class CreditPerson:
+    """One credited artist. ``role`` is the instrument or voice; empty for an orchestra."""
+
+    artist_id: str
+    name: str
+    credited_name: str | None
+    role: str
+
+
+@dataclass(frozen=True, slots=True)
+class CreditEvidence:
+    """The orchestra or the soloists of one recording. The caller checks approval and spelling."""
+
+    status: Literal["needs_research", "unknown", "conflict", "ready"]
+    evidence_digest: str | None = None
+    has_work: bool = False
+    people: tuple[CreditPerson, ...] = ()
+    conflict: str | None = None
+    # Classical evidence for the soloists: a conductor or an orchestra on the same recording,
+    # and the composers of its linked works, from the same saved answer.
+    ensemble_led: bool = False
+    composers: tuple[str, ...] = ()
+
+
+# The soloists of a recording are people. Orchestras are typed by MusicBrainz.
+_ENSEMBLE_TYPES = frozenset({"orchestra", "choir", "group"})
+_SOLOIST_KINDS = frozenset({"instrument", "vocal", "performer"})
+# Attributes that qualify a credit rather than naming an instrument or a voice.
+_QUALIFIERS = frozenset(
+    {"additional", "assistant", "associate", "co", "executive", "guest", "minor", "solo"}
+)
+MAX_SOLOISTS = 32
+
+
+@dataclass(frozen=True, slots=True)
 class _PerformanceRelation:
     """One recording-to-work or recording-to-artist relationship, in provider order."""
 
@@ -372,33 +407,42 @@ def cached_conductor(
     return stored_conductor(record, identity, now=now)
 
 
-def stored_conductor(
-    record: ProviderCacheRecord | None, recording_id: str, *, now: datetime
-) -> ConductorEvidence:
-    """Validate single and batched answers against the same recording and time bounds."""
-    missing = ConductorEvidence("needs_research")
+def _stored_roles(
+    record: ProviderCacheRecord | None, recording_id: str, now: datetime
+) -> tuple[str, tuple[_PerformanceRelation, ...]] | None:
+    """The digest and relations of fresh, intact evidence for this exact recording."""
     timestamp = _as_utc(now)
     try:
         identity = _role_id(recording_id)
     except ValueError:
-        return missing
+        return None
     if (
         record is None
         or record.provider != "musicbrainz"
         or record.key != recording_work_cache_key(identity)
         or record.expires_at is None
     ):
-        return missing
+        return None
     retrieved, expires = _as_utc(record.retrieved_at), _as_utc(record.expires_at)
     if not retrieved <= timestamp < expires:
-        return missing
+        return None
     saved = record.payload.get(_ROLES_FIELD)
     if not isinstance(saved, Mapping) or saved.get("recording_id") != identity:
-        return missing
+        return None
     roles = _performance_relations(saved)
     if roles is None or saved != _performance_document(identity, roles, retrieved, expires):
-        return missing
-    digest = str(saved["evidence_digest"])
+        return None
+    return str(saved["evidence_digest"]), roles
+
+
+def stored_conductor(
+    record: ProviderCacheRecord | None, recording_id: str, *, now: datetime
+) -> ConductorEvidence:
+    """Validate single and batched answers against the same recording and time bounds."""
+    found = _stored_roles(record, recording_id, now)
+    if found is None:
+        return ConductorEvidence("needs_research")
+    digest, roles = found
     conductors = [role for role in roles if role.kind == "conductor"]
     works = [role for role in roles if role.kind == "performance"]
     if not conductors:
@@ -431,6 +475,142 @@ def stored_conductor(
             credited_name=conductor.credited_name or None,
         )
     return ConductorEvidence("conflict", digest, bool(works), conflict=conflict)
+
+
+def cached_credits(
+    cache: ProviderCache, recording_id: str, *, now: datetime
+) -> dict[str, CreditEvidence]:
+    """The orchestra and soloists from saved evidence, without a provider request."""
+    try:
+        identity = _role_id(recording_id)
+        record = cache.get(
+            provider="musicbrainz", key=recording_work_cache_key(identity), now=_as_utc(now)
+        )
+    except ValueError:
+        record, identity = None, recording_id
+    return stored_credits(record, identity, now=now)
+
+
+def stored_credits(
+    record: ProviderCacheRecord | None, recording_id: str, *, now: datetime
+) -> dict[str, CreditEvidence]:
+    """Read both roles from one validated answer, keyed ``orchestra`` and ``soloists``."""
+    found = _stored_roles(record, recording_id, now)
+    if found is None:
+        missing = CreditEvidence("needs_research")
+        return {"orchestra": missing, "soloists": missing}
+    digest, roles = found
+    works = [role for role in roles if role.kind == "performance"]
+    work = works[0] if works else None
+    has_work = bool(works)
+    saved_composers = (record.payload.get("composers") if record is not None else None) or []
+    composers = tuple(
+        name[:300]
+        for name in (saved_composers if isinstance(saved_composers, list) else [])[:32]
+        if isinstance(name, str) and name.strip()
+    )
+    shared = None
+    if any("medley" in {a.casefold() for a in link.attributes} for link in works):
+        shared = "medley"
+    elif len({link.target_id for link in works}) > 1:
+        shared = "works"
+    elif any("partial" in {a.casefold() for a in link.attributes} for link in works):
+        shared = "partial"
+
+    def result(people: list[CreditPerson], conflict: str | None) -> CreditEvidence:
+        led = ensemble_led
+        if not people and conflict is None:
+            return CreditEvidence(
+                "unknown", digest, has_work, ensemble_led=led, composers=composers
+            )
+        if conflict is not None:
+            return CreditEvidence(
+                "conflict",
+                digest,
+                has_work,
+                conflict=conflict,
+                ensemble_led=led,
+                composers=composers,
+            )
+        if len(works) > 1:
+            # Repeated links to one work do not prove that there is a second work.
+            return CreditEvidence(
+                "conflict", digest, has_work, ensemble_led=led, composers=composers
+            )
+        return CreditEvidence(
+            "ready", digest, has_work, tuple(people), ensemble_led=led, composers=composers
+        )
+
+    def person(link: _PerformanceRelation, role: str) -> CreditPerson:
+        return CreditPerson(link.target_id, str(link.name), link.credited_name or None, role)
+
+    def ensemble(link: _PerformanceRelation) -> bool:
+        return (link.artist_type or "").casefold() in _ENSEMBLE_TYPES
+
+    orchestras = [
+        link
+        for link in roles
+        if link.kind == "performing orchestra"
+        or (
+            link.kind in {"instrument", "performer"}
+            and (link.artist_type or "").casefold() == "orchestra"
+        )
+    ]
+    ensemble_led = bool(orchestras) or any(link.kind == "conductor" for link in roles)
+    conflict = None
+    if orchestras:
+        if len({link.target_id for link in orchestras}) > 1:
+            conflict = "orchestras"
+        elif len(orchestras) > 1:
+            conflict = "duplicate"
+        elif shared:
+            conflict = shared
+        elif _partial_span(orchestras[0], work):
+            conflict = "partial"
+        elif (orchestras[0].kind == "performing orchestra" and orchestras[0].attributes) or {
+            a.casefold() for a in orchestras[0].attributes
+        } & (_QUALIFIERS - {"solo"}):
+            conflict = "qualified"
+    orchestra = result(
+        [person(link, "") for link in orchestras[:1]], conflict if orchestras else None
+    )
+
+    players = [link for link in roles if link.kind in _SOLOIST_KINDS and not ensemble(link)]
+    people: list[CreditPerson] = []
+    conflict = None
+    for link in players:
+        role = _soloist_role(link)
+        if shared or _partial_span(link, work):
+            conflict = shared or "partial"
+            break
+        if role is None:
+            conflict = "roles"
+            break
+        entry = person(link, role)
+        if any((p.artist_id, p.role) == (entry.artist_id, entry.role) for p in people):
+            continue
+        people.append(entry)
+    if conflict is None and len(people) > MAX_SOLOISTS:
+        conflict = "many"
+    soloists = result(people if conflict is None else [], conflict if players else None)
+    return {"orchestra": orchestra, "soloists": soloists}
+
+
+def _soloist_role(link: _PerformanceRelation) -> str | None:
+    """Name the instrument or voice like MusicBrainz Picard: "guest cello", "soprano vocals"."""
+    prefixes = [a for a in link.attributes if a.casefold() in _QUALIFIERS - {"solo"}]
+    nouns = [a for a in link.attributes if a.casefold() not in _QUALIFIERS]
+    if len(nouns) > 1:
+        noun = ", ".join(nouns[:-1]) + " and " + nouns[-1]
+    elif nouns:
+        noun = nouns[0]
+    else:
+        noun = {"vocal": "vocals", "instrument": "instruments"}.get(link.kind, "performer")
+    role = " ".join([*prefixes, noun])
+    # The role is written in parentheses after the name. It must not contain its own.
+    if "(" in role or ")" in role or len(role) > 200 or not role.isprintable():
+        return None
+    return role
 
 
 def cached_classical_movement(

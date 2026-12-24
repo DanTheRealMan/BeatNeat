@@ -95,6 +95,8 @@ _REASON_LABELS: Final[dict[str, Message]] = {
     "copies_not_cleaner": words.AUDIO_REPAIR_NOT_BETTER,
     "identical_to_library": words.AUDIO_REPAIR_IDENTICAL,
     "other_recording": words.AUDIO_REPAIR_DIFFERENT,
+    "shorter_copy": words.AUDIO_REPAIR_SHORTER_COPY,
+    "not_proven": words.AUDIO_REPAIR_NOT_PROVEN,
     "no_mirror_folders": (words.AUDIO_REPAIR_NO_MIRROR),
     "no_backup_directory": words.AUDIO_REPAIR_NO_BACKUP,
     "ffmpeg_unavailable": words.AUDIO_REPAIR_DECODER,
@@ -294,7 +296,9 @@ def _rows(kind: str, items: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...
                     words.AUDIO_REPAIR_BAD_FRAMES(),
                     words.AUDIO_REPAIR_PADDING()
                     if method == "metadata_block_repair"
-                    else words.AUDIO_REPAIR_ENCODED(n=int(plan.get("dropped_samples") or 0)),
+                    else words.AUDIO_REPAIR_ENCODED(n=int(plan.get("dropped_samples") or 0))
+                    if plan.get("dropped_samples") or plan.get("streaminfo_md5_matches")
+                    else words.AUDIO_REPAIR_UNPROVEN(),
                     str(item["path"]),
                 )
             )
@@ -328,8 +332,11 @@ def _seconds(value: object) -> str:
     return f"{minutes}:{seconds:02d}"
 
 
-def confirmation(kind: str, preview: Mapping[str, Any]) -> WriteConfirmationSpec:
-    """The one structured confirmation of a repair preview's ready files."""
+def confirmation(
+    kind: str, preview: Mapping[str, Any], *, undo_here: bool = False
+) -> WriteConfirmationSpec:
+    """The one structured confirmation of a repair preview's ready files. ``undo_here``
+    (0.9.8): the page has its own Undo (the repairs of Tools), so the words say so."""
 
     items = list(preview.get("items") or [])
     ready = [item for item in items if item.get("status") == "ready"]
@@ -398,13 +405,13 @@ def confirmation(kind: str, preview: Mapping[str, Any]) -> WriteConfirmationSpec
         ),
         problems=left_out(items),
         unchanged=unchanged,
-        reversibility=words.AUDIO_REPAIR_UNDO(),
+        reversibility=words.AUDIO_REPAIR_UNDO_HERE() if undo_here else words.AUDIO_REPAIR_UNDO(),
         confirm_label=title,
     )
 
 
-def outcome_text(kind: str, result: Mapping[str, Any]) -> str:
-    """The status line after an execute."""
+def outcome_text(kind: str, result: Mapping[str, Any], *, undo_here: bool = False) -> str:
+    """The status line after an execute (``undo_here``: see ``confirmation``)."""
 
     repaired = int(result.get("repaired_count") or 0)
     failed = int(result.get("failed_count") or 0)
@@ -423,7 +430,8 @@ def outcome_text(kind: str, result: Mapping[str, Any]) -> str:
     kept = int(result.get("kept_in_recovery_count") or 0)
     if kept:
         text += words.AUDIO_REPAIR_UNFINISHED(count=number_text(kept))
-    return text + words.AUDIO_REPAIR_AVAILABLE() if repaired or kept else text
+    available = words.AUDIO_REPAIR_AVAILABLE_HERE if undo_here else words.AUDIO_REPAIR_AVAILABLE
+    return text + available() if repaired or kept else text
 
 
 def completion(kind: str, result: Mapping[str, Any]) -> tuple[str, str]:

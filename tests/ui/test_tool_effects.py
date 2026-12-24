@@ -105,6 +105,8 @@ def test_every_apply_and_more_action_has_the_right_file_warning() -> None:
         ("plex_artists", "merge"): "change",
         ("album_duplicates", "va_pilot"): "change",
         ("album_duplicates", "va_all"): "change",
+        # 0.9.8: looking up names in your alphabet saves MusicBrainz answers, no file changes.
+        ("artist_names", "alphabet_lookup"): "change",
     }
 
 
@@ -115,8 +117,10 @@ def test_switching_tools_resets_apply_undo_step_and_more_warnings(qtbot: Any) ->
         adapter = JRiverPlaylistsTool() if key == "jriver_playlists" else ADAPTERS[key]
         page.open_tool(adapter, last_audit=None)
         for button in (page.apply_button, page.undo_button):
-            assert button.property("kind") == ("write" if key in FILES else "primary"), key
-            assert bool(button.property("writeAction")) == (key in FILES), key
+            # 0.9.8: JRiver's Repair changes JRiver's playlists (with Undo): the amber button.
+            amber = key in FILES or (key == "jriver_playlists" and button is page.apply_button)
+            assert button.property("kind") == ("write" if amber else "primary"), key
+            assert bool(button.property("writeAction")) == amber, key
         assert ("Changes files" in page.steps.labels[STEP_APPLY].accessibleName()) == (key in FILES)
         if key not in FILES:
             assert page.footnote.isHidden() or "verified backups" not in page.footnote.text()
@@ -137,6 +141,8 @@ ROUTES: dict[str, dict[str, Any]] = {
             "remove_choice": ("library.artist_names.overrides.remove",),
             "choices": ("library.artist_names.overrides.list",),
             "journal": ("library.artist_names.journal",),
+            # 0.9.8: saves MusicBrainz answers for names in your alphabet. No media changes.
+            "alphabet_lookup": ("library.artist_names.alphabet_lookup.run",),
         },
         "choose": ("library.artist_names.overrides.set",),  # Row choice, outside More.
         "undo": ("library.artist_names.unify.undo",),
@@ -522,7 +528,10 @@ def test_desktop_confirmation_and_file_warnings_follow_the_catalog(qtbot: Any) -
         for action, operations in paths["more"].items():
             for name in operations:
                 assert name in catalog
-            change = len(operations) == 2
+            # A change has a preview and a confirmed operation. 0.9.8: Look up names in your
+            # alphabet counts and runs with one operation (the run needs the count's confirmation).
+            single_change = (key, action) == ("artist_names", "alphabet_lookup")
+            change = len(operations) == 2 or single_change
             assert bool(actions[action].writes) == change, (key, action)
             if change:
                 op = operations[-1]

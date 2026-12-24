@@ -74,10 +74,13 @@ class _RefreshPlan:
 class MediaServersTool:
     key = "media_servers"
     name = "Other media servers"
+    # 0.9.8: a refresh request has nothing to undo: no Undo step on the step rail.
+    has_undo = False
     description = (
         "Review verified changes from Activity before asking your configured servers to refresh."
     )
-    help_topic = "plex"
+    # 0.9.8: its own Help topic (it opened the Plex topic).
+    help_topic = "media-servers"
     columns: tuple[str, ...] = ("Write", "Changes", "Servers")
     why_column = "Receipt and server replies"
     noun = "receipt"

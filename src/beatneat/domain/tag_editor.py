@@ -312,6 +312,12 @@ class TagPatch:
                     ):
                         raise ValueError("A conductor fill needs one valid artist name.")
                     continue
+                if name in {"orchestra", "soloists"}:
+                    from beatneat.domain.classical_credits import valid_credit_values
+
+                    if not valid_credit_values(name, values):
+                        raise ValueError("A credit fill needs valid names from the recording.")
+                    continue
                 if name == "song_artists":
                     from beatneat.domain.song_artists import valid_names
 

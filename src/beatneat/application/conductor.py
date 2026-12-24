@@ -3,7 +3,9 @@
 import json
 from collections import Counter
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Literal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -159,6 +161,91 @@ def _fingerprint_matches(
     return matched
 
 
+@dataclass(frozen=True, slots=True)
+class ApprovedRecording:
+    """Whether the approval proves the exact recording. Shared by every recording credit."""
+
+    outcome: Literal["ready", "conflict", "unproven", "excluded"]
+    recording_id: str | None = None
+    decision_id: str | None = None
+    approval: str | None = None
+    proof: str | None = None
+
+
+def check_approved_recording(
+    session: Session,
+    record: InventoryRecord,
+    decision: ReviewDecisionRecord | ReviewDecisionModel,
+    *,
+    only_manual: bool = False,
+    settings: UserSettings | None = None,
+) -> ApprovedRecording:
+    """Use a current manual approval or the applied decision selected by Fill."""
+    recording = canonical_uuid(decision.provider_recording_id)
+    if (
+        decision.decision != "approved"
+        or not recording
+        or decision.inventory_record_id != record.id
+        or (
+            isinstance(decision, ReviewDecisionRecord)
+            and (
+                decision.origin != "manual"
+                or decision.path != record.path
+                or IdentificationReviewRepository(session).get_approved_decision(
+                    record.path, decision.candidate_id
+                )
+                != decision
+            )
+        )
+    ):
+        return ApprovedRecording("conflict")
+    candidate = session.get(IdentificationCandidateModel, decision.candidate_id)
+    if (
+        candidate is None
+        or candidate.inventory_record_id != record.id
+        or candidate.provider != decision.provider
+        or candidate.provider_release_id != decision.provider_release_id
+        or candidate.provider_recording_id != recording
+        or not candidate.identification_run_id
+    ):
+        return ApprovedRecording("conflict")
+    # A missing disc is only eligible for an independent single-disc position check.
+    # It cannot excuse a disagreement between the finished song and the inventory.
+    missing_disc = (
+        decision.origin == "full_auto"
+        and record.disc_number is None
+        and candidate.release_disc_number == 1
+    )
+    if isinstance(decision, ReviewDecisionModel) and not _finished_matches(
+        record, candidate, decision, missing_disc=missing_disc
+    ):
+        if decision.origin == "full_auto":
+            return ApprovedRecording("unproven", recording, decision.id, "unproven")
+        return ApprovedRecording("conflict")
+    run = session.get(IdentificationRunModel, candidate.identification_run_id)
+    if run is None or run.inventory_record_id != record.id or run.status != "completed":
+        return ApprovedRecording("conflict")
+    proof = None
+    if decision.origin == "full_auto":
+        from beatneat.application.disc_titles import confirmed_position
+
+        if not missing_disc and _fingerprint_matches(session, record, run, recording):
+            proof = "fingerprint"
+        elif confirmed_position(
+            session,
+            candidate,
+            decision.id,
+            settings or UserSettingsRepository(session).read(),
+            require_single_disc=missing_disc,
+        ):
+            proof = "position"
+        if not proof or only_manual:
+            if proof:
+                return ApprovedRecording("excluded", recording, decision.id, "full_auto", proof)
+            return ApprovedRecording("unproven", recording, decision.id, "unproven")
+    return ApprovedRecording("ready", recording, decision.id, decision.origin, proof)
+
+
 def plan_conductor(
     session: Session,
     record: InventoryRecord,
@@ -180,79 +267,21 @@ def plan_conductor(
         return ConductorPlan("present", stored.native, existing=stored.value)
     if decision is None:
         return ConductorPlan("needs_research", stored.native)
-    recording = canonical_uuid(decision.provider_recording_id)
-    if (
-        decision.decision != "approved"
-        or not recording
-        or decision.inventory_record_id != record.id
-        or (
-            isinstance(decision, ReviewDecisionRecord)
-            and (
-                decision.origin != "manual"
-                or decision.path != record.path
-                or IdentificationReviewRepository(session).get_approved_decision(
-                    record.path, decision.candidate_id
-                )
-                != decision
-            )
-        )
-    ):
-        return ConductorPlan("conflict", stored.native)
-    candidate = session.get(IdentificationCandidateModel, decision.candidate_id)
-    if (
-        candidate is None
-        or candidate.inventory_record_id != record.id
-        or candidate.provider != decision.provider
-        or candidate.provider_release_id != decision.provider_release_id
-        or candidate.provider_recording_id != recording
-        or not candidate.identification_run_id
-    ):
-        return ConductorPlan("conflict", stored.native)
-    # A missing disc is only eligible for an independent single-disc position check.
-    # It cannot excuse a disagreement between the finished song and the inventory.
-    missing_disc = (
-        decision.origin == "full_auto"
-        and record.disc_number is None
-        and candidate.release_disc_number == 1
+    checked = check_approved_recording(
+        session, record, decision, only_manual=only_manual, settings=settings
     )
-    if isinstance(decision, ReviewDecisionModel) and not _finished_matches(
-        record, candidate, decision, missing_disc=missing_disc
-    ):
-        if decision.origin == "full_auto":
-            return ConductorPlan(
-                "conflict",
-                stored.native,
-                recording_id=recording,
-                decision_id=decision.id,
-                approval="unproven",
-            )
+    if checked.outcome == "conflict":
         return ConductorPlan("conflict", stored.native)
-    run = session.get(IdentificationRunModel, candidate.identification_run_id)
-    if run is None or run.inventory_record_id != record.id or run.status != "completed":
-        return ConductorPlan("conflict", stored.native)
-    proof = None
-    if decision.origin == "full_auto":
-        from beatneat.application.disc_titles import confirmed_position
-
-        if not missing_disc and _fingerprint_matches(session, record, run, recording):
-            proof = "fingerprint"
-        elif confirmed_position(
-            session,
-            candidate,
-            decision.id,
-            settings or UserSettingsRepository(session).read(),
-            require_single_disc=missing_disc,
-        ):
-            proof = "position"
-        if not proof or only_manual:
-            return ConductorPlan(
-                "excluded" if proof else "conflict",
-                stored.native,
-                recording_id=recording,
-                decision_id=decision.id,
-                approval="full_auto" if proof else "unproven",
-                proof=proof,
-            )
+    if checked.outcome != "ready":
+        return ConductorPlan(
+            "excluded" if checked.outcome == "excluded" else "conflict",
+            stored.native,
+            recording_id=checked.recording_id,
+            decision_id=checked.decision_id,
+            approval=checked.approval,
+            proof=checked.proof,
+        )
+    recording, proof = str(checked.recording_id), checked.proof
     instant = now or datetime.now(UTC)
     evidence = cached_conductor(ProviderCacheRepository(session), recording, now=instant)
     if evidence.status == "needs_research" and recording in retired_recordings(

@@ -31,6 +31,7 @@ from urllib.parse import urlencode
 from uuid import UUID
 
 from beatneat import __version__
+from beatneat.domain.artist_alphabet import AliasEntry, ArtistAliases
 from beatneat.providers.cache import ProviderCache
 from beatneat.providers.http import HttpRequest, JsonHttpClient, ProviderResponseError
 
@@ -47,6 +48,10 @@ _BROWSE_LIMIT: Final = 100
 _MAX_TEXT: Final = 300
 # 0.8.1: an artist search by name (the candidates of one page).
 _SEARCH_PREFIX: Final = "artist-search:v1:"
+# 0.9.8: an artist's aliases with their locales (``inc=aliases``), for artist names in your own
+# alphabet (``domain/artist_alphabet``).
+ALIASES_PREFIX: Final = "artist-aliases:v1:"
+_MAX_ALIAS_ENTRIES: Final = 256
 _SEARCH_LIMIT: Final = 10
 _MAX_ALIASES: Final = 50
 _AMPERSAND: Final = re.compile(r"\s*&\s*")
@@ -153,6 +158,7 @@ class MusicBrainzArtistProfileGateway:
         now: Callable[[], datetime],
         cache_days: int = 180,
         base_url: str | None = None,
+        aliases_never_expire: bool = False,
     ) -> None:
         if cache_days < 1:
             raise ValueError("MusicBrainz artist profiles are cached for at least one day.")
@@ -167,6 +173,8 @@ class MusicBrainzArtistProfileGateway:
         self._cache = cache
         self._now = now
         self._cache_days = cache_days
+        # 0.9.8: the cache never expires (``cache_ttl_days`` unlimited): nor do aliases answers.
+        self._never_expires = aliases_never_expire
 
     def profile(
         self,
@@ -218,6 +226,53 @@ class MusicBrainzArtistProfileGateway:
             expires_at=timestamp + timedelta(days=self._cache_days),
         )
         return profile
+
+    def aliases(
+        self,
+        artist_id: str,
+        *,
+        fetch: bool = True,
+        is_cancelled: Callable[[], bool] | None = None,
+    ) -> ArtistAliases | None:
+        """0.9.8: the artist's own name and every alias with its locale, primary mark and type
+        (``/ws/2/artist/<id>?inc=aliases``), cached like the other fixed-ID lookups; ``None`` when
+        not cached and ``fetch`` is False."""
+
+        identity = str(UUID(artist_id.strip()))
+        timestamp = _as_utc(self._now())
+        cached = self._cache.get(
+            provider="musicbrainz", key=ALIASES_PREFIX + identity, now=timestamp
+        )
+        if cached is not None:
+            found = ArtistAliases.from_document(identity, cached.payload)
+            if found is not None:
+                return found
+        if not fetch:
+            return None
+        query = urlencode({"inc": "aliases", "fmt": "json"})
+        payload = self._http_client.request_json(
+            HttpRequest(
+                method="GET",
+                url=f"{self._artist_url}/{identity}?{query}",
+                headers={"Accept": "application/json", "User-Agent": _USER_AGENT},
+                body=None,
+                timeout=20,
+                is_cancelled=is_cancelled,
+            )
+        )
+        artist = parse_artist_aliases(identity, payload)
+        self._cache.upsert(
+            provider="musicbrainz",
+            key=ALIASES_PREFIX + identity,
+            payload=artist.document(),
+            retrieved_at=timestamp,
+            # A cache that never expires keeps the answer; an expired answer still stands until
+            # a new lookup replaces it (``db/artist_alphabet``).
+            expires_at=None
+            if self._never_expires
+            else timestamp + timedelta(days=self._cache_days),
+        )
+        return artist
 
     def catalog_titles(
         self,
@@ -466,6 +521,45 @@ class ArtistCandidate:
         )
 
 
+def parse_artist_aliases(artist_id: str, payload: Mapping[str, object]) -> ArtistAliases:
+    """0.9.8: the aliases an ``inc=aliases`` artist lookup's JSON lists; an alias without a name
+    is left out, at most 256 are kept. An answer for another artist means MusicBrainz merged
+    ``artist_id`` into it: the answer is kept for ``artist_id`` with ``merged_into``, so the
+    lookup is not asked again on every run."""
+
+    answered = _uuid(payload.get("id"))
+    if answered is None:
+        raise ProviderResponseError("MusicBrainz artist response identity is invalid.")
+    raw = payload.get("aliases")
+    if raw is not None and not isinstance(raw, list):
+        raise ProviderResponseError("MusicBrainz artist aliases are invalid.")
+    aliases: list[AliasEntry] = []
+    for entry in (raw or [])[:_MAX_ALIAS_ENTRIES]:
+        if not isinstance(entry, Mapping):
+            continue
+        name = _text(entry.get("name"))
+        if name is None:
+            continue
+        locale = entry.get("locale")
+        aliases.append(
+            AliasEntry(
+                name=name,
+                sort_name=_text(entry.get("sort-name")),
+                locale=(locale.strip()[:32] or None) if isinstance(locale, str) else None,
+                primary=entry.get("primary") is True,
+                alias_type=_text(entry.get("type")),
+                ended=entry.get("ended") is True,
+            )
+        )
+    return ArtistAliases(
+        artist_id=artist_id,
+        name=_text(payload.get("name")),
+        sort_name=_text(payload.get("sort-name")),
+        aliases=tuple(aliases),
+        merged_into=None if answered == artist_id else answered,
+    )
+
+
 def _uuid(value: object) -> str | None:
     if not isinstance(value, str):
         return None
@@ -614,12 +708,14 @@ def _as_utc(value: datetime) -> datetime:
 
 
 __all__ = [
+    "ALIASES_PREFIX",
     "ArtistCandidate",
     "ArtistCatalogTitles",
     "ArtistProfile",
     "CreditedArtist",
     "MusicBrainzArtistProfileGateway",
     "artist_search_query",
+    "parse_artist_aliases",
     "parse_artist_credit",
     "parse_artist_profile",
     "parse_artist_search",

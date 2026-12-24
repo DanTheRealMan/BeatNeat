@@ -35,6 +35,9 @@ assigns new entry IDs to the entries it restores. If Plex has been updated, run 
 restoration** for its current version before choosing **Restore repeats**. Audit, preview,
 receipt history and Undo remain available when the removal setting is off.
 
+The playlists start unchecked; check the one to preview. **Restore repeats** acts on the newest
+removal, and only while its playlist is selected; its tooltip names the playlist otherwise.
+
 ## Make a Plex playlist from an M3U file
 
 Open **Tools > Plex > Plex playlists**. If the page asks you to connect Plex,
@@ -83,7 +86,8 @@ If Plex did not confirm which playlist it created, or the playlist has since cha
 BeatNeat leaves it alone.
 
 If creation stops, check the playlist in Plex before starting another change on
-that server. In **Change history**, select the unfinished change. Choose **Undo
+that server. **Change history** chooses the unfinished change when nothing of the playlist
+shown is there (the list names its playlist). Choose **Undo
 change…** if you want to remove the new playlist. If you already deleted it in Plex,
 Undo checks that it is gone and closes the change. To keep a playlist as it is,
 including edits you made, choose **Keep the list and close this change** and
@@ -97,8 +101,10 @@ the change. Finish any other open playlist change on that server first.
 
 **Tools > Plex > Plex playlists** has five steps from Scope through Undo. You can also choose
 **Plex playlists** from the Library or Review track menu. Selected songs become a fixed list in
-the displayed order and appear in **Current order**. With nothing selected, the accepted Library
-or Review filter becomes a rule. The recipe starts as a **New playlist**.
+the displayed order and appear in **Proposed order**. With nothing selected, the accepted Library
+or Review filter becomes a rule. The recipe starts as a **New playlist**. A fixed list takes up to
+500 selected tracks: with more selected, **Tools > Plex > Plex playlists** opens on rules and
+says why.
 
 To write a file for Navidrome, choose **Destination > Playlist file** and select an `.m3u`
 path under a [mapped library folder](media-servers.md). Browse opens that folder when
@@ -124,14 +130,19 @@ successful changes to audio in History. Undo removes the original change from th
 
 For a new playlist, **Playlist order** offers **As listed**, **Randomize**, and a choice of fields
 with **Ascending** or **Descending**. Selecting Randomize again reshuffles the list. Preview shows
-the exact order under **Current order**. An existing playlist keeps the Current and Proposed
+the exact order under **Proposed order**. An existing playlist keeps the Current and Proposed
 comparison and its added, removed, kept and moved markers. Each Plex change still requires
 confirmation using a preview issued within one hour. Recipes support up to 500 distinct tracks.
 
 **Preview** works before **Save**. It shows the matches and the order of the rules in the editor
 as they are, and saves nothing. When you edit a saved recipe, Preview compares your edits with
-that recipe's playlist or playlist file. To apply the playlist, choose **Save**, then **Preview**
-again: only the preview of a saved recipe can be confirmed.
+that recipe's playlist or playlist file. To apply the playlist, choose **Save**: when a preview
+is shown, the saved recipe is previewed again at once, and only the preview of a saved recipe can
+be confirmed.
+
+**History** lists the changes of every recipe. **Undo change…** acts on the change chosen there,
+which starts as the newest change of the recipe shown (none when it has none), never another
+playlist's.
 
 **BPM, key and mood tags.** Rules on BPM, key or mood match a track once BeatNeat has read its
 BPM, key and mood tags.
@@ -230,6 +241,7 @@ BeatNeat writes the fields documented for this format. [Plex music release note]
 [Kodi music templates](https://kodi.wiki/view/NFO_files/Templates)
 
 1. Turn on **Settings > Plex and media servers > Sync > Plex music sidecars** and choose a recovery folder.
+   While it is off, **Tools > Plex > Plex music sidecars** says so and opens that setting.
 2. In **Library**, open the context menu on one scanned track and choose **Plex music sidecars**.
    Tools opens on **Review results** with the album sidecar. To review the artist sidecar or
    include an existing sidecar for replacement, change the choice and select **Audit again**.
@@ -307,11 +319,10 @@ still makes a live token and server preflight before it contacts track endpoints
 
 An empty Title or Artist and a deleted artwork are always preserved.
 
-**Sync Plex** stays disabled until setup is complete and verified; the **Plex Setup** indicator
-beside it explains the missing requirement and opens Integrations. After a successful test,
-select exact Inventory tracks and choose **Sync Plex**, or choose saved Scan Scope roots and use
-**Sync Plex folder**. One operation supports up to 100,000 current tracks, paged from SQLite
-instead of being limited to the visible rows.
+**Tools > Plex > Sync to Plex** shows once Plex is turned on. Until the setup is complete and
+verified, its page says what is missing and offers the Plex settings. Select tracks in Library
+and open **Sync to Plex**, or choose **Folders in Scan Scope** on its page. One operation supports
+up to 100,000 current tracks, paged from SQLite instead of being limited to the visible rows.
 
 In Automatic mode a multi-file or Full Auto result is coalesced into one Plex job. Path changes
 trigger scans of the affected folders. Metadata-only files can update in the same job without
@@ -1076,8 +1087,9 @@ repairs these in Plex in [five steps](tools.md#the-five-steps); your files are n
    not repaired here (for example the tags use an alias of the act, a collaboration is filed under
    one of its acts, or the item is Various Artists).
 2. **Preview** reads the checked repairable items again, up to 256, and **Apply…** asks for
-   confirmation. The repair sets the title to the spelling BeatNeat uses for that
-   artist (your override first) and locks it so Plex's agent does not change it back. For an item
+   confirmation. The button counts only the repairable items: checked duplicate items wait for
+   **More > Merge duplicate items…**. The repair sets the title to the spelling BeatNeat uses for
+   that artist (your override first) and locks it so Plex's agent does not change it back. For an item
    that holds only another act's songs it first removes the agent's wrong match, or moves the songs
    to the item already named for their act; songs of other acts in a shared item are moved to the
    artist and album their tags name. Every item is checked by reading Plex again.

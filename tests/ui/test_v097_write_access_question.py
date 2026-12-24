@@ -360,7 +360,12 @@ _ENTRY_POINTS: dict[str, Callable[[MainWindow], object]] = {
         "Not approved", "approve", window.status_label.setText, retry=lambda: None
     ),
     "Approve all": lambda window: window.review_approvals_controller.approve_all_proposals(),
-    "Genres (a tool only this window runs)": lambda window: window.tools_wiring.open_tool("genres"),
+    # 0.9.8 (owner ruling): Genres, Audio leveling and Tempo and key open read-only; their
+    # clicks that write ask.
+    "Genres (a tool only this window runs): Audit": lambda window: (
+        window.tools_wiring.open_tool("genres"),
+        window.tools_workspace.show_genres().start_plan(),
+    ),
     "Plex: synchronize the files that did not update": lambda window: (
         window.plex_sync_controller.synchronize_failed_automatic()
     ),
@@ -386,10 +391,14 @@ _ENTRY_POINTS: dict[str, Callable[[MainWindow], object]] = {
     "Assistant: apply a change": lambda window: window.assistant_hooks._assistant_write_blocker(
         (), ask=True
     ),
-    "Library: level audio": lambda window: window.tools_wiring.open_audio_leveling(
-        Workspace.LIBRARY
+    "Library: level audio, Measure": lambda window: (
+        window.tools_wiring.open_audio_leveling(Workspace.LIBRARY),
+        window.tools_workspace._audio_leveling_page._measure_or_preview(),  # type: ignore[union-attr]
     ),
-    "Library: tempo and key": lambda window: window.tools_wiring.open_tempo_key(Workspace.LIBRARY),
+    "Library: tempo and key, Measure": lambda window: (
+        window.tools_wiring.open_tempo_key(Workspace.LIBRARY),
+        window.tools_workspace._tempo_key_page._measure_or_review(),  # type: ignore[union-attr]
+    ),
     # 0.9.7 join (parts P and W): the follow-up's Keep Plex's artist and its Undo.
     "Plex: keep Plex's artist": lambda window: window.plex_sync_controller.keep_plex_artist(
         _plex_artist_offer(window, kept=False)

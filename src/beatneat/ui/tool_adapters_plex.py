@@ -58,7 +58,7 @@ from beatneat.ui.plex_details import (
     relation_text,
 )
 from beatneat.ui.service_task import Progress
-from beatneat.ui.tool_common import AUDIT_PAGE, entries, mapping, plural, short_id
+from beatneat.ui.tool_common import AUDIT_PAGE, entries, mapping, plural, short_id, status_note
 from beatneat.ui.tool_run import (
     ActionOutcome,
     ApplyOutcome,
@@ -176,6 +176,8 @@ class PlexArtistsTool(_PlexAudit):
     columns = ("Plex artist", "Class", "Title is", "Tracks", "Match")
     why_column = "Repair / why not"
     noun = "artist item"
+    # 0.9.8: Preview plans at most this many repairs (the page says so).
+    preview_limit = MAX_REPAIR_ITEMS
     cancellable = True
     resumable = True
     has_full_tool = False
@@ -213,6 +215,12 @@ class PlexArtistsTool(_PlexAudit):
             applies=_mergeable,
         ),
     )
+
+    def previews(self, row: ToolRow) -> bool:
+        """0.9.8: Preview repairs the repairable items; a duplicate item stays checked for
+        More > Merge duplicate items but is not counted in "Preview N"."""
+
+        return _repairable(row)
 
     def details_text(self, row: ToolRow) -> str:
         return item_details_text(mapping(row.payload))
@@ -430,7 +438,7 @@ class PlexArtistsTool(_PlexAudit):
         lines = [
             f"Repaired {plural(verified, 'artist item')} (verified) · "
             f"{int(result.get('unverified_count') or 0):,} not verified · "
-            f"{int(result.get('failed_count') or 0):,} failed · status {result.get('status')}"
+            f"{int(result.get('failed_count') or 0):,} failed{status_note(result.get('status'))}"
         ]
         for outcome in entries(result.get("items")):
             lines.append(
@@ -530,8 +538,8 @@ class PlexArtistsTool(_PlexAudit):
             f"Merged {plural(verified, 'artist')} (verified) · "
             f"{int(result.get('unverified_count') or 0):,} not verified · "
             f"{int(result.get('failed_count') or 0):,} failed · "
-            f"{plural(int(result.get('merged_count') or 0), 'item')} merged · status "
-            f"{result.get('status')}"
+            f"{plural(int(result.get('merged_count') or 0), 'item')} merged"
+            f"{status_note(result.get('status'))}"
         ]
         for outcome in entries(result.get("groups")):
             lines.append(
@@ -608,6 +616,7 @@ def merge_preview(
         ),
         unchanged=_unchanged(),
         reversibility=_undo_note(preview, MERGE_UNDO_NOTE),
+        no_undo=True,
         confirm_label=title,
     )
     return PreviewOutcome(
@@ -658,6 +667,8 @@ class AlbumDuplicatesTool:
     """The same album listed more than once under one Plex artist, merged into one."""
 
     key = "album_duplicates"
+    # 0.9.8: a Plex merge has no automatic Undo: no Undo step on the step rail.
+    has_undo = False
     apply_kind = "change"
     apply_progress = "Merging albums in Plex…"
     name = "Duplicate albums"
@@ -672,6 +683,8 @@ class AlbumDuplicatesTool:
     columns = ("Artist", "Album", "Albums", "Tracks", "Cause", "Tags that differ")
     why_column = "Proposal"
     noun = "group"
+    # 0.9.8: Preview plans at most this many groups (the page says so; it was silent).
+    preview_limit = MAX_ALBUM_GROUPS
     # Pause and Cancel take effect at the next progress report; Continue reads that page again.
     cancellable = True
     resumable = True
@@ -703,6 +716,7 @@ class AlbumDuplicatesTool:
             "Show the merge journal",
             "List the newest journaled Plex album merges, in the Results tab.",
             progress_text="Reading the merge journal…",
+            reads_only=True,
         ),
         ToolAction(
             "va_splits",
@@ -710,6 +724,7 @@ class AlbumDuplicatesTool:
             "Find Various Artists albums Plex files under their track artists (reads every Plex "
             "track; read-only), in the Results tab.",
             progress_text="Reading every Plex track and comparing it with the Library's tags…",
+            reads_only=True,
         ),
         ToolAction(
             "va_pilot",
@@ -823,7 +838,8 @@ class AlbumDuplicatesTool:
         self, service: Any, rows: Sequence[ToolRow], query: Mapping[str, Any] | None = None
     ) -> PreviewOutcome:
         del query
-        group_ids = [row.key for row in rows if row.selectable][:MAX_ALBUM_GROUPS]
+        checked = [row.key for row in rows if row.selectable]
+        group_ids = checked[:MAX_ALBUM_GROUPS]
         if not group_ids:
             return PreviewOutcome(None, 0, msg.TOOL_PLEXPLAN_UNCHECKED())
         preview = mapping(service.preview_plex_album_consolidation(group_ids))
@@ -832,6 +848,11 @@ class AlbumDuplicatesTool:
         lines = [
             f"  not merged: {item.get('group_id')} · {item.get('message')}" for item in refused
         ]
+        if len(checked) > len(group_ids):
+            lines.append(
+                f"A merge names at most {MAX_ALBUM_GROUPS} groups; planning the first "
+                f"{len(group_ids):,} of {len(checked):,}."
+            )
         if not groups or not preview.get("confirmation_id"):
             return PreviewOutcome(
                 None,
@@ -867,6 +888,7 @@ class AlbumDuplicatesTool:
             problems=((msg.TOOL_PLEXPLAN_ALBUM_SKIPPED(n=len(refused)),) if refused else ()),
             unchanged=_unchanged(),
             reversibility=_undo_note(preview, msg.TOOL_PLEXPLAN_NO_UNDO()),
+            no_undo=True,
             confirm_label=title,
         )
         return PreviewOutcome(
@@ -898,7 +920,7 @@ class AlbumDuplicatesTool:
         lines = [
             f"Merged and verified {plural(verified, 'group')} · "
             f"{int(result.get('unverified_count') or 0):,} not verified · "
-            f"{int(result.get('failed_count') or 0):,} refused · status {result.get('status')}"
+            f"{int(result.get('failed_count') or 0):,} refused{status_note(result.get('status'))}"
         ]
         for outcome in entries(result.get("groups")):
             state = str(outcome.get("outcome"))
@@ -1045,6 +1067,9 @@ def va_repair_preview(preview: Mapping[str, Any]) -> PreviewOutcome:
         ),
         unchanged=_unchanged(),
         confirm_label=title,
+        # 0.9.8 (review): the repair merges Plex albums; a Plex merge has no automatic Undo.
+        reversibility=msg.TOOL_PLEXPLAN_NO_UNDO(),
+        no_undo=True,
     )
     return PreviewOutcome(
         spec,

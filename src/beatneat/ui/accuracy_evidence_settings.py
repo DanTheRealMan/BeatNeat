@@ -204,6 +204,22 @@ ROWS: Final[tuple[ScalarSettingRow, ...]] = (
         terms=("conductor", "classical", "MusicBrainz", "recording", "TPE3"),
     ),
     ScalarSettingRow(
+        "fill_missing_orchestra",
+        "Fill missing orchestra",
+        "fillMissingOrchestraCheckBox",
+        "",
+        "switch",
+        terms=("orchestra", "ensemble", "classical", "MusicBrainz", "recording"),
+    ),
+    ScalarSettingRow(
+        "fill_missing_soloists",
+        "Fill missing soloists",
+        "fillMissingSoloistsCheckBox",
+        "",
+        "switch",
+        terms=("soloist", "performer", "instrument", "voice", "classical", "TMCL"),
+    ),
+    ScalarSettingRow(
         "credit_model_length_tolerance_seconds",
         "Performer length tolerance",
         "creditModelLengthToleranceSpinBox",

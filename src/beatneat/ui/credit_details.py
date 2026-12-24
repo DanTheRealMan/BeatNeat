@@ -293,7 +293,7 @@ def file_details_text(item: Mapping[str, Any]) -> str:
         lines.append("")
         lines.append(words.COVERS_CREDIT_SKIPPED())
         for code in not_repaired:
-            lines.append(f"  {_reason_label(code)} [{code}]")
+            lines.append(f"  {_reason_label(code)}")
             reason = not_repaired_reason(item, code)
             if reason:
                 lines.append(f"    {reason}")
@@ -421,7 +421,7 @@ def frame_details_text(item: Mapping[str, Any]) -> str:
         lines.append(words.COVERS_CREDIT_KEPT())
         for entry in reasons:
             code = str(entry.get("code"))
-            lines.append(f"  {_reason_label(code)} [{code}]")
+            lines.append(f"  {_reason_label(code)}")
             message = entry.get("message") or REASON_MESSAGES.get(code)
             if message:
                 lines.append(f"    {_explanation(_FRAME_NOTES.get(code), message)}")

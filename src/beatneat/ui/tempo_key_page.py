@@ -46,6 +46,7 @@ from beatneat.domain.measurement_notes import RETAINED_NOTE
 from beatneat.messages import current_catalog, display_number, using_catalog, viewing_draft
 from beatneat.optional_addons import addon_available
 from beatneat.ui import review_messages as words
+from beatneat.ui.action_availability import set_action_blocker
 from beatneat.ui.addon_setup import open_addon_setup
 from beatneat.ui.audio_progress import run_line, time_left_text
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
@@ -65,6 +66,7 @@ from beatneat.ui.tool_run import (
 )
 from beatneat.ui.tool_server_service import ToolServerService, ToolService
 from beatneat.ui.window_jobs import JobControls
+from beatneat.ui.write_access_question import SameClick, WriteBlocked
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
 
 if TYPE_CHECKING:
@@ -395,6 +397,16 @@ def _batch_preview_entries(items: Sequence[_Document]) -> list[tuple[str, ...]]:
     return rows
 
 
+# 0.9.8: what each click is called in the question to switch this window to writing (BPM and
+# key, then Mood); one name served every click.
+_ACTIONS: Final = {
+    "measure": ("measure tempo and key", "measure mood"),
+    "preview": ("preview tempo and key tags", "preview mood tags"),
+    "write": ("write tempo and key tags", "write mood tags"),
+    "undo": ("undo the tempo and key tags", "undo the mood tag"),
+}
+
+
 class TempoKeyPage(QWidget):
     """Run local measurements and apply a separately confirmed revision to checked tracks."""
 
@@ -408,15 +420,26 @@ class TempoKeyPage(QWidget):
         confirm: Callable[[QWidget, WriteConfirmationSpec], bool] = confirm_write,
         mood: bool = False,
         session_factory: SessionFactory | None = None,
+        write_blocked: WriteBlocked | None = None,
     ) -> None:
         super().__init__()
         self._mood = mood
+        # 0.9.8 (owner ruling): the page opens in a read-only window; Measure, Preview, Apply,
+        # Continue and Undo ask whether to switch this window to writing first.
+        self._write_blocked = write_blocked
         self._session_factory = session_factory
         self._list_prefix = "mood" if mood else "tempo-key"
         self._title = words.HOME_MOOD() if mood else words.AUDIO_TEMPO_TITLE()
         self._operation_prefix = "library.mood." if mood else "library.tempo_key."
         self._batch = self._operation_prefix + "batch."
         self._blocked_reason = ADDON_REQUIRED if mood and not mood_addon_available() else ""
+        # 0.9.8: tempo and key measure only with the audio-analysis add-on; without it Count
+        # and Measure say why (they were on, and the measurement was refused). Measured
+        # suggestions can still be previewed and written.
+        self._analysis_reason = self._analysis_missing()
+        # 0.9.8: a preview opened from Review (its "Preview mood tag…") goes back to Review;
+        # Back showed an empty results step, or an older run's results.
+        self._from_review = False
         self.setObjectName("moodPage" if mood else "tempoKeyPage")
         self.setAccessibleName(self._title)
         self._service_factory = service_factory
@@ -493,7 +516,15 @@ class TempoKeyPage(QWidget):
             cancel=self.cancel_button,
             send_cancel=self._send_cancel,
         )
-        self._show_step(_SCOPE, self._blocked_reason or words.AUDIO_LEVEL_CHOOSE_SCOPE())
+        self._show_step(_SCOPE, self._scope_text())
+
+    def _analysis_missing(self) -> str:
+        if self._mood or addon_available("audio-analysis"):
+            return ""
+        return words.AUDIO_TEMPO_ADDON_NEEDED()
+
+    def _scope_text(self) -> str:
+        return self._blocked_reason or self._analysis_reason or words.AUDIO_LEVEL_CHOOSE_SCOPE()
 
     def _new_page(self) -> QVBoxLayout:
         page = QWidget()
@@ -722,6 +753,8 @@ class TempoKeyPage(QWidget):
             return
         if self._mood:
             self._blocked_reason = "" if mood_addon_available() else ADDON_REQUIRED
+        self._analysis_reason = self._analysis_missing()
+        self._from_review = False
         paths = tuple(selected)
         if self._runner.phase == "plan":
             self._runner.replace_when_idle(
@@ -766,8 +799,14 @@ class TempoKeyPage(QWidget):
         self._pending_remainder = frozenset()
         self._pilot_remainder = frozenset()
         self.pilot_first.setChecked(getattr(settings, "tools_write_pilot_first", True))
-        self._show_step(_SCOPE, self._blocked_reason or words.AUDIO_LEVEL_CHOOSE_SCOPE())
-        if paths and audit_on_open and not self._blocked_reason and not self._runner.busy:
+        self._show_step(_SCOPE, self._scope_text())
+        if (
+            paths
+            and audit_on_open
+            and not self._blocked_reason
+            and not self._analysis_reason
+            and not self._runner.busy
+        ):
             self._count()
 
     def _update_scope(self) -> None:
@@ -832,9 +871,33 @@ class TempoKeyPage(QWidget):
             (self._run.get("controls") or {}).get("resume", state in _RESUMABLE)
         )
 
+    def _refused(
+        self,
+        step: str,
+        retry: Callable[[], None],
+        targets: Callable[[], object],
+        button: QPushButton,
+    ) -> bool:
+        """0.9.8 (owner ruling): a click that writes, refused while this window may not write
+        (it says why and, read-only, asks whether to switch; the click then starts again on
+        what it was made on). ``step``: measure, preview, write or undo, named per tool."""
+
+        blocked = self._write_blocked
+        action = _ACTIONS[step][1 if self._mood else 0]
+        return blocked is not None and blocked(
+            action, SameClick(retry, targets, button.text().replace("&", ""))
+        )
+
     def _measure_or_review(self) -> None:
         if self._run.get("status") == "completed":
             self._load_results(0)
+            return
+        if self._refused(
+            "measure",
+            self._measure_or_review,
+            lambda: (dict(self._request), self._run),
+            self.measure_button,
+        ):
             return
         paused_run_id = ""
         if self._can_continue_measurement():
@@ -887,6 +950,11 @@ class TempoKeyPage(QWidget):
         self._run_action(lambda service, run_id: service.cancel_operation_run(run_id))
 
     def _continue(self) -> None:
+        if self._refused(
+            "measure", self._continue, lambda: self._run.get("run_id"), self.continue_button
+        ):
+            return
+
         def resume(service: ToolService, run_id: str) -> _Document:
             if not isinstance(service, ToolServerService):
                 service.operation_runs.background = True
@@ -963,6 +1031,13 @@ class TempoKeyPage(QWidget):
     def _preview_choices(self) -> None:
         if self._runner.busy or self.pages.currentIndex() != _REVIEW:
             return
+        if self._refused(
+            "preview",
+            self._preview_choices,
+            lambda: (tuple(self._checked), self._selected_result().get("path")),
+            self.preview_button,
+        ):
+            return
         if self._mood or not self._checked:
             self._preview_track()
             return
@@ -1001,7 +1076,15 @@ class TempoKeyPage(QWidget):
         if self._runner.busy or self.writing or self._run.get("status") in _ACTIVE | _RESUMABLE:
             self.status.setText(words.AUDIO_TEMPO_FINISH_MOOD())
             return
+        if self._refused(
+            "preview",
+            lambda: self.open_recorded_mood_preview(path, sha256),
+            lambda: (path, sha256),
+            self.preview_button,
+        ):
+            return
         self._preview = {}
+        self._from_review = True
         self.status.setText(words.AUDIO_TEMPO_MOOD_PREVIEW())
         self._operation(
             "preview",
@@ -1034,6 +1117,8 @@ class TempoKeyPage(QWidget):
             return
         if not preview.get("confirmation_id"):
             self.status.setText(words.AUDIO_TEMPO_PREVIEW_FIRST())
+            return
+        if self._refused("write", self._apply, lambda: self._preview, self.apply_button):
             return
         if "items" in preview:
             self._apply_batch(preview)
@@ -1121,6 +1206,8 @@ class TempoKeyPage(QWidget):
             return
         if not receipt.get("operation_id") or receipt.get("status") == "undone":
             self.status.setText(words.AUDIO_TEMPO_SELECT())
+            return
+        if self._refused("undo", self._undo, self._selected_receipt, self.undo_button):
             return
         confirmed = self._confirm(
             self,
@@ -1453,13 +1540,14 @@ class TempoKeyPage(QWidget):
             if self._run.get("status") in _ACTIVE:
                 self.back_requested.emit()
             else:
-                self._show_step(
-                    _SCOPE,
-                    self._blocked_reason or words.AUDIO_LEVEL_CHOOSE_SCOPE(),
-                )
+                self._show_step(_SCOPE, self._scope_text())
         elif step == _REVIEW:
             self._show_step(_MEASURE, words.AUDIO_TEMPO_MEASURED())
         elif step == _APPLY and self.writing:
+            self.back_requested.emit()
+        elif self._from_review:
+            self._from_review = False
+            self._preview = {}
             self.back_requested.emit()
         else:
             self._return_to_review()
@@ -1503,7 +1591,11 @@ class TempoKeyPage(QWidget):
         cast(QWidget, self.pages.currentWidget()).setEnabled(not busy)
         self.back_button.setEnabled(not busy or phase == "plan")
         self.count_button.setVisible(screen == _SCOPE)
-        self.count_button.setEnabled(not busy and not self._blocked_reason)
+        set_action_blocker(
+            self.count_button,
+            self._analysis_reason,
+            enabled=not busy and not self._blocked_reason,
+        )
         self.latest_button.setVisible(screen == _SCOPE)
         self.latest_button.setEnabled(not busy)
         self.measure_button.setVisible(screen == _MEASURE)
@@ -1542,8 +1634,10 @@ class TempoKeyPage(QWidget):
         )
         self.measure_button.setText(text)
         self.measure_button.setAccessibleName(text)
-        self.measure_button.setEnabled(
-            not busy
+        set_action_blocker(
+            self.measure_button,
+            "" if completed else self._analysis_reason,
+            enabled=not busy
             and (
                 completed
                 or bool(
@@ -1553,7 +1647,7 @@ class TempoKeyPage(QWidget):
                     and state not in _ACTIVE | _RESUMABLE
                 )
                 or ((can_continue or restart) and not self._blocked_reason)
-            )
+            ),
         )
         controls = self._run.get("controls") or {}
         control = self._run.get("control")
@@ -1567,6 +1661,7 @@ class TempoKeyPage(QWidget):
         self.continue_button.setEnabled(
             not busy
             and not self._blocked_reason
+            and not self._analysis_reason
             and bool(controls.get("resume", state in _RESUMABLE))
         )
         self.results_pager.set_state(

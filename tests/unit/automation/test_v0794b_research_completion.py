@@ -17,6 +17,7 @@ import asyncio
 import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from http.client import IncompleteRead
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,7 @@ import beatneat.automation.service as automation_module
 from beatneat.application.deep_research_service import DEEP_RESEARCH_RESOLVER_VERSION
 from beatneat.application.identification_service import (
     IDENTIFICATION_RESOLVER_VERSION,
+    CurrentFingerprintRequired,
     IdentificationOutcome,
 )
 from beatneat.application.release_policy import FINGERPRINT_REFRESH_NOTE
@@ -289,6 +291,26 @@ def test_the_deferral_reasons(outcome: dict[str, Any], reason: str | None) -> No
     assert deferral_reason(outcome) == reason
 
 
+def test_current_outcome_kind_takes_priority_over_display_text() -> None:
+    outcome = {"disposition": "unresolved", "candidate_count": 0, "summary": "Try later."}
+    assert deferral_reason({**outcome, "summary_kind": "provider_unavailable"}) == (
+        "provider_unavailable"
+    )
+    assert research_completion.needs_fingerprint_refresh(
+        {**outcome, "summary_kind": "fingerprint_refresh"}
+    )
+    quoted = {
+        **outcome,
+        "summary_kind": "answer",
+        "summary": _UNAVAILABLE + FINGERPRINT_REFRESH_NOTE,
+    }
+    assert deferral_reason(quoted) is None
+    assert not research_completion.needs_fingerprint_refresh(quoted)
+    failed = {"disposition": "failed", "summary": "Interrupted."}
+    assert deferral_reason({**failed, "summary_kind": "network_failure"}) == "network_failure"
+    assert deferral_reason({**failed, "summary_kind": "stale_fingerprint"}) == "stale_fingerprint"
+
+
 # ---- the completion pass -----------------------------------------------------------------------
 
 
@@ -371,9 +393,7 @@ def test_a_network_failure_is_retried(
     service: AutomationService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     deferred = _add(service, tmp_path / "media", "a")
-    # An unexpected error's reason names its exception type (http.client.IncompleteRead).
-    incomplete = type("IncompleteRead", (Exception,), {})
-    _install(monkeypatch, {"a.mp3": [incomplete("512 bytes read, 1024 more expected"), _FOUND]})
+    _install(monkeypatch, {"a.mp3": [IncompleteRead(b"x" * 512, 1024), _FOUND]})
 
     result = service.identify([deferred], deep=True)
 
@@ -395,7 +415,7 @@ def test_a_stale_fingerprint_is_refreshed_then_researched(
     def needs_fingerprint(path: Path) -> Any:
         record = _record(service, path)
         if record.current_fingerprint_id is None:
-            return ValueError(_FINGERPRINT_REQUIRED)
+            return CurrentFingerprintRequired("Fingerprint needed.")
         return _FOUND
 
     _research, _clock, adapter = _install(
@@ -433,7 +453,7 @@ def test_a_fingerprint_that_cannot_be_generated_stays_deferred(
 
     research, _clock, _adapter = _install(
         monkeypatch,
-        {"b.mp3": [ValueError(_FINGERPRINT_REQUIRED)]},
+        {"b.mp3": [CurrentFingerprintRequired("Fingerprint needed.")]},
         adapter=Unavailable(),
     )
 

@@ -30,7 +30,7 @@
     }
   },
   "docs/user-guide/review-and-apply.md": {
-    "words": 27035,
+    "words": 28216,
     "sections": {
       "review.intro": "7a7cd24f2b94d7c88a50b438e90ea2ac5670d0544ee0eb065045b8cb3874bdee",
       "review.reading-a-proposal": "3945e284f66c6d3e97c8f7a5ac5e20fdc1d072eb9074eeb4dfcfac74639987fa",
@@ -49,17 +49,22 @@
       "review.reviewer-decisions": "1284da066c7d380f55ab30fe863d9f300ebdf867ab227d2392cd95fbf3d4b353",
       "review.what-apply-writes": "4795b63580adf441d59148fdce7f662688b09e038cfced66850c1eaef8bcd0ab",
       "review.separate-song-artists": "c202d83b45f2db6c405d9da031b0eb1a51e3f7621fcef103a81c718f2c0e383f",
+      "review.artist-alphabet": "df87aee5d0a32b25fd1d906b3073fbcae0fd19125fb8d03fc0a39bf534d5de26",
+      "review.artist-alphabet-look-up": "1034701f9421f45cb2f0767c81a347a197714d73f92327b03347dc5e1413c36c",
+      "review.artist-alphabet-change": "7d97384d1ada9e4c578bc9ae8b83c684068923bc8d274521444acc4ddf2dd308",
+      "review.artist-alphabet-follows": "72aa4f60f145cc5b1b50e18b234c1760e38278a3b255005e8320716452fd6e4c",
       "review.fill-missing-conductor": "92f6b494c1faf84bf5bbf32e9f714902422a9ac27b05ea2d3bbb4d9c0cb2e3e6",
+      "review.fill-missing-orchestra-and-soloists": "6ac107c8ac424a6ba55b78cb19940dae1ff569674c772ff50b57b64e8187ee7f",
       "review.classical-works-and-movements": "0e04131b337e5a69e648c039867c76cdf2e7baab3212f825a870fb339f758fa2",
       "review.applying-many-files-at-once": "8c953b24a41c3e90ae39173acad97a010cd204db2c63a393ec12a2811ff5d13e",
-      "review.damaged-files-at-apply": "8c676593a61f0ddda44dd501332dc7f2f40492bceae5781c613cf407f9ed0971",
+      "review.damaged-files-at-apply": "c099ff16855605fd792158fb3de064ce945e4ed059ed60b661ded711bda98b88",
       "review.artist-images": "82ac40e6033b1468c16104c3f3662088b9c2999eca3286c2ae7abe0d48650455",
       "review.embedding-artwork": "46124314e6695b4dcd9717678f0f74024dfecb50a07499f7a5f7191efe228fe0",
-      "review.write-a-cover": "93474f49e08f7eb14931c3220adf09e418f6f40a576f2857f56269a9949007f8",
+      "review.write-a-cover": "b37d6c14d00b640661fc2eb9f88166ad5589e5b32e9765c1c427a16fc090d2c1",
       "review.copy-local-lyrics": "bc2280018c50ed10ecd0f63fb6e5764563db19a79b509c04415a717179371b66",
       "review.look-up-lyrics": "787b5d381e36b76c0b4f8fd04e3d9d76dc3c01f6820ff3969639a77f9d667482",
       "review.look-up-an-album-or-the-library": "c82f423de6d4ba1a7facaadd9f3abc765705c38bf3c30c39794917622830f1b9",
-      "review.renaming-files-and-the-naming-patterns": "f150160919339457451529df491739d53d6a6f112f95ae75291476dbea0c3af3",
+      "review.renaming-files-and-the-naming-patterns": "3f8d149b8d1f77212ae509a818d446928c597f02dc9e56104e911ea2d4f28918",
       "review.your-own-pattern": "987c4f86cfcdddd3b041ac1386858ff9936e6f22707ee098049ad60863b59645",
       "review.one-album-one-folder": "261aabaa62d702927e59763e001e3428fc572508c5231c43c5a9df06dc87ad56",
       "review.scans-logs-and-playlists": "998ad2436b1a44f730d3c78e8a72f2189c4cf3e7b26e928e3d4d97bde06fc993",
@@ -77,9 +82,9 @@
     }
   },
   "docs/user-guide/activity-undo-and-recovery.md": {
-    "words": 8282,
+    "words": 8305,
     "sections": {
-      "recovery.intro": "fc4a44e31f2afb793abf5900c4be381f978286d57b18774e1f0017f82df02d0b",
+      "recovery.intro": "b2fa4498a0452d5b3b215c01a0d47708d5a4d97432a7bc9f3f0404f30297d149",
       "recovery.when-a-drive-is-unavailable": "24e73a237aff84b1097cf70705092ee9fe962f55acd86b6a07d94dff95f92b08",
       "recovery.check-earlier-failures": "6fc03acc2bb335ff45bc744e9f70f26e12b94937f322fe2c2b2a0625b981f97e",
       "recovery.settle-a-folder-file": "d96355e1e6ab903d33b9a55821952a113f215b11da954f8b427fd54ddf7d3e90",

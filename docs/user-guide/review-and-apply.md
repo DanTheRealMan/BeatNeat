@@ -1140,6 +1140,78 @@ guest or a name’s spelling changes. Apply can remove the old list if it matche
 credit you applied earlier. It keeps version 2.3 and adds no new list. Undo restores
 the old one.
 
+## Artist names in your own alphabet
+<!-- help:review.artist-alphabet -->
+
+Some artists in your library may be written in an alphabet you do not read, such as
+“Тихий Лис”. BeatNeat can write them in yours instead, such as “Tikhiy Lis”. It starts off.
+
+Turn on **Settings > Tags and names > Artist names > Advanced > Artist names in your
+alphabet**. Then set two lists under it:
+
+- **Language of the names**: language codes, your first choice first. The default is
+  `en`, English.
+- **Alphabets you read**: a name written only in these never changes. The default is Latin.
+
+The new name is the artist's main MusicBrainz name in your language, and nothing else.
+BeatNeat never makes up a name or reads one from the sort name. If an artist has no such
+name, it keeps its original name. Artist names lists it with a link to its MusicBrainz
+page, where anyone can add one.
+
+### Look up the names
+<!-- help:review.artist-alphabet-look-up -->
+
+Open **Tools > Tags and names > Artist names**. Choose **More > Look up names in your
+alphabet…**. BeatNeat counts the artists it needs to ask MusicBrainz about and asks you
+first. It sends one request per artist and saves each answer, so the next look-up is
+quick. No file changes yet. Online lookups must be on.
+
+BeatNeat looks up an artist only when your library ties its name to one MusicBrainz
+artist. If two artists share the name, the name stays as it is.
+
+A saved name stays in use after its cache days. The next look-up refreshes it, also for
+artists you already converted.
+
+### Change the names
+<!-- help:review.artist-alphabet-change -->
+
+Audit again and choose the filter **Written in another alphabet**. Each row shows the
+original name, the new one and where it came from. Preview and Apply change the Artist
+and Album Artist tags of every song by that artist at once. When your file and folder
+names follow a pattern, Apply also moves the files and folders to the new name. It doesn't
+update local playlists: the preview names any playlist whose lines will stop working, as
+the last playlist check found them.
+Undo puts the original names back. If you moved the songs since, for example with Rename,
+undo that Rename first.
+
+A name stays as it is when another artist in your library may already use the new name.
+The row says why and lists the songs that keep it. Right-click the row to open them. This
+happens when research or Plex ties that name to another artist, or when nothing proves the
+songs with that name are the same artist. It is checked again each time, so songs of
+another artist that arrive later under the new name stop further changes.
+
+The original name stays in History, in the backup for Undo and in the MusicBrainz artist
+IDs. No extra tag is written.
+
+### What else follows the setting
+<!-- help:review.artist-alphabet-follows -->
+
+- Approvals write the new name, also for a featured guest, such as “Tikhiy Lis feat. Belaya
+  Sova”. Only the proposal's own MusicBrainz artist is converted.
+- Full Auto writes the new name only in songs it changes anyway. It never changes a
+  song for this setting alone. The album artist follows the artist, so a song never mixes
+  two alphabets.
+- Your own choice of a spelling and the band's preferred spellings come first.
+- Plex's spelling of an artist comes after the setting. Plex may still show its own name
+  for a matched artist. BeatNeat treats that as the same artist and changes nothing in
+  Plex for it.
+- A song with a separate list of artists in another alphabet keeps its names, so the list
+  and the Artist tag agree.
+
+Turn the setting off and new approvals keep the original alphabet. Artist names then
+offers the original names back, only for the songs BeatNeat changed that still carry the
+new name. Other songs with that name are left alone. Nothing changes until you apply them.
+
 ## Fill missing conductor
 <!-- help:review.fill-missing-conductor -->
 
@@ -1183,6 +1255,56 @@ stays empty.
 
 This works with MP3, MP2, FLAC, Ogg Vorbis, Opus, M4A and MP4. Whether you can search
 by conductor depends on your player. Full Auto never adds a conductor.
+
+## Fill missing orchestra and soloists
+<!-- help:review.fill-missing-orchestra-and-soloists -->
+
+A recording can also name its orchestra and its soloists. Turn on **Fill missing orchestra**
+or **Fill missing soloists** beside **Fill missing conductor** in
+**Settings > Tags and names > Composers and classical > Advanced**. Both start off. Each
+works on its own.
+
+They follow the conductor’s rules:
+
+- Only a recording you approved yourself can add them in Apply. For finished songs, use
+  [Fill in Library](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists).
+- Fill uses a Full Auto approval only when the fingerprint or the release position proves
+  the recording. **Only songs I approved myself** leaves those songs out.
+- Values the file already has stay. Full Auto leaves these fields alone.
+- **Research conductors** looks up the orchestra and the soloists at the same time.
+  Apply and Fill make no new lookups.
+- Each write has the usual preview, confirmation, verified backup and Undo.
+
+**Orchestra.** BeatNeat uses the performing orchestra on the approved recording, or an
+ensemble that MusicBrainz lists as an orchestra. Two orchestras, a partial performance,
+a medley or a guest orchestra need Review.
+
+**Soloists.** Each person credited with an instrument or a voice is added as, for
+example, “Ana Vale (violin)” or “Ben Ode (soprano vocals)”. Choirs, bands and other
+groups are left out. More than 32 soloists need Review.
+
+Only classical recordings get soloists. The saved research must name a conductor or an
+orchestra for the recording, or link it to a work by a classical composer. BeatNeat knows
+the common ones; add others in **More composers**. A pop or rock song keeps its
+musician credits out of these tags.
+
+Where BeatNeat writes them:
+
+| Format | Orchestra | Soloists |
+|---|---|---|
+| MP3 and MP2, ID3v2.4 | `TXXX:ORCHESTRA` | `TMCL` (musician credits) |
+| MP3 and MP2, ID3v2.3 | `TXXX:ORCHESTRA` | Not added |
+| FLAC, Ogg Vorbis, Opus | `ORCHESTRA` | One `PERFORMER` value per soloist |
+| M4A and MP4 | `----:com.apple.iTunes:ORCHESTRA` | `----:com.apple.iTunes:PERFORMER` |
+
+Soloists follow MusicBrainz Picard’s performer credits. ID3v2.3 has no musician-credits
+field. Its involved-people list mixes musicians with engineers and producers, so those
+files keep their tags as they are. Later writes keep ID3v2.4 for a file that has
+musician credits. A credit in another field, such as `ENSEMBLE`, `TXXX:SOLOISTS`,
+`PERFORMER (orchestra)` or `APEv2`, stays in place, and the preview names the field.
+
+Players differ in what they show. BeatNeat has not tested yet which of Plex, Jellyfin,
+Emby, Navidrome or Kodi show these credits or let you search by them.
 
 ## Classical works and movements
 <!-- help:review.classical-works-and-movements -->
@@ -1250,7 +1372,7 @@ What each repair fixes:
 |---|---|---|
 | The last MP3 frame is cut short | **Repair final frames** | Only the partial last frame (at most about 26 ms that no player can decode); every complete frame and tag stays. |
 | A wrong playing-time header in an MP3 | **Repair duration header** | A correct header; every audio frame stays and the decoded audio is proven identical. |
-| A FLAC file whose frames or metadata blocks fail their checks | **FLAC repair** | The metadata chain is fixed, or the audio is encoded again with the same samples. At Apply, only when no sample is lost. |
+| A FLAC file whose frames or metadata blocks fail their checks | **FLAC repair** | The metadata chain is fixed, or the audio is encoded again with the same samples. At Apply, only when no sample is lost and the audio matches the checksum stored in the file. |
 | An MP4 whose container size still counts a video track that was taken out (a note, not damage: every audio sample is present, but the MP4 writer refuses the file) | **MP4 container repair** | Only that size field; every sample, tag and cover stays, and the decoded audio is proven identical. |
 
 **A verdict from an older audit is checked again.** When a file's saved verdict comes from an
@@ -1299,6 +1421,9 @@ Layer II under .mp3** decides what Apply does with such a file:
   ffmpeg for the duration header, FLAC and MP4 container repairs;
 - the FLAC repair would lose samples the decoder already drops (run it yourself from Tools if that
   loss is acceptable);
+- the audio of a FLAC file that needs encoding again doesn't match the checksum stored in it, or
+  the file has none, so some of it may already be damaged (listen to it first, then run the repair
+  yourself from Tools);
 - the repair fails, or the audit still finds damage after it. Every repair made for the file is put
   back first.
 
@@ -1426,12 +1551,14 @@ starting workspace. You can review up to 500 tracks at a time.
    image address, a saved picture or a search result. **Find a Representative Image** can look for
    a [stand-in](identification-and-research.md#representative-covers-0786). Each album waits for a
    choice. You can also use one selected cover for every album in the current review.
+   **Cancel** closes the source window, also during a search. While **More options** is folded,
+   its button says when **Keep the full-size Folder image** is on.
 3. **Preview.** Exact matches and tracks protected by the Cover policy are left unticked. A larger
    current cover stays unticked by default. Tick its row when you want to review replacing it.
    Check the selected and embedded sizes and the filenames of any new album images. The folder image
    checkbox starts from **Settings > Covers and art**.
    **Update the poster in Plex** appears when Plex is set up.
-4. **Apply.** **Write…** opens one confirmation for the checked tracks and their album images.
+4. **Apply.** **Write covers…** opens one confirmation for the checked tracks and their album images.
    Each file is backed up and verified. **Pause** and **Cancel** wait for the current group.
    **Continue** reuses the same plans while the service is open.
 5. **Undo.** The confirmation shows which files you can restore here or in Activity. **Full file
@@ -1603,9 +1730,11 @@ path and filename (tags/artwork only)**:
    A name Windows would change or refuse holds the whole album, even with copies.
    If albums would spell one folder two ways, the preview shows both spellings and
    holds all the albums involved. Correct the names and preview again.
-   If a playlist names songs moving in several albums, **Warnings** lists the
-   albums under that playlist. Rename them together in a single selection of up
-   to 256 songs. Larger groups stay where they are.
+   A playlist that names songs of several albums changes album by album. Each album
+   changes only its own lines in it. **Playlists** lists each album's lines.
+   Each album keeps its own backup of the whole playlist, so a playlist shared by
+   many albums needs that much more recovery space. The space check counts it.
+   An album that more than 64 playlists name stays where it is.
    When albums share a folder, the picture stays while songs still need it.
    Check that it is the right cover for the last album to leave.
    Without reading songs in full, the preview shows how much data one pass would read
@@ -1622,7 +1751,12 @@ path and filename (tags/artwork only)**:
    Once BeatNeat confirms cancellation, restarting cannot bring that run back.
    After a break the preview starts over, but a confirmed Rename continues album by
    album and updates the time left as each album finishes.
-   In **Activity**, choose **Undo this album** for a completed album.
+   In **Activity**, choose **Undo this album** for a completed album. In a playlist
+   other albums share, Undo puts back only this album's lines. If the playlist changed
+   in another way since, Undo refuses and changes nothing. That includes a later
+   Rename that changed another line: undo that Rename first.
+   If a playlist changes after the preview, the albums it names stay where they are.
+   Preview again to move them.
    Check **Home** or **Activity** for moves that need
    [your attention](activity-undo-and-recovery.md#recovery-attention).
    If Navidrome is connected, BeatNeat requests a scan of both folders after a move or Undo.

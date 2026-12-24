@@ -1921,3 +1921,16 @@
 2236 other recipe.editor.unsaved_preview
 2237 other sync_dialog.keep_gone
 2238 other sync_dialog.reopen_gone
+2239 risk library.copy_details.partly
+2240 risk library.copy_details.intro
+2241 other library.paste_list.confirm
+2242 other library.paste_list.summary
+2243 other library.paste_list.undo
+2244 other library.paste_list.differs
+2245 other library.copy_details.confirm
+2246 other library.copy_details.skipped
+2247 other library.copy_details.undo
+2248 other library.copy_details.cover_partly
+2249 risk changed_files.no_undo
+2250 risk tools.covers.folder.summary_some
+2251 other tools.audio.repair.undo_here

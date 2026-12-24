@@ -200,8 +200,9 @@ def test_plan_confirm_pause_continue_and_finish(
     dialog.repair_button.click()
     qtbot.waitUntil(lambda: service.batches.is_set(), timeout=10_000)
     (spec,) = seen
-    assert spec.title == "Repair the genres of 1 tracks"
-    assert spec.confirm_label == "Repair 1 genres"
+    # 0.9.8: one track (it read "1 tracks"); the button counts tracks (it read "1 genres").
+    assert spec.title == "Repair the genres of 1 track"
+    assert spec.confirm_label == "Repair the genres of 1 track"
     assert spec.rows[0].after == "Rock" and spec.rows[0].before == "BadMusic"
     assert isinstance(spec, write_confirmation.WriteConfirmationSpec)
     # 0.8.22: the shared controls act on the repair's job. 0.8.61: Pause, Continue and

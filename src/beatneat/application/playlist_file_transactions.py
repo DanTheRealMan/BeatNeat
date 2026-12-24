@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 
 from beatneat import platform_paths
@@ -28,6 +29,11 @@ from beatneat.application.plex_nfo_planning import NfoFileSnapshot, read_sidecar
 from beatneat.application.plex_nfo_transactions import _discard_exact_stage, _retire, _write_new
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.domain.path_limits import bounded_operation_name
+from beatneat.domain.playlist_files import (
+    PlaylistEntryChange,
+    PlaylistFormatError,
+    replace_playlist_lines,
+)
 
 _FILE_ERRORS = (CompanionFileError, FilenameRenameError, MetadataMutationError, OSError, ValueError)
 PLAYLIST_SWAP_EVIDENCE = "playlist_swaps"
@@ -108,6 +114,15 @@ class PlaylistSwap:
         original = _content(self.edit.original)
         updated = self.edit.updated_size, self.edit.updated_sha256
         before, after = (updated, original) if undo else (original, updated)
+        if undo and self.edit.shared and _content(self.before) != updated:
+            # 0.9.8: an Undo that puts back only its own lines of a playlist that other albums
+            # of the same whole-library Rename changed since: it stages the playlist as it is
+            # with those lines put back, which changes its size exactly as the Rename did.
+            # Recovery checks the staged bytes before it publishes them.
+            before = _content(self.before)
+            after = before[0] - (updated[0] - original[0]), _content(self.staged)[1]
+            if after[1] == before[1]:
+                raise ValueError("The exact staged playlist evidence is not bound to its plan.")
         if (
             self.before.identity.path != self.edit.path
             or (not undo and self.before != self.edit.original)
@@ -253,11 +268,18 @@ def prepare_playlist_swaps(
     operation_id: str,
     *,
     undo: bool,
+    shared_lines: Callable[[PlaylistEdit], Collection[PlaylistEntryChange]] = lambda _: (),
 ) -> tuple[PlaylistSwap, ...]:
+    """``shared_lines`` (0.9.8): for an Undo, the other albums' lines in a shared playlist
+    (:func:`undo_shared_playlist`)."""
     prepared: list[PlaylistSwap] = []
     try:
         for edit in edits:
             backup = playlist_backup(recovery, edit)
+            if undo and edit.shared:
+                others = partial(shared_lines, edit)
+                prepared.append(_prepare_shared_undo(edit, operation_id, backup, others))
+                continue
             data = (
                 require_playlist_backup(edit, backup)
                 if undo
@@ -348,6 +370,107 @@ def prepare_playlist_swap(
     swap = PlaylistSwap(edit, before, staged, rollback)
     swap.require_bound(operation_id, undo=undo)
     return swap
+
+
+def undo_shared_playlist(
+    edit: PlaylistEdit, backup: Path, others: Callable[[], Collection[PlaylistEntryChange]]
+) -> tuple[NfoFileSnapshot, bytes, bytes] | None:
+    """0.9.8: how the Undo of a Rename changes a playlist it shares with other albums of a
+    whole-library Rename (``edit.shared``).
+
+    None: the playlist is still exactly as the Rename left it, and the Undo restores the
+    verified backup as usual. Otherwise the playlist as it is now, its bytes, and those bytes
+    with only this Rename's lines put back. ``others`` gives the lines of the other albums of
+    that whole-library Rename (:meth:`FilenameRenameEventStore.shared_playlist_lines`), read
+    only when the playlist differs: each may have its old or its new text. With them back at
+    their old text, both the playlist and the backup must be the playlist that Rename's
+    preview read (``edit.shared_base``); anything else refuses."""
+
+    changed = "Undo refused because an updated playlist has changed."
+    try:
+        current, data = read_sidecar_file(edit.path, maximum_bytes=MAX_PLAYLIST_BYTES)
+    except _FILE_ERRORS as exc:
+        raise CompanionFileError(changed) from exc
+    if _content(current) == (edit.updated_size, edit.updated_sha256):
+        return None
+    if edit.shared_base is None:
+        raise CompanionFileError(changed)
+    own = {entry.line for entry in edit.entries}
+    texts: dict[int, tuple[set[str], str]] = {}
+    for entry in others():
+        allowed, before = texts.setdefault(entry.line, (set(), entry.before))
+        if entry.line in own or before != entry.before:
+            raise CompanionFileError(changed)
+        allowed.update((entry.before, entry.after or ""))
+    lines = {line: (allowed, before) for line, (allowed, before) in texts.items()}
+    backup_data = require_playlist_backup(edit, backup)
+    try:
+        restored = replace_playlist_lines(
+            edit.path,
+            data,
+            {entry.line: ((entry.after or "",), entry.before) for entry in edit.entries},
+        )
+        for version in (restored, backup_data):
+            if _bytes_identity(replace_playlist_lines(edit.path, version, lines)) != (
+                edit.shared_base
+            ):
+                raise CompanionFileError(changed)
+    except PlaylistFormatError as exc:
+        raise CompanionFileError(changed) from exc
+    return current, data, restored
+
+
+def _prepare_shared_undo(
+    edit: PlaylistEdit,
+    operation_id: str,
+    backup: Path,
+    others: Callable[[], Collection[PlaylistEntryChange]],
+) -> PlaylistSwap:
+    """0.9.8: stage the Undo of a shared playlist's lines. The playlist stays unchanged."""
+
+    restore = undo_shared_playlist(edit, backup, others)
+    if restore is None:
+        data = require_playlist_backup(edit, backup)
+        return prepare_playlist_swap(edit, operation_id, data=data, backup=backup, undo=True)
+    current, data, restored = restore
+    staged: NfoFileSnapshot | None = None
+    rollback: NfoFileSnapshot | None = None
+    try:
+        staged = _write_new(playlist_stage(edit, operation_id, "next"), restored)
+        rollback = _write_new(playlist_stage(edit, operation_id, "prior"), data)
+        swap = PlaylistSwap(edit, current, staged, rollback)
+        swap.require_bound(operation_id, undo=True)
+    except _FILE_ERRORS:
+        for made in (rollback, staged):
+            if made is not None:
+                _discard_exact_stage(made, operation_id)
+        raise
+    return swap
+
+
+def require_shared_undo_stage(swap: PlaylistSwap) -> None:
+    """0.9.8: before an interrupted Undo publishes a playlist in which it puts back only its own
+    lines: the staged bytes must be the playlist it replaces (its rollback copy) with exactly
+    those lines put back."""
+
+    edit = swap.edit
+    if not edit.shared or _content(swap.before) == (edit.updated_size, edit.updated_sha256):
+        return
+    if _current(edit.path) == _at(swap.staged, edit.path):
+        return
+    changed = CompanionFileError("A playlist changed during filename recovery.")
+    try:
+        rollback = swap.rollback.identity
+        snapshot, data = read_sidecar_file(rollback.path, maximum_bytes=rollback.size_bytes)
+        expected = replace_playlist_lines(
+            edit.path,
+            data,
+            {entry.line: ((entry.after or "",), entry.before) for entry in edit.entries},
+        )
+    except _FILE_ERRORS as exc:
+        raise changed from exc
+    if snapshot != swap.rollback or _bytes_identity(expected) != _content(swap.staged):
+        raise changed
 
 
 def require_playlist_backup(edit: PlaylistEdit, backup: Path) -> bytes:

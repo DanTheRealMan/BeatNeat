@@ -197,6 +197,9 @@ The cache holds normalized, secret-free results.
 - A cache prune (Save after shortening the retention, or `maintenance.cache.prune`) keeps the
   fixed-id entries until they are older than their own retention. Shortening the retention prunes
   older entries after Save.
+- No prune (this one or the database prune, `maintenance.database.prune`) deletes saved
+  MusicBrainz artist aliases (`artist-aliases:v1:`) or the records of artist names in your own
+  alphabet (`artist-alphabet`): they stay in use past their cache days, and a lookup refreshes them.
 - A prune keeps the earlier Plex plays file, its journal and any damaged copies in the cache
   folder. It also keeps Plex facts for Duplicates review, the saved duplicate comparison with
   a paused one's checkpoint and the Cancels it keeps, and paused CSV exports of a saved view.

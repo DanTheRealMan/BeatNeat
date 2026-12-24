@@ -289,6 +289,9 @@ class LibraryActionsController(WindowController):
         summary = self._selection_summary()
         selection_count = summary.count
         self._window.library_workspace.tag_editor_button.setEnabled(selection_count > 0)
+        # 0.9.8: Paste a track list needs one song; Copy album details needs two.
+        self._window.library_workspace.track_list_button.setEnabled(selection_count > 0)
+        self._window.library_workspace.album_details_button.setEnabled(selection_count > 1)
         selected = selection_count > 0
         busy = self._window._has_active_job()
         busy_reason = (

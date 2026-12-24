@@ -463,6 +463,9 @@ def _changes(manifest: MutationManifest) -> list[dict[str, Any]]:
         )
     if values.conductor and values.conductor.value:
         rows.append({"field": "Conductor", "before": None, "after": values.conductor.value})
+    for credit in (values.orchestra, values.soloists):
+        if credit is not None and credit.values:
+            rows.append({"field": credit.label, "before": None, "after": "; ".join(credit.values)})
     if values.song_artists is not None and (artist_changes := values.song_artists.changes()):
         artists = artist_changes["song_artists"]
         rows.append(
@@ -536,6 +539,11 @@ def _project(
         "tags": _changes(manifest),
         **_artist_note(manifest),
         **({"conductor_note": conductor.description} if conductor else {}),
+        **{
+            f"{credit.role}_note": credit.description
+            for credit in (manifest.managed_values.orchestra, manifest.managed_values.soloists)
+            if credit is not None
+        },
         **(
             {
                 "disc_title_note": (

@@ -213,7 +213,15 @@ class ResearchPage(QFrame):
     def _sync_step(self) -> None:
         """Choose what to check, Run while research runs, then Results."""
 
-        step = STEP_RUN if self._active() else STEP_RESULTS if self._has_results else STEP_CHOOSE
+        # 0.9.8: a paused research is still on Run (it showed Results).
+        paused = any(job.can_continue() for job in self._jobs())
+        step = (
+            STEP_RUN
+            if self._active() or paused
+            else STEP_RESULTS
+            if self._has_results
+            else STEP_CHOOSE
+        )
         if step != self.steps.current:
             self.steps.set_current(step)
 

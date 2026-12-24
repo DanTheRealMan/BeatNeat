@@ -87,7 +87,7 @@ def test_sync_form_keeps_scope_and_saved_column_keys(qtbot: QtBot, tmp_path: Pat
     controller = SimpleNamespace(
         owns_tool_job=lambda _: False,
         clear_tool_preview=lambda _: None,
-        preview_tool_scope=lambda *args: compared.append(args),
+        preview_tool_scope=lambda *args, **_options: compared.append(args),
     )
     factory = create_session_factory(create_database(tmp_path / "sync.sqlite3"))
     with using_catalog(load_catalog("es")):

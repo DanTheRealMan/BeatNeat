@@ -107,7 +107,12 @@ _EXPIRES: Final = timedelta(minutes=20)
 _STALE: Final = "Open a new tag preview before applying changes."
 _EMPTY_VALUES = ManagedID3Values(None, None, None, None, None, None, None, None, None, None)
 
-type PreviewSource = Literal["editor", "import", "names", "letters", "local_lyrics"]
+type PreviewSource = Literal[
+    "editor", "import", "names", "letters", "local_lyrics", "track_list", "album_details"
+]
+# 0.9.8: a pasted track list and Copy album details are hand edits too: one refused song refuses
+# the whole preview, as in the tag editor (never a partly written album).
+_WHOLE_SELECTION: Final[frozenset[str]] = frozenset({"editor", "track_list", "album_details"})
 
 
 class TagEditRefusal(ValueError):
@@ -509,7 +514,7 @@ class TagEditorOperations:
         }
         if match_only:
             return {"status": "matched", **preview}
-        if refused and (source == "editor" or not writes):
+        if refused and (source in _WHOLE_SELECTION or not writes):
             return {"status": "refused", **preview}
         if not writes:
             return {"status": "no_changes", **preview}
@@ -920,7 +925,7 @@ class TagEditorOperations:
                     if len(writes) != 1 or not current or current.id != release_approval:
                         raise ValueError("The approved release changed. Preview again.")
                     additions = dict(patch.fields)
-                    if "song_artists" in additions or "conductor" in additions:
+                    if {"song_artists", "conductor", "orchestra", "soloists"} & set(additions):
                         from beatneat.application.release_fill import plan as plan_fill
 
                         checked = plan_fill(
@@ -940,6 +945,15 @@ class TagEditorOperations:
                             or checked.conductor_write != manifest.managed_values.conductor
                         ):
                             raise ValueError("The conductor credit changed. Preview again.")
+                        for role in ("orchestra", "soloists"):
+                            if role in additions and (
+                                not getattr(settings, f"fill_missing_{role}")
+                                or checked.patch != patch
+                                or getattr(checked, f"{role}_write") is None
+                                or getattr(checked, f"{role}_write")
+                                != getattr(manifest.managed_values, role)
+                            ):
+                                raise ValueError("The recording credits changed. Preview again.")
                 elif release_approval is not None:
                     raise ValueError(_STALE)
                 if lyric_file is not None:

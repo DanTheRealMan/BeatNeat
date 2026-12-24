@@ -133,7 +133,8 @@ def test_repair_click_requires_consent_for_the_exact_preview(qtbot: Any) -> None
         qtbot.waitUntil(lambda: not page.busy)
     assert service.runs == [] and len(asked) == 1
     assert asked[0].eyebrow == "Changes JRiver's playlists"
-    assert "nothing changed" in page.message_label.text()
+    # 0.9.8: a button named for its action ("Repair…") is not called Apply when declined.
+    assert page.message_label.text() == "Cancelled · nothing was changed."
     page.apply_button.click()
     qtbot.waitUntil(lambda: not page.busy)
     assert len(asked) == 2 and service.runs == []

@@ -47,6 +47,7 @@ from beatneat.ui.tool_run import (
 )
 from beatneat.ui.tool_server_service import ToolServerService, ToolService
 from beatneat.ui.window_jobs import JobControls
+from beatneat.ui.write_access_question import SameClick, WriteBlocked
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
 
 _PREFIX: Final = "library.leveling."
@@ -268,9 +269,13 @@ class AudioLevelingPage(QWidget):
         *,
         confirm: Callable[[QWidget, WriteConfirmationSpec], bool] = confirm_write,
         session_factory: SessionFactory | None = None,
+        write_blocked: WriteBlocked | None = None,
     ) -> None:
         super().__init__()
         self.setObjectName("audioLevelingPage")
+        # 0.9.8 (owner ruling): the page opens in a read-only window; Measure, Preview, Write,
+        # Continue and Undo ask whether to switch this window to writing first.
+        self._write_blocked = write_blocked
         self.setAccessibleName(words.AUDIO_LEVEL_TITLE())
         self._factory = service_factory
         self._session_factory = session_factory
@@ -285,6 +290,9 @@ class AudioLevelingPage(QWidget):
         self._selected: tuple[Path, ...] = ()
         self._selection_count = 0
         self._request: _Document = {}
+        # 0.9.8: what the measurement in ``_run`` measured; Back to the method keeps it, and
+        # counting the same request again goes on to its preview.
+        self._measured: _Document = {}
         self._preview: _Document = {}
         self._run: _Document = {}
         self._potential = 0
@@ -611,7 +619,8 @@ class AudioLevelingPage(QWidget):
             missing_only=self.missing_only.isChecked(),
             allow_lossy_reencode=method == "reencode" and self.allow_lossy_reencode.isChecked(),
         )
-        self._reset_run()
+        if not (self._run and self._measured == self._request):
+            self._reset_run()
         request = dict(self._request)
         self.status.setText(words.AUDIO_LEVEL_COUNTING())
         self._task(
@@ -619,7 +628,23 @@ class AudioLevelingPage(QWidget):
             lambda service: service.invoke(_PREFIX + "plan", _request_arguments(request)),
         )
 
+    def _refused(
+        self, retry: Callable[[], None], targets: Callable[[], object], button: QPushButton
+    ) -> bool:
+        """0.9.8 (owner ruling): a click that writes, refused while this window may not write
+        (it says why and, read-only, asks whether to switch; the click then starts again on
+        what it was made on)."""
+
+        blocked = self._write_blocked
+        return blocked is not None and blocked(
+            "level audio", SameClick(retry, targets, button.text().replace("&", ""))
+        )
+
     def _measure_or_preview(self) -> None:
+        if self._refused(
+            self._measure_or_preview, lambda: (dict(self._request), self._run), self.next_button
+        ):
+            return
         state = self._run.get("status")
         if state == "completed" and self._run.get("run_id"):
             run_id = self._run["run_id"]
@@ -636,6 +661,7 @@ class AudioLevelingPage(QWidget):
                 self._continue()
             elif choice == "start_over" and isinstance(run_id := self._run.get("run_id"), str):
                 request = dict(self._request)
+                self._measured = dict(request)
                 self.status.setText(words.AUDIO_LEVEL_READING())
                 self._task(
                     "run",
@@ -666,7 +692,7 @@ class AudioLevelingPage(QWidget):
         elif step == _METHOD:
             self._show_step(_SCOPE, words.AUDIO_LEVEL_CHOOSE_SCOPE())
         elif step == _MEASURE:
-            self._reset_run()
+            # 0.9.8: the measurement stays; counting the same choices again goes on to it.
             self._show_step(_METHOD, words.AUDIO_LEVEL_HOW())
         elif step == _PREVIEW:
             self._preview = {}
@@ -691,6 +717,8 @@ class AudioLevelingPage(QWidget):
         ready_count = preview.get("ready_count", 0)
         if self._runner.busy or not confirmation or not ready_count:
             return
+        if self._refused(self._write, lambda: self._preview, self.write_button):
+            return
         rows = preview.get("confirmation_rows", ())
         if not self._confirm(
             self,
@@ -713,6 +741,9 @@ class AudioLevelingPage(QWidget):
         self._submit("execute", {"confirmation_id": confirmation})
 
     def _submit(self, operation: str, arguments: dict[str, object]) -> None:
+        if operation == "measure":
+            self._measured = dict(arguments)
+
         def submit(service: ToolService) -> _Document:
             active = _writable(service) if operation == "execute" else service
             if not isinstance(active, ToolServerService):
@@ -876,6 +907,8 @@ class AudioLevelingPage(QWidget):
         self._change_run(lambda service, run_id: service.cancel_operation_run(run_id))
 
     def _continue(self) -> None:
+        if self._refused(self._continue, lambda: self._run.get("run_id"), self.continue_button):
+            return
         applying = self.pages.currentIndex() == _APPLY
         self._change_run(
             lambda service, run_id: (
@@ -890,6 +923,12 @@ class AudioLevelingPage(QWidget):
             self._runner.busy
             or not 0 <= row < len(receipts)
             or (operation := receipts[row]) is None
+        ):
+            return
+        if self._refused(
+            self._undo,
+            lambda: (self._undo_ids, self.receipts.currentIndex().row()),
+            self.undo_button,
         ):
             return
         confirmed = self._confirm(

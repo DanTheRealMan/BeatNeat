@@ -26,6 +26,7 @@ from beatneat.application.backup_policy import (
     release_after_write,
     requires_review_backup,
 )
+from beatneat.application.classical_credits import credit_preview
 from beatneat.application.conductor import conductor_preview
 from beatneat.application.failure_detail import detail_of
 from beatneat.application.file_projection import FileProjectionService
@@ -73,6 +74,7 @@ from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.db.inventory_scope import scope_expressions
 from beatneat.db.models import FileTransactionEventModel, InventoryRecordModel
 from beatneat.db.repositories import InventoryRepository, ProviderCacheRepository, RootRepository
+from beatneat.domain.classical_credits import CreditPlan
 from beatneat.domain.conductor import ConductorPlan
 from beatneat.domain.library import InventoryFilter
 from beatneat.domain.scope import ScanRoot
@@ -104,8 +106,11 @@ def arguments_for_submit(
     """Freeze only Library IDs and paths, never accepting a caller's patch or saved plan."""
     request = ReleasePreviewRequest.model_validate(values)
     choice = release_fill.options(settings)
-    if request.conductor_only_manual and not choice.get("conductor"):
-        raise ValueError("Turn on Fill missing conductor to choose only your approvals.")
+    credits = any(choice.get(role) for role in ("conductor", "orchestra", "soloists"))
+    if request.conductor_only_manual and not credits:
+        raise ValueError(
+            "Turn on Fill missing conductor, orchestra or soloists to choose only your approvals."
+        )
     selection = uuid4().hex
     now = datetime.now(UTC)
     expires = now + timedelta(days=settings.operation_run_retention_days)
@@ -144,11 +149,7 @@ def arguments_for_submit(
     return {
         "_tag_selection": {"id": selection, "count": count},
         "_release_options": choice,
-        **(
-            {"conductor_only_manual": request.conductor_only_manual}
-            if choice.get("conductor")
-            else {}
-        ),
+        **({"conductor_only_manual": request.conductor_only_manual} if credits else {}),
         "whole_library": request.whole_library,
         "navidrome_write_now": request.navidrome_write_now,
     }
@@ -257,12 +258,12 @@ def plan_chunk(
             session,
             records,
             album_changes=album_changes,
-            exact_values=exact_values if settings.fill_missing_conductor else None,
+            exact_values=exact_values if release_fill.credits_enabled(settings) else None,
         )
         other_fields = release_fill.other_fields_enabled(settings)
         usable: set[str] = set()
         retired: set[str] = set()
-        if settings.fill_missing_conductor:
+        if release_fill.credits_enabled(settings):
             from beatneat.db.conductor_research import retired_recordings
 
             identities = {
@@ -286,6 +287,11 @@ def plan_chunk(
                         conflict = ConductorPlan("conflict")
                         row["conductor"] = conductor_preview(conflict)
                         notes["conductor"] = conflict.reason
+                    for role in ("orchestra", "soloists"):
+                        if getattr(settings, f"fill_missing_{role}"):
+                            changed = CreditPlan(role, "conflict")
+                            row[role] = credit_preview(changed)
+                            notes[role] = changed.reason
                     left.append(
                         {
                             **row,
@@ -317,7 +323,7 @@ def plan_chunk(
                         retired_conductors=retired,
                         exact_values=record.id in exact_values,
                     )
-                    if settings.fill_missing_conductor
+                    if release_fill.credits_enabled(settings)
                     else release_fill.plan(session, settings, record, decision)
                 )
                 row.update(notes=fill.notes, needs_research=fill.needs_research)
@@ -325,6 +331,8 @@ def plan_chunk(
                     row["song_artists"] = song_artist_preview(fill.song_artists)
                 if fill.conductor:
                     row["conductor"] = conductor_preview(fill.conductor)
+                for credit in fill.credits():
+                    row[credit.role] = credit_preview(credit)
                 patch = fill.patch
                 if patch is None or decision is None or seen is None:
                     group = unchanged if fill.status == "unchanged" else left
@@ -349,6 +357,8 @@ def plan_chunk(
                         tag_patch=patch,
                         keep_artist_list_version=keep_artist_list_version(record.path, settings),
                         conductor=fill.conductor_write,
+                        orchestra=fill.orchestra_write,
+                        soloists=fill.soloists_write,
                         song_artists=fill.song_artists
                         if fill.song_artists and fill.song_artists.values
                         else None,
@@ -379,10 +389,11 @@ def plan_chunk(
                     }
                 )
             except (OSError, ValueError, ID3WriteError, MetadataMutationError) as error:
-                if settings.fill_missing_conductor:
+                if release_fill.credits_enabled(settings):
                     # A file refusal after planning must not count as a proposed addition.
-                    row.pop("conductor", None)
-                    row.get("notes", {}).pop("conductor", None)
+                    for role in ("conductor", "orchestra", "soloists"):
+                        row.pop(role, None)
+                        row.get("notes", {}).pop(role, None)
                 left.append(_readable_refusal(row, error))
     return {"writes": writes, "left_out": left, "unchanged": unchanged}
 
@@ -782,6 +793,13 @@ def write_song(
                     or (conductor_preview(conductor) if conductor else None)
                     != item.get("conductor")
                     or checked.conductor_write != manifest.managed_values.conductor
+                    or any(
+                        (credit_preview(plan) if (plan := getattr(checked, role)) else None)
+                        != item.get(role)
+                        or getattr(checked, f"{role}_write")
+                        != getattr(manifest.managed_values, role)
+                        for role in ("orchestra", "soloists")
+                    )
                     or (song_artist_preview(artists) if artists else None)
                     != item.get("song_artists")
                     or (artists if artists and artists.values else None)

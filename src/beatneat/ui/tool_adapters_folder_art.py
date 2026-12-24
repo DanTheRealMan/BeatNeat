@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 from queue import SimpleQueue
@@ -26,7 +26,12 @@ from beatneat.providers.local_artwork import embedded_artwork_url
 from beatneat.ui import review_messages as words
 from beatneat.ui.cover_only_dialog import cover_backup_note
 from beatneat.ui.cover_only_run import wait_for_cover_run
-from beatneat.ui.folder_art_review import FolderPicture, FolderReview, build_folder_review
+from beatneat.ui.folder_art_review import (
+    FolderPicture,
+    FolderReview,
+    ReviewState,
+    build_folder_review,
+)
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_common import entries, mapping, plural
 from beatneat.ui.tool_run import (
@@ -104,8 +109,7 @@ def _match(row: ToolRow, value: str) -> bool:
     review = _review(row)
     if value == "quarantine":
         return bool(review.facts["eligible_for_quarantine"])
-    if value == "approved":
-        return review.decision in {"approved", "kept"}
+    # 0.9.8: Approved lists the approved folders only (it listed "Keeping as is" too).
     return review.decision == value
 
 
@@ -134,6 +138,8 @@ class _CoverPlan:
     synchronize_plex: bool
     paths: tuple[Path, ...]
     backup_retained: bool
+    # The folder's key (its staged decision is dropped once its cover is written).
+    folder: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,6 +243,38 @@ class FolderArtworkTool:
         self._apply_requests: SimpleQueue[str] = SimpleQueue()
         self._last_scope: tuple[str, bool, tuple[str, ...]] | None = None
         self._audit_document: dict[str, Any] | None = None
+        # 0.9.8: the decisions made on each folder (and the picture chosen), so that opening the
+        # tool again, or a new audit, keeps them (they lived only in the listed rows).
+        self._staged: dict[str, tuple[ReviewState, str | None]] = {}
+        self._undo_folders: dict[str, str] = {}
+
+    def remember(self, changed: Mapping[str, FolderReview]) -> None:
+        """Keep the decisions the picture panel staged (on the GUI thread)."""
+
+        for key, review in changed.items():
+            if review.decision == "waiting":
+                self._staged.pop(key, None)
+            else:
+                picture = review.proposed
+                self._staged[key] = review.decision, picture.digest if picture else None
+
+    def _restore(self, review: FolderReview) -> FolderReview:
+        """A folder read again gets back its staged decision, when its pictures still allow it."""
+
+        staged = self._staged.get(str(review.folder))
+        if staged is None:
+            return review
+        decision, digest = staged
+        picked = next(
+            (index for index, picture in enumerate(review.candidates) if picture.digest == digest),
+            None,
+        )
+        if digest is not None and picked is None:
+            return review
+        restored = replace(review, decision=decision, picked=picked or 0)
+        if decision == "approved" and not restored.can_approve:
+            return review
+        return restored
 
     @property
     def apply_text(self) -> str:
@@ -249,7 +287,9 @@ class FolderArtworkTool:
     def build_picture_panel(self, page: ToolRunPage) -> FolderArtworkPanel:
         from beatneat.ui.folder_art_panel import FolderArtworkPanel
 
-        return FolderArtworkPanel(page, recent_quarantine=self._recent_quarantine)
+        return FolderArtworkPanel(
+            page, recent_quarantine=self._recent_quarantine, remember=self.remember
+        )
 
     def audit(
         self,
@@ -293,7 +333,8 @@ class FolderArtworkTool:
                     tuple(rows),
                     "Audit paused",
                     "Previous results remain listed",
-                    sum(row.selectable for row in rows),
+                    # 0.9.8: the folders found so far (it counted approved rows: "0 found").
+                    sum(_review(row).can_choose for row in rows),
                     cancelled=True,
                     next_offset=index,
                     read=index,
@@ -304,7 +345,7 @@ class FolderArtworkTool:
                         words.FOLDER_ART_PREVIOUS_RESULTS(),
                     ),
                 )
-            review = build_folder_review(service.session_factory, item, settings)
+            review = self._restore(build_folder_review(service.session_factory, item, settings))
             rows.append(review_row(review))
             progress(index + 1, len(items), review.folder.name)
         next_offset = offset + len(rows)
@@ -429,6 +470,12 @@ class FolderArtworkTool:
             lines=_album_lines(result, "outcome"),
         )
 
+    def found_in(self, rows: Sequence[ToolRow]) -> int:
+        """The folders whose cover can be chosen among the listed rows (0.9.8: a paused audit
+        counted the approved ones, so it said "0 found so far")."""
+
+        return sum(isinstance(row.payload, FolderReview) and row.payload.can_choose for row in rows)
+
     def preview(
         self, service: Any, rows: Sequence[ToolRow], *, query: Mapping[str, Any] | None = None
     ) -> PreviewOutcome:
@@ -496,6 +543,7 @@ class FolderArtworkTool:
                     tuple(Path(path) for path in paths)
                     + tuple(Path(item["path"]) for item in entries(result.get("companion_images"))),
                     backup_retained=result.get("backup_retained", True),
+                    folder=str(review.folder),
                 )
             )
             changes.extend(_cover_changes(result, picture))
@@ -506,7 +554,8 @@ class FolderArtworkTool:
         retained = sum(plan.track_count for plan in plans if plan.backup_retained)
         spec = WriteConfirmationSpec(
             title,
-            words.FOLDER_ART_SUMMARY(),
+            # 0.9.8: it promised a backup of every track while some had none (no Undo).
+            words.FOLDER_ART_SUMMARY() if retained == count else words.FOLDER_ART_SUMMARY_SOME(),
             tuple(changes),
             (
                 words.FOLDER_ART_CHECK_SOURCE(),
@@ -542,6 +591,7 @@ class FolderArtworkTool:
         )
         self._run_plans = batch.plans
         self._cover_undo = {}
+        self._undo_folders = {}
         self._cover_count = 0
         self._undo_targets = ()
         self._pending_run = (batch.service, str(run["run_id"]))
@@ -592,10 +642,11 @@ class FolderArtworkTool:
         }
         receipts = entries(result.get("receipts"))
         self._cover_count = len(receipts)
+        self._forget_written(receipts)
         for receipt in receipts:
+            source = Path(receipt["source_path"])
             if not receipt.get("backup_retained", True):
                 continue
-            source = Path(receipt["source_path"])
             self._cover_undo[receipt["operation_id"]] = plan_paths.get(source, (source,))
         if self._cover_undo:
             self._undo_targets = self._cover_undo_paths()
@@ -646,6 +697,8 @@ class FolderArtworkTool:
                 failures.append(str(error))
             else:
                 del self._cover_undo[received_id]
+                if folder := self._undo_folders.pop(received_id, None):
+                    self._staged.pop(folder, None)
                 count += 1
         self._undo_targets = self._cover_undo_paths()
         return ActionOutcome(
@@ -653,6 +706,18 @@ class FolderArtworkTool:
             lines=tuple(failures),
             keep_undo=bool(failures),
         )
+
+    def _forget_written(self, receipts: Sequence[Mapping[str, Any]]) -> None:
+        """0.9.8: a written folder forgets its staged decision (after an Undo it came back
+        approved and ticked for the next write); its Undo is remembered by folder."""
+
+        folders = {
+            path: plan.folder for plan in self._run_plans for path in plan.paths[: plan.track_count]
+        }
+        for receipt in receipts:
+            if folder := folders.get(Path(receipt["source_path"])):
+                self._staged.pop(folder, None)
+                self._undo_folders[str(receipt["operation_id"])] = folder
 
     def _cover_undo_paths(self) -> tuple[Path, ...]:
         plans = dict.fromkeys(self._cover_undo.values())

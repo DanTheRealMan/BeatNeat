@@ -458,3 +458,50 @@ def expected_request(source: Path) -> dict[str, Any]:
         "missing_only": True,
         "allow_lossy_reencode": False,
     }
+
+
+def test_back_from_measure_keeps_the_measurement_for_the_same_choices(
+    qtbot, page_and_service
+) -> None:
+    """0.9.8: Back from the measurement to the method dropped the measurement; counting the
+    same choices again had to measure again. It stays now; other choices measure again."""
+
+    page, service, _, _ = page_and_service
+    _count(qtbot, page)
+    _measure(qtbot, page)
+    page.back_button.click()
+    assert page.next_button.text() == "Count tracks"
+    page.next_button.click()
+    qtbot.waitUntil(lambda: page.next_button.text() == "Preview changes")
+    measured = [call for call in service.calls if call[0] == "library.leveling.measure"]
+    assert len(measured) == 1, "the kept measurement is not measured again"
+
+    page.back_button.click()
+    page.mode.setCurrentIndex(page.mode.findData("album"))
+    page.next_button.click()
+    qtbot.waitUntil(lambda: page.next_button.text() == "Measure tracks")
+
+
+def test_a_refused_write_asks_and_does_not_start(qtbot, tmp_path: Path) -> None:
+    """0.9.8 (owner ruling): Measure and Write ask the window first; when it may not write
+    (read-only: it asked whether to switch), nothing starts."""
+
+    service = _Service(tmp_path / "One.mp3")
+    asked: list[str] = []
+
+    def blocked(action: str, _retry: object) -> bool:
+        asked.append(action)
+        return True
+
+    page = AudioLevelingPage(lambda: service, write_blocked=blocked)
+    qtbot.addWidget(page)
+    page.open_selection((service.source,), SimpleNamespace(default_library_location=""))
+    _count(qtbot, page)
+    page.next_button.click()
+    assert asked == ["level audio"]
+    assert [call[0] for call in service.calls] == ["library.leveling.plan"]
+    page._preview = {"confirmation_id": CONFIRMATION, "ready_count": 1}
+    page._write()
+    assert asked == ["level audio", "level audio"]
+    assert all(call[0] != "library.leveling.execute" for call in service.calls)
+    page.shutdown()

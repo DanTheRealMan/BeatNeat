@@ -2912,6 +2912,29 @@ def _conductor_changes(managed: Mapping[str, Any]) -> tuple[FieldChange, ...]:
     return ()
 
 
+def _credit_changes(managed: Mapping[str, Any]) -> tuple[FieldChange, ...]:
+    """A confirmed addition proves the orchestra or musician credits were empty before."""
+    from beatneat.domain.classical_credits import CreditPlan
+    from beatneat.domain.tag_editor import TagPatch
+
+    changes: list[FieldChange] = []
+    for role, label in (("orchestra", "Orchestra"), ("soloists", "Soloists")):
+        if not managed.get(role):
+            continue
+        try:
+            credit = CreditPlan.from_document(managed[role])
+            patch = managed.get("tag_patch")
+            if patch is not None and dict(TagPatch.from_document(patch).fields).get(role) != (
+                credit.values
+            ):
+                continue
+        except (TypeError, ValueError):
+            continue
+        if credit.values:
+            changes.append(FieldChange(role, label, None, "; ".join(credit.values)))
+    return tuple(changes)
+
+
 def field_changes(payload_document: str) -> tuple[FieldChange, ...]:
     """Read changes with a recorded before-state, including an explicit artist list."""
 
@@ -2927,7 +2950,7 @@ def field_changes(payload_document: str) -> tuple[FieldChange, ...]:
     if not isinstance(managed, dict):
         return ()
     # An explicit plan carries the previous list even without a general tag snapshot.
-    artists = _song_artist_changes(managed) + _conductor_changes(managed)
+    artists = _song_artist_changes(managed) + _conductor_changes(managed) + _credit_changes(managed)
     if not isinstance(state, dict):
         return artists
     if managed.get("letter_run_id"):

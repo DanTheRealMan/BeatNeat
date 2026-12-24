@@ -32,6 +32,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
+from dataclasses import field as dataclass_field
 from datetime import UTC, datetime, timedelta
 from itertools import batched
 from pathlib import Path
@@ -210,6 +211,24 @@ class _ChunkSummary:
     needs_research: int
     largest: int
     conductor: Counter[str]
+    orchestra: Counter[str] = dataclass_field(default_factory=Counter)
+    soloists: Counter[str] = dataclass_field(default_factory=Counter)
+
+
+_COUNT_KEYS = (
+    "ready",
+    "without_work",
+    "needs_research",
+    "retired",
+    "unknown",
+    "present",
+    "conflict",
+    "unsupported",
+    "excluded",
+    "manual",
+    "full_auto",
+    "unproven",
+)
 
 
 def _digest(payload: Mapping[str, Any]) -> str:
@@ -321,7 +340,7 @@ class TagEditorBatches:
             settings = self.service._settings()
             if controls.arguments.get("_release_options") != release_fill.options(settings):
                 raise ValueError("The release fields or backup choice changed. Preview again.")
-            if settings.fill_missing_conductor:
+            if release_fill.credits_enabled(settings):
                 value = controls.arguments.get("conductor_only_manual")
                 if not isinstance(value, bool):
                     raise ValueError(_STALE)
@@ -575,29 +594,23 @@ class TagEditorBatches:
                 header.update(deferred)
                 document.update(deferred)
             document["needs_research_count"] = sum(item.needs_research for item in summaries)
-            if choice.get("conductor"):
+            if any(choice.get(role) for role in ("conductor", "orchestra", "soloists")):
                 header["conductor_only_manual"] = only_manual
                 document["conductor_only_manual"] = only_manual
+            for role, key in (
+                ("conductor", "conductor_counts"),
+                ("orchestra", "orchestra_counts"),
+                ("soloists", "soloist_counts"),
+            ):
+                if not choice.get(role):
+                    continue
                 counts: Counter[str] = Counter()
                 for item in summaries:
-                    counts.update(item.conductor)
-                document["conductor_counts"] = {
-                    key: counts[key]
-                    for key in (
-                        "ready",
-                        "without_work",
-                        "needs_research",
-                        "retired",
-                        "unknown",
-                        "present",
-                        "conflict",
-                        "unsupported",
-                        "excluded",
-                        "manual",
-                        "full_auto",
-                        "unproven",
-                    )
-                }
+                    counts.update(getattr(item, role))
+                names = (
+                    _COUNT_KEYS if role != "soloists" else (*_COUNT_KEYS, "id3v23", "not_classical")
+                )
+                document[key] = {name: counts[name] for name in names}
             document["backup_retained"] = choice["retained"]
             if writes and backup is not None:
                 document["backup_bytes"] = planned_bytes
@@ -1150,7 +1163,7 @@ class TagEditorBatches:
         if "release_fill" in header:
             if header["release_fill"] != release_fill.options(settings):
                 raise ValueError("The release fields or backup choice changed. Preview again.")
-            if settings.fill_missing_conductor and not isinstance(
+            if release_fill.credits_enabled(settings) and not isinstance(
                 header.get("conductor_only_manual"), bool
             ):
                 raise ValueError(_STALE)
@@ -1194,19 +1207,25 @@ def _summary(payload: Mapping[str, Any]) -> _ChunkSummary:
         str(change["field"]) for item in writes for change in item.get("changes", ())
     )
     needs_research = 0
-    conductor: Counter[str] = Counter()
+    credits: dict[str, Counter[str]] = {
+        "conductor": Counter(),
+        "orchestra": Counter(),
+        "soloists": Counter(),
+    }
     for group in ("writes", "left_out", "unchanged"):
         for row in payload.get(group, ()):
             needs_research += bool(row.get("needs_research"))
-            if plan := row.get("conductor"):
+            for role, counted in credits.items():
+                if not (plan := row.get(role)):
+                    continue
                 # Unproven is a separate Full Auto outcome. Its internal conflict status
                 # keeps the field unwritable without counting the same refusal twice.
                 if plan.get("approval") != "unproven":
-                    conductor[plan["status"]] += 1
+                    counted[plan["status"]] += 1
                 if plan.get("approval"):
-                    conductor[plan["approval"]] += 1
+                    counted[plan["approval"]] += 1
                 if plan["status"] == "ready" and not plan["has_work"]:
-                    conductor["without_work"] += 1
+                    counted["without_work"] += 1
     return _ChunkSummary(
         writes=len(writes),
         left_out=len(payload.get("left_out") or []),
@@ -1216,7 +1235,9 @@ def _summary(payload: Mapping[str, Any]) -> _ChunkSummary:
         digest=_digest(payload),
         fields=fields,
         needs_research=needs_research,
-        conductor=conductor,
+        conductor=credits["conductor"],
+        orchestra=credits["orchestra"],
+        soloists=credits["soloists"],
     )
 
 
@@ -1235,6 +1256,8 @@ def _public(group: str, rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any
         "notes",
         "song_artists",
         "conductor",
+        "orchestra",
+        "soloists",
         "needs_research",
     )
     return [{key: row[key] for key in visible if key in row} for row in rows]

@@ -13,7 +13,7 @@ Estas son las reparaciones disponibles y los problemas que corrige cada una.
 |---|---|---|
 | La última trama MP3 está incompleta | **Reparar tramas finales** | Solo se elimina la última trama incompleta (como máximo, unos 26 ms que ningún reproductor puede decodificar). Se conservan todas las tramas completas y todas las etiquetas. |
 | La cabecera de un MP3 indica una duración incorrecta | **Repair duration header (Reparar cabecera de duración)** | Se corrige la cabecera, se conservan todas las tramas de audio y se comprueba que el audio decodificado sea idéntico. |
-| Las tramas o los bloques de metadatos de un FLAC no superan las comprobaciones | **FLAC repair (Reparación de FLAC)** | Se corrige la cadena de metadatos o se vuelve a codificar el audio con las mismas muestras. Aplicar solo lo hace si no se pierde ninguna muestra. |
+| Las tramas o los bloques de metadatos de un FLAC no superan las comprobaciones | **FLAC repair (Reparación de FLAC)** | Se corrige la cadena de metadatos o se vuelve a codificar el audio con las mismas muestras. Aplicar solo lo hace si no se pierde ninguna muestra y el audio coincide con la suma de comprobación guardada en el archivo. |
 | El tamaño del contenedor de un MP4 aún incluye una pista de vídeo que se eliminó (es un aviso, no un daño, porque están todas las muestras de audio, pero el programa que escribe los MP4 rechaza el archivo) | **MP4 container repair (Reparación del contenedor MP4)** | Solo cambia ese campo de tamaño. Se conservan todas las muestras, etiquetas y carátulas y se comprueba que el audio decodificado sea idéntico. |
 
 **Se vuelven a comprobar los resultados antiguos.** Si el resultado guardado para un archivo

@@ -220,34 +220,6 @@ def _page(dialog: Any) -> None:
     )
 
 
-def test_shared_playlist_warnings_group_all_albums_even_across_other_warnings(
-    window: MainWindow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    dialog, _ = _ready(window, monkeypatch)
-    reason = (
-        "2 albums wait because Morning.m3u names them all. Rename them together in one selection."
-    )
-    group = dict(shared_playlist="M:/Music/Morning.m3u", status="held", reason=reason)
-    dialog.pages.succeeded.emit(
-        "library.rename.batch.items",
-        {
-            "total": 3,
-            "items": [
-                dict(group, album="Sea", album_key="1"),
-                dict(album="Snow", album_key="2", status="held", reason="Check the cover."),
-                dict(group, album="Mist", album_key="3"),
-            ],
-        },
-    )
-    assert dialog.rows.topLevelItemCount() == 2
-    first = dialog.rows.topLevelItem(0)
-    assert "Morning.m3u" in first.text(0) and first.text(4) == reason
-    assert first.isExpanded() and first.childCount() == 2
-    assert [first.child(i).text(0) for i in range(2)] == ["Sea", "Mist"]
-    dialog.rows.setCurrentItem(first.child(1))
-    assert "Mist" in dialog.details.toPlainText() and reason in dialog.details.toPlainText()
-
-
 @pytest.mark.parametrize("keep", [False, True])
 def test_the_copy_box_selects_one_approved_plan(
     window: MainWindow, monkeypatch: pytest.MonkeyPatch, keep: bool

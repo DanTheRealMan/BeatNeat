@@ -14,9 +14,11 @@ wrote since, so replacing the whole file would lose them: only the audio is take
   Library file's trailer; for a FLAC the copy's STREAMINFO, seek table and frames with every other
   metadata block of the Library file (``flac_rebuild.carry_flac_metadata``).
 
-Whether a copy is the same recording (the decoded lengths within one second, or matching
-Chromaprint fingerprints) and decodes with fewer errors is decided by the caller, which decodes
-both. Nothing here writes outside the staging path it is given.
+* :func:`same_encoding` proves the usual case: the copy is this very file from before the damage.
+
+Whether a copy is the same recording (the same encoded audio or matching Chromaprint fingerprints,
+and not more than a second shorter) and decodes with fewer errors is decided by the caller, which
+decodes both. Nothing here writes outside the staging path it is given.
 """
 
 from __future__ import annotations
@@ -34,6 +36,8 @@ from beatneat.domain.genre_restore import MirrorRoot, mirror_paths
 SAME_RECORDING_SECONDS: Final = 1.0
 SUPPORTED_SUFFIXES: Final = frozenset({".mp3", ".flac"})
 _MAX_FOLDER_ENTRIES: Final = 5_000
+_PIECES: Final = 64
+_PIECE_BYTES: Final = 48
 
 Match = Literal["same_path", "same_title"]
 
@@ -112,6 +116,45 @@ def mp3_audio(data: bytes) -> bytes:
     return data[id3v2_end(data) : trailer_start(data)]
 
 
+def _encoded_audio(path: Path) -> bytes:
+    """The encoded audio alone. Tags are left out: two songs of an album share their cover."""
+
+    data = path.read_bytes()
+    if path.suffix.casefold() == ".flac":
+        from beatneat.audio.flac_media import FlacStructureError, read_flac_layout
+
+        try:
+            with path.open("rb") as stream:
+                return data[read_flac_layout(stream, len(data)).audio_offset :]
+        except (FlacStructureError, ValueError):
+            return b""
+    if data.startswith(b"ID3") and not id3v2_end(data):
+        return b""  # an unreadable tag: its cover could pass for audio
+    return mp3_audio(data)
+
+
+def same_encoding(library: Path, copy: Path) -> bool:
+    """The copy holds the encoded audio that ``library`` still has where it is not damaged.
+
+    Pieces from the whole copy are looked up in the Library file. Another song or another encoding
+    has none of them; a file damaged in places still has most. Too little audio proves nothing.
+    """
+
+    try:
+        own, other = _encoded_audio(library), _encoded_audio(copy)
+    except OSError:
+        return False
+    step = (len(other) - _PIECE_BYTES) // _PIECES
+    if step < _PIECE_BYTES or not own:
+        return False
+    pieces = [other[at : at + _PIECE_BYTES] for at in range(0, step * _PIECES, step)]
+    # Padding and silence look alike in every file.
+    telling = [piece for piece in pieces if len(set(piece)) >= _PIECE_BYTES // 2]
+    if len(telling) < _PIECES // 4:
+        return False
+    return 4 * sum(piece in own for piece in telling) >= len(telling)
+
+
 def build_replacement_mp3(library: bytes, copy: bytes) -> bytes:
     """The Library file's tags around the copy's audio."""
 
@@ -171,5 +214,6 @@ __all__ = [
     "build_replacement_mp3",
     "copy_candidates",
     "mp3_audio",
+    "same_encoding",
     "title_key",
 ]

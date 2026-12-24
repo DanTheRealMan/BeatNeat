@@ -67,6 +67,7 @@ from beatneat.providers.artwork import ArtworkImageBytes
 from beatneat.providers.artwork_policy import REVIEWER_FILE_PROVIDER
 from beatneat.providers.reviewer_artwork import file_url_path, read_reviewer_image_file
 from beatneat.ui import review_messages as words
+from beatneat.ui.classical_credits import credit_label, credit_note
 from beatneat.ui.conductor import conductor_note
 from beatneat.ui.disc_titles import disc_title_note
 from beatneat.ui.review_confidence import review_confidence
@@ -380,6 +381,9 @@ def _managed_fields(
         )
     if (conductor := values.conductor) is not None and conductor.value:
         pairs.append(("conductor", words.FIELD_CONDUCTOR(), None, conductor.value))
+    for credit in (values.orchestra, values.soloists):
+        if credit is not None and credit.values:
+            pairs.append((credit.role, credit_label(credit.role), None, "; ".join(credit.values)))
     classical = values.classical_tags
     if values.sort_names is not None:
         for key, change in values.sort_names.changes().items():
@@ -554,6 +558,10 @@ def apply_change_rows(
                 if name == "song_artists" and values.song_artists is not None
                 else conductor_note(values.conductor)
                 if name == "conductor" and values.conductor is not None
+                else credit_note(values.orchestra)
+                if name == "orchestra" and values.orchestra is not None
+                else credit_note(values.soloists)
+                if name == "soloists" and values.soloists is not None
                 else disc_title_note(values.disc_title)
                 if name == "disc_title" and values.disc_title is not None
                 else words.SORT_NAMES_SOURCE()

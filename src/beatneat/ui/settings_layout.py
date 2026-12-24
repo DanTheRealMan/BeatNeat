@@ -834,6 +834,9 @@ artist_name_canonical_source                     artists       E
 approved_credit_spelling                         artists       E
 fill_missing_sort_names                          artists       A
 fill_missing_song_artists                        artists       A
+artist_names_alphabet                            artists       A
+artist_names_alphabet_languages                  artists       A
+artist_names_alphabet_scripts                    artists       A
 artist_name_preferred_spellings                  artists       A
 artist_name_release_billing                      artists       A
 write_display_only_spelling                      artists       A
@@ -861,6 +864,8 @@ credit_model_full_auto                           composers     A
 credit_model_work_lookups                        composers     A
 classical_work_tags                              composers     A
 fill_missing_conductor                           composers     A
+fill_missing_orchestra                           composers     A
+fill_missing_soloists                            composers     A
 credit_model_length_tolerance_seconds            composers     A
 credit_model_composer_names                      composers     A
 manual_value_convergence                         values        A
@@ -1660,7 +1665,8 @@ folders | folder | Hidden folders and taken names
 spelling | people | Artist spelling
     : Where an artist's one spelling comes from.
     artist_name_canonical_source approved_credit_spelling fill_missing_sort_names
-    fill_missing_song_artists
+    fill_missing_song_artists artist_names_alphabet artist_names_alphabet_languages
+    artist_names_alphabet_scripts
 special | tag | Spellings in special cases
     : Preferred spellings, billing and display-only names.
     artist_name_preferred_spellings artist_name_release_billing write_display_only_spelling
@@ -1689,8 +1695,9 @@ artist | people | Composer or performer
     credit_model_composer_artist credit_model_classical_artist credit_model_composer_field
     credit_model_full_auto
 works | search | Works and matching
-    : Work lookups, work tags, conductors, length tolerance and more composers.
+    : Work lookups, work tags, conductors, orchestras, soloists and more composers.
     credit_model_work_lookups classical_work_tags fill_missing_conductor
+    fill_missing_orchestra fill_missing_soloists
     credit_model_length_tolerance_seconds credit_model_composer_names
 [names values]
 typed | pencil | Values you type
@@ -2692,11 +2699,16 @@ REASONS: Final[Mapping[str, str]] = {
     "approved_credit_spelling": "Which spelling approved artist names are written in.",
     "fill_missing_sort_names": "Fill empty artist sort names from the approved release.",
     "fill_missing_song_artists": "Save each artist on a collaboration in a separate list.",
+    "artist_names_alphabet": "Write names from other alphabets in yours, from MusicBrainz.",
+    "artist_names_alphabet_languages": "Language codes, your first choice first.",
+    "artist_names_alphabet_scripts": "Names in these alphabets never change.",
     "featured_artist_policy": "Whether featured guests stay in the Artist tag.",
     "featured_artist_join_style": "How a featured guest is written (feat., ft.).",
     "album_artist_featured_credit": "Whether the album artist names featured guests.",
     "credit_model_classical_artist": "Matters for classical collections only.",
     "fill_missing_conductor": "Use a confirmed conductor only when the field is empty.",
+    "fill_missing_orchestra": "Use a confirmed orchestra only when the field is empty.",
+    "fill_missing_soloists": "Use a classical recording's soloists only when the field is empty.",
     "embed_artwork": "The one switch that allows any cover to be written into files.",
     "confirm_artwork_replacement": "Whether replacing an existing cover asks first.",
     "artwork_max_dimension": "The largest cover written into a file.",

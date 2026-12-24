@@ -18,6 +18,7 @@ from beatneat.application.settings_profile import (
     V0940_PROFILE_FIELDS,
     V0950_PROFILE_FIELDS,
     V0960_PROFILE_FIELDS,
+    V0980_PROFILE_FIELDS,
     SettingsProfileService,
 )
 from beatneat.application.uat_seed import seed_synthetic_uat
@@ -60,6 +61,7 @@ def test_profiles_carry_the_setting_from_v103(tmp_path: Path) -> None:
         | V0940_PROFILE_FIELDS
         | V0950_PROFILE_FIELDS
         | V0960_PROFILE_FIELDS
+        | V0980_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     older = profiles.preview_document(document, current)

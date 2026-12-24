@@ -15,6 +15,7 @@ from beatneat.application import release_folder_evidence as evidence
 from beatneat.config import UserSettings
 from beatneat.db.models import ReviewDecisionModel
 from beatneat.db.repositories import InventoryRecord, ProviderCacheRepository
+from beatneat.domain.classical_credits import CreditPlan
 from beatneat.domain.conductor import ConductorPlan
 from beatneat.domain.identification import carries_exact_values
 from beatneat.domain.release_identity import canonical_uuid
@@ -48,11 +49,24 @@ class Fill:
     needs_research: bool = False
     song_artists: SongArtistPlan | None = None
     conductor: ConductorPlan | None = None
+    orchestra: CreditPlan | None = None
+    soloists: CreditPlan | None = None
 
     @property
     def conductor_write(self) -> ConductorPlan | None:
         """Skip reasons are visible in the preview but never authorize a patch."""
         return self.conductor if self.conductor and self.conductor.value else None
+
+    @property
+    def orchestra_write(self) -> CreditPlan | None:
+        return self.orchestra if self.orchestra and self.orchestra.values else None
+
+    @property
+    def soloists_write(self) -> CreditPlan | None:
+        return self.soloists if self.soloists and self.soloists.values else None
+
+    def credits(self) -> tuple[CreditPlan, ...]:
+        return tuple(plan for plan in (self.orchestra, self.soloists) if plan is not None)
 
 
 def options(settings: UserSettings) -> dict[str, bool]:
@@ -61,10 +75,13 @@ def options(settings: UserSettings) -> dict[str, bool]:
     sorts = settings.fill_missing_sort_names
     artists = settings.fill_missing_song_artists
     conductor = settings.fill_missing_conductor
-    if not disc and not sorts and not artists and not conductor:
+    orchestra = settings.fill_missing_orchestra
+    soloists = settings.fill_missing_soloists
+    if not disc and not sorts and not artists and not conductor and not orchestra and not soloists:
         raise ValueError(
             "Turn on Fill missing disc titles, Fill missing sort names, "
-            "Save each song artist separately or Fill missing conductor in Settings."
+            "Save each song artist separately, Fill missing conductor, "
+            "Fill missing orchestra or Fill missing soloists in Settings."
         )
     return {
         "disc": disc,
@@ -72,7 +89,18 @@ def options(settings: UserSettings) -> dict[str, bool]:
         "retained": settings.backup_strategy == "full_file",
         **({"artists": True} if artists else {}),
         **({"conductor": True} if conductor else {}),
+        **({"orchestra": True} if orchestra else {}),
+        **({"soloists": True} if soloists else {}),
     }
+
+
+def credits_enabled(settings: UserSettings) -> bool:
+    """Any recording credit: the conductor, the orchestra or the soloists."""
+    return (
+        settings.fill_missing_conductor
+        or settings.fill_missing_orchestra
+        or settings.fill_missing_soloists
+    )
 
 
 def require_no_pending_approval(record: InventoryRecord) -> None:
@@ -191,6 +219,52 @@ def _conductor(
     return plan_conductor(session, record, decision, only_manual=only_manual, settings=settings)
 
 
+def _credit(
+    session: Session,
+    settings: UserSettings,
+    record: InventoryRecord,
+    decision: ReviewDecisionModel | None,
+    role: str,
+    only_manual: bool,
+    usable: set[str] | None,
+    retired: set[str] | None,
+) -> CreditPlan:
+    """The conductor's checks, for the orchestra or the soloists."""
+    from beatneat.application.classical_credits import plan_credit
+    from beatneat.audio.classical_credits import soloists_need_id3v24
+    from beatneat.db.conductor_research import retired_recordings
+
+    if record.path.suffix.casefold() not in _FORMATS:
+        return CreditPlan(role, "unsupported")
+    recording = approved_recording(decision)
+    if usable is None and recording:
+        usable = usable_conductor_recordings(session, [recording])
+    if (
+        role == "soloists"
+        and (not recording or recording not in (usable or ()))
+        and soloists_need_id3v24(record.path)
+    ):
+        # Research could never let soloists into this tag version. Say so first.
+        return CreditPlan(role, "id3v23", "id3v23")
+    if not recording or not decision or decision.inventory_record_id != record.id:
+        return CreditPlan(role, "needs_research")
+    if usable is None:
+        usable = usable_conductor_recordings(session, [recording])
+    if recording not in usable:
+        # Like the conductor: the database filter decides before any song is opened.
+        if retired is None:
+            retired = retired_recordings(session, [recording])
+        return CreditPlan(
+            role,
+            "retired" if recording in retired else "needs_research",
+            recording_id=recording,
+            decision_id=decision.id,
+            approval="manual" if decision.origin == "manual" else None,
+        )
+    # The database filter never authorizes a change. Recheck proof, tags and exact evidence.
+    return plan_credit(session, record, decision, role, only_manual=only_manual, settings=settings)
+
+
 def plan(
     session: Session,
     settings: UserSettings,
@@ -211,9 +285,23 @@ def plan(
         conductor = ConductorPlan("unsupported") if choice.get("conductor") else None
         if conductor:
             notes["conductor"] = conductor.reason
+        skipped = {
+            role: CreditPlan(role, "unsupported")
+            for role in ("orchestra", "soloists")
+            if choice.get(role)
+        }
+        for role, credit in skipped.items():
+            notes[role] = credit.reason
         if other_fields:
             notes["file"] = UNSUPPORTED
-        return Fill("unsupported", None, notes, conductor=conductor)
+        return Fill(
+            "unsupported",
+            None,
+            notes,
+            conductor=conductor,
+            orchestra=skipped.get("orchestra"),
+            soloists=skipped.get("soloists"),
+        )
     fields: dict[str, tuple[str, ...]] = {}
     research = unsupported = False
     conductor = None
@@ -236,12 +324,52 @@ def plan(
         notes["conductor"] = conductor.reason
         research = conductor.status == "needs_research"
         unsupported = conductor.status == "unsupported"
+    credits: dict[str, CreditPlan] = {}
+    for role in ("orchestra", "soloists"):
+        if not choice.get(role):
+            continue
+        credit = (
+            CreditPlan(role, "conflict", conflict="exact_values")
+            if exact_values or (decision is not None and carries_exact_values(decision.provider))
+            else _credit(
+                session,
+                settings,
+                record,
+                decision,
+                role,
+                only_manual,
+                usable_conductors,
+                retired_conductors,
+            )
+        )
+        credits[role] = credit
+        if credit.values:
+            fields[role] = credit.values
+        notes[role] = credit.reason
+        research |= credit.status == "needs_research"
+        unsupported |= credit.status in {"unsupported", "id3v23"}
+    skips = [plan for plan in (conductor, *credits.values()) if plan is not None]
     if decision is None or decision.inventory_record_id != record.id:
         if other_fields:
             notes["file"] = NEEDS_RESEARCH
-        elif conductor and conductor.conflict == "exact_values":
-            return Fill("conflict", None, notes, conductor=conductor)
-        return Fill("needs_research", None, notes, True, conductor=conductor)
+        elif skips and all(plan.conflict == "exact_values" for plan in skips):
+            return Fill(
+                "conflict",
+                None,
+                notes,
+                conductor=conductor,
+                orchestra=credits.get("orchestra"),
+                soloists=credits.get("soloists"),
+            )
+        return Fill(
+            "needs_research",
+            None,
+            notes,
+            True,
+            conductor=conductor,
+            orchestra=credits.get("orchestra"),
+            soloists=credits.get("soloists"),
+        )
     if choice["disc"]:
         from beatneat.application.disc_titles import finished_disc_title
         from beatneat.domain.disc_titles import DiscTitlePlan
@@ -301,21 +429,49 @@ def plan(
             research,
             artists,
             conductor,
+            orchestra=credits.get("orchestra"),
+            soloists=credits.get("soloists"),
         )
     if any(note in CHANGED for note in notes.values()):
-        return Fill("changed", None, notes, song_artists=artists, conductor=conductor)
-    if conductor and conductor.status == "conflict":
-        return Fill("conflict", None, notes, research, artists, conductor)
-    if conductor and conductor.status == "excluded":
-        return Fill("excluded", None, notes, research, artists, conductor)
-    if conductor and conductor.status == "retired":
-        return Fill("retired", None, notes, research, artists, conductor)
+        return Fill(
+            "changed",
+            None,
+            notes,
+            song_artists=artists,
+            conductor=conductor,
+            orchestra=credits.get("orchestra"),
+            soloists=credits.get("soloists"),
+        )
+    statuses = {plan.status for plan in skips}
+    for status in ("conflict", "excluded", "retired"):
+        if status in statuses:
+            return Fill(
+                status,
+                None,
+                notes,
+                research,
+                artists,
+                conductor,
+                orchestra=credits.get("orchestra"),
+                soloists=credits.get("soloists"),
+            )
     if research:
-        return Fill("needs_research", None, notes, True, artists, conductor)
+        return Fill(
+            "needs_research",
+            None,
+            notes,
+            True,
+            artists,
+            conductor,
+            orchestra=credits.get("orchestra"),
+            soloists=credits.get("soloists"),
+        )
     return Fill(
         "unsupported" if unsupported else "unchanged",
         None,
         notes,
         song_artists=artists,
         conductor=conductor,
+        orchestra=credits.get("orchestra"),
+        soloists=credits.get("soloists"),
     )

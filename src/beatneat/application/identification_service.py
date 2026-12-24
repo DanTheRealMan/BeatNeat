@@ -6,9 +6,10 @@ import math
 import re
 import threading
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from difflib import SequenceMatcher
+from http.client import IncompleteRead
 from pathlib import Path
 from typing import Literal, Protocol, cast
 from uuid import UUID
@@ -69,6 +70,7 @@ from beatneat.domain.identification import (
     CandidateProposal,
     CandidateRecord,
     EvidenceItem,
+    ResearchSummaryKind,
     carries_exact_values,
 )
 from beatneat.domain.release_identity import canonical_uuid
@@ -76,6 +78,7 @@ from beatneat.domain.review_dates import (
     manual_review_date,
     release_date_evidence_values,
 )
+from beatneat.domain.transient_errors import is_transient_error
 from beatneat.providers.acoustid import (
     AcoustIdLookup,
     AcoustIdUserKeyUnavailableError,
@@ -126,6 +129,25 @@ class IdentificationOutcome:
     # rate-limit slots, and whether a per-track safety limit ended it.
     limiter_wait_seconds: float = 0.0
     timed_out: bool = False
+    summary_kind: ResearchSummaryKind | None = field(default=None, metadata={"omit_if_none": True})
+
+
+class CurrentFingerprintRequired(ValueError):
+    """Deep Research cannot prove duration until the file has a current fingerprint."""
+
+
+def _failure_kind(error: BaseException) -> ResearchSummaryKind:
+    if isinstance(error, CurrentFingerprintRequired):
+        return "stale_fingerprint"
+    # A tag library or worker can wrap a network error ("MutagenError: [WinError 64] ..."):
+    # read the whole cause chain and the message, not only the raised type.
+    if is_transient_error(error):
+        return "network_failure"
+    if isinstance(error, ProviderHttpError):
+        return "network_failure" if error.failure_kind == "network" else "answer"
+    if isinstance(error, (IncompleteRead, ConnectionError, TimeoutError)):
+        return "network_failure"
+    return "answer"
 
 
 def unexpected_research_error_reason(stage: str, error: BaseException) -> str:
@@ -159,7 +181,10 @@ def release_failed_research_run(
     try:
         with session_factory() as session:
             released = IdentificationWorkRepository(session).release_failed_identification_run(
-                run_id, reason=unexpected_research_error_reason(stage, error), now=now
+                run_id,
+                reason=unexpected_research_error_reason(stage, error),
+                now=now,
+                summary_kind=_failure_kind(error) if stage == "Deep Research" else None,
             )
             session.commit()
     except Exception as release_error:
@@ -180,7 +205,13 @@ def failed_research_outcome(stage: str, error: BaseException) -> IdentificationO
     (``release_failed_research_run``), which recorded the same reason on the track.
     """
 
-    return IdentificationOutcome("failed", 0, "", unexpected_research_error_reason(stage, error))
+    return IdentificationOutcome(
+        "failed",
+        0,
+        "",
+        unexpected_research_error_reason(stage, error),
+        summary_kind=_failure_kind(error) if stage == "Deep Research" else None,
+    )
 
 
 class IdentificationService:

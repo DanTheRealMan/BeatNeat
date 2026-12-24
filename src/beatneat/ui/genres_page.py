@@ -39,6 +39,7 @@ from pathlib import PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final
 
 from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -86,6 +87,7 @@ from beatneat.ui.tool_run import (
     StepIndicator,
 )
 from beatneat.ui.window_jobs import JobControls, WindowJob
+from beatneat.ui.write_access_question import SameClick, WriteBlocked
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
 
 if TYPE_CHECKING:
@@ -366,6 +368,18 @@ class PauseToken:
         return self._stop.is_set()
 
 
+def move_genre(listing: QListWidget, step: int) -> None:
+    """Move the current genre of the pick one place up (-1) or down (1); its tick stays."""
+
+    row = listing.currentRow()
+    target = row + step
+    if row < 0 or not 0 <= target < listing.count():
+        return
+    item = listing.takeItem(row)
+    listing.insertItem(target, item)
+    listing.setCurrentRow(target)
+
+
 class GenresPage(QWidget):
     """The five-step genre repair tool."""
 
@@ -380,10 +394,20 @@ class GenresPage(QWidget):
         register_job: Callable[[WindowJob[QObject]], None] | None = None,
         parent: QWidget | None = None,
         session_factory: SessionFactory | None = None,
+        write_blocked: WriteBlocked | None = None,
+        genre_order_on: Callable[[], bool] = lambda: True,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("genresToolPage")
         self._service_factory = service_factory
+        # 0.9.8 (owner ruling): the page opens in a read-only window. Each of its steps stores
+        # what it finds (or writes), so each click asks whether to switch this window to
+        # writing first.
+        self._write_blocked = write_blocked
+        # 0.9.8: Audit genre order needs Settings > Genres > Genre order (else it is refused).
+        self._genre_order_on = genre_order_on
+        # 0.9.8: the Undo step shows while nothing newer (an audit) was read after the repair.
+        self._undo_current = False
         self._session_factory = session_factory
         self._plan: Mapping[str, Any] | None = None
         self._preview: Mapping[str, Any] | None = None
@@ -416,7 +440,7 @@ class GenresPage(QWidget):
             busy=lambda: (
                 self.running
                 and (
-                    self._runner.phase in {"plan", "execute"}
+                    self._runner.phase in {"plan", "read", "execute"}
                     or (self._runner.phase == "preview" and self._hierarchy_plan)
                 )
             ),
@@ -618,7 +642,11 @@ class GenresPage(QWidget):
             if self._plan is not None and not self._hierarchy_plan
             else words.TOOL_RUN_AUDIT()
         )
-        set_action_blocker(self.order_audit_button, wait, enabled=not self._closed)
+        set_action_blocker(
+            self.order_audit_button,
+            wait or ("" if self._genre_order_on() else words.GENRE_ORDER_OFF()),
+            enabled=not self._closed,
+        )
         set_action_blocker(self.read_button, wait, enabled=not self._closed)
         review_ready = not running and not self._closed
         set_action_blocker(
@@ -638,7 +666,7 @@ class GenresPage(QWidget):
             step = STEP_APPLY
         elif phase == "preview" or self._preview is not None:
             step = STEP_PREVIEW
-        elif phase == "undo" or self._undo_ids:
+        elif phase == "undo" or (self._undo_ids and self._undo_current):
             step = STEP_UNDO
         elif phase in {"plan", "read"}:
             step = STEP_AUDIT
@@ -648,7 +676,10 @@ class GenresPage(QWidget):
             self.steps.set_current(step)
         self.preview_button.setVisible(step != STEP_AUDIT)
         self.repair_button.setVisible(bool((self._preview or {}).get("confirmation_id")))
-        self.undo_button.setVisible(step == STEP_UNDO and bool(self._undo_ids))
+        # 0.9.8: the last batch's Undo stays offered after a new audit (not on step 5).
+        self.undo_button.setVisible(
+            bool(self._undo_ids) and step in {STEP_AUDIT, STEP_REVIEW, STEP_UNDO}
+        )
         set_action_blocker(self.undo_button, wait, enabled=bool(self._undo_ids))
         for button, primary in (
             (self.plan_button, step == STEP_AUDIT),
@@ -692,10 +723,41 @@ class GenresPage(QWidget):
 
     # -- plan ----------------------------------------------------------------------------------
 
+    def _refused(self, action: str, retry: Callable[[], object], button: QPushButton) -> bool:
+        """0.9.8 (owner ruling): a click while this window may not write: it says why and,
+        read-only, asks whether to switch this window to writing (the click then starts
+        again, unless what it was made on changed)."""
+
+        blocked = self._write_blocked
+        if blocked is None:
+            return False
+
+        def again() -> None:
+            retry()
+
+        def targets() -> tuple[object, ...]:
+            # Read at the click and again before the retry (0.9.8: it compared the values
+            # captured at the click with themselves).
+            plan, preview = self._plan, self._preview
+            return (
+                None if plan is None else plan.get("plan_id"),
+                None if preview is None else preview.get("confirmation_id"),
+                self._filters(),
+            )
+
+        return blocked(action, SameClick(again, targets, button.text().replace("&", "")))
+
     def start_plan(self, plan_id: str | None = None, *, compare_hierarchy: bool = False) -> bool:
         """Plan (or page a kept plan) off the GUI thread."""
 
         if self._closed or report_blocker(self._busy_reason(), self.status_label.setText):
+            return False
+        # 0.9.8: a kept plan (another page of it, other filters) is only read: no question.
+        if plan_id is None and self._refused(
+            "audit genres",
+            lambda: self.start_plan(plan_id, compare_hierarchy=compare_hierarchy),
+            self.order_audit_button if compare_hierarchy else self.plan_button,
+        ):
             return False
         self._discard_preview()
         factory = self._service_factory
@@ -723,6 +785,9 @@ class GenresPage(QWidget):
 
         started = self._runner.start("plan", work)
         if started:
+            # 0.9.8: the audit is the job while it runs: its Pause and Cancel end it (they
+            # were shown, and did nothing).
+            self.job.begin(None)
             self._started_at = time.monotonic()
             self.progress_bar.setRange(0, 0)
             self.progress_bar.setVisible(not plan_id)
@@ -736,6 +801,8 @@ class GenresPage(QWidget):
 
         if self._closed or report_blocker(self._busy_reason(), self.status_label.setText):
             return False
+        if self._refused("read genres", self.start_read, self.read_button):
+            return False
         self._discard_preview()
         factory = self._service_factory
         token = PauseToken()
@@ -746,6 +813,7 @@ class GenresPage(QWidget):
 
         started = self._runner.start("read", work)
         if started:
+            self.job.begin(None)
             self._started_at = time.monotonic()
             self.progress_bar.setRange(0, 0)
             self.progress_bar.setVisible(True)
@@ -840,8 +908,11 @@ class GenresPage(QWidget):
         record = str(row.get("record_id"))
         values = [str(value) for value in row.get("values") or ()]
         choices = [str(value) for value in row.get("choices") or ()]
-        ticked = set(self._choices.get(record, values))
-        offered = list(dict.fromkeys([*values, *choices]))
+        chosen = self._choices.get(record, values)
+        ticked = set(chosen)
+        # 0.9.8: the genres picked come first, in the order picked (reopened, the pick listed
+        # the row's own order, and OK wrote another main genre).
+        offered = list(dict.fromkeys([*chosen, *values, *choices]))
         return record, [(name, name in ticked) for name in offered]
 
     def set_choice(self, record: str, genres: Sequence[str]) -> None:
@@ -875,14 +946,33 @@ class GenresPage(QWidget):
         listing = QListWidget(dialog)
         listing.setObjectName("genresChooseList")
         listing.setAccessibleName(words.GENRE_OPTIONS())
+        # 0.9.8: the order of the list is the order written ("in this order" was not true).
+        listing.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         for name, ticked in options:
             item = QListWidgetItem(name)
             item.setData(Qt.ItemDataRole.UserRole, name)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Checked if ticked else Qt.CheckState.Unchecked)
             listing.addItem(item)
+        listing.setCurrentRow(0)
         hint = QLabel(words.GENRE_SINGLE() if single else words.GENRE_MULTIPLE())
         hint.setWordWrap(True)
+        # 0.9.8: the order can be changed with the keyboard too (Move up and Move down, or
+        # Alt+Up and Alt+Down), not only by dragging.
+        order = QHBoxLayout()
+        for step, text, name, keys in (
+            (-1, words.GENRE_MOVE_UP(), "genresChooseUpButton", "Alt+Up"),
+            (1, words.GENRE_MOVE_DOWN(), "genresChooseDownButton", "Alt+Down"),
+        ):
+            move = QPushButton(text, dialog)
+            move.setObjectName(name)
+            sequence = QKeySequence(keys)
+            move.setToolTip(sequence.toString(QKeySequence.SequenceFormat.NativeText))
+            move.clicked.connect(lambda _checked=False, step=step: move_genre(listing, step))
+            shortcut = QShortcut(sequence, dialog)
+            shortcut.activated.connect(lambda step=step: move_genre(listing, step))
+            order.addWidget(move)
+        order.addStretch(1)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -891,6 +981,7 @@ class GenresPage(QWidget):
         layout = QVBoxLayout(dialog)
         layout.addWidget(hint)
         layout.addWidget(listing)
+        layout.addLayout(order)
         layout.addWidget(buttons)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return False
@@ -913,6 +1004,8 @@ class GenresPage(QWidget):
             or self._plan is None
             or (self._hierarchy_plan and self._plan.get("status") == "stopped")
         ):
+            return False
+        if self._refused("preview genre repairs", self.start_preview, self.preview_button):
             return False
         # 0.8.61: a paused repair asks first: Continue it, or Start over (it is forgotten).
         if self._continuation is not None and not guard_start(self, self.job):
@@ -945,6 +1038,7 @@ class GenresPage(QWidget):
         if started:
             if token is not None:
                 self._token = token
+                self.job.begin(None)
                 self._started_at = time.monotonic()
                 self.progress_bar.setRange(0, 0)
                 self.progress_bar.show()
@@ -959,7 +1053,9 @@ class GenresPage(QWidget):
         self.preview_label.hide()
 
     def apply_preview(self) -> None:
-        if self._preview is not None:
+        if self._preview is not None and not self._refused(
+            "repair genres", self.apply_preview, self.repair_button
+        ):
             self.confirm_preview(self._preview)
 
     def confirmation_spec(
@@ -1132,6 +1228,8 @@ class GenresPage(QWidget):
     def _continue_repair(self) -> bool:
         if self._continuation is None:
             return False
+        if self._refused("repair genres", self._continue_repair, self.continue_button):
+            return False
         if reason := ask_at_click(self._write_blocker()):
             self.status_label.setText(reason)
             return False
@@ -1144,6 +1242,8 @@ class GenresPage(QWidget):
         if not self._undo_ids:
             self.status_label.setText(words.GENRE_NO_UNDO())
             return
+        if self._refused("undo the genre repair", self.undo_last_batch, self.undo_button):
+            return
         spec = WriteConfirmationSpec(
             title=words.GENRE_UNDO_TITLE(),
             summary=words.GENRE_UNDO_SUMMARY(),
@@ -1155,7 +1255,13 @@ class GenresPage(QWidget):
         if confirm_write(self, spec) and not self.running and self._undo_ids[-1:] == [operation_id]:
             self._discard_preview()
             factory = self._service_factory
-            self._runner.start("undo", lambda _progress: factory().undo_genre_repair(operation_id))
+            if self._runner.start(
+                "undo", lambda _progress: factory().undo_genre_repair(operation_id)
+            ):
+                # 0.9.8: the Undo says that it runs (it showed nothing until it ended).
+                self.progress_bar.setRange(0, 0)
+                self.progress_bar.setVisible(True)
+                self.status_label.setText(words.GENRE_UNDOING())
             self._update_buttons()
 
     def toggle_pause(self) -> None:
@@ -1168,7 +1274,14 @@ class GenresPage(QWidget):
         self._update_buttons()
 
     def _job_state_changed(self, state: str) -> None:
-        if state == "stopping":
+        if state in {"stopping", "cancelling"} and self._runner.phase in {
+            "plan",
+            "read",
+            "preview",
+        }:
+            # 0.9.8: an audit ends at once and shows what it read.
+            self.status_label.setText(words.GENRE_AUDIT_STOPPING())
+        elif state == "stopping":
             self.status_label.setText(words.GENRE_PAUSING())
         elif state == "cancelling":
             self.status_label.setText(words.GENRE_CANCELLING())
@@ -1227,8 +1340,18 @@ class GenresPage(QWidget):
         else:
             self.status_label.setText(text)
 
+    def _end_audit_job(self, phase: str) -> None:
+        if phase in {"plan", "read", "preview"} and self.job.state in {
+            "running",
+            "stopping",
+            "cancelling",
+        }:
+            self.job.state = "finished"
+            self.job.progress.pause()
+
     @Slot(str, object)
     def _on_succeeded(self, phase: str, result: object) -> None:
+        self._end_audit_job(phase)
         if phase == "execute":
             document = result if isinstance(result, Mapping) else {}
             stopped = document.get("status") == "stopped"
@@ -1248,6 +1371,8 @@ class GenresPage(QWidget):
             self.status_label.setText(
                 words.GENRE_PLANNED() if document.get("status") == "planned" else ""
             )
+            # 0.9.8: a new audit is the step now, not the last repair's Undo.
+            self._undo_current = False
             self.show_plan(document)
         elif phase == "preview":
             self._preview = document
@@ -1267,6 +1392,7 @@ class GenresPage(QWidget):
             undo = document.get("undo") or {}
             if undo.get("available"):
                 self._undo_ids.extend(str(key) for key in undo.get("operation_ids") or ())
+                self._undo_current = True
             if document.get("written"):
                 self.wrote.emit()
         elif phase == "read":
@@ -1280,6 +1406,7 @@ class GenresPage(QWidget):
 
     @Slot(str, str)
     def _on_failed(self, phase: str, message: str) -> None:
+        self._end_audit_job(phase)
         if phase == "execute":
             self._execution = None
             self.job.state = "stopped"

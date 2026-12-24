@@ -71,6 +71,7 @@ if TYPE_CHECKING:
     from beatneat.ui.research_page import ResearchPage
     from beatneat.ui.tempo_key_page import TempoKeyPage
     from beatneat.ui.window_jobs import WindowJob
+    from beatneat.ui.write_access_question import WriteBlocked
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,15 +226,22 @@ class ToolsWorkspace(QWidget):
         automatic_checkup: Callable[[], bool] = lambda: False,
         tool_service_factory: Callable[[], Any] | None = None,
         read_tool_service_factory: Callable[[], Any] | None = None,
-        specialized_tool_blocked: Callable[[], bool] = lambda: False,
+        genres_write_blocked: WriteBlocked | None = None,
+        genre_order_on: Callable[[], bool] = lambda: True,
         audit_writes_allowed: Callable[[], bool] = lambda: True,
         checkup_tool_enabled: Callable[[str], bool] = lambda _key: True,
         desktop_deep_settings: Callable[[], UserSettings | None] = lambda: None,
         confirm: Callable[[QWidget, WriteConfirmationSpec], bool] = confirm_write,
+        tool_write_blocker: Callable[[str, Callable[[], None]], str | None] | None = None,
+        page_service_factory: Callable[[], Any] | None = None,
+        write_blocked: WriteBlocked | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("toolsPage")
+        # 0.9.8: the five-step page's steps that write ask, in a read-only window, whether to
+        # switch to writing (``ToolRunPage``'s ``write_blocker``).
+        self._tool_write_blocker = tool_write_blocker
         self._session_factory = session_factory
         self._callbacks = callbacks
         self._plex_enabled = plex_enabled
@@ -250,7 +258,14 @@ class ToolsWorkspace(QWidget):
         self._service_factory = service_factory
         self._tool_service_factory = tool_service_factory or service_factory
         self._read_tool_service_factory = read_tool_service_factory or service_factory
-        self._specialized_tool_blocked = specialized_tool_blocked
+        # 0.9.8 (owner ruling): the audio pages (leveling, trim, tempo and key, mood, conversion)
+        # open in a read-only window. Their reads use this service (the server's while it writes,
+        # else this window's); each click that writes asks ``write_blocked`` first.
+        self._page_service_factory = page_service_factory or self._tool_service_factory
+        self._write_blocked = write_blocked
+        # 0.9.8 (owner ruling): Genres opens in a read-only window; its clicks ask.
+        self._genres_write_blocked = genres_write_blocked
+        self._genre_order_on = genre_order_on
         self._audit_writes_allowed = audit_writes_allowed
         self._confirm = confirm
         # 0.8.34 (part SB): built progressively in the desktop application (``defer_reads``).
@@ -264,6 +279,7 @@ class ToolsWorkspace(QWidget):
         self._tempo_key_page: TempoKeyPage | None = None
         self._mood_page: TempoKeyPage | None = None
         self._genres_page: GenresPage | None = None
+        self._folder_art: ToolAdapter | None = None
         self._pending: _PendingTool | None = None
         # 0.8.37 (6A stage 2): a tool opened from another workspace (Duplicates > More) goes
         # back there: the workspace's name and how to open it.
@@ -533,6 +549,7 @@ class ToolsWorkspace(QWidget):
                 write_service_factory=self._tool_service_factory,
                 confirm=self._confirm,
                 session_factory=self._session_factory,
+                write_blocker=self._tool_write_blocker,
             )
             page.back_requested.connect(self._back)
             page.help_requested.connect(self._callbacks.show_help)
@@ -578,7 +595,8 @@ class ToolsWorkspace(QWidget):
 
         if self._conversion_page is None:
             page = FormatConversionPage(
-                self._tool_service_factory,
+                self._page_service_factory,
+                write_blocked=self._write_blocked,
                 confirm=self._confirm,
                 session_factory=self._session_factory,
             )
@@ -618,7 +636,8 @@ class ToolsWorkspace(QWidget):
             return
         if self._audio_leveling_page is None:
             page = AudioLevelingPage(
-                self._tool_service_factory,
+                self._page_service_factory,
+                write_blocked=self._write_blocked,
                 confirm=self._confirm,
                 session_factory=self._session_factory,
             )
@@ -653,7 +672,8 @@ class ToolsWorkspace(QWidget):
         page = self._audio_trim_page
         if page is None:
             page = AudioTrimPage(
-                self._tool_service_factory,
+                self._page_service_factory,
+                write_blocked=self._write_blocked,
                 confirm=self._confirm,
                 session_factory=self._session_factory,
             )
@@ -698,7 +718,8 @@ class ToolsWorkspace(QWidget):
         page = self._mood_page if mood else self._tempo_key_page
         if page is None:
             page = TempoKeyPage(
-                self._tool_service_factory,
+                self._page_service_factory,
+                write_blocked=self._write_blocked,
                 confirm=self._confirm,
                 mood=mood,
                 session_factory=self._session_factory,
@@ -737,6 +758,8 @@ class ToolsWorkspace(QWidget):
                 self._service_factory,
                 register_job=self._callbacks.register_job,
                 session_factory=self._session_factory,
+                write_blocked=self._genres_write_blocked,
+                genre_order_on=self._genre_order_on,
             )
             page.back_requested.connect(self._back)
             page.help_requested.connect(self._callbacks.show_help)
@@ -959,13 +982,13 @@ class ToolsWorkspace(QWidget):
         A scoped tool can supply its own adapter and start the audit once the page opens."""
 
         if key == "genres":
-            if not self._specialized_tool_blocked():
-                self.show_genres()
+            self.show_genres()
             return
+        # 0.9.8: a tool opened on a selection or with filters is about other tracks than the
+        # last audit was: that audit's note is not shown.
+        scoped = adapter is not None or bool(filters)
         if adapter is None:
-            adapter = (
-                self._callbacks.make_folder_art() if key == "folder_art" else ADAPTERS.get(key)
-            )
+            adapter = self._folder_art_tool() if key == "folder_art" else ADAPTERS.get(key)
         if adapter is None:
             self._callbacks.open_dialog(key)
             return
@@ -983,7 +1006,7 @@ class ToolsWorkspace(QWidget):
             self._activate_job_page(self.run_page, self._job_origins.get(self.run_page))
             return
         self._set_pending(None)
-        last = None if audit_on_open else self._last_audit(key)
+        last = None if audit_on_open or scoped else self._last_audit(key)
         if self.run_page.adapter is not adapter:
             self.run_page.open_tool(adapter, last_audit=last)
         if filters and not self.run_page.busy:
@@ -991,6 +1014,14 @@ class ToolsWorkspace(QWidget):
         self._activate_job_page(self.run_page, origin)
         if audit_on_open:
             self.run_page.audit()
+
+    def _folder_art_tool(self) -> ToolAdapter:
+        """0.9.8: one Folder artwork tool for the page: opened again, it keeps its folders and
+        the decisions made on them (a new tool each time lost them)."""
+
+        if self._folder_art is None:
+            self._folder_art = self._callbacks.make_folder_art()
+        return self._folder_art
 
     @property
     def pending_tool(self) -> str | None:

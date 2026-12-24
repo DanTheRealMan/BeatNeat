@@ -9,7 +9,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
-from functools import cache
+from functools import cache, partial
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Final, Literal
 from uuid import uuid4
@@ -1373,17 +1373,23 @@ class FilenameRenameService:
                 playlist_backup,
                 require_playlist_backup,
                 require_written_playlist,
+                undo_shared_playlist,
             )
 
             for edit in plan.playlist_edits:
+                backup = platform_paths.managed_path(
+                    playlist_backup(committed.backup_paths[0].parent, edit)
+                )
                 try:
-                    require_written_playlist(edit)
-                    require_playlist_backup(
-                        edit,
-                        platform_paths.managed_path(
-                            playlist_backup(committed.backup_paths[0].parent, edit)
-                        ),
-                    )
+                    if edit.shared:
+                        # 0.9.8: or only its own entries can be put back.
+                        others = partial(
+                            self._events.shared_playlist_lines, committed.operation_id, edit
+                        )
+                        undo_shared_playlist(edit, backup, others)
+                    else:
+                        require_written_playlist(edit)
+                    require_playlist_backup(edit, backup)
                 except CompanionFileError as exc:
                     raise FilenameRenameError(str(exc)) from exc
 
@@ -2479,18 +2485,27 @@ def _validate_plan(plan: FilenameRenamePlan, *, preview_only: bool = False) -> N
 
 def _validate_rename_playlist_scope(plan: FilenameRenamePlan) -> None:
     from beatneat.application.playlist_file_updates import MAX_PLAYLIST_EDITS
+    from beatneat.domain.playlist_files import playlist_path_key
 
     paths = [_path_key(edit.path) for edit in plan.playlist_edits]
+    # 0.9.8: only a member whose source an entry names can match it, so look those up, and
+    # check each library folder once.
+    members: dict[str, list[FilenameRenameMember]] = {}
+    for member in plan.members:
+        members.setdefault(playlist_path_key(member.source.path), []).append(member)
+    roots = {edit.library_root for edit in plan.playlist_edits}
     if (
         len(paths) > MAX_PLAYLIST_EDITS
         or sorted(set(paths)) != paths
         or any(
-            edit.library_root.is_relative_to(plan.backup_root)
-            or plan.backup_root.is_relative_to(edit.library_root)
-            or not all(
+            root.is_relative_to(plan.backup_root) or plan.backup_root.is_relative_to(root)
+            for root in roots
+        )
+        or any(
+            not all(
                 any(
                     edit.matches_change(entry, member.source.path, member.target_path)
-                    for member in plan.members
+                    for member in members.get(edit.source_key(entry) or "", ())
                 )
                 for entry in edit.entries
             )

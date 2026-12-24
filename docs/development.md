@@ -169,7 +169,7 @@ The proofs in `tests/performance` carry the `performance` marker registered in `
 - the database-retention cache prune at scale (50,000 lookup jobs, 20,000 expired entries).
 
 They are slow and time-bound; deselect them with `-m "not performance"` for quick local runs. The
-full matrix tier deselects them in its eleven shards and runs them on their own beside
+full matrix tier deselects them in its twelve shards and runs them on their own beside
 the serial tail, so every test still runs exactly once. CI keeps them in the serial stateful lane,
 where each shard has its own runner.
 
@@ -261,8 +261,8 @@ combined shard evidence.
 
 ## Database and migrations
 
-The schema has 165 Alembic revisions in one linear chain under
-`src/beatneat/db/migrations/versions/`. The head is `0197_decode_generation`.
+The schema has 167 Alembic revisions in one linear chain under
+`src/beatneat/db/migrations/versions/`. The head is `0199_cover_facts_matroska_reread`.
 
 - Add each migration test filename to `_REAL_MIGRATION_MODULES` in `tests/conftest.py` so
   pytest runs the packaged Alembic chain. Run `tests/unit/test_database_template_policy.py`.

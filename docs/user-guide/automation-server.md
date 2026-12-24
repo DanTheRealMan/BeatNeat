@@ -415,6 +415,11 @@ look-alikes**, **Read cover facts**, **Loudness tags**, **Check matched tracks a
 MusicBrainz** and **Research**. Only their buttons that write wait, and ask as above. Read cover
 facts, the MusicBrainz check and Research run on the server when it writes and answers.
 
+These tools also open while the window is read-only (0.9.8): **Integrity audit**, **Trim song
+starts and ends**, the lossless repairs, **Audio leveling**, **BPM and key**, **Mood**, **Format
+conversion**, **Genres** and **Write a cover**. Their check, measure, preview, write and Undo
+buttons ask as above. Those that run on the server run there when it writes and answers.
+
 ## Taking over writing from the server
 
 The **Read-only** chip, the notice in **Needs you** and **Who writes** in

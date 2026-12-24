@@ -215,6 +215,83 @@ DETAILS: dict[str, SettingDetails] = {
             "The Alders feat. The Feathers in Artist and save both names separately."
         ),
     ),
+    "artist_names_alphabet": SettingDetails(
+        decides=(
+            "Whether an artist or album artist written in an alphabet you don't read is "
+            "written in yours. The name is the artist's main alias at MusicBrainz for your "
+            "language. BeatNeat never makes up a spelling."
+        ),
+        options=(
+            on(
+                "Write the MusicBrainz name in your alphabet. Library > Artist names converts "
+                "each artist with one preview, and new approvals use it too."
+            ),
+            off("Keep every name in its own alphabet."),
+        ),
+        default="Off. Names stay as MusicBrainz and your files spell them.",
+        interactions=(
+            "Your own choice of an artist's spelling and the band's preferred spellings come "
+            "first. Then the name in your alphabet, then Plex's spelling. An approval converts "
+            "only its own MusicBrainz artist, and a name another artist in your library uses "
+            "stays. Full Auto converts a name only in a song it writes anyway, the album "
+            "artist with the artist. Song titles, albums, sort names and other credits never "
+            "change. Without a MusicBrainz name for your language, the original stays and "
+            "Artist names links to the artist's page."
+        ),
+        when_to_change=(
+            "Turn it on when you can't read some artists' names. Then look up names in your "
+            "alphabet in Library > Artist names and preview the changes."
+        ),
+        safety=(
+            "Every change is previewed and confirmed. Undo restores the original names, and "
+            "the files' MusicBrainz artist IDs always lead back to them. Turning it off makes "
+            "Artist names offer the original names again, only for the songs BeatNeat changed."
+        ),
+        example="Тихий Лис is written Tikhiy Lis, and ひかり森 is written Hikari Mori.",
+    ),
+    "artist_names_alphabet_languages": SettingDetails(
+        decides=(
+            "Which language's MusicBrainz names you want, in order. BeatNeat takes the "
+            "first language that has a main alias for the artist."
+        ),
+        options=(
+            level("en (default)", "English names: mostly the Latin alphabet."),
+            level(
+                "Language codes",
+                "MusicBrainz codes such as de, fr, es, ja or en_GB, separated by commas. "
+                "An exact code such as en_GB comes before plain en.",
+            ),
+        ),
+        default="en: the English names, which MusicBrainz has for most artists.",
+        interactions=(
+            "Read only while Artist names in your alphabet is on. A change takes effect at "
+            "once for saved MusicBrainz answers."
+        ),
+        when_to_change="Choose your own language, or add a second one as a fallback.",
+        safety="Nothing changes until you preview and confirm in Library > Artist names.",
+        example="de, en: a German name first, otherwise the English one.",
+    ),
+    "artist_names_alphabet_scripts": SettingDetails(
+        decides=(
+            "Which alphabets you read. A name written only in these never changes. Digits "
+            "and punctuation belong to no alphabet."
+        ),
+        options=(
+            level("Latin (default)", "Names in other alphabets are written in yours."),
+            level(
+                "Several",
+                "Names separated by commas: Latin, Cyrillic, Greek, Arabic, Hebrew, Chinese "
+                "characters, Japanese kana, Korean, Thai, Devanagari, Armenian, Georgian.",
+            ),
+        ),
+        default="Latin: names in any other alphabet are written in Latin letters.",
+        interactions="Read only while Artist names in your alphabet is on.",
+        when_to_change="Add each alphabet you read, so names in it keep their own spelling.",
+        safety="Nothing changes until you preview and confirm in Library > Artist names.",
+        example=(
+            "Latin, Cyrillic: Тихий Лис stays Тихий Лис, and ひかり森 is written Hikari Mori."
+        ),
+    ),
     "fill_missing_sort_names": SettingDetails(
         decides=(
             "With it, a player lists The Alders under A. The artist and album artist each have a "

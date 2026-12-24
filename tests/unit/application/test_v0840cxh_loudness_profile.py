@@ -34,6 +34,7 @@ from beatneat.application.settings_profile import (
     V0940_PROFILE_FIELDS,
     V0950_PROFILE_FIELDS,
     V0960_PROFILE_FIELDS,
+    V0980_PROFILE_FIELDS,
     SettingsProfileService,
 )
 from beatneat.config import UserSettings
@@ -53,7 +54,7 @@ def test_loudness_choices_round_trip_and_v84_preserves_current_choices(tmp_path:
     assert not UserSettings().loudness_tags_enabled
     service.export(enabled, target)
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == "mp3-cleaner-settings-profile-v113"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v115"
     assert {key: document["settings"][key] for key in chosen} == chosen
     imported = service.preview_import(target, UserSettings()).settings
     assert imported.model_dump(include=set(chosen)) == chosen
@@ -93,6 +94,7 @@ def test_loudness_choices_round_trip_and_v84_preserves_current_choices(tmp_path:
         | V0940_PROFILE_FIELDS
         | V0950_PROFILE_FIELDS
         | V0960_PROFILE_FIELDS
+        | V0980_PROFILE_FIELDS
     ):
         del document["settings"][key]
     target.write_text(json.dumps(document), encoding="utf-8")

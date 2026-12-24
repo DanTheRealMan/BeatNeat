@@ -1,6 +1,6 @@
 # Project status
 
-This page covers BeatNeat 0.9.7,
+This page covers BeatNeat 0.9.8,
 [known limitations](project-status/known-limitations.md) and the work still planned.
 For installation, see the [quick start](user-guide.md#quick-start). For updates, see
 [Upgrading BeatNeat](beatneat-upgrade.md). For earlier versions, see the
@@ -13,6 +13,7 @@ Back to the [documentation index](README.md).
 ## Contents
 
 - [Overview and status at a glance](#overview-and-status-at-a-glance)
+  - [Changes in 0.9.8](#changes-in-098)
   - [Changes in 0.9.7](#changes-in-097)
   - [Changes in 0.9.6](#changes-in-096)
   - [Changes in 0.9.5](#changes-in-095)
@@ -66,17 +67,17 @@ Back to the [documentation index](README.md).
 | Item | Current state |
 |---|---|
 | Latest release | [Available downloads](https://github.com/DanTheRealMan/beatneat/releases) |
-| Current development version | `0.9.7` |
-| Previous tag | `v0.9.6` |
+| Current development version | `0.9.8` |
+| Previous tag | `v0.9.7` |
 | Platform | Windows desktop tested by hand. Linux and macOS have automated checks only. Python wheel and sdist distribution. |
 | Windows installer | The per-user build is unsigned. Get Chromaprint during first run or in Settings. |
 | Guided installer | [Review the installation](user-guide.md#install-with-the-guided-installer), choose external programs and AI apps, and manage add-ons, repairs, updates and rollback. |
 | Python | 3.12 or newer. CI uses 3.12.10. |
-| Schema head | `0197_decode_generation` (165 Alembic revisions) |
-| Settings-profile schema | `mp3-cleaner-settings-profile-v113` |
+| Schema head | `0199_cover_facts_matroska_reread` (167 Alembic revisions) |
+| Settings-profile schema | `mp3-cleaner-settings-profile-v115` |
 | Deep Research resolver | `42-identification-fixes` |
 | Integrity audit version | `media-structural-v9` |
-| Automation operations | 612 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
+| Automation operations | 616 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
 | SQLite | Minimum 3.37.2; the bundled pysqlite3 0.6.2 (SQLite 3.54.1) is the default library, Python's own `sqlite3` the self-tested fallback |
 | Version history | [`CHANGELOG.md`](../CHANGELOG.md) |
 
@@ -121,6 +122,27 @@ flowchart LR
 > leaving a record of the change without a file to restore. A whole-library Rename
 > has a separate copy choice. Undo of a move without a copy needs the unchanged song.
 > See [backup retention and cleanup](user-guide/activity-undo-and-recovery.md#backup-retention-and-cleanup).
+
+### Changes in 0.9.8
+
+- [Fill missing orchestra and soloists](user-guide/review-and-apply.md#fill-missing-orchestra-and-soloists)
+  adds them from the approved recording's MusicBrainz credits. Both start off. Soloists
+  come with their instrument or voice and only on classical recordings.
+- [Artist names in your own alphabet](user-guide/review-and-apply.md#artist-names-in-your-own-alphabet),
+  off at first, writes an artist's main MusicBrainz name in your language. Your own
+  spellings come first, and Undo restores the originals.
+- For albums no database knows, [paste a track list](user-guide/scanning-and-the-library.md#paste-a-track-list)
+  or [copy album details](user-guide/scanning-and-the-library.md#copy-album-details) to other
+  songs. Every pair and value shows in a preview first.
+- [Rename whole library](user-guide/review-and-apply.md#renaming-files-and-the-naming-patterns)
+  moves albums that share a playlist. Each album changes only its own lines, and so does
+  its Undo.
+- Tools open in a read-only window and [ask at the click](user-guide/automation-server.md#when-an-action-needs-writing)
+  that writes. Sync to Plex compares only your selection.
+
+Two migrations bring the schema to `0199_cover_facts_matroska_reread` (167 revisions).
+There are 616 operations and 845 settings. Settings profile v115 adds the orchestra,
+soloist and alphabet choices.
 
 ### Changes in 0.9.7
 
@@ -375,8 +397,23 @@ reference](business-logic.md) explains every setting in detail,
   once within an hour. A fresh count skips cached answers, including retired recordings.
   For automatic approvals, Fill checks the fingerprint or the song’s original position
   and edition. Player search support remains unverified.
-- [Fill missing disc titles, sort names, artist lists and conductors](user-guide/scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)
-  uses saved research for selected songs or a whole library. All four settings start off.
+- [Fill missing orchestra and soloists](user-guide/review-and-apply.md#fill-missing-orchestra-and-soloists)
+  follow the conductor's rules. Soloists come with their instrument or voice
+  ("Ana Vale (violin)") and only on classical recordings. ID3v2.3 MP3s get no soloists.
+  Research conductors looks up all three credits.
+- [Artist names in your own alphabet](user-guide/review-and-apply.md#artist-names-in-your-own-alphabet)
+  starts off. **Look up names in your alphabet…** counts, then asks MusicBrainz after you
+  confirm. Artist names converts every spelling of an artist at once and moves the files
+  when names follow a pattern, approvals convert only the proposal's own artist, and Full
+  Auto only values it writes anyway. A name that another artist may use stays. Turning it
+  off offers back the songs BeatNeat changed, also after a Rename moved them. Local M3U and
+  M3U8 playlists are not updated yet; the preview lists them.
+- [Paste a track list](user-guide/scanning-and-the-library.md#paste-a-track-list) pairs
+  lines with the selected songs of one album by title, number, file name, length or order,
+  never across discs. [Copy album details](user-guide/scanning-and-the-library.md#copy-album-details)
+  copies album fields and the cover from one song and never clears a field.
+- [Fill missing disc titles, sort names, artist lists and recording credits](user-guide/scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)
+  uses saved research for selected songs or a whole library. All six settings start off.
   Preview the changes and backup choice before confirming. With full backups, one Undo
   restores available originals and lists changes or missing backups. Fill can continue after
   a storage pause and preview the rest of a selection when a recovery limit is reached.
@@ -387,8 +424,9 @@ reference](business-logic.md) explains every setting in detail,
   leaves tags and audio alone. The preview shows which albums need copies, including
   moves of more than 1,024 files. You can request copies for all moving songs.
   Albums with more than 256 songs stay in place. The last album to leave a shared
-  folder can take its cover. Warnings group held albums by playlist. To rename songs
-  that share a playlist, select up to 256 songs together. Selected Rename keeps copies.
+  folder can take its cover. Albums that share a playlist move one at a time, each
+  changing only its own lines; an album that more than 64 playlists name stays.
+  Undo of one album puts back only its lines. Selected Rename keeps copies.
 - [Full Auto, tranches and operation runs](project-status/full-auto-and-runs.md)
 - [The write path and recovery](project-status/the-write-path-and-recovery.md)
 - [Artwork](project-status/artwork.md)
@@ -456,15 +494,17 @@ tests and documentation.
 
 ### The roadmap at a glance
 
+- **0.9.8.** [Classical credits, artist names in your alphabet, track lists and shared playlists in Rename](#changes-in-098).
 - **0.9.7.** [Plex says why, writing from a read-only window and background tag reads](#changes-in-097).
 - **0.9.6.** [Rename the whole library and fill missing conductors](#changes-in-096).
 - **0.9.5.** [Separate song artists and album folder previews](#changes-in-095).
 - **0.9.4.** [Four additions for tags and two parts for album folder names](#changes-in-094).
   The file comparison and Playlists pages also offer help getting started.
-- [Step one](#step-one-file-check-and-tags) is complete.
+- [Step one](#step-one-file-check-and-tags) is complete, and so is most of
+  [step two](#step-two-artists-classical-music-and-names).
 - **Next, in this order**
-  - [Step two](#step-two-artists-classical-music-and-names): classical credits and
-    artist names in your alphabet.
+  - [Step two](#step-two-artists-classical-music-and-names): check how players show
+    classical credits.
   - [Step three](#step-three-jellyfin-emby-navidrome-and-moved-folders): Jellyfin, Emby and Navidrome,
     and music folders that have moved.
   - [Step four](#step-four-albums-in-one-file-discogs-ratings-and-plays): albums in one file, Discogs
@@ -496,11 +536,12 @@ without a file type box (`ftyp`). Support for these files is still planned.
 
 [Separate song artists](user-guide/review-and-apply.md#save-each-song-artist-separately)
 are available for collaborations in 0.9.5. In [0.9.6](#changes-in-096), you can fill
-missing conductors and rename the whole library. The following work remains.
+missing conductors and rename the whole library. [0.9.8](#changes-in-098) adds the
+orchestra and soloists, artist names in your own alphabet, and track lists and album
+details for albums that no database knows. The following work remains.
 
-- **Classical credits.** Check how players find conductors and add orchestra and soloist credits.
-- **Artist names in your own alphabet,** off at first.
-- **Albums that no database knows.** Paste a track list, or copy album details to other songs.
+- **Classical credits in players.** Check how Plex, Jellyfin, Emby, Navidrome and Kodi show
+  conductors, orchestras and soloists, and whether you can search by them.
 
 #### Step three: Jellyfin, Emby, Navidrome and moved folders
 
@@ -543,8 +584,9 @@ Three older ideas stay on the list:
 
 #### German, French and Spanish
 
-- All three translations still await approval. BeatNeat 0.9.7 offers English only.
-  The new texts of 0.9.7 have drafts too.
+- All three translations still await approval. BeatNeat 0.9.8 offers English only.
+  The new texts of 0.9.8 have drafts too, except four Help sections on artist names in
+  your alphabet.
   Developers can try them in the [language trial](developer/language-trial.md).
   The [offline guide preview](developer/guide-website.md#review-a-language) shows which Help
   sections have a current draft and which still appear in English.
@@ -573,6 +615,11 @@ BeatNeat won't do these unless they are designed anew:
 ### Released milestones
 
 The [changelog](../CHANGELOG.md) lists all changes.
+
+#### 0.9.8
+
+24 December 2026.
+[Changes in 0.9.8](#changes-in-098) and [upgrade details](../CHANGELOG.md#098-2026-12-24).
 
 #### 0.9.7
 
@@ -1060,11 +1107,6 @@ Work under the surface, for contributors.
   that still share the interpreter with the window.
 - Keep coverage, security checks, isolated wheel tests and verification of the exact
   build intact when tuning parallel CI jobs.
-- Bump the cover facts version (`FACTS_VERSION`) for the refused-picture status of an
-  oversized Matroska cover. Until a file changes, its stored facts keep the older status.
-- Replace the remaining wording checks with error kinds: the phrase classification of Deep
-  Research summaries (`research_completion.py`) and the "cancelled" text check in
-  `ui/backup_controls.py`.
 - Lower the recovery folder's stored figures after a restore or Undo out of it. Today they
   overstate the folder (which is safe) until the next count.
 - Measure the first background read of BPM, key and mood tags on a network share.
@@ -1095,8 +1137,10 @@ Work under the surface, for contributors.
 - Include interrupted Plex album merges, artist merges and artist-name unifications in startup
   recovery and History > Recovery attention.
 
-- Support separate edits to individual entries when several albums in a whole-library
-  Rename share a playlist. Keep each album's Undo independent.
+- Back up a playlist that many albums of a whole-library Rename share once per Rename.
+  Today each album backs up the whole playlist.
+- A playlist that moves with one album's folder holds the other albums it names in a
+  whole-library Rename.
 - For a whole-library Rename, consider skipping an optional shared image copy and explaining
   why when the folders would hold different albums.
 - Show the recovery folder count a preview waits for in browser Review, as the window does.
@@ -1108,6 +1152,25 @@ Work under the surface, for contributors.
   "accepted".
 - Keep the reasons of more than 2,000 Plex notes across a restart. Today the extra files show
   a general reason.
+- Paste a track list: a song on disc 2 or later paired by title with a line of a
+  continuous whole-album list gets that line's number (shown in the preview).
+- Let Library > Artist names update local M3U and M3U8 playlists when it moves songs.
+  Today the preview lists the playlists whose lines stop working
+  ([write path limit 23](project-status/known-limitations.md#write-path-and-recovery-limits)).
+- Convert the separate song artists list to your alphabet too. Today only the Artist and
+  Album Artist tags change.
+- Check an approval's alphabet pair against a fresh lookup. Today it uses the last saved
+  one.
+- Add choir credits to the classical credits. Today choirs, bands and other groups are left
+  out of the soloists.
+- Page through long genre lists in the genre tools.
+- Make the MusicBrainz check a page of its own. Today it is a dialog.
+- In the BPM, key and mood pilot, **Check visible** checks 100 rows, while the pilot needs
+  more than 1,000 checked rows.
+- Put copying folder artwork to other folders behind a setting.
+- Plex playlists: History's recipe list shows every recipe, not only those with history.
+- Update the in-app Help, beyond the user guide, for the 0.9.8 changes to the shared tool
+  page and the Plex tools.
 - A cue sheet follows the new file names of its songs. Today it moves along with its album unchanged,
   and the preview says when it names songs that get new file names.
 

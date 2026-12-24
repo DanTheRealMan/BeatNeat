@@ -67,6 +67,17 @@ For a skipped `conflict` row, display its `reason`. If available, the optional
 `conflict` code distinguishes a protected field, a spelling choice or ambiguous
 [recording credits](tags-names-and-identifiers.md#fill-missing-disc-titles-sort-names-and-artist-lists).
 
+[Fill missing orchestra and soloists](../user-guide/review-and-apply.md#fill-missing-orchestra-and-soloists)
+work the same way with `fill_missing_orchestra` and `fill_missing_soloists`. Check
+`orchestras` and `soloists` in the same previews and results, with `orchestra_counts`
+and `soloist_counts`. A `ready` row lists the names in `values` (one orchestra, or each
+soloist as Name (instrument or voice)) and their MusicBrainz artist IDs in `artist_ids`.
+The optional `managed_values.orchestra` and `managed_values.soloists` bind them like the
+conductor. A soloist row with status `id3v23` means the MP3 file's tag version has no
+musician-credits field, so nothing is added. Status `not_classical` means the recording
+is not classical: soloists need a conductor or orchestra credit, or a work by a classical
+composer.
+
 The optional `managed_values.conductor` binds the name, approval and recording evidence
 to the manifest. A changed plan requires a fresh preview. Approving your own values
 and running Full Auto both skip this addition. For an earlier applied approval,
@@ -1169,10 +1180,13 @@ from Settings. No call accepts a selection, a replacement path or a new pattern.
    you reach `total`. The default `limit` is 100 and the maximum is 500. Use `kind`
    to see `all` songs, one of the four song groups, `playlists` or `warnings`.
    Group rows by `album_key` within a preview. Different folders can have albums
-   with the same label. Filters change only the display. When a playlist names
-   songs moving in several albums, group the `warnings` rows by `shared_playlist`
-   across pages. Each row names one held album. For up to 256 songs, offer a
-   separate selected Rename of all those albums. Larger groups stay in place.
+   with the same label. Filters change only the display. A playlist that names
+   songs of several albums shows each album's own lines on the `playlists` page.
+   Each album changes only those lines when it moves, and its Undo puts back only
+   those lines. The Undo refuses if anything else in the playlist changed, other
+   than the lines of the other albums of the same Rename. Each album backs up the
+   whole playlist; the recovery forecast counts that. An album that more than 64
+   playlists name is held.
    Read `copy_reason` for each album that needs
    copies even with the box off. Examples include tracked lyric exports,
    a change only to the case of a folder name and moves with over 1,024 files.

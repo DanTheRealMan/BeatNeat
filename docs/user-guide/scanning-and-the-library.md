@@ -266,7 +266,7 @@ library into memory.
   | Find and identify | Fingerprint, Process to approval, Full Auto Process, Approve all proposals |
   | Check and repair files | Check audio integrity, Repair truncated frames…, Repair duration header…, Repair FLAC…, Repair MP4 containers… (opens it in Tools), Take audio from a backup copy…, Convert WAV and SHN to FLAC…, Files named as another format…, Write a cover…, About integrity checks |
   | Plex | Sync with Plex, Sync Plex folder, Plex setup (while it is due), Plex artist items…, Duplicate albums in Plex…, Folder artwork… |
-  | Tags and names | Edit tags…, Fill missing disc titles, sort names, artist lists and conductors, Artist name spellings…, Release IDs…, Credits…, Comment frames…, Open Duplicates |
+  | Tags and names | Edit tags…, Fill missing disc titles, sort names, artist lists and conductors, Paste a track list…, Copy album details…, Artist name spellings…, Release IDs…, Credits…, Comment frames…, Open Duplicates |
   | Library | Export?, Import tags from CSV? |
 
   Artist name spellings?, Release IDs?, Credits?, Comment frames?, Plex artist items? and
@@ -518,16 +518,18 @@ the entire music library.
 For songs you have already finished, choose which empty fields to fill. In Settings, turn on
 **Fill missing disc titles**, **Fill missing sort names**,
 [Save each song artist separately](review-and-apply.md#save-each-song-artist-separately)
-or [Fill missing conductor](review-and-apply.md#fill-missing-conductor).
-You can use any combination. All four start off. Manual Apply can use all four.
-Full Auto skips the conductor. The Tag editor can stay off.
+[Fill missing conductor](review-and-apply.md#fill-missing-conductor)
+or [Fill missing orchestra and soloists](review-and-apply.md#fill-missing-orchestra-and-soloists).
+You can use any combination. They all start off. Manual Apply can use them all.
+Full Auto skips the conductor, the orchestra and the soloists. The Tag editor can stay off.
 
 1. In Library, open **More > Tags and names > Fill missing disc titles, sort names, artist lists and conductors**
    or right-click the selected songs.
    Choose **Selected songs** or **Whole library**. With nothing selected you can still check
-   the whole Library. For conductors, tick **Only songs I approved myself** to leave out
-   Full Auto approvals. This starts off and leaves the other fields alone.
-   To get missing conductor credits, choose **Research conductors**. The count uses
+   the whole Library. For conductors, orchestras and soloists, tick **Only songs I approved
+   myself** to leave out Full Auto approvals. This starts off and leaves the other fields alone.
+   To get missing conductor credits, choose **Research conductors**. The same lookup brings
+   the orchestra and the soloists. The count uses
    saved approvals, including songs you approved in Review but have yet to apply.
    Check the number of recordings and confirm the MusicBrainz lookup. BeatNeat tries
    your mirror first if you set one up. **Stop** keeps the answers already saved.
@@ -559,6 +561,10 @@ Full Auto skips the conductor. The Tag editor can stay off.
      The counts for existing and conflicting tags cover only songs Fill could check.
    - **No linked work.** These songs are included in the proposed conductors. Some may
      be songs with an orchestra. Check them before you confirm.
+   - **Orchestras and soloists.** They follow the conductor’s rules, with their own counts.
+     A soloist is shown with the instrument or voice, such as Ana Vale (violin). Only
+     classical recordings get soloists. MP3 files with ID3v2.3 tags get none. They count
+     as unsupported.
 4. Check the backup message. With full backups, it estimates how much space the originals
    need and on which drive. With **Database history only** you cannot undo the changes.
    Database history needs room for one temporary original at a time. To keep originals,
@@ -673,6 +679,82 @@ depend on the file format (see [what each format can hold](#what-each-format-can
 MusicBrainz identity, ReplayGain and R128, cover art, and ratings and play counts have their
 own review workflows. The editor shows these fields for reference and links to Research,
 Audio leveling, Write a cover and Duplicates.
+
+## Albums that no database knows
+
+Bootlegs, private pressings and rare releases are often missing from MusicBrainz and the other
+sources. Two Library actions tag them by hand. Both are in **More > Tags and names** and in the
+track context menu, next to **Edit tags**. They use the tag editor's preview, backup and Undo,
+so **Tag editor** must be on and the selection limit of **Maximum tracks per tag edit** applies
+(at most 256 songs).
+
+### Paste a track list
+
+1. Select the songs of one album (or one disc) in Library.
+2. Choose **Paste a track list…** and paste the list, one track per line.
+3. Check the table. It shows which line goes with each song, how it was paired and both lengths.
+4. Fill in the album details you want on every paired song. Leave a box empty to keep its value.
+5. Choose **Preview changes**, then check every old and new value and choose **Write tags**.
+
+Lines can look like `1. Title`, `01 - Artist - Title 3:45`, `Title (4:02)` or `A1 Title`.
+Numbers, artists and lengths are optional. A disc and track can be written `1-03`, `d1t03` or,
+when every number of the list has three digits, `103`. Headings such as `Tracklist` and
+`Side A` are skipped; `Disc 2` or `CD 2` puts the lines below it on disc 2. A four-digit
+number such as `1999` looks like a year, not a track number: it stays in the title. A list is
+read as **Artist - Title** when every line has a spaced dash, the parts after the dashes differ
+(`Opening - Live` on every line stays a title) and no part before a dash is only a number.
+Tick or clear **Lines start with the artist** to change that.
+
+Each song gets at most one line. BeatNeat pairs them in this order:
+
+- your own choice in the **Line** column (the newest choice of a line wins);
+- a title that equals the song's title or file name;
+- the song's track number, when the line gives a number;
+- a number in its file name, such as `03 …`, `Track 03` or `d1t03`;
+- its length, within two seconds;
+- path order, when as many songs as lines are left.
+
+A pair is made only when one song and one line agree, and never across discs. A song's disc
+is its disc number, else a `CD 2` or `Disc 2` folder, else a `2-03` or `d2t03` file name.
+
+A song on disc 2 or later is paired by number only with a line that names its disc, such as
+`2-03` or a line under a `Disc 2` heading. A list numbered 1 to 20 for the whole album would
+otherwise give disc 2's first song disc 1's first line. Such a song is still paired by title,
+file name, length or path order. If none fits, it says **no line: the list names no disc**:
+choose its line, or add a `Disc 2` line above that disc's tracks.
+
+Two songs with the same file name show their folder too. A song whose length differs from its
+line by more than five seconds says **differs**: check it. Choose **No line: leave as it is**
+for a song that is not on the list. Untick **Title**, **Track number**, **Number of tracks**,
+**Disc** or **Track artist** to keep those fields. The number of tracks is the highest track
+number on each disc. A disc typed in the album details wins over the list's.
+
+### Copy album details
+
+1. Select the song whose album details are right and the songs that need them.
+2. Choose **Copy album details…** and pick that song under **Copy from**.
+3. Tick the fields to copy: album, album artist, year or date, genre, label, disc, number of
+   discs, number of tracks and the cover. Each box shows the song's current value.
+4. Choose **Preview changes**, check every old and new value, then choose **Copy details**.
+
+A field that is empty on the song you copy from is skipped. It never clears a value on the
+other songs. **Disc** starts unticked, because the discs of one album differ.
+
+The cover is the front picture of the song you copy from. The preview shows each song's current
+picture size and the size written, after the reduction to the largest cover size. A song that
+already has that picture is left as it is. A cover needs **Embed approved edition-correct
+artwork** in **Settings > Covers and art > Writing covers** and follows the cover field
+policy. The preview refuses a song the write would refuse: a format without covers (WebM), a
+picture that cannot be decoded, or a song whose last frame needs a repair first.
+
+The tags are written first, with one Undo in Activity. Each cover write has its own Undo there.
+To undo the whole copy, undo the cover writes first and then the tags: the tag Undo refuses
+files whose cover changed after it. If a cover is not written, the window says how many tags
+and covers were written and why; each write keeps its Undo.
+
+AI apps and scripts use `library.tags.track_list.preview` and
+`library.tags.album_details.preview` (see
+[tag and name operations](../automation/tags-names-and-identifiers.md#albums-that-no-database-knows)).
 
 ## Export a report or playlist
 
@@ -1243,13 +1325,20 @@ In Concert" tracks), the repair joins it to the tags: one flag changes, nothing 
 sample is lost. Otherwise the file is encoded again with the same sample rate, bit depth and
 channels, its Vorbis comments and pictures kept, and the new file must decode to the same samples.
 Full Auto never does this. Review's Apply runs it first for a FLAC file you approved, as its own
-confirmed step, only when no sample is lost (**When an approved file is damaged**).
+confirmed step, only when no sample is lost and the audio matches the checksum stored in the file
+(**When an approved file is damaged**).
+
+A FLAC file stores a checksum of its audio. When the audio doesn't match it, or the file has none,
+the preview says that some of the audio may already be damaged. Listen to the file or compare it
+with a backup before you repair it: the new file gets a fitting checksum, so the damage would no
+longer show. The original stays in the backup, and Undo brings it back.
 
 **Take audio from a backup copy…** is for a file a backup copy holds better. It looks in the folders
 **Settings > Tags and names > Genres > Genre repair: mirror folders** names (machine-local), at the same
 place or, failing that, for a file of the same title in the same folder. A copy is used only when it
-is the same recording (the same length within a second, or matching fingerprints) and decodes with
-fewer errors.
+is proven to be the same recording: it holds the same encoded audio as the undamaged parts of your
+file, or their audio fingerprints match. A copy that ends more than a second sooner is left alone,
+and so is one that can't be compared. It must also decode with fewer errors.
 
 The file keeps its own tags and cover and gets the copy's audio; the backup copy is only read. Full
 Auto never does this.

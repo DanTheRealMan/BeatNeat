@@ -115,6 +115,7 @@ def _test_databases_skip_fsync(dbapi_connection: Any, _connection_record: object
 _REAL_MIGRATION_MODULES = frozenset(
     {
         "test_accuracy_report_migration.py",
+        "test_research_summary_kind_migration.py",
         "test_genre_history_index_migration.py",
         "test_folder_rest_migration.py",
         "test_approval_restore_migration.py",
@@ -274,6 +275,7 @@ _REAL_MIGRATION_MODULES = frozenset(
         "test_rename_move_receipts_migration.py",
         "test_navidrome_album_moves_migration.py",
         "test_decode_generation_migration.py",
+        "test_cover_facts_matroska_reread_migration.py",
     }
 )
 

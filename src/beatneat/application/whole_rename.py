@@ -5,11 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import astuple, dataclass, replace
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from sqlalchemy import func, literal_column, select
 
@@ -25,6 +25,7 @@ from beatneat.application.companion_files import CompanionFileError, is_album_co
 from beatneat.application.filename_playlist_recovery import require_filename_playlist_paths
 from beatneat.application.filename_rename import (
     FilenameRenameError,
+    FilenameRenamePlan,
     FilenameRenamePreview,
     FilenameRenameService,
     QuickSource,
@@ -47,6 +48,12 @@ from beatneat.db.repositories import RootRecord, RootRepository, normalize_path
 from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.domain.naming import name_key
 from beatneat.domain.pipeline import ReviewState
+from beatneat.domain.playlist_files import (
+    PlaylistEntryChange,
+    PlaylistFormatError,
+    replace_playlist_lines,
+    split_playlist_lines,
+)
 from beatneat.domain.scope import ScanRoot
 
 type Status = Literal["move", "unchanged", "held", "unavailable"]
@@ -68,6 +75,49 @@ class LibrarySong:
 
 
 @dataclass(frozen=True, slots=True)
+class SharedPlaylist:
+    """0.9.8: a playlist this album shares with other albums of the same whole-library Rename.
+
+    ``size`` and ``sha256`` describe the playlist as the preview read it, ``entries`` this
+    album's own lines in it. The album's Rename changes only these lines. It does so in the
+    playlist as the albums before it left it, which may differ only in their own lines."""
+
+    path: Path
+    size: int
+    sha256: str
+    entries: tuple[PlaylistEntryChange, ...]
+
+    def document(self) -> dict[str, object]:
+        return {
+            "path": str(self.path),
+            "size": self.size,
+            "sha256": self.sha256,
+            "entries": [[entry.line, entry.before, entry.after] for entry in self.entries],
+        }
+
+    @classmethod
+    def from_document(cls, value: Mapping[str, Any]) -> SharedPlaylist:
+        """Read a sealed preview page's playlist (anything unexpected: preview again)."""
+
+        try:
+            entries = tuple(
+                PlaylistEntryChange(line, before, after)
+                for line, before, after in value["entries"]
+                if type(line) is int and isinstance(before, str) and isinstance(after, str)
+            )
+            result = cls(Path(value["path"]), value["size"], value["sha256"], entries)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise FilenameRenameError(_CHANGED) from exc
+        if (
+            len(entries) != len(value["entries"])
+            or type(result.size) is not int
+            or not isinstance(result.sha256, str)
+        ):
+            raise FilenameRenameError(_CHANGED)
+        return result
+
+
+@dataclass(frozen=True, slots=True)
 class LibraryAlbum:
     name: str
     songs: tuple[LibrarySong, ...]
@@ -77,7 +127,10 @@ class LibraryAlbum:
     digest: str
     requires: tuple[Path, ...] = ()
     tracked_lyrics: bool = False
-    playlist_holds: tuple[tuple[Path, str], ...] = ()
+    # 0.9.8: the playlists it shares with other albums, and the plan identity the preview
+    # seals (a shared playlist by its entries and the playlist the preview read).
+    shared_playlists: tuple[SharedPlaylist, ...] = ()
+    reviewed_id: str = ""
 
     @property
     def paths(self) -> tuple[Path, ...]:
@@ -471,18 +524,77 @@ def _ordered(albums: list[LibraryAlbum], picture_waits: dict[int, set[int]]) -> 
     return ordered
 
 
-def _playlist_hold(name: str, albums: int, songs: int) -> str:
-    why = f"{albums:,} albums wait because {name} names them all."
-    if songs <= RENAME_LIMIT:
-        return f"{why} Rename them together in one selection."
-    return (
-        f"These {why} Together they have more songs than one Rename can take "
-        f"({RENAME_LIMIT:,}), so they stay where they are for now."
+type _Shared = Mapping[str, tuple[SharedPlaylist, tuple[PlaylistEntryChange, ...]]]
+
+
+def _playlist_bytes(edit: playlists.PlaylistEdit) -> bytes:
+    """The exact playlist the review read, read again."""
+    try:
+        return playlists.require_playlist_original(edit)
+    except (CompanionFileError, MetadataMutationError, OSError) as exc:
+        raise FilenameRenameError(_CHANGED) from exc
+
+
+def _split(
+    edit: playlists.PlaylistEdit, owned: Mapping[int, list[PlaylistEntryChange]]
+) -> dict[int, tuple[playlists.PlaylistEdit, SharedPlaylist]]:
+    """Give each album its own edit of a playlist several albums share: only its own lines.
+
+    One version of the playlist at a time: only its size and SHA-256 stay. Each album's Rename
+    reads the playlist again and makes its own bytes just before it changes it."""
+    identity = edit.original.identity
+    base = identity.size_bytes, identity.sha256_hex
+    groups = (
+        {entry.line: (entry.before, entry.after or "") for entry in own} for own in owned.values()
     )
+    split: dict[int, tuple[playlists.PlaylistEdit, SharedPlaylist]] = {}
+    try:
+        versions = split_playlist_lines(edit.path, _playlist_bytes(edit), groups)
+        for (index, own), data in zip(owned.items(), versions, strict=True):
+            split[index] = (
+                playlists.PlaylistEdit(
+                    edit.library_root,
+                    edit.original,
+                    len(data),
+                    hashlib.sha256(data).hexdigest(),
+                    tuple(own),
+                    kodi=edit.kodi,
+                    shared_base=base,
+                ),
+                SharedPlaylist(edit.path, *base, tuple(own)),
+            )
+            del data
+    except PlaylistFormatError as exc:
+        raise FilenameRenameError(_CHANGED) from exc
+    return split
 
 
-def _playlists(factory: SessionFactory, scope: _Scope, albums: list[LibraryAlbum]) -> None:
-    """Search once. Never give two transactions the same original playlist."""
+def _still_shared(
+    edit: playlists.PlaylistEdit, item: SharedPlaylist, others: Sequence[PlaylistEntryChange]
+) -> tuple[playlists.PlaylistEdit, SharedPlaylist]:
+    """The playlist must be as the preview read it, except for the lines of the albums before
+    this one, which may have their old or their new text. Then only this album's lines change."""
+    changed = FilenameRenameError(
+        f'"{edit.path.name}" changed after the preview. Preview Rename whole library again.'
+    )
+    lines = {entry.line: ((entry.before, entry.after or ""), entry.before) for entry in others}
+    if any(entry.line in lines for entry in edit.entries):
+        raise changed
+    try:
+        normalized = replace_playlist_lines(edit.path, _playlist_bytes(edit), lines)
+    except PlaylistFormatError as exc:
+        raise changed from exc
+    if (len(normalized), hashlib.sha256(normalized).hexdigest()) != (item.size, item.sha256):
+        raise changed
+    return replace(edit, shared_base=(item.size, item.sha256)), replace(item, entries=edit.entries)
+
+
+def _playlists(
+    factory: SessionFactory, scope: _Scope, albums: list[LibraryAlbum], shared: _Shared
+) -> None:
+    """Search once. Each album gets its own edits: a playlist that several albums name gets
+    one edit per album, with only that album's lines (0.9.8). ``shared``: rechecking one
+    album, the playlists it shares, with the lines of the albums before it."""
     if not scope.settings.playlist_files_follow_changes:
         return
     changed = {
@@ -498,22 +610,28 @@ def _playlists(factory: SessionFactory, scope: _Scope, albums: list[LibraryAlbum
         (ScanRoot(r.path, r.recursive) for r in scope.roots if r.available),
         {path: target for path, (_, target) in changed.items()},
         search=playlists.library_search(factory, scope.settings),
+        # The limit of one Rename applies to each album below.
+        limit_edits=False,
     )
     edits: dict[int, list[playlists.PlaylistEdit]] = defaultdict(list)
-    shared: dict[int, list[tuple[Path, str]]] = defaultdict(list)
+    bound: dict[int, list[SharedPlaylist]] = defaultdict(list)
     for edit in review.edits:
-        matches = {owners.get(edit.source_key(entry) or "") for entry in edit.entries}
-        if not matches or None in matches:
-            raise FilenameRenameError("A playlist does not match the previewed songs.")
-        participants = sorted(index for index in matches if index is not None)
-        # The shared edit cannot execute. Keep its lines just once for the Playlists page.
-        edits[participants[0]].append(edit)
-        if len(participants) > 1:
-            reason = _playlist_hold(
-                edit.path.name, len(participants), sum(len(albums[i].songs) for i in participants)
-            )
-            for index in participants:
-                shared[index].append((edit.path, reason))
+        owned: dict[int, list[PlaylistEntryChange]] = defaultdict(list)
+        for entry in edit.entries:
+            index = owners.get(edit.source_key(entry) or "")
+            if index is None:
+                raise FilenameRenameError("A playlist does not match the previewed songs.")
+            owned[index].append(entry)
+        if len(owned) > 1:
+            for index, (own, item) in _split(edit, owned).items():
+                edits[index].append(own)
+                bound[index].append(item)
+            continue
+        (index,) = owned
+        if (known := shared.get(normalize_path(edit.path))) is not None:
+            edit, item = _still_shared(edit, *known)
+            bound[index].append(item)
+        edits[index].append(edit)
     for index, album in enumerate(albums):
         preview = album.preview
         if album.status != "move" or not preview:
@@ -524,14 +642,15 @@ def _playlists(factory: SessionFactory, scope: _Scope, albums: list[LibraryAlbum
         preview = replace(
             preview, plan=plan, playlist_notes=review.notes, playlist_problems=review.problems
         )
-        album = replace(album, preview=preview)
-        if index in shared:
-            album = _hold(
-                replace(album, playlist_holds=tuple(shared[index])),
-                " ".join(reason for _, reason in shared[index]),
-            )
-        elif problems := playlists.problems_needing_choice(review.problems):
+        album = replace(album, preview=preview, shared_playlists=tuple(bound[index]))
+        if problems := playlists.problems_needing_choice(review.problems):
             album = _hold(album, problems[0].reason)
+        elif len(plan.playlist_edits) > playlists.MAX_PLAYLIST_EDITS:
+            album = _hold(
+                album,
+                f"More than {playlists.MAX_PLAYLIST_EDITS} playlists name songs of this album. "
+                "One Rename can change at most that many.",
+            )
         elif plan.playlist_edits:
             try:
                 _validate_plan(plan, preview_only=True)
@@ -542,12 +661,37 @@ def _playlists(factory: SessionFactory, scope: _Scope, albums: list[LibraryAlbum
         albums[index] = album
 
 
+def _reviewed_id(plan: FilenameRenamePlan, shared: Sequence[SharedPlaylist]) -> str:
+    """0.9.8: the plan identity the preview seals. A shared playlist counts by its entries and
+    by the playlist the preview read, not by the file the albums before this one leave: the
+    Rename reads that file again just before it changes it."""
+    if not shared:
+        return plan.plan_id
+    edits = {normalize_path(edit.path): edit for edit in plan.playlist_edits if edit.shared}
+    rest = tuple(edit for edit in plan.playlist_edits if not edit.shared)
+    document = {
+        "plan_id": _with_own_id(replace(plan, playlist_edits=rest)).plan_id,
+        "shared_playlists": [
+            {
+                **item.document(),
+                "library_root": str(edit.library_root),
+                "kodi": None if edit.kodi is None else edit.kodi.document(),
+            }
+            for item in shared
+            for edit in (edits[normalize_path(item.path)],)
+        ],
+    }
+    encoded = json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
 def _plan(
     factory: SessionFactory,
     scope: _Scope,
     template: str,
     paths: Sequence[Path] | None,
     progress: _Progress | None,
+    shared: _Shared | None = None,
 ) -> tuple[LibraryAlbum, ...]:
     albums: list[LibraryAlbum] = []
     service = _PreviewPlanner(factory)
@@ -561,7 +705,7 @@ def _plan(
             service.remember(index, album)
     if progress:
         progress(len(albums), len(albums), "Checking playlists")
-    _playlists(factory, scope, albums)
+    _playlists(factory, scope, albums, shared or {})
     for index, rows in enumerate(groups.values()):
         album = albums[index]
         if album.status == "move" and album.preview:
@@ -570,14 +714,17 @@ def _plan(
                 for song in album.songs
                 if song.status == "unchanged" and song.observation is not None
             ]
+            reviewed = _reviewed_id(album.preview.plan, album.shared_playlists)
             proof = (
                 [astuple(row) for row in rows],
                 voters,
-                album.preview.plan.plan_id,
+                reviewed,
                 [astuple(folder) for folder in album.preview.moving_along],
             )
             encoded = json.dumps(proof, default=str, separators=(",", ":"))
-            albums[index] = replace(album, digest=hashlib.sha256(encoded.encode()).hexdigest())
+            albums[index] = replace(
+                album, digest=hashlib.sha256(encoded.encode()).hexdigest(), reviewed_id=reviewed
+            )
     ordered = _ordered(albums, service.picture_waits)
     if scope != _Scope.read(factory):
         raise FilenameRenameError(_CHANGED)
@@ -607,12 +754,24 @@ def recheck_album(
     for_copy: bool = False,
     expected_plan_id: str | None = None,
     voter_changes: dict[str, int | None] | None = None,
+    shared_playlists: Sequence[SharedPlaylist] = (),
+    earlier: Mapping[Path, Sequence[PlaylistEntryChange]] | None = None,
 ) -> FilenameRenamePreview:
-    """Rebuild a single approved album. No new or reduced child can borrow its consent."""
+    """Rebuild a single approved album. No new or reduced child can borrow its consent.
+
+    0.9.8: ``shared_playlists`` are the playlists the preview found this album shares with
+    other albums, and ``earlier`` the lines the albums before it in the same Rename have in
+    each of them: their Renames may have changed those lines."""
     if not digest or not 1 <= len(paths) <= RENAME_LIMIT:
         raise FilenameRenameError(_CHANGED)
     scope = _Scope.read(factory)
-    albums = _plan(factory, scope, naming_template, paths, None)
+    lines = {normalize_path(path): entries for path, entries in (earlier or {}).items()}
+    shared = {
+        key: (item, tuple(lines.get(key, ())))
+        for item in shared_playlists
+        for key in (normalize_path(item.path),)
+    }
+    albums = _plan(factory, scope, naming_template, paths, None, shared)
     if len(albums) != 1:
         raise FilenameRenameError(_CHANGED)
     album = albums[0]
@@ -627,7 +786,7 @@ def recheck_album(
     if album.digest != digest or album.paths != tuple(paths) or album.preview is None:
         raise FilenameRenameError(album.reason or _CHANGED)
     preview = album.preview
-    if expected_plan_id is not None and preview.plan.plan_id != expected_plan_id:
+    if expected_plan_id is not None and album.reviewed_id != expected_plan_id:
         raise FilenameRenameError(_CHANGED)
     if not for_copy:
         return preview

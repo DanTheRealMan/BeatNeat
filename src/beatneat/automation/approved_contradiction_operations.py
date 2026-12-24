@@ -114,6 +114,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from beatneat.application import move_warnings
 from beatneat.application.album_spelling import LibraryAlbumSpellings, related_acts
+from beatneat.application.artist_alphabet import AuthorityKeys
+from beatneat.application.artist_alphabet import preferred_spellings as alphabet_preferred
 from beatneat.application.contradiction_evidence import (
     CandidateRef,
     FolderAlbums,
@@ -865,9 +867,12 @@ class ArtistSpellingAuthority:
     def read(cls, session_factory: Any, settings: UserSettings) -> ArtistSpellingAuthority:
         overrides: dict[str, str] = {}
         recorded: dict[str, str] = {}
+        plex_keys: set[str] = set()
         for entry in _authority_entries(session_factory):
             target = overrides if entry.source == "user_override" else recorded
             target[entry.spelling_key] = entry.canonical_name
+            if entry.source == "plex":
+                plex_keys.add(entry.spelling_key)
         plain_name = settings.album_artist_accompaniment_credit == "plain_name"
         known: LibraryArtistSpellings | None = None
         if plain_name:
@@ -878,8 +883,15 @@ class ArtistSpellingAuthority:
         return cls(
             overrides=overrides,
             recorded=recorded,
-            preferred=PreferredSpellings.of(
-                preferred_spellings(settings.artist_name_preferred_spellings)
+            # 0.9.8: and below the band's list the names in your alphabet, so neither audit
+            # proposes an artist's old spelling back after a conversion.
+            preferred=alphabet_preferred(
+                session_factory,
+                settings,
+                PreferredSpellings.of(
+                    preferred_spellings(settings.artist_name_preferred_spellings)
+                ),
+                authority=lambda: AuthorityKeys(frozenset(overrides), frozenset(plex_keys)),
             ),
             known=known,
             plain_name=plain_name,

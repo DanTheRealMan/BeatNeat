@@ -240,7 +240,9 @@ LASTFM_DESKTOP_CONFIRMATION = (
     "Turn on Last.fm covers once in desktop Settings to review and confirm the API terms."
 )
 
-PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v113"
+PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v115"
+_V114_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v114"
+_V113_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v113"
 _V112_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v112"
 _V111_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v111"
 _V110_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v110"
@@ -1869,9 +1871,33 @@ V0950_SONG_ARTISTS_PROFILE_FIELDS = frozenset({"fill_missing_song_artists"})
 V0950_PROFILE_FIELDS: frozenset[str] = frozenset().union(V0950_SONG_ARTISTS_PROFILE_FIELDS)
 V0960_CONDUCTOR_PROFILE_FIELDS = frozenset({"fill_missing_conductor"})
 V0960_PROFILE_FIELDS: frozenset[str] = frozenset().union(V0960_CONDUCTOR_PROFILE_FIELDS)
+# 0.9.8, v114: orchestra and soloist credits.
+V0980_CLASSICAL_CREDITS_PROFILE_FIELDS = frozenset(
+    {"fill_missing_orchestra", "fill_missing_soloists"}
+)
+# 0.9.8, v115: artist names in your own alphabet.
+V0980_ALPHABET_PROFILE_FIELDS = frozenset(
+    {
+        "artist_names_alphabet",
+        "artist_names_alphabet_languages",
+        "artist_names_alphabet_scripts",
+    }
+)
+# Every field 0.9.8 adds (v114 and v115).
+V0980_PROFILE_FIELDS: frozenset[str] = frozenset().union(
+    V0980_CLASSICAL_CREDITS_PROFILE_FIELDS, V0980_ALPHABET_PROFILE_FIELDS
+)
+# The fields a v114 profile holds: every v115 field but the alphabet ones.
+_V114_PORTABLE_FIELDS = tuple(
+    field for field in _PORTABLE_FIELDS if field not in V0980_ALPHABET_PROFILE_FIELDS
+)
+# The fields a v113 profile (0.9.6 and 0.9.7) holds: every v114 field but the credits.
+_V113_PORTABLE_FIELDS = tuple(
+    field for field in _V114_PORTABLE_FIELDS if field not in V0980_CLASSICAL_CREDITS_PROFILE_FIELDS
+)
 # The fields a v112 profile (0.9.5) holds: every v113 field but 0.9.6's.
 _V112_PORTABLE_FIELDS = tuple(
-    field for field in _PORTABLE_FIELDS if field not in V0960_PROFILE_FIELDS
+    field for field in _V113_PORTABLE_FIELDS if field not in V0960_PROFILE_FIELDS
 )
 # The fields a v111 profile (0.9.4) holds: every v112 field but 0.9.5's.
 _V111_PORTABLE_FIELDS = tuple(
@@ -2006,6 +2032,7 @@ _V82_PORTABLE_FIELDS = tuple(
     and field not in V0940_PROFILE_FIELDS
     and field not in V0950_PROFILE_FIELDS
     and field not in V0960_PROFILE_FIELDS
+    and field not in V0980_PROFILE_FIELDS
     and field not in V0869_SERVER_HISTORY_MACHINE_LOCAL_FIELDS
     and field not in V0910_CUE_MACHINE_LOCAL_FIELDS
 )
@@ -2653,6 +2680,8 @@ class SettingsProfileService:
         schema = document["schema"]
         if not isinstance(schema, str) or schema not in {
             PROFILE_SCHEMA,
+            _V114_PROFILE_SCHEMA,
+            _V113_PROFILE_SCHEMA,
             _V112_PROFILE_SCHEMA,
             _V111_PROFILE_SCHEMA,
             _V110_PROFILE_SCHEMA,
@@ -2991,6 +3020,10 @@ class SettingsProfileService:
             if schema == _V111_PROFILE_SCHEMA
             else _V112_PORTABLE_FIELDS
             if schema == _V112_PROFILE_SCHEMA
+            else _V113_PORTABLE_FIELDS
+            if schema == _V113_PROFILE_SCHEMA
+            else _V114_PORTABLE_FIELDS
+            if schema == _V114_PROFILE_SCHEMA
             else _PORTABLE_FIELDS
         )
         if not isinstance(values, dict) or set(values) != set(expected_fields):
@@ -3000,6 +3033,8 @@ class SettingsProfileService:
             if schema
             in {
                 PROFILE_SCHEMA,
+                _V114_PROFILE_SCHEMA,
+                _V113_PROFILE_SCHEMA,
                 _V112_PROFILE_SCHEMA,
                 _V111_PROFILE_SCHEMA,
                 _V110_PROFILE_SCHEMA,
@@ -3091,6 +3126,8 @@ class SettingsProfileService:
         ]
         if schema in {
             PROFILE_SCHEMA,
+            _V114_PROFILE_SCHEMA,
+            _V113_PROFILE_SCHEMA,
             _V112_PROFILE_SCHEMA,
             _V111_PROFILE_SCHEMA,
             _V110_PROFILE_SCHEMA,
@@ -3109,6 +3146,8 @@ class SettingsProfileService:
             accepted_preservation.append(sorted(_PROFILE_MACHINE_LOCAL_FIELDS))
         if schema not in {
             PROFILE_SCHEMA,
+            _V114_PROFILE_SCHEMA,
+            _V113_PROFILE_SCHEMA,
             _V112_PROFILE_SCHEMA,
             _V111_PROFILE_SCHEMA,
             _V110_PROFILE_SCHEMA,
@@ -3200,6 +3239,8 @@ class SettingsProfileService:
             accepted_preservation.append(sorted(_V25_MACHINE_LOCAL_FIELDS))
         if schema not in {
             PROFILE_SCHEMA,
+            _V114_PROFILE_SCHEMA,
+            _V113_PROFILE_SCHEMA,
             _V112_PROFILE_SCHEMA,
             _V111_PROFILE_SCHEMA,
             _V110_PROFILE_SCHEMA,
@@ -3298,6 +3339,8 @@ class SettingsProfileService:
             accepted_preservation.append(sorted(_V18_MACHINE_LOCAL_FIELDS))
         if schema not in {
             PROFILE_SCHEMA,
+            _V114_PROFILE_SCHEMA,
+            _V113_PROFILE_SCHEMA,
             _V112_PROFILE_SCHEMA,
             _V111_PROFILE_SCHEMA,
             _V110_PROFILE_SCHEMA,

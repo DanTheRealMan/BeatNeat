@@ -37,7 +37,7 @@ from mutagen.id3 import (
     ID3NoHeaderError,
 )
 
-from beatneat.audio import conductor, disc_titles, song_artists
+from beatneat.audio import classical_credits, conductor, disc_titles, song_artists
 from beatneat.audio.album_frames import apply_id3_album_frames, id3_album_frames_written
 from beatneat.audio.classical_tags import (
     apply_id3_classical_tags,
@@ -68,6 +68,7 @@ from beatneat.audio.sort_names import (
 )
 from beatneat.audio.user_frames import apply_id3_user_frames, id3_user_frames_written
 from beatneat.domain.album_frames import AlbumFramePlan
+from beatneat.domain.classical_credits import CreditPlan
 from beatneat.domain.classical_tags import ClassicalTags
 from beatneat.domain.conductor import ConductorPlan
 from beatneat.domain.disc_titles import DiscTitlePlan
@@ -720,6 +721,9 @@ class ManagedID3Values:
         default=False, metadata={"omit_if_false": True}
     )
     conductor: ConductorPlan | None = dataclass_field(default=None, metadata={"omit_if_none": True})
+    # 0.9.8: the orchestra and the soloists of the approved recording, like the conductor.
+    orchestra: CreditPlan | None = dataclass_field(default=None, metadata={"omit_if_none": True})
+    soloists: CreditPlan | None = dataclass_field(default=None, metadata={"omit_if_none": True})
 
     def __post_init__(self) -> None:
         if not isinstance(self.keep_artist_list_version, bool):
@@ -735,7 +739,21 @@ class ManagedID3Values:
                 raise TypeError("conductor must be a ConductorPlan or None.")
             if self.lyrics is not None or self.exact_credits is not None:
                 raise ValueError("Only a release write can add a conductor.")
+        for role in ("orchestra", "soloists"):
+            credit = getattr(self, role)
+            if credit is None:
+                continue
+            if not isinstance(credit, CreditPlan) or credit.role != role:
+                raise TypeError(f"{role} must be a CreditPlan or None.")
+            if self.lyrics is not None or self.exact_credits is not None:
+                raise ValueError("Only a release write can add these credits.")
         if isinstance(self.tag_patch, TagPatch) and self.tag_patch.release_fill:
+            for role in ("orchestra", "soloists"):
+                credit, chosen = getattr(self, role), dict(self.tag_patch.fields).get(role)
+                if (credit is None and chosen is not None) or (
+                    credit is not None and (not credit.values or chosen != credit.values)
+                ):
+                    raise ValueError("A credit fill must match the confirmed recording credit.")
             selected = dict(self.tag_patch.fields).get("conductor")
             if (self.conductor is None and selected is not None) or (
                 self.conductor is not None
@@ -933,8 +951,10 @@ class ManagedID3Values:
         # This is evidence for exactly the same ordered addition, not a second tag write.
         artists = self.song_artists
         performance = self.conductor
+        credits = (self.orchestra, self.soloists)
         if allow_filled_artists and self.tag_patch and self.tag_patch.release_fill:
             performance = None  # The exact value and evidence were checked together above.
+            credits = (None, None)
         if (
             allow_filled_artists
             and isinstance(artists, SongArtistPlan)
@@ -973,6 +993,7 @@ class ManagedID3Values:
                     self.lyrics,
                     artists,
                     performance,
+                    *credits,
                 )
             )
         )
@@ -1076,6 +1097,10 @@ def stage_id3_copy(
         and not conductor.supports_conductor(source_path)
     ):
         raise ID3WriteError("The file format does not support a conductor tag.")
+    if classical_credits.planned_credits(values) and not classical_credits.supports_credits(
+        source_path
+    ):
+        raise ID3WriteError("The file format does not support these credits.")
     if (
         values.song_artists
         and values.song_artists.changes()
@@ -1134,6 +1159,7 @@ def stage_id3_copy(
         _require_mpeg_payload(source_path, layers)
         artist_check = song_artists.prepare_song_artists(source_path, values)
         conductor_check = conductor.prepare_planned_conductor(source_path, values.conductor)
+        credit_checks = classical_credits.prepare_planned_credits(source_path, values)
         source_audio_digest = _audio_payload_digest(source_path)
         source_credits = _stored_involved_people(source_path)
         # 0.7.54: everything this write does not manage must come back exactly.
@@ -1179,9 +1205,13 @@ def stage_id3_copy(
             _replace_front_cover(tags, artwork)
         if conductor_check is not None:
             conductor_check = replace(conductor_check, native=f"id3v2{_safe_output_version(tags)}")
+        credit_checks = classical_credits.with_output_version(
+            credit_checks, _safe_output_version(tags)
+        )
         _save_rewritten_tags(tags, destination_path, values, source_v1_comment)
         song_artists.verify_song_artists(artist_check, destination_path, suffix=source_path.suffix)
         conductor.verify_conductor(conductor_check, destination_path, suffix=source_path.suffix)
+        classical_credits.verify_credits(credit_checks, destination_path, suffix=source_path.suffix)
         if _audio_payload_digest(destination_path) != source_audio_digest:
             raise ID3WriteError("The staged copy did not preserve the source audio payload.")
         _require_mpeg_payload(destination_path, layers)
@@ -1312,6 +1342,7 @@ def rehearse_id3_write(source: str | PathLike[str], values: ManagedID3Values) ->
             return False
         artist_check = song_artists.prepare_song_artists(source_path, values)
         conductor_check = conductor.prepare_planned_conductor(source_path, values.conductor)
+        credit_checks = classical_credits.prepare_planned_credits(source_path, values)
         before = tag_preservation.capture_id3_tag_bytes(data)
         scope = tag_preservation.metadata_scope(values, _source_metadata(source_path))
         source_credits = _stored_involved_people_of(_tags_from_bytes(data))
@@ -1337,6 +1368,7 @@ def rehearse_id3_write(source: str | PathLike[str], values: ManagedID3Values) ->
         output_version = _safe_output_version(tags)
         if conductor_check is not None:
             conductor_check = replace(conductor_check, native=f"id3v2{output_version}")
+        credit_checks = classical_credits.with_output_version(credit_checks, output_version)
         if output_version == 3 and values.musicbrainz is not None:
             _join_managed_musicbrainz_values(tags, values.musicbrainz)
         store_values_exactly(tags, output_version)
@@ -1345,6 +1377,7 @@ def rehearse_id3_write(source: str | PathLike[str], values: ManagedID3Values) ->
         rendered = buffer.getvalue()
         song_artists.verify_rendered_song_artists(artist_check, rendered)
         conductor.verify_rendered_conductor(conductor_check, rendered)
+        classical_credits.verify_rendered_credits(credit_checks, rendered)
         if values.disc_title is not None and values.disc_title.changes:
             disc_titles.verify_planned_title(
                 _tags_from_bytes(rendered), values.disc_title, kind="id3"
@@ -1975,6 +2008,7 @@ def _replace_managed_frames(tags: Any, values: ManagedID3Values) -> None:
     song_artists.apply_song_artists(tags, values, kind="id3")
     if values.tag_patch is None and values.conductor and values.conductor.value:
         conductor.apply_conductor(tags, values.conductor.value, kind="id3")
+    classical_credits.apply_planned_credits(tags, values, kind="id3")
     if (
         values.sort_names is not None
         and tags.size
@@ -2239,11 +2273,12 @@ def several_genres_read_back(actual: tuple[str, ...], expected: ManagedID3Values
 def _safe_output_version(tags: Any) -> int:
     unknown_frames = getattr(tags, "unknown_frames", ())
     if not unknown_frames:
-        # A planned addition can request the current version. Existing fields change no policy.
+        # A planned addition can request the current version. TMOO and TMCL exist only in
+        # ID3v2.4, so a tag holding either keeps it. Other existing fields change no policy.
         return (
             4
             if getattr(tags, "version", ())[1:2] == (4,)
-            and ("TMOO" in tags or getattr(tags, "_beatneat_keep_version", False))
+            and ("TMOO" in tags or "TMCL" in tags or getattr(tags, "_beatneat_keep_version", False))
             else 3
         )
     unknown_version = getattr(tags, "_unknown_v2_version", None)
@@ -2419,6 +2454,16 @@ def _verify_involved_people(
     _verify_stored_involved_people(_stored_involved_people(path), source, expected)
 
 
+def _expected_tmcl(
+    source: _StoredInvolvedPeople, expected: ManagedID3Values
+) -> tuple[tuple[str, str], ...]:
+    """The source's musician credits, or the soloists a planned addition writes there."""
+    planned = classical_credits.planned_musician_pairs(expected)
+    if planned is not None and not source.tmcl:
+        return planned
+    return source.tmcl or ()
+
+
 def _verify_stored_involved_people(
     staged: _StoredInvolvedPeople, source: _StoredInvolvedPeople, expected: ManagedID3Values
 ) -> None:
@@ -2428,7 +2473,11 @@ def _verify_stored_involved_people(
         exact = expected.involved_people
         stored = staged.tipl if exact.frame_id == "TIPL" else staged.ipls
         other = staged.ipls if exact.frame_id == "TIPL" else staged.tipl
-        if stored != exact.pairs or other is not None or (staged.tmcl or ()) != (source.tmcl or ()):
+        if (
+            stored != exact.pairs
+            or other is not None
+            or (staged.tmcl or ()) != _expected_tmcl(source, expected)
+        ):
             raise ExactValueError(
                 "The staged copy failed involved-people verification.",
                 field="involved_people",
@@ -2440,7 +2489,7 @@ def _verify_stored_involved_people(
         # pair must still be the source's, in order.
         if other_role_entries(staged.all_pairs, PRODUCER_ROLE) != other_role_entries(
             source.all_pairs, PRODUCER_ROLE
-        ) or (staged.tmcl or ()) != (source.tmcl or ()):
+        ) or (staged.tmcl or ()) != _expected_tmcl(source, expected):
             raise ID3WriteError("The staged copy failed involved-people verification.")
         return
     producer_kept = expected.producer is None or credit_unchanged(
@@ -2453,7 +2502,7 @@ def _verify_stored_involved_people(
         kept_equal = other_role_entries(staged.all_pairs, PRODUCER_ROLE) == other_role_entries(
             source.all_pairs, PRODUCER_ROLE
         )
-    if not kept_equal or (staged.tmcl or ()) != (source.tmcl or ()):
+    if not kept_equal or (staged.tmcl or ()) != _expected_tmcl(source, expected):
         raise ID3WriteError("The staged copy failed involved-people verification.")
 
 

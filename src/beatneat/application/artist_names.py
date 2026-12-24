@@ -32,7 +32,7 @@ import time
 import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from os.path import dirname
 from typing import Any, Final, Literal
@@ -44,6 +44,7 @@ from beatneat.application import gui_yield
 from beatneat.application.intake_inbox import is_manual_lane
 from beatneat.db.artist_name_repository import AuthorityEntry
 from beatneat.db.compressed_text import sql_text
+from beatneat.domain.artist_alphabet import alphabet_before_plex
 from beatneat.domain.artist_names import (
     NO_PREFERRED_SPELLINGS,
     STATUS_REASONS,
@@ -203,6 +204,12 @@ class ResearchEvidence:
     names: dict[str, str] = field(default_factory=dict)
     rows_with_research: int = 0
     rows_read: int = 0
+    # 0.9.8: the artist research gave the files of a spelling it names another way ("Tikhiy
+    # Lis" files research calls "Тихий Лис"): proof of who those files are, for artist names in
+    # your own alphabet only.
+    other: dict[str, Counter[str]] = field(default_factory=dict)
+    # 0.9.8: the artist research gave each file (record ID), under any name.
+    row_ids: dict[int, str] = field(default_factory=dict)
 
 
 @gui_yield.pausing_sql_reads
@@ -292,12 +299,15 @@ def read_research_evidence(
                     continue
                 artist_id, credited, canonical = identity
                 row = by_id[record_id]
+                evidence.row_ids[record_id] = artist_id
                 key = artist_spelling_key(row.artist)
                 if key and key in {artist_spelling_key(credited), artist_spelling_key(canonical)}:
                     evidence.by_value.setdefault(str(row.artist), Counter())[artist_id] += 1
                     evidence.rows_with_research += 1
                     if canonical:
                         evidence.names[artist_id] = canonical
+                elif key:
+                    evidence.other.setdefault(str(row.artist), Counter())[artist_id] += 1
     return evidence
 
 
@@ -430,6 +440,9 @@ class IdentityAnalysis:
     # auto/featured/review unification changes (set by build_model).
     distinct_files: int = 0
     distinct_changes: dict[str, int] = field(default_factory=dict)
+    # 0.9.8: for an artist written in another alphabet than yours, its name in your alphabet or
+    # why it keeps its own (``application/artist_alphabet.describe_alphabet``); None otherwise.
+    alphabet: dict[str, Any] | None = None
 
     @property
     def identity_id(self) -> str:
@@ -528,6 +541,7 @@ class IdentityAnalysis:
                 {"artist_id": mbid, "files": count}
                 for mbid, count in _ranked_ids(self.musicbrainz_ids)
             ],
+            **({"alphabet": self.alphabet} if self.alphabet is not None else {}),
         }
 
 
@@ -548,6 +562,9 @@ class ArtistNameModel:
     sources: dict[str, Any] = field(default_factory=dict)
     # 0.7.90 (ruling af): the band's preferred spellings (``artist_name_preferred_spellings``).
     preferred: PreferredSpellings = NO_PREFERRED_SPELLINGS
+    # 0.9.8: with artist names in your own alphabet off, the files a confirmed conversion wrote
+    # whose original name goes back (record ID -> field -> plan); no other file is planned.
+    restore: dict[int, dict[ArtistField, VariantPlan]] = field(default_factory=dict)
 
     def target_for(self, field_name: ArtistField, value: str | None) -> VariantPlan | None:
         clean = clean_spelling(value)
@@ -658,8 +675,9 @@ def _style_variant(
         ):
             return None
         # 0.7.90 (ruling af): a listed variant of the band's preferred spelling ("98 Degrees" for
-        # "98°") is that identity's spelling, unified like any style variant.
-        kinds = ("preferred_spelling",)
+        # "98°") is that identity's spelling, unified like any style variant. 0.9.8: a name in
+        # another alphabet ("Тихий Лис" for "Tikhiy Lis") likewise.
+        kinds = ("alphabet",) if decision.source == "alphabet" else ("preferred_spelling",)
     return VariantPlan(
         field=field_name,
         value=value,
@@ -765,6 +783,10 @@ def build_model(
     aliases = aliases or AliasGraph()
     authority = authority or {}
     started = time.monotonic()
+    if preferred.alphabet and not alphabet_before_plex():
+        # 0.9.8 ("Plex first"): an artist Plex's agent matched keeps Plex's spelling; a name in
+        # your alphabet applies only to the others.
+        preferred = _alphabet_after_plex(preferred, plex_items)
     plain: dict[str, Counter[str]] = defaultdict(Counter)
     plain_fields: dict[str, dict[ArtistField, Counter[str]]] = defaultdict(
         lambda: {"artist": Counter(), "album_artist": Counter()}
@@ -822,6 +844,7 @@ def build_model(
                 authority.get(key),
                 preference,
                 preferred=preferred.by_key.get(key),
+                alphabet=key in preferred.alphabet,
             ),
             spellings=Counter(spellings),
             field_counts=plain_fields.get(key, {"artist": Counter(), "album_artist": Counter()}),
@@ -845,6 +868,7 @@ def build_model(
                 authority.get(key),
                 preference,
                 preferred=preferred.by_key.get(key),
+                alphabet=key in preferred.alphabet,
             )
 
     targets: dict[tuple[ArtistField, str], VariantPlan] = {}
@@ -947,10 +971,13 @@ def _decide(
     preference: CanonicalPreference,
     *,
     preferred: str | None = None,
+    alphabet: bool = False,
 ) -> CanonicalDecision:
     """The canonical decision; a recorded spelling (a confirmed unification) stays canonical.
 
-    0.7.90 (ruling af): the band's ``preferred`` spelling wins like a user override."""
+    0.7.90 (ruling af): the band's ``preferred`` spelling wins like a user override. 0.9.8:
+    ``alphabet`` says the preferred spelling is a name in your alphabet: its source is
+    ``alphabet`` and the most common other spelling is kept as the ``original`` alternative."""
 
     override = (
         preferred
@@ -969,6 +996,18 @@ def _decide(
         override=override,
         preference=preference,
     )
+    if alphabet and preferred and decision.source == "user_override":
+        others = {
+            value: count
+            for value, count in spellings.items()
+            if artist_spelling_key(value) != artist_spelling_key(decision.canonical)
+        }
+        original = most_common_name(others)
+        return replace(
+            decision,
+            source="alphabet",
+            alternatives={**decision.alternatives, **({"original": original} if original else {})},
+        )
     if (
         not preferred
         and decision.status == "ok"
@@ -989,6 +1028,25 @@ def _decide(
             musicbrainz_id=decision.musicbrainz_id,
         )
     return decision
+
+
+def _alphabet_after_plex(
+    preferred: PreferredSpellings, plex_items: Sequence[PlexArtistItem]
+) -> PreferredSpellings:
+    """``preferred`` without the names in your alphabet of artists Plex's agent matched."""
+
+    matched = {
+        artist_spelling_key(item.title) for item in plex_items if item.agent_guid and item.title
+    }
+    drop = {key for key in preferred.alphabet if key in matched and key in preferred.remap}
+    if not drop:
+        return preferred
+    return PreferredSpellings(
+        by_key={key: value for key, value in preferred.by_key.items() if key not in drop},
+        remap={key: value for key, value in preferred.remap.items() if key not in drop},
+        alphabet=preferred.alphabet - drop,
+        artist_ids={key: value for key, value in preferred.artist_ids.items() if key not in drop},
+    )
 
 
 def _musicbrainz_for(

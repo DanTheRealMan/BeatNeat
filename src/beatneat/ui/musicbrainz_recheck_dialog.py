@@ -58,6 +58,8 @@ TOOL_NAME: Final = msg.TOOLS_CATALOG_MUSICBRAINZ_RECHECK_NAME.text
 WHAT_IT_DOES: Final = msg.RECHECK_WHAT.text
 # How often Review is refreshed with new proposals while a check runs.
 REVIEW_REFRESH_MS: Final = 30_000
+# 0.9.8: how soon the counts are read again after they could not be read.
+_COUNT_RETRY_MS: Final = 15_000
 _ACTIVE: Final = frozenset({"queued", "running"})
 _PAGE: Final = 256
 _AGE_TEXT: Final[Mapping[str, Message]] = {
@@ -174,7 +176,11 @@ class MusicBrainzRecheckDialog(QDialog):
         heading = QLabel(self.windowTitle(), self)
         heading.setWordWrap(viewing_draft())
         heading.setProperty("typeStyle", "title")
-        self.steps = StepIndicator(names=tool_steps("musicbrainz_recheck"))
+        # 0.9.8: the check always reads every matched track: its first step has nothing to
+        # choose ("Choose what to check").
+        self.steps = StepIndicator(
+            names=(msg.RECHECK_STEP_READY(), *tool_steps("musicbrainz_recheck")[1:])
+        )
         self.steps.setObjectName("musicbrainzRecheckSteps")
         what = QLabel(msg.RECHECK_WHAT(), self)
         what.setWordWrap(True)
@@ -357,6 +363,12 @@ class MusicBrainzRecheckDialog(QDialog):
         self._counts_follow_up()
         if not self._closed:
             self.overview.setText(msg.RECHECK_ERROR(error=message))
+            # 0.9.8: the counts are read again (Start waited for them, and nothing tried again).
+            QTimer.singleShot(_COUNT_RETRY_MS, self, self._retry_counts)
+
+    def _retry_counts(self) -> None:
+        if not self._closed and self.isVisible():
+            self.refresh_counts()
 
     # -- the check -----------------------------------------------------------------------------
 
@@ -404,6 +416,9 @@ class MusicBrainzRecheckDialog(QDialog):
                 self._review_timer.start()
         else:
             self._review_timer.stop()
+        if job.active or job.can_continue:
+            # 0.9.8: where the check runs (this window, or the background server).
+            text += " " + (msg.RECHECK_ON_SERVER() if job.on_server else msg.RECHECK_HERE())
         self.status.setText(text)
         step = (
             STEP_RUN
@@ -420,6 +435,10 @@ class MusicBrainzRecheckDialog(QDialog):
         due = int((self._status.get("library") or {}).get("due_count") or 0)
         self.start_button.setEnabled(
             not pending and not job.active and not job.can_continue and lookups and due > 0
+        )
+        # 0.9.8: a paused check says how to start over (Start is off while it can continue).
+        self.start_button.setToolTip(
+            msg.RECHECK_PAUSED_START() if job.can_continue else msg.RECHECK_START_HINT()
         )
         self.pause_button.setEnabled(not pending and bool(controls.get("pause")))
         self.cancel_button.setEnabled(not pending and bool(controls.get("cancel")))

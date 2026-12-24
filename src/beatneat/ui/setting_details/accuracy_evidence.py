@@ -736,6 +736,66 @@ DETAILS: dict[str, SettingDetails] = {
             "conflicting credits leave the field alone. Choose full backups for Undo."
         ),
     ),
+    "fill_missing_orchestra": SettingDetails(
+        decides=(
+            "Manual Apply and Fill can add the orchestra when saved MusicBrainz research "
+            "names exactly one performing orchestra for the approved recording."
+        ),
+        options=(
+            on("Offer the confirmed orchestra when the orchestra field is empty."),
+            off("Leave the orchestra field alone."),
+        ),
+        default="Off. You can turn it on independently of the conductor and the soloists.",
+        example=(
+            "You approved the recording by the Lumen Harbor Orchestra. Only that recording "
+            "can supply its name. MP3 files get it in TXXX:ORCHESTRA, FLAC, Ogg and Opus in "
+            "ORCHESTRA."
+        ),
+        interactions=(
+            "It uses the same saved research and the same recording proof as the conductor. "
+            "Full Auto leaves the field alone. Fill can use a Full Auto approval if a "
+            "fingerprint or a track on the approved release proves the exact recording. "
+            "Select Only songs I approved myself to exclude those songs. Apply and Fill make "
+            "no new requests. Research conductors looks up the orchestra at the same time."
+        ),
+        when_to_change="Turn it on to tell performances of the same work apart by orchestra.",
+        safety=(
+            "Review the name before confirming. Existing values stay in place. Two "
+            "orchestras or another field that already names one leave the field alone. "
+            "Choose full backups for Undo."
+        ),
+    ),
+    "fill_missing_soloists": SettingDetails(
+        decides=(
+            "Manual Apply and Fill can add the soloists of a classical recording, each with an "
+            "instrument or voice, when saved MusicBrainz research credits them on the approved "
+            "recording."
+        ),
+        options=(
+            on("Offer the confirmed soloists when the musician credits are empty."),
+            off("Leave the musician credits alone."),
+        ),
+        default="Off. You can turn it on independently of the conductor and the orchestra.",
+        example=(
+            'A violin concerto gets "Ana Vale (violin)". FLAC, Ogg and Opus files get one '
+            "PERFORMER value per soloist, MP3 files with ID3v2.4 a musician-credits list "
+            "(TMCL)."
+        ),
+        interactions=(
+            "It uses the same saved research and the same recording proof as the conductor. "
+            "Only a classical recording gets soloists: the research names a conductor or an "
+            "orchestra, or a work by a classical composer (built in, or in More composers). "
+            "A pop or rock song keeps its musician credits out. "
+            "MP3 files with ID3v2.3 tags get no soloists: that version has no musician-credits "
+            "field. Full Auto leaves the credits alone. Select Only songs I approved myself to "
+            "exclude Full Auto approvals in Fill. Apply and Fill make no new requests."
+        ),
+        when_to_change="Turn it on when your player shows performers with their instruments.",
+        safety=(
+            "Review the names before confirming. Existing credits stay in place. Choirs, bands "
+            "and other groups are left out. Choose full backups for Undo."
+        ),
+    ),
     "credit_model_length_tolerance_seconds": SettingDetails(
         decides=(
             'At the default 3, a 4:30 file matches Janet Baker\'s 4:28 "Du bist die Ruh" and can '

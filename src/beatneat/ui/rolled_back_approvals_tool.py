@@ -217,7 +217,8 @@ class RolledBackApprovalsTool:
         return ToolRow(
             key=f"{item.get('record_id')}:{state}",
             cells=(
-                str(item.get("title") or PureWindowsPath(path).name),
+                # 0.9.8: the File column names the file (it showed the title).
+                PureWindowsPath(path).name or str(item.get("title") or ""),
                 str(item.get("artist") or ""),
                 approved_text(approved),
                 STATE_LABELS[state],

@@ -1188,14 +1188,16 @@ behavior by area follows.
 
 **`library.deep_research` (and its operation runs).** After the lanes:
 
-1. Each outcome's deferral is classified:
-   - `provider_unavailable`: no candidate, "temporarily unavailable" / deferred provider jobs;
-   - `budget_timeout`: `timed_out`;
-   - `network_failure`: a failed item naming IncompleteRead, a dropped connection or a network
-     transport error;
-   - `stale_fingerprint` / `missing_fingerprint`: a failed item "requires a current fingerprint";
-     stale when the row was researched before;
-   - a fingerprint flagged for a refresh (the identity check's note in the summary).
+1. Each new Deep Research outcome carries a `summary_kind`. The pass uses it together with
+   the disposition and candidate count. The summary itself is for display.
+   - `answer` requires no retry.
+   - `provider_unavailable` means a temporary outage left no candidate.
+   - `budget_timeout` means the track reached its time limit (`timed_out`).
+   - `network_failure` includes an incomplete read, dropped connection or transport failure.
+   - `stale_fingerprint` means a current fingerprint is needed. The pass reports
+     `missing_fingerprint` when the row was never researched.
+   - `fingerprint_refresh` asks for a fresh fingerprint. With `provider_unavailable_refresh`
+     the pass checks the fingerprint and also retries the deferred provider lookup.
 2. Stale and missing fingerprints are generated first with the fingerprint service
    (`library.fingerprint`'s fpcalc). A flagged fingerprint is generated again and, when the fresh
    one equals the stored one, only its time is recorded and the row is not researched again
@@ -1229,8 +1231,9 @@ of the first pass.
 **`library.deep_research.deferred` (read-only).** It lists:
 
 - the rows whose current Deep Research run is incomplete for one of those reasons
-  (`identification_runs`: status, final disposition, summary, resolver version; the run of the
-  file's current size, modification time and fingerprint);
+  (the run of the file's current size, modification time and fingerprint). The audit uses
+  the saved kind alongside the status and final disposition. Only older rows without a
+  kind still depend on the wording of the summary.
 - the rows whose fingerprint went stale after research (`stale_fingerprint`: no current fingerprint,
   the latest run named);
 - for named `paths`, also their rows without any fingerprint (`missing_fingerprint`).

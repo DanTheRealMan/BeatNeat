@@ -159,13 +159,13 @@ Then:
 
 | Item | Value | Where it comes from |
 |---|---|---|
-| Package version | `0.9.0` | `pyproject.toml`, `src/beatneat/__init__.py` |
+| Package version | `0.9.8` | `pyproject.toml`, `src/beatneat/__init__.py` |
 | Python | `>=3.12`; CI and releases use 3.12.10 | `pyproject.toml`, `.github/workflows/ci.yml` |
 | Package manager | uv 0.12.1 with the committed `uv.lock` | `.github/workflows/ci.yml` |
-| Schema head | `0197_decode_generation` (165 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
-| Settings-profile schema | `mp3-cleaner-settings-profile-v113` | `application/settings_profile.PROFILE_SCHEMA` |
+| Schema head | `0199_cover_facts_matroska_reread` (167 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
+| Settings-profile schema | `mp3-cleaner-settings-profile-v115` | `application/settings_profile.PROFILE_SCHEMA` |
 | Deep Research resolver | `42-identification-fixes` | `application/deep_research_service.DEEP_RESEARCH_RESOLVER_VERSION` |
-| Automation operations | 612 catalog entries | `automation/service._CAPABILITIES` |
+| Automation operations | 616 catalog entries | `automation/service._CAPABILITIES` |
 | Minimum SQLite | 3.37.2 | `db/sqlite_library.MINIMUM_SQLITE_VERSION` |
 
 Query Git and GitHub for the current commit, tree, CI runs, tags, releases and issues; do not infer
@@ -284,7 +284,7 @@ explicit scope -> discovery -> tag and audio inspection -> Chromaprint fingerpri
 ## Repository map
 
 ```text
-.github/workflows/ci.yml        pinned CI with eleven test shards, quality gates, artifact verification
+.github/workflows/ci.yml        pinned CI with twelve test shards, quality gates, artifact verification
 .github/ci-test-durations.json  per-test timings that balance the shards
 AGENTS.md                       entry point for AI coding agents
 CONTRIBUTING.md                 contribution workflow
@@ -792,10 +792,21 @@ saved root before deciding which transaction to use. Hold all albums that spell
 the same new folder differently. Keep each album inside its own root.
 
 For a shared cover, plan the final departure against the songs that will remain.
-Require earlier departures to succeed before rechecking the last album. A playlist
-shared by moving albums stays on hold. Group its warning rows by `shared_playlist`
-across pages and keep each album's key. Only a selection of at most 256 songs can
-edit that playlist as one Rename.
+Require earlier departures to succeed before rechecking the last album.
+
+One playlist search covers every moving album. A playlist that names several albums
+gives each album its own edit, marked `shared` with the playlist's size and SHA-256
+at preview, and only that album's lines. The preview builds one album's version at
+a time and keeps only its size and SHA-256. The limit of 64 playlists applies to
+each album. Each page keeps its `shared_playlists`: the playlist's size and SHA-256
+at preview and the album's own lines. The sealed plan identity (`reviewed_id`)
+binds those, not the playlist file itself. Before an album moves, `recheck_album`
+reads the playlist again. It puts the lines of earlier albums back to their old
+text and requires the preview's bytes. Any other change holds that album. Undo
+puts back only the album's own lines. Only the lines of the other albums of the
+same sealed preview may differ then; anything else refuses the Undo. Each album
+backs up the whole playlist, and its `backup_bytes` count it. See
+[the write path](developer-reference/the-write-path.md).
 
 For an eligible move, `capture_member_quick` binds the volume or share, file ID,
 link count, size and modification time. An attribute change alone cannot refuse
@@ -1724,8 +1735,8 @@ original XML, and accepting the confirmation submits the same single-use preview
 
 ### Migrations
 
-The schema has 165 additive Alembic revisions, `0001_phase_1_foundation` to
-`0197_decode_generation`. Gaps in the numbering include 0123 to 0126, 0128, 0138, 0139,
+The schema has 167 additive Alembic revisions, `0001_phase_1_foundation` to
+`0199_cover_facts_matroska_reread`. Gaps in the numbering include 0123 to 0126, 0128, 0138, 0139,
 0141 to 0149, 0151 to 0159, 0162 to 0164 and 0166 to 0169. The revisions
 reserved as 0123 to 0126 shipped as 0130 to 0133 in 0.8.60. The plugins kept their number
 0140 after 0.8.62's 0136 and 0137. The 0.8.63 media server
@@ -1886,6 +1897,8 @@ of the journals, guards and indexes.
 | `0195_rename_move_receipts` | A move receipt requires the approved plan and its open journal intent. Downgrade drops only this guard. |
 | `0196_navidrome_album_moves` | Adds an independent album move position to both saved Navidrome scan documents. Downgrade removes that position. |
 | `0197_decode_generation` | Adds a generation to full decode results and file comparisons with a counter for each in `data_generations`. Downgrade removes the two columns and their counters while preserving the evidence. |
+| `0198_research_summary_kind` | Stores the Deep Research outcome kind separately from the summary. Older runs keep their summaries. Downgrade removes just the kind. |
+| `0199_cover_facts_matroska_reread` | Marks stale, once, the cover facts of Matroska and WebM files stored as an unreadable tag, which an older reader could misjudge. Only those files are read again; `facts_version` stays 1. Downgrade changes nothing. |
 
 JRiver treats a journal head at an entry backup or an entry outcome as an interrupted send.
 Continue reconciles the saved key, mapped file and values with the original backup and intended
@@ -2024,6 +2037,8 @@ Versions 52 to 82 can still carry the old worker count. Import keeps this machin
 | v111 | `V0940_PROFILE_FIELDS` (4) | `fill_missing_disc_titles` and `fill_missing_sort_names` control release fields. `review_garbled_letters` enables letter repairs in Review. `local_lyrics_enabled` allows offline lyric copies. Profiles through v110 preserve all four local choices. |
 | v112 | `V0950_PROFILE_FIELDS` (1) | `fill_missing_song_artists` controls separate song credits. Profiles through v111 preserve the local choice. |
 | v113 | `V0960_PROFILE_FIELDS` (1) | `fill_missing_conductor` controls the optional conductor field. Profiles through v112 preserve the local choice. |
+| v114 | `V0980_CLASSICAL_CREDITS_PROFILE_FIELDS` (2) | `fill_missing_orchestra` and `fill_missing_soloists` control the optional orchestra and soloist fields. Profiles through v113 preserve the local choices. |
+| v115 | `V0980_ALPHABET_PROFILE_FIELDS` (3) | `artist_names_alphabet`, `artist_names_alphabet_languages` and `artist_names_alphabet_scripts`: artist names in your own alphabet. Profiles through v114 preserve the local choices. `V0980_PROFILE_FIELDS` joins both 0.9.8 sets. |
 | v109 | `V0910_PROFILE_FIELDS`, the union of `V0910_AUDIO_TRIM_PROFILE_FIELDS` (3) | What Trim song starts and ends looks for: `audio_trim_silence_seconds`, `audio_trim_keep_seconds` and `audio_trim_silence_level_db`. A v108 or older profile imports without them and the receiving computer keeps its own values. |
 | v108 | `V0865_PLEX_FOLLOWUP_PROFILE_FIELDS` (1) | `plex_nightly_followup` controls the overnight Plex check. A v107 profile preserves the receiving computer's setting. |
 | v107 | `V0864_PROFILE_FIELDS`, the union of `V0864_OVERNIGHT_MEASURE_PROFILE_FIELDS` (5), `V0864_PLAYLIST_CHECK_PROFILE_FIELDS` (1) `V0864_JRIVER_PROFILE_FIELDS` (3) and `V0864_PLEX_PLAYS_PROFILE_FIELDS` (1); `V0864_PLEX_PLAYS_MACHINE_LOCAL_FIELDS` (1, machine-local) | Measuring mood, tempo and key overnight: `overnight_measure`, `overnight_measure_start`, `overnight_measure_end`, `overnight_measure_tempo_key` and `overnight_measure_mood`; when the playlist index checks the whole library: `playlist_index_check_mode`; what JRiver gets when Duplicates removes a copy: `jriver_history_to_carry`, `jriver_own_fields` and `jriver_old_entries`; how often Plex's whole play history is read again on its own: `plex_plays_read_all_again`. Whose Plex plays count (`genres_over_time_plays_account`) stays on this computer. A v106 or older profile imports without the 0.8.64 fields and the receiving computer keeps its own values. |
@@ -2082,6 +2097,23 @@ scan root before matching. Draft matches read indexed paths. Exact previews use 
 file's tags, source identity, field policies and the existing mutation manifest. Both tag batch
 paths bind the scan root and overwrite setting and check them again before spending the
 confirmation. The writer also checks its own mutation boundary.
+
+### Albums that no database knows
+
+`domain/track_list.py` reads a pasted track list and pairs its lines with songs without any I/O;
+`domain/album_details.py` holds the Copy album details request shapes. `automation/track_list.py`
+turns the pairs into `SetTag` actions for the tag editor's preview (source `track_list`), spent by
+`library.tags.apply`. Pairs never cross a disc (`song_disc`: the disc number, a `CD 2`
+folder or a `2-03` name), the number steps use only numbers the lines give, a song on disc 2
+or later pairs by number only with a line that names its disc (`why_unpaired` says so when it
+is left), a four-digit number from 1000 up stays in the title, and each disc has its own track
+total. `automation/album_details.py` reads the source song's tags and front
+picture, previews the tags (source `album_details`), makes each format's cover as the write
+does (`_embedded_artwork`, the format check, the cut-short-frame refusal) and binds the
+picture, the cover targets and the cover write settings into its own confirmation. Its execute writes the tags through
+the tag editor and then the cover through `_execute_confirmed_artwork_plan`, one plan per
+container format, with the backup always kept. Both sources refuse the whole preview when one
+song is refused (`_WHOLE_SELECTION`). The desktop dialogs are in `ui/album_text_dialogs.py`.
 
 ## Related documents
 

@@ -23,6 +23,7 @@ from beatneat.audio.id3_writer import (
 )
 from beatneat.audio.media import is_supported_media_path
 from beatneat.domain.album_frames import AlbumFramePlan
+from beatneat.domain.classical_credits import CreditPlan
 from beatneat.domain.classical_tags import ClassicalTags
 from beatneat.domain.conductor import ConductorPlan
 from beatneat.domain.disc_titles import DiscTitlePlan
@@ -330,6 +331,14 @@ class MutationManifest:
             and self.managed_values.conductor.decision_id != self.decision_id
         ):
             raise ValueError("The conductor must belong to this approved recording.")
+        for credit in (self.managed_values.orchestra, self.managed_values.soloists):
+            if (
+                credit is not None
+                and credit.values
+                and self.managed_values.tag_patch is None
+                and credit.decision_id != self.decision_id
+            ):
+                raise ValueError("The credits must belong to this approved recording.")
         if self.managed_values.lyrics is not None and (
             self.schema_version != 4 or self.source.path != self.target_path
         ):
@@ -903,6 +912,9 @@ def deserialize_mutation_manifest(document: str) -> MutationManifest:
                 "song_artists",
                 "keep_artist_list_version",
                 "conductor",
+                # 0.9.8: only when a write adds the orchestra or the soloists.
+                "orchestra",
+                "soloists",
                 "musical_tags",
                 "tag_patch",
                 "letter_run_id",
@@ -958,6 +970,12 @@ def deserialize_mutation_manifest(document: str) -> MutationManifest:
             )
         if "conductor" in managed_payload:
             managed_payload["conductor"] = ConductorPlan.from_document(managed_payload["conductor"])
+        for credit in ("orchestra", "soloists"):
+            if credit in managed_payload:
+                plan = CreditPlan.from_document(managed_payload[credit])
+                if plan.role != credit:
+                    raise ValueError
+                managed_payload[credit] = plan
         if "song_artists" in managed_payload:
             managed_payload["song_artists"] = SongArtistPlan.from_document(
                 managed_payload["song_artists"]
@@ -1064,6 +1082,8 @@ _MANAGED_TEXT_FIELDS: tuple[str, ...] = tuple(
         "song_artists",
         "keep_artist_list_version",
         "conductor",
+        "orchestra",
+        "soloists",
         "musical_tags",
         "tag_patch",
         "letter_run_id",
@@ -1124,6 +1144,10 @@ def managed_values_document(values: ManagedID3Values, schema_version: int) -> di
         document["keep_artist_list_version"] = True
     if values.conductor is not None:
         document["conductor"] = values.conductor.document()
+    if values.orchestra is not None:
+        document["orchestra"] = values.orchestra.document()
+    if values.soloists is not None:
+        document["soloists"] = values.soloists.document()
     if values.musical_tags is not None:
         document["musical_tags"] = values.musical_tags.document()
     if values.tag_patch is not None:

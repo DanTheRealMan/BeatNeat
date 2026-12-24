@@ -55,7 +55,7 @@ from beatneat.ui.duplicate_details import (
 )
 from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.service_task import Progress
-from beatneat.ui.tool_common import AUDIT_PAGE, entries, mapping, plural, short_id
+from beatneat.ui.tool_common import AUDIT_PAGE, entries, mapping, plural, short_id, status_note
 from beatneat.ui.tool_run import (
     ActionOutcome,
     ApplyOutcome,
@@ -174,6 +174,7 @@ class DuplicateCopiesTool:
             "restore, and the albums removed whole for a better whole copy, in the Results tab "
             "(read-only).",
             progress_text="Finding the whole albums past removals broke…",
+            reads_only=True,
         ),
         ToolAction(
             "repair_playlists",
@@ -527,7 +528,7 @@ def removal_lines(result: Mapping[str, Any]) -> tuple[str, ...]:
         f"Removed {plural(int(result.get('files_removed') or 0), 'copy', 'copies')} from "
         f"{plural(int(result.get('group_count') or 0), 'group')}, freeing "
         f"{megabytes(result.get('bytes_freed'))} · "
-        f"{int(result.get('files_failed') or 0):,} failed · status {result.get('status')}"
+        f"{int(result.get('files_failed') or 0):,} failed{status_note(result.get('status'))}"
     ]
     held = int(result.get("carries_held_compilation_count") or 0)
     if held:

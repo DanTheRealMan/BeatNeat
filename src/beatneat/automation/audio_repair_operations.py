@@ -15,7 +15,7 @@ stops between files) and the shared journal and Undo:
   the same rate, depth and channels (``audio/flac_rebuild``), keeping its Vorbis comments and
   pictures; the preview says how many samples the decoder already dropped. Never automatic.
 * ``audio.replace_from_backup.*`` (D3): a file a copy in a ``genre_restore_mirror_roots`` folder
-  holds better (the same recording: decoded lengths within 1 s or matching fingerprints, and fewer
+  holds better (the same recording: the same sound and not shorter, and fewer
   decode errors) gets the copy's audio under its own tags (``audio/backup_audio``). Never automatic.
 * ``audio.repair_mp4_container.*`` (0.8.63): an MP4/M4A whose media-data (``mdat``) size counts
   more than the file holds while every audio sample the sample tables list lies inside it (audio
@@ -754,6 +754,7 @@ class AudioRepairOperations(MediaRepairs):
         if library_md5 is not None:
             item["library_md5"] = library_md5
         compared: list[dict[str, Any]] = []
+        same_sound = self._same_sound(path, ffmpeg)
         for candidate in copy_candidates(str(path), roots):
             entry: dict[str, Any] = candidate.document()
             try:
@@ -769,9 +770,7 @@ class AudioRepairOperations(MediaRepairs):
                 compared.append(entry)
                 continue
             entry["decode"] = decoded.document()
-            same_length = abs(decoded.seconds - library.seconds) <= SAME_RECORDING_SECONDS
-            same = same_length or self._fingerprints_match(path, candidate.path)
-            entry["same_recording"] = "length" if same_length else "fingerprint" if same else None
+            longer = decoded.seconds - library.seconds
             copy_md5 = _md5_state(candidate.path, decoded)
             if copy_md5 is not None:
                 entry["md5"] = copy_md5
@@ -780,12 +779,24 @@ class AudioRepairOperations(MediaRepairs):
                 and copy_md5 == "match"
                 and decoded.error_lines <= library.error_lines
             )
-            if not same:
-                entry.update(usable=False, reason="other_recording")
-            elif decoded.error_lines >= library.error_lines and not md5_cleaner:
+            cleaner = decoded.error_lines < library.error_lines or md5_cleaner
+            # 0.9.8: an equal length proves nothing (another song can be as long), and a copy
+            # that ends sooner is cut short. Only matching sound makes it the same recording.
+            entry["same_recording"] = None
+            if longer < -SAME_RECORDING_SECONDS:
+                entry.update(usable=False, reason="shorter_copy")
+            elif not cleaner and longer <= SAME_RECORDING_SECONDS:
                 entry.update(usable=False, reason="not_cleaner")
+            elif (same := same_sound(candidate.path)) is None:
+                entry.update(usable=False, reason="not_proven")
+            elif not same:
+                entry.update(usable=False, reason="other_recording")
             else:
-                entry.update(usable=True)
+                entry["same_recording"] = same
+                if cleaner:
+                    entry.update(usable=True)
+                else:
+                    entry.update(usable=False, reason="not_cleaner")
             compared.append(entry)
         item["copies"] = compared
         usable = [entry for entry in compared if entry.get("usable")]
@@ -814,17 +825,50 @@ class AudioRepairOperations(MediaRepairs):
         }
         return {**item, "status": "ready", "action": "replace_audio"}
 
-    def _fingerprints_match(self, left: Path, right: Path) -> bool:
-        from beatneat.application.library_copies import fingerprints_match
-        from beatneat.audio.fingerprint import ChromaprintAdapter
+    def _same_sound(self, path: Path, ffmpeg: str) -> Callable[[Path], str | None]:
+        """What proves that a copy is the recording of ``path``: ``encoding`` (this very file from
+        before the damage), ``fingerprint``, an empty text (another recording), or None when it
+        cannot be told (no fingerprint program, or too little audio). A damaged file that the
+        program cannot read is fingerprinted from its error-tolerant decode."""
 
-        adapter = ChromaprintAdapter(executable=self._service._settings().fingerprint_executable)
-        try:
-            first = adapter.fingerprint(left).fingerprint
-            second = adapter.fingerprint(right).fingerprint
-        except Exception:
-            return False
-        return fingerprints_match(first, second)
+        from beatneat.application.library_copies import fingerprints_match
+        from beatneat.audio.backup_audio import same_encoding
+        from beatneat.audio.fingerprint import (
+            ChromaprintAdapter,
+            FingerprintGenerationError,
+            FingerprintToolMissing,
+        )
+
+        adapter = ChromaprintAdapter(
+            executable=self._service._settings().fingerprint_executable,
+            decode_fallback=True,
+            ffmpeg_executable=ffmpeg,
+        )
+        own: list[str | None] = []
+
+        def printed(file: Path) -> str | None:
+            try:
+                return adapter.fingerprint(file).fingerprint
+            except FingerprintToolMissing:
+                return None
+            except (FingerprintGenerationError, OSError, ValueError):
+                pass
+            try:
+                return adapter.fingerprint_decoded(file).fingerprint
+            except (FingerprintGenerationError, OSError, ValueError):
+                return None
+
+        def compare(copy: Path) -> str | None:
+            if same_encoding(path, copy):
+                return "encoding"
+            if not own:
+                own.append(printed(path))
+            other = printed(copy) if own[0] else None
+            if not own[0] or not other:
+                return None
+            return "fingerprint" if fingerprints_match(own[0], other) else ""
+
+        return compare
 
     def backup_execute(
         self,
@@ -1162,6 +1206,13 @@ def _flac_plan_message(method: str, dropped: int, facts: Mapping[str, Any]) -> s
             "A forgotten padding block sits between the tags and the first frame: the repair "
             "joins it to the tags (one flag changes). Every frame and tag stays byte for byte; "
             "nothing is re-encoded and no sample is lost."
+        )
+    if dropped == 0 and not facts["streaminfo_md5_matches"]:
+        return (
+            "The file is encoded again with the same sample rate, bit depth and channels. Its "
+            "audio does not match the checksum stored in the file (or it has none), so some of "
+            "the audio may already be damaged, and the new file would hold it as it decodes now. "
+            "Listen to the file or compare it with a backup first."
         )
     if dropped == 0:
         return (

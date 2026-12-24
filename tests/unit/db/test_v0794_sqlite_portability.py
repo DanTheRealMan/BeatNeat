@@ -328,7 +328,7 @@ def test_the_ci_job_definitions_match_the_local_matrix_lanes() -> None:
         for shard in TEST_SHARDS
     ]
     assert sorted(ci) == sorted(local)
-    assert len(ci) == len({entry[0] for entry in ci}) == 11
+    assert len(ci) == len({entry[0] for entry in ci}) == 12
     for group in groups:
         assert any("sqlite3.sqlite_version" in str(step.get("run", "")) for step in group["steps"])
         (fallback,) = [

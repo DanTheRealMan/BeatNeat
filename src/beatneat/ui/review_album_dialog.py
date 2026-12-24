@@ -32,6 +32,7 @@ from beatneat.application.move_warnings import warning_lines
 from beatneat.application.mutation_plan import deserialize_mutation_manifest
 from beatneat.audio.media import inspect_media
 from beatneat.ui import review_messages as words
+from beatneat.ui.classical_credits import credit_details, credit_summary, has_credits
 from beatneat.ui.conductor import conductor_details, conductor_summary
 from beatneat.ui.disc_titles import disc_title_details, disc_title_summary
 from beatneat.ui.job_choices import confirm_run_cancel
@@ -694,7 +695,8 @@ def _confirmation(result: _Document) -> WriteConfirmationSpec:
         manifests,
         retained,
         show_backup_size=any(
-            m.managed_values.song_artists or m.managed_values.conductor for m in manifests
+            m.managed_values.song_artists or m.managed_values.conductor or has_credits(m)
+            for m in manifests
         ),
     )
     problems = (
@@ -713,7 +715,8 @@ def _confirmation(result: _Document) -> WriteConfirmationSpec:
         + disc_title_summary(manifests)
         + sort_name_summary(manifests)
         + song_artist_summary(manifests)
-        + conductor_summary(manifests),
+        + conductor_summary(manifests)
+        + credit_summary(manifests),
         rows=tuple(rows),
         other_files=other_files_text(
             result.get("moving_along") or (), result.get("staying_files") or ()
@@ -726,6 +729,7 @@ def _confirmation(result: _Document) -> WriteConfirmationSpec:
             *sort_name_details(manifests),
             *song_artist_details(manifests),
             *conductor_details(manifests),
+            *credit_details(manifests),
             "Verify each source and destination.",
             "Back up, stage and verify each write. A failure restores completed tracks "
             "or keeps their recovery evidence.",

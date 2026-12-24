@@ -110,6 +110,22 @@ def refused_lines(refused: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
     return tuple(lines)
 
 
+# A finished write's status that needs no word in its Results line.
+_DONE_STATUSES: Final = frozenset(
+    {"", "ok", "completed", "complete", "verified", "written", "applied", "executed", "done"}
+)
+
+
+def status_note(value: object) -> str:
+    """0.9.8: a write's status for its Results line, in words: nothing when it simply
+    finished (it said "status ok"), else " · interrupted", " · partly done"..."""
+
+    status = str(value or "").strip().casefold()
+    if status in _DONE_STATUSES or status == "none":
+        return ""
+    return " · " + {"partial": "partly done"}.get(status, status.replace("_", " "))
+
+
 def short_id(value: object) -> str:
     """The first 12 characters of an identifier (a confirmation, an operation)."""
 
@@ -125,5 +141,6 @@ __all__ = [
     "plural",
     "refused_lines",
     "short_id",
+    "status_note",
     "value_text",
 ]

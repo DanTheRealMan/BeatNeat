@@ -36,6 +36,8 @@ _SECTIONS = {
 
 _FIELDS = {
     "fill_missing_conductor": words.FILL_CONDUCTOR_FIELD,
+    "fill_missing_orchestra": words.FILL_ORCHESTRA_FIELD,
+    "fill_missing_soloists": words.FILL_SOLOISTS_FIELD,
     "fill_missing_disc_titles": words.SETTINGS_DISC_TITLES,
     "fill_missing_sort_names": words.FILL_SORT_NAMES_FIELD,
     "fill_missing_song_artists": words.FILL_SONG_ARTISTS_FIELD,
@@ -69,6 +71,10 @@ _FIELDS = {
 _CHOICES = {
     ("fill_missing_conductor", "switch"): words.FILL_CONDUCTOR_SWITCH,
     ("fill_missing_conductor", "accessible"): words.FILL_CONDUCTOR_FIELD,
+    ("fill_missing_orchestra", "switch"): words.FILL_ORCHESTRA_SWITCH,
+    ("fill_missing_orchestra", "accessible"): words.FILL_ORCHESTRA_FIELD,
+    ("fill_missing_soloists", "switch"): words.FILL_SOLOISTS_SWITCH,
+    ("fill_missing_soloists", "accessible"): words.FILL_SOLOISTS_FIELD,
     ("fill_missing_song_artists", "switch"): words.FILL_SONG_ARTISTS_SWITCH,
     ("fill_missing_song_artists", "accessible"): words.FILL_SONG_ARTISTS_FIELD,
     ("fill_missing_disc_titles", "switch"): words.SETTINGS_FILL_DISC_TITLES,

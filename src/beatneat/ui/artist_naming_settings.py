@@ -98,6 +98,50 @@ class ArtistNamingSettingsGroup(ScalarSettingsEditors):
             "switch",
             terms=("artists", "collaborations", "guests", "MusicBrainz", "Navidrome"),
         ),
+        # 0.9.8: artist names in your own alphabet.
+        ScalarSettingRow(
+            "artist_names_alphabet",
+            "Artist names in your alphabet",
+            "artistNamesAlphabetCheckBox",
+            "Write artist names in your alphabet",
+            "switch",
+            text="Write artist names in your alphabet",
+            terms=("alphabet", "script", "Latin", "Cyrillic", "Japanese", "transliteration"),
+            tooltip=(
+                "Write an artist's name in your alphabet, using its MusicBrainz name for your "
+                "language: Тихий Лис becomes Tikhiy Lis. Library > Artist names previews each "
+                "change."
+            ),
+        ),
+        ScalarSettingRow(
+            "artist_names_alphabet_languages",
+            "Language of the names",
+            "artistNamesAlphabetLanguagesLineEdit",
+            "Language codes of the names, in order",
+            "text",
+            text="en",
+            text_limit=200,
+            terms=("language", "locale", "alias"),
+            tooltip=(
+                "MusicBrainz language codes in order, separated by commas: en, de, ja. The "
+                "first language with a name for the artist is used."
+            ),
+        ),
+        ScalarSettingRow(
+            "artist_names_alphabet_scripts",
+            "Alphabets you read",
+            "artistNamesAlphabetScriptsLineEdit",
+            "The alphabets you read",
+            "text",
+            text="Latin",
+            text_limit=300,
+            terms=("alphabet", "script", "Cyrillic", "Greek", "Korean"),
+            tooltip=(
+                "Names written only in these alphabets never change. Separate them with "
+                "commas: Latin, Cyrillic, Greek, Arabic, Hebrew, Chinese characters, Japanese "
+                "kana, Korean, Thai, Devanagari, Armenian, Georgian."
+            ),
+        ),
     )
 
     def __init__(self, settings: UserSettings) -> None:
@@ -114,3 +158,15 @@ class ArtistNamingSettingsGroup(ScalarSettingsEditors):
 
         policy.currentIndexChanged.connect(update_style)
         update_style()
+        alphabet = cast(QCheckBox, self.controls["artist_names_alphabet"])
+        alphabet_rows = (
+            self.controls["artist_names_alphabet_languages"],
+            self.controls["artist_names_alphabet_scripts"],
+        )
+
+        def update_alphabet() -> None:
+            for control in alphabet_rows:
+                control.setEnabled(alphabet.isChecked())
+
+        alphabet.toggled.connect(update_alphabet)
+        update_alphabet()

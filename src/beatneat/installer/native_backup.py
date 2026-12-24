@@ -16,7 +16,7 @@ from beatneat.platform_paths import AppPaths, DataFolderStartupError
 @cache
 def packaged_revision() -> str:
     """Keep normal launches cheap. The installer tests compare this with Alembic."""
-    return "0197_decode_generation"
+    return "0199_cover_facts_matroska_reread"
 
 
 def _prompt(destination: Path) -> str:

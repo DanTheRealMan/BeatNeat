@@ -20,6 +20,17 @@ from beatneat.application.album_spelling import (
     owner_order_spelling,
     owner_spelling_order,
 )
+from beatneat.application.artist_alphabet import (
+    AuthorityKeys,
+    alphabet_credit,
+    alphabet_names,
+    authority_keys,
+    could_convert,
+    for_candidate,
+    in_full_auto,
+    written_artist,
+)
+from beatneat.application.artist_alphabet import preferred_spellings as alphabet_preferred
 from beatneat.application.credit_spelling import (
     LibraryArtistSpellings,
     LibrarySpellingCache,
@@ -49,6 +60,7 @@ from beatneat.application.review_rows import (
 )
 from beatneat.application.review_spellings import review_spelling_sources
 from beatneat.application.single_flight import SpellingSource
+from beatneat.db import artist_alphabet as saved_alphabet
 from beatneat.db.artist_name_repository import AuthorityEntry, RecordedArtistSpellings
 from beatneat.db.identification_repository import ArtistAliasIndex, IdentificationWorkRepository
 from beatneat.db.models import IdentificationCandidateModel
@@ -112,7 +124,13 @@ class ReviewAlbumArtistEvidence:
                 if settings.approved_album_spelling == "library_majority"
                 else set(),
             ),
-            _preferred_artist_spellings(settings.artist_name_preferred_spellings),
+            # 0.9.8: and below it the names in your alphabet (artist_names_alphabet).
+            alphabet_preferred(
+                session,
+                settings,
+                _preferred_artist_spellings(settings.artist_name_preferred_spellings),
+                authority=lambda: AuthorityKeys(authority.override_keys(), authority.plex_keys()),
+            ),
         )
 
     def authority_entry(self, key: str) -> AuthorityEntry | None:
@@ -191,12 +209,50 @@ class ReviewAlbumArtistRules:
             with self.session_factory() as session:
                 yield session
 
+    def _candidate_artist_ids(self, candidate_id: str | None) -> frozenset[str]:
+        """0.9.8: the MusicBrainz artists of a candidate's credit (read once per candidate; empty
+        when unknown or unreadable)."""
+
+        if not candidate_id:
+            return frozenset()
+        known: dict[str, frozenset[str]] | None = getattr(self, "_candidate_ids", None)
+        if known is None:
+            known = {}
+            self._candidate_ids = known
+        if candidate_id not in known:
+            try:
+                with self._album_artist_session() as session:
+                    found = saved_alphabet.candidate_artist_ids(session, candidate_id)
+            except (SQLAlchemyError, OSError, ValueError):
+                found = frozenset()
+            if len(known) > 4096:
+                known.clear()
+            known[candidate_id] = found
+        return known[candidate_id]
+
+    def _candidate_spellings(
+        self,
+        spellings: PreferredSpellings,
+        artist_ids: Callable[[], Iterable[str]] | None,
+        value: str | None = None,
+    ) -> PreferredSpellings:
+        """0.9.8: ``spellings`` with the names in your alphabet of the candidate's artists only
+        (``artist_ids``; none known: no name converts). ``value``: narrowed only when a name in
+        it could convert, so the candidate's artists are read only then."""
+
+        if not spellings.alphabet or (value is not None and not could_convert(value, spellings)):
+            return spellings
+        names = alphabet_names(self.session_factory, self._settings())
+        return for_candidate(spellings, artist_ids, None if names is None else names.merges)
+
     def _converged_artist_spelling(
         self,
         value: str | None,
         *,
         current: tuple[str | None, str | None] | None = None,
         file_name_credit: bool = False,
+        alphabet: bool = True,
+        artist_ids: Callable[[], Iterable[str]] | None = None,
     ) -> str | None:
         """``value``, or its identity's recorded canonical spelling when they fold equal (0.7.46).
 
@@ -216,13 +272,22 @@ class ReviewAlbumArtistRules:
 
         if not value or is_multi_valued_artist(value):
             return value
-        key = (value, current, file_name_credit)
+        # 0.7.90 (ruling af): the band's preferred spelling ("98°" for "98 Degrees") first. 0.9.8:
+        # then the name in your alphabet (artist_names_alphabet) of the candidate's own artists
+        # (``artist_ids``), which ``alphabet`` False leaves out (Full Auto's value without the
+        # conversion).
+        spellings = (
+            self._candidate_spellings(self._preferred_spellings(), artist_ids, value)
+            if alphabet
+            else _preferred_artist_spellings(self._settings().artist_name_preferred_spellings)
+        )
+        key = (value, current, file_name_credit, alphabet, spellings.alphabet)
         if self._queue_evidence is not None and key in self._projected_artist_spellings:
             return self._projected_artist_spellings[key]
-        # 0.7.90 (ruling af): the band's preferred spelling ("98°" for "98 Degrees") first.
-        preferred = self._preferred_spellings().spelling(value)
+        preferred = spellings.spelling(value)
         if preferred is not None:
             return preferred
+        value = alphabet_credit(value, spellings) if alphabet else value
         result = converged_credit(
             value,
             session_factory=self.session_factory,
@@ -270,6 +335,7 @@ class ReviewAlbumArtistRules:
         current: tuple[str | None, str | None],
         release_credit: str | None = None,
         trace: list[dict[str, Any]] | None = None,
+        spellings: PreferredSpellings | None = None,
     ) -> tuple[str | None, str | None]:
         """0.7.91 (``approved_album_spelling`` ``library_majority``): the album title and album
         artist the Library's other copies of the same album use (``application/album_spelling``);
@@ -280,7 +346,10 @@ class ReviewAlbumArtistRules:
         (``album_artist_convergence_scope`` = ``same_act``: the same spelling, or a related name
         tied by the release group or the same MusicBrainz artist) and to the preferred spelling
         order (``album_artist_convergence_spelling`` = ``owner_order``), never to another act
-        whose album shares the title; ``trace`` records a change with its rule."""
+        whose album shares the title; ``trace`` records a change with its rule. 0.9.8:
+        ``spellings`` are the preferred spellings the order reads (the candidate's names in your
+        alphabet only; without them in Full Auto when the artist keeps its own alphabet); None:
+        the preferred spellings without any name in your alphabet."""
 
         settings = self._settings()
         if settings.approved_album_spelling != "library_majority":
@@ -288,6 +357,7 @@ class ReviewAlbumArtistRules:
         cache = self._review_album_spellings or getattr(self, "_library_albums", None)
         if cache is None:
             return album, album_artist
+        order = spellings if spellings is not None else self._plain_spellings()
         evidence = self._queue_evidence
         groups = None if evidence is None else evidence.groups
         key: tuple[object, ...] | None = None
@@ -305,7 +375,15 @@ class ReviewAlbumArtistRules:
                 else None
             )
             # An unrelated current album cannot subtract a copy from either group of peers.
-            key = (album, album_artist, group, group_copy, library_copy, release_credit)
+            key = (
+                album,
+                album_artist,
+                group,
+                group_copy,
+                library_copy,
+                release_credit,
+                order.alphabet,
+            )
             if key in self._album_convergence:
                 return self._album_convergence[key]
         keep_billing = settings.artist_name_release_billing == "release_credit"
@@ -324,7 +402,7 @@ class ReviewAlbumArtistRules:
             group_spellings=groups,
             same_artist=self._same_musicbrainz_artist,
             owner_spelling=(
-                self._owner_spelling(release_credit, keep_billing=keep_billing)
+                self._owner_spelling(release_credit, keep_billing=keep_billing, spellings=order)
                 if settings.album_artist_convergence_spelling == "owner_order"
                 else None
             ),
@@ -351,8 +429,17 @@ class ReviewAlbumArtistRules:
             return first is not None and first == evidence.musicbrainz_identity(right)
         return musicbrainz_same_artist(self.session_factory)(left, right)
 
+    def _plain_spellings(self) -> PreferredSpellings:
+        """0.9.8: the band's preferred spellings without any name in your alphabet."""
+
+        return self._preferred_spellings().only_artists(())
+
     def _owner_spelling(
-        self, release_credit: str | None, *, keep_billing: bool
+        self,
+        release_credit: str | None,
+        *,
+        keep_billing: bool,
+        spellings: PreferredSpellings | None = None,
     ) -> Callable[[str, Sequence[str]], tuple[str, str] | None]:
         """0.7.97 part A: the preferred spelling order over one act's spellings
         (``album_spelling.owner_spelling_order``): the preferred spelling, a user override, the
@@ -367,14 +454,16 @@ class ReviewAlbumArtistRules:
                     None if entry is None or entry.is_override != override else entry.canonical_name
                 )
 
-            def choose(value: str, spellings: Sequence[str]) -> tuple[str, str] | None:
-                key = (value, tuple(spellings), release_credit, keep_billing)
+            preferred = spellings if spellings is not None else self._plain_spellings()
+
+            def choose(value: str, candidates: Sequence[str]) -> tuple[str, str] | None:
+                key = (value, tuple(candidates), release_credit, keep_billing, preferred.alphabet)
                 if key in self._owner_album_spellings:
                     return self._owner_album_spellings[key]
                 result = owner_order_spelling(
                     value,
-                    spellings,
-                    preferred=evidence.preferred.spelling,
+                    candidates,
+                    preferred=preferred.spelling,
                     override=lambda key: recorded(key, override=True),
                     authority=lambda key: recorded(key, override=False),
                     release_credit=release_credit,
@@ -388,7 +477,7 @@ class ReviewAlbumArtistRules:
 
         return owner_spelling_order(
             self.session_factory,
-            preferred=self._preferred_spellings().spelling,
+            preferred=(spellings if spellings is not None else self._plain_spellings()).spelling,
             release_credit=release_credit,
             keep_billing=keep_billing,
         )
@@ -459,12 +548,57 @@ class ReviewAlbumArtistRules:
         except (SQLAlchemyError, OSError, ValueError):
             return None
 
+    def _candidate_ids_reader(self, candidate_id: str | None) -> Callable[[], Iterable[str]] | None:
+        """0.9.8: reads the candidate's MusicBrainz artists when a name could convert."""
+
+        if not candidate_id:
+            return None
+        return lambda: self._candidate_artist_ids(candidate_id)
+
+    def _artist_kept_original(
+        self, artist: str | None, artist_ids: Callable[[], Iterable[str]] | None
+    ) -> bool:
+        """0.9.8: Full Auto kept the approved artist in its own alphabet although it has a name
+        in yours (the song had nothing else to write in it)."""
+
+        if not artist or not in_full_auto() or not self._settings().artist_names_alphabet:
+            return False
+        spellings = self._candidate_spellings(self._preferred_spellings(), artist_ids, artist)
+        key = artist_spelling_key(artist)
+        return spellings.from_alphabet(artist) and key in spellings.remap
+
+    def _full_auto_album_artist(
+        self,
+        artist: str | None,
+        current_album_artist: str | None,
+        plain: str | None,
+        converted: str | None,
+        artist_ids: Callable[[], Iterable[str]] | None,
+    ) -> str | None:
+        """0.9.8: the album artist Full Auto writes: in its own alphabet while the artist stays
+        in its own, in yours when the artist is written in yours, else only when the album
+        artist changes anyway (``written_artist``)."""
+
+        if self._artist_kept_original(artist, artist_ids):
+            return plain
+        spellings = self._candidate_spellings(self._preferred_spellings(), artist_ids, artist)
+        if artist and spellings.from_alphabet(artist):
+            return converted
+        return written_artist(current_album_artist, plain, converted)
+
     def _preferred_spellings(self) -> PreferredSpellings:
         """0.7.90 (ruling af): ``artist_name_preferred_spellings``."""
 
         if self._queue_evidence is not None:
             return self._queue_evidence.preferred
-        return _preferred_artist_spellings(self._settings().artist_name_preferred_spellings)
+        settings = self._settings()
+        # 0.9.8: and below it the names in your alphabet (artist_names_alphabet).
+        return alphabet_preferred(
+            self.session_factory,
+            settings,
+            _preferred_artist_spellings(settings.artist_name_preferred_spellings),
+            authority=authority_keys(self.session_factory),
+        )
 
     def _decision_album_artist(
         self,
@@ -666,13 +800,28 @@ class ReviewAlbumArtistRules:
             if not (lock_artist or lock_album):
                 # 0.7.46: the album artist converges to the identity's canonical spelling too
                 # (Plex files albums by the exact album-artist string).
+                ids = self._candidate_ids_reader(candidate_id)
                 spelled = self._converged_artist_spelling(
-                    album_artist, current=(current_album_artist, current_artist)
+                    album_artist, current=(current_album_artist, current_artist), artist_ids=ids
                 )
+                if in_full_auto() and self._settings().artist_names_alphabet:
+                    # 0.9.8: Full Auto converts a name only in a song it writes anyway, and the
+                    # album artist follows the artist, so the two never mix alphabets.
+                    plain = self._converged_artist_spelling(
+                        album_artist,
+                        current=(current_album_artist, current_artist),
+                        alphabet=False,
+                    )
+                    if plain != spelled:
+                        spelled = self._full_auto_album_artist(
+                            artist, current_album_artist, plain, spelled, ids
+                        )
                 if trace is not None and album_artist != spelled:
                     _trace_change(
                         trace,
-                        "preferred_spelling (artist_name_preferred_spellings)"
+                        "alphabet (artist_names_alphabet)"
+                        if self._preferred_spellings().from_alphabet(album_artist)
+                        else "preferred_spelling (artist_name_preferred_spellings)"
                         if self._preferred_spellings().spelling(album_artist) is not None
                         else "credit_spelling (approved_credit_spelling)",
                         album_artist,
@@ -700,6 +849,7 @@ class ReviewAlbumArtistRules:
                 file_name_credit=credit_from_file_name(
                     candidate.provider, candidate.artist, Path(inventory.path)
                 ),
+                artist_ids=self._candidate_ids_reader(candidate.id),
             )
             album = with_file_spelling(
                 inventory.album, album, plain_punctuation=settings.research_punctuation == "plain"
@@ -854,6 +1004,7 @@ class ReviewAlbumArtistRules:
             # cj): a joint album's credit never converges to one act's spelling. 0.7.97 part A:
             # within one act and in the preferred spelling order; a reviewer's own value is
             # written as given (manual_value_convergence).
+            ids = self._candidate_ids_reader(candidate_id)
             _album, album_artist = self._converged_album_spelling(
                 album,
                 album_artist,
@@ -863,6 +1014,11 @@ class ReviewAlbumArtistRules:
                 # 0.7.95 (ruling cg): the release's own credit proves a first-name billing.
                 release_credit=self._release_album_credit(candidate_id),
                 trace=trace,
+                # 0.9.8: the candidate's names in your alphabet; none in Full Auto while the
+                # artist keeps its own alphabet.
+                spellings=self._plain_spellings()
+                if self._artist_kept_original(artist, ids)
+                else self._candidate_spellings(self._preferred_spellings(), ids, album_artist),
             )
             if (
                 album_artist is not None

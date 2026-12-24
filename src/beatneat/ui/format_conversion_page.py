@@ -70,9 +70,12 @@ from beatneat.ui.tool_run import (
     tool_results_with_detail,
 )
 from beatneat.ui.tool_server_service import ToolServerService, ToolService
+from beatneat.ui.write_access_question import SameClick, WriteBlocked
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
 
 _PREFIX: Final = "library.convert_formats."
+# 0.9.8: the quality box's lowest value, shown as "Default quality", by target format.
+_DEFAULT_QUALITY: Final = {"flac": -1.0, "aac": 0.0, "ogg_vorbis": -1.1}
 _SCOPE, _FORMAT, _LOCATION, _PREVIEW, _RUN = range(5)
 _ACTIVE: Final = frozenset({"queued", "running", "pausing", "cancelling"})
 # 0.8.61: a cancelled run discarded its progress; only a paused or interrupted one goes on.
@@ -158,9 +161,13 @@ class FormatConversionPage(QWidget):
         *,
         confirm: Callable[[QWidget, WriteConfirmationSpec], bool] = confirm_write,
         session_factory: SessionFactory | None = None,
+        write_blocked: WriteBlocked | None = None,
     ) -> None:
         super().__init__()
         self.setObjectName("formatConversionPage")
+        # 0.9.8 (owner ruling): the page opens in a read-only window; Preview, Convert, Continue
+        # and Undo ask whether to switch this window to writing first.
+        self._write_blocked = write_blocked
         self.setAccessibleName(words.AUDIO_CONVERT_TITLE())
         self._factory = service_factory
         self._session_factory = session_factory
@@ -507,7 +514,10 @@ class FormatConversionPage(QWidget):
         self._format_form.setRowVisible(self.preset, target == "mp3")
         self.quality.setMaximum({"flac": 8, "aac": 5}.get(target, 10))
         self.quality.setDecimals(0 if target == "flac" else 1)
-        self.quality.setValue(-2)
+        # 0.9.8: the lowest value is "Default quality"; every other value is one the format
+        # takes (FLAC 0 to 8, AAC 0.1 to 5, Ogg Vorbis -1 to 10).
+        self.quality.setMinimum(_DEFAULT_QUALITY.get(target, -2))
+        self.quality.setValue(self.quality.minimum())
         self._format_form.setRowVisible(self.quality, target in {"flac", "aac", "ogg_vorbis"})
         self._format_form.setRowVisible(self.bitrate, target in {"aac", "opus"})
         self._format_form.setRowVisible(self.rate, target != "legacy")
@@ -574,7 +584,10 @@ class FormatConversionPage(QWidget):
         )
         if target == "mp3":
             values["mp3_preset"] = self.preset.currentData()
-        if target in {"flac", "aac", "ogg_vorbis"} and self.quality.value() > -2:
+        if (
+            target in {"flac", "aac", "ogg_vorbis"}
+            and self.quality.value() > self.quality.minimum()
+        ):
             quality = self.quality.value()
             values["quality"] = int(quality) if quality.is_integer() else quality
         if target in {"aac", "opus"} and self.bitrate.value():
@@ -606,6 +619,8 @@ class FormatConversionPage(QWidget):
                 self._show_step(_LOCATION)
                 self._update_location()
             elif screen == _LOCATION:
+                if self._refused(self._next, lambda: (screen, self._scope), self.next_button):
+                    return
                 request = self._request()
                 if self._offers_pilot() and self.pilot_first.isChecked():
                     request["pilot_first"] = True
@@ -613,6 +628,8 @@ class FormatConversionPage(QWidget):
                 self._preview_request = request
                 self._start_preview("preview", request)
             elif screen == _RUN and (remaining := self._remaining_request()) is not None:
+                if self._refused(self._next, lambda: (screen, remaining), self.next_button):
+                    return
                 self._pilot_status = self.status.text()
                 self._start_preview("remaining_preview", remaining)
         except ValueError as error:
@@ -643,6 +660,18 @@ class FormatConversionPage(QWidget):
             self._preview = {}
             self._show_step(screen - 1)
 
+    def _refused(
+        self, retry: Callable[[], None], targets: Callable[[], object], button: QPushButton
+    ) -> bool:
+        """0.9.8 (owner ruling): a click that writes, refused while this window may not write
+        (it says why and, read-only, asks whether to switch; the click then starts again on
+        what it was made on)."""
+
+        blocked = self._write_blocked
+        return blocked is not None and blocked(
+            "convert formats", SameClick(retry, targets, button.text().replace("&", ""))
+        )
+
     @staticmethod
     def _writable(service: ToolService) -> ToolService:
         if not isinstance(service, ToolServerService) and not service.derived_writes_allowed():
@@ -653,6 +682,8 @@ class FormatConversionPage(QWidget):
         preview = self._preview
         confirmation = preview.get("confirmation_id")
         if not confirmation or self._runner.busy:
+            return
+        if self._refused(self._write, lambda: self._preview, self.write_button):
             return
         paused_run_id = ""
         if self._run.get("status") in _RESUMABLE and (self._run.get("controls") or {}).get(
@@ -899,6 +930,8 @@ class FormatConversionPage(QWidget):
         self._change_run(lambda service, run_id: service.cancel_operation_run(run_id))
 
     def _continue(self) -> None:
+        if self._refused(self._continue, lambda: self._run.get("run_id"), self.continue_button):
+            return
         self._change_run(
             lambda service, run_id: self._writable(service).resume_operation_run(run_id)
         )
@@ -911,6 +944,12 @@ class FormatConversionPage(QWidget):
             or (operation := self._undo_ids[row]) is None
         ):
             return
+        if self._refused(
+            self._undo,
+            lambda: (self._undo_ids, self.receipts.currentIndex().row()),
+            self.undo_button,
+        ):
+            return
         receipts = self._undo_ids
         confirmed = self._confirm(
             self,
@@ -919,6 +958,8 @@ class FormatConversionPage(QWidget):
                 words.AUDIO_CONVERT_UNDO_RECOVERY(),
                 (),
                 (words.AUDIO_CONVERT_UNDO_RESTORE(),),
+                # 0.9.8: the button says what it does (it read "Undo conversion?").
+                confirm_label=words.AUDIO_CONVERT_UNDO_LABEL(),
                 reversibility=words.AUDIO_CONVERT_UNDO_SAME(),
             ),
         )

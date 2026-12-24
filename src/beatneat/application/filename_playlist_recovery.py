@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Iterable
+from functools import partial
 from pathlib import Path
 
 from beatneat import platform_paths
@@ -40,8 +41,10 @@ from beatneat.application.playlist_file_transactions import (
     publish_playlist_swap,
     require_playlist_backup,
     require_playlist_publication,
+    require_shared_undo_stage,
     require_written_playlist,
     settle_review_playlist_swaps,
+    undo_shared_playlist,
 )
 from beatneat.application.playlist_file_updates import (
     require_playlist_original,
@@ -87,12 +90,15 @@ def prepare_filename_playlists(
     require_playlist_roots(plan.playlist_edits, factory)
     operation_id = intent.operation_id
     owner = intent.parent_operation_id or operation_id
+    undo = intent.transaction_kind == "filename_undo"
     swaps = prepare_playlist_swaps(
         plan.playlist_edits,
         {member.source.path: member.target_path for member in plan.members},
         _recovery_path(plan, owner),
         operation_id,
-        undo=intent.transaction_kind == "filename_undo",
+        undo=undo,
+        # 0.9.8: the other albums' lines in a playlist this Rename shares with them.
+        shared_lines=partial(store.shared_playlist_lines, owner),
     )
     try:
         store.append_playlist_checkpoint(
@@ -276,8 +282,14 @@ def _recover_filename_playlists(
                 "Nothing proves where an unfinished playlist copy comes from."
             )
         _destination_evidence(plan, undo=not undo, left=_omitted_lyrics(store, checkpoint))
+        owner = checkpoint.parent_operation_id or operation_id
         for edit in plan.playlist_edits:
-            if undo:
+            if undo and edit.shared:
+                # 0.9.8: other albums' lines may have changed since; this Undo changed nothing.
+                backup = playlist_backup(_recovery_path(plan, owner), edit)
+                others = partial(store.shared_playlist_lines, owner, edit)
+                undo_shared_playlist(edit, backup, others)
+            elif undo:
                 require_written_playlist(edit)
             else:
                 require_playlist_original(edit)
@@ -296,6 +308,10 @@ def _recover_filename_playlists(
     else:
         if ready != _destination_evidence(plan, undo=undo, left=_omitted_lyrics(store, checkpoint)):
             raise FilenameRenameError("A renamed file has changed. Its playlist recovery paused.")
+        if undo:
+            # 0.9.8: an Undo that puts back only its own lines checks its staged bytes first.
+            for swap in swaps:
+                require_shared_undo_stage(swap)
         if not settle_review_playlist_swaps(swaps, operation_id, commit=True):
             raise FilenameRenameError("A playlist changed during filename recovery.")
         commit_filename_playlists(plan, checkpoint, store, factory)

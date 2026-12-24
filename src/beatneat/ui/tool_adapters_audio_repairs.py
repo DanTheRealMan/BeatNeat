@@ -189,6 +189,7 @@ class AudioRepairTool:
         *,
         service_factory: Callable[[], ToolService],
         blocker: Callable[[], str | None],
+        audit_blocker: Callable[[], str | None] | None = None,
     ) -> None:
         self.key = key
         self.name = name
@@ -196,6 +197,8 @@ class AudioRepairTool:
         self.write_service_factory = service_factory
         self.audit_available = bool(paths)
         self._blocker = blocker
+        # 0.9.8: the Check stores a preview of the repair; read-only, its click asks to switch.
+        self.audit_blocker = audit_blocker or (lambda: None)
         self._receipts: tuple[_UndoReceipt, ...] = ()
         self._undo_anchor: str | None = None
         self.description = (
@@ -300,7 +303,7 @@ class AudioRepairTool:
         else:
             ready = tuple(item for item in items if item.get("status") == "ready")
             spec = (
-                lossless_repair_flow.confirmation(self.key, preview)
+                lossless_repair_flow.confirmation(self.key, preview, undo_here=True)
                 if ready and preview.get("executable")
                 else None
             )
@@ -355,7 +358,7 @@ class AudioRepairTool:
                 and item.get("repair_id")
                 and Path(str(item["path"])) in bound.paths
             )
-            headline = lossless_repair_flow.outcome_text(self.key, result)
+            headline = lossless_repair_flow.outcome_text(self.key, result, undo_here=True)
         lines = tuple(
             f"{PureWindowsPath(str(item['path'])).name}: {_repair_result(item)}" for item in items
         )

@@ -13,7 +13,7 @@ del grupo. En Ajustes puedes decidir cómo elige BeatNeat al artista del álbum.
 '''
 
 [sections."recovery.intro"]
-source_sha256 = "fc4a44e31f2afb793abf5900c4be381f978286d57b18774e1f0017f82df02d0b"
+source_sha256 = "b2fa4498a0452d5b3b215c01a0d47708d5a4d97432a7bc9f3f0404f30297d149"
 approved = false
 text = '''
 # Actividad, Deshacer y recuperación
@@ -30,7 +30,9 @@ explican qué escrituras se interrumpieron y las completan cuando es seguro hace
 
 Al [renombrar toda la biblioteca](review-and-apply.md#renaming-files-and-the-naming-patterns)
 puedes elegir si quieres guardar copias incluso si usas copias de seguridad completas.
-Los cambios se deshacen álbum por álbum. Si la vista previa muestra un traslado sin
+Los cambios se deshacen álbum por álbum. En una lista de reproducción que comparten
+varios álbumes, solo se restauran las líneas de ese álbum. No se deshace si algo más
+ha cambiado en esa lista desde entonces. Si la vista previa muestra un traslado sin
 copia, la canción debe seguir intacta en la nueva ruta para deshacer el traslado.
 El diagrama muestra los cambios que generan una copia de seguridad.
 
@@ -1891,6 +1893,60 @@ Esta opción funciona con MP3, MP2, FLAC, Ogg Vorbis, Opus, M4A y MP4. La posibi
 buscar por director depende del reproductor. El modo automático nunca añade un director.
 '''
 
+[sections."review.fill-missing-orchestra-and-soloists"]
+source_sha256 = "6ac107c8ac424a6ba55b78cb19940dae1ff569674c772ff50b57b64e8187ee7f"
+approved = false
+text = '''
+## Completar la orquesta y los solistas que faltan
+
+Una grabación también puede indicar su orquesta y sus solistas. Activa **Completar la orquesta que falta**
+o **Completar los solistas que faltan** junto a **Completar el director que falta** en
+**Ajustes > Etiquetas y nombres > Composers and classical (Compositores y clásica) > Avanzado**. Ambas
+opciones empiezan desactivadas. Cada una funciona por separado.
+
+Siguen las reglas del director:
+
+- Al aplicar cambios, solo una grabación que hayas aprobado tú puede añadirlos. Para canciones terminadas,
+  usa [Completar en la biblioteca](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists).
+- Al completar campos, una aprobación de Full Auto solo cuenta si la huella acústica o la posición en la
+  edición demuestran la grabación. **Solo canciones que aprobé personalmente** deja fuera esas canciones.
+- Los valores que ya tiene el archivo se mantienen. Full Auto no toca estos campos.
+- **Investigar directores** consulta a la vez la orquesta y los solistas.
+  Aplicar y completar no hacen consultas nuevas.
+- Cada cambio tiene la vista previa, la confirmación, la copia de seguridad verificada y la opción de deshacer habituales.
+
+**Orquesta.** BeatNeat usa la orquesta intérprete de la grabación aprobada o un conjunto
+que MusicBrainz clasifica como orquesta. Dos orquestas, una interpretación parcial, un popurrí
+o una orquesta invitada requieren Revisión.
+
+**Solistas.** Cada persona con un instrumento o una voz se añade, por ejemplo, como
+«Ana Vale (violin)» o «Ben Ode (soprano vocals)». Los coros, las bandas y otros grupos
+quedan fuera. Más de 32 solistas requieren Revisión.
+
+Solo las grabaciones clásicas reciben solistas. La investigación guardada debe indicar un director
+o una orquesta para la grabación, o vincularla a una obra de un compositor clásico. BeatNeat conoce
+los habituales; añade otros en **More composers (Más compositores)**. Una canción pop o rock
+deja sus créditos de músicos fuera de estas etiquetas.
+
+Dónde los guarda BeatNeat:
+
+| Formato | Orquesta | Solistas |
+|---|---|---|
+| MP3 y MP2, ID3v2.4 | `TXXX:ORCHESTRA` | `TMCL` (créditos de músicos) |
+| MP3 y MP2, ID3v2.3 | `TXXX:ORCHESTRA` | No se añaden |
+| FLAC, Ogg Vorbis, Opus | `ORCHESTRA` | Un valor `PERFORMER` por solista |
+| M4A y MP4 | `----:com.apple.iTunes:ORCHESTRA` | `----:com.apple.iTunes:PERFORMER` |
+
+Los solistas siguen los créditos de intérpretes de MusicBrainz Picard. ID3v2.3 no tiene un campo para
+los créditos de músicos. Su lista de participantes mezcla músicos con técnicos de sonido y productores,
+así que las etiquetas de esos archivos no cambian. Las escrituras posteriores mantienen ID3v2.4 en un
+archivo con créditos de músicos. Un crédito en otro campo, como `ENSEMBLE`, `TXXX:SOLOISTS`,
+`PERFORMER (orchestra)` o `APEv2`, se mantiene y la vista previa nombra el campo.
+
+Cada reproductor muestra cosas distintas. BeatNeat aún no ha comprobado si Plex, Jellyfin,
+Emby, Navidrome o Kodi muestran estos créditos o permiten buscar por ellos.
+'''
+
 [sections."review.classical-works-and-movements"]
 source_sha256 = "0e04131b337e5a69e648c039867c76cdf2e7baab3212f825a870fb339f758fa2"
 approved = false
@@ -1925,7 +1981,7 @@ La confirmación enumera las canciones excluidas porque su aprobación ya no est
 '''
 
 [sections."review.damaged-files-at-apply"]
-source_sha256 = "8c676593a61f0ddda44dd501332dc7f2f40492bceae5781c613cf407f9ed0971"
+source_sha256 = "c099ff16855605fd792158fb3de064ce945e4ed059ed60b661ded711bda98b88"
 approved = false
 parts = 2
 continued_list = false
@@ -2023,7 +2079,7 @@ ver antes la vista previa.
 '''
 
 [sections."review.write-a-cover"]
-source_sha256 = "93474f49e08f7eb14931c3220adf09e418f6f40a576f2857f56269a9949007f8"
+source_sha256 = "b37d6c14d00b640661fc2eb9f88166ad5589e5b32e9765c1c427a16fc090d2c1"
 approved = false
 text = '''
 ## Escribir una portada
@@ -2031,10 +2087,10 @@ text = '''
 Elige **Herramientas > Escribir una portada** o abre la herramienta con pistas seleccionadas en Biblioteca, Revisión o Álbumes. La herramienta analiza la selección y carga las portadas ya revisadas cuando están disponibles. **Atrás** te devuelve al espacio de trabajo de origen. Puedes revisar hasta 500 pistas a la vez.
 
 1. **Analizar.** La herramienta lee las portadas frontales actuales. Un MP3 sin etiquetas puede recibir su primera portada. Si un archivo está vacío o no se puede leer, la fila indica por qué se ha omitido. Puedes seguir trabajando con las demás pistas. Si seleccionas una sola pista, puedes incluir su álbum en el siguiente análisis. Para reutilizar una portada en todo el álbum hacen falta el álbum y el artista del álbum. Si el título o el identificador del catálogo indican que puede tratarse de una recopilación, el uso se limita a pistas individuales.
-2. **Revisar resultados.** Compara **Ahora** y **Nueva**. Elige un archivo de imagen local, una dirección HTTPS autorizada para la imagen, una imagen guardada o un resultado de búsqueda. Con **Buscar una imagen representativa** puedes buscar una [imagen sustitutiva](identification-and-research.md#representative-covers-0786). Cada álbum espera tu elección. También puedes usar la misma portada para todos los álbumes de la revisión actual.
+2. **Revisar resultados.** Compara **Ahora** y **Nueva**. Elige un archivo de imagen local, una dirección HTTPS autorizada para la imagen, una imagen guardada o un resultado de búsqueda. Con **Buscar una imagen representativa** puedes buscar una [imagen sustitutiva](identification-and-research.md#representative-covers-0786). Cada álbum espera tu elección. También puedes usar la misma portada para todos los álbumes de la revisión actual. **Cancelar** cierra la ventana de origen, también durante una búsqueda. Mientras **Más opciones** está plegado, su botón indica si **Conservar la imagen Folder a tamaño completo** está activado.
 3. **Vista previa.** Las coincidencias exactas y las pistas protegidas por la regla del campo de portada se quedan sin marcar. Si la portada actual es más grande, su casilla también queda sin marcar de forma predeterminada. Marca su fila para revisar la sustitución. Comprueba las dimensiones de la imagen seleccionada y la incrustada, además de los nombres de archivo de las nuevas imágenes de álbum. El estado inicial de la casilla de la imagen de carpeta depende de **Ajustes > Covers and art (Carátulas e imágenes)**.
    **Actualizar el póster en Plex** aparece si has configurado Plex.
-4. **Aplicar.** **Escribir…** abre una única confirmación para las pistas marcadas y sus imágenes de álbum. Se hace una copia de seguridad de cada archivo y se verifica. **Pausar** y **Cancelar…** esperan a que termine el grupo actual. **Continuar** reutiliza los mismos planes mientras el servicio siga abierto.
+4. **Aplicar.** **Escribir portadas…** abre una única confirmación para las pistas marcadas y sus imágenes de álbum. Se hace una copia de seguridad de cada archivo y se verifica. **Pausar** y **Cancelar…** esperan a que termine el grupo actual. **Continuar** reutiliza los mismos planes mientras el servicio siga abierto.
 5. **Deshacer si hace falta.** La confirmación indica qué archivos puedes restaurar aquí o en Actividad. **Copia de seguridad del archivo completo · Recomendado** conserva los originales verificados. Con **Solo historial de la base de datos (no se pueden deshacer cambios en el archivo tras confirmarlos)** no puedes deshacer una escritura de portada normal. Si la escritura recorta una última trama MP3 incompleta o añade una imagen de álbum vinculada, siempre conserva la copia necesaria para deshacer los cambios. En **Imágenes de carpetas** se aplican las mismas reglas. Cambiar la estrategia de copia de seguridad después de la vista previa no altera la opción confirmada.
 
 Para una grabación en directo, activa **Look for show posters (Buscar carteles de conciertos)** en **Ajustes > Covers and art (Carátulas e imágenes) > Representative covers (Carátulas representativas) > Advanced (Avanzado)**.
@@ -4514,7 +4570,7 @@ parts = 2
 continued_list = true
 
 [sections."review.renaming-files-and-the-naming-patterns"]
-source_sha256 = "f150160919339457451529df491739d53d6a6f112f95ae75291476dbea0c3af3"
+source_sha256 = "3f8d149b8d1f77212ae509a818d446928c597f02dc9e56104e911ea2d4f28918"
 approved = false
 text = '''
 ## Cambiar nombres de archivo y usar patrones de nombres
@@ -4584,9 +4640,12 @@ solo no cambia ningún archivo.
    con copias. Si varios álbumes usan dos grafías para una carpeta, la vista previa
    muestra ambas y retiene todos los álbumes afectados. Corrige los nombres y vuelve
    a abrir la vista previa.
-   Si una lista de reproducción incluye canciones que se van a mover con varios álbumes,
-   **Avisos** muestra los álbumes bajo esa lista. Cambia sus nombres en una sola
-   selección de hasta 256 canciones. Los grupos más grandes se quedan donde están.
+   Una lista de reproducción con canciones de varios álbumes cambia álbum por álbum.
+   Cada álbum cambia solo sus propias líneas en ella. **Listas de reproducción** muestra
+   las líneas de cada álbum. Cada álbum guarda su propia copia de seguridad de toda la
+   lista, así que una lista que comparten muchos álbumes necesita más espacio de
+   recuperación. La comprobación de espacio lo tiene en cuenta. Un álbum que aparece en
+   más de 64 listas de reproducción se queda donde está.
    Si varios álbumes comparten carpeta, la imagen se queda mientras alguna canción la
    necesite. Comprueba que sea la carátula correcta para el último álbum en salir.
    Sin leer las canciones enteras, la vista previa muestra cuántos datos se leerían en
@@ -4607,7 +4666,12 @@ solo no cambia ningún archivo.
    reiniciar la aplicación ya no reanuda esa tarea. Tras una pausa, la vista previa empieza
    de nuevo, pero el cambio de nombre confirmado continúa álbum por álbum y BeatNeat
    ajusta el tiempo restante al terminar cada uno. En **Actividad**, elige **Deshacer este
-   álbum** para revertir los cambios de un álbum procesado.
+   álbum** para revertir los cambios de un álbum procesado. En una lista de reproducción
+   que comparten varios álbumes, deshacer solo restaura las líneas de este álbum. Si la
+   lista ha cambiado de otra forma desde entonces, no se deshace nada. Eso incluye un
+   cambio de nombre posterior que haya cambiado otra línea. Deshaz primero ese cambio.
+   Si una lista de reproducción cambia después de la vista previa, los álbumes que
+   incluye se quedan donde están. Vuelve a abrir la vista previa para moverlos.
    En **Inicio** o **Actividad** puedes ver los traslados que requieren
    [tu atención](activity-undo-and-recovery.md#recovery-attention).
    Si Navidrome está conectado, BeatNeat le pide que examine ambas carpetas
