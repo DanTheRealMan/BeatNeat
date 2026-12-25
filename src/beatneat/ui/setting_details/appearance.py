@@ -387,13 +387,13 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         default="Tools updates saved counts after library changes when no other jobs are running.",
         example="After a scan changes the inventory, Tools refreshes its counts when jobs finish.",
-        interactions="The desktop or the local automation server saves the counts.",
+        interactions="The desktop or the local background server saves the counts.",
         when_to_change="Choose Never automatically to control when the check runs.",
         safety="The check uses indexed library facts. Measuring audio stays a separate action.",
         row_only=True,
     ),
     "library_checkup_deep_schedule": SettingDetails(
-        decides="Whether the automation server runs a scheduled deep Library check-up.",
+        decides="Whether the background server runs a scheduled deep Library check-up.",
         options=(
             choice("off", "Off", "Only refresh saved facts in the ordinary check-up."),
             level("Sunday at a chosen hour", "Run the deeper read-only audits at that local hour."),
@@ -822,7 +822,7 @@ DETAILS: dict[str, SettingDetails] = {
         decides=(
             "Daily asks GitHub at start once the last completed check is over 24 hours old and "
             "every 24 hours after; Weekly uses seven days, and Only when I check never asks on its "
-            "own. The desktop application and the automation API server (`beatneat automation "
+            "own. The desktop application and the background server (`beatneat automation "
             "api`) each run the scheduled checks while they run; the check is the same as the "
             "explicit one (Check for Verified Updates, `beatneat update-check`, Check for "
             "updates) and reads Releases to check. A check runs in the background: in the desktop "
@@ -847,7 +847,7 @@ DETAILS: dict[str, SettingDetails] = {
                 "startup",
                 "At each start",
                 "One check shortly after each start of the desktop (about ten seconds after "
-                "the window opens) or of the API server, unless a check already completed "
+                "the window opens) or of the background server, unless a check already completed "
                 "since that start; a failed one is retried with the backoff below until one "
                 "completes. Nothing more while it runs.",
             ),
@@ -899,7 +899,7 @@ DETAILS: dict[str, SettingDetails] = {
             "A BeatNeat installer is offered only for an immutable, final, digest-bound, "
             "attested release with the exact asset name, and opening it stays your choice "
             "(Open Release Page); a pre-release is announced only. No file, tag, decision or "
-            "database row of your library changes, no library data is sent, and the API "
+            "database row of your library changes, no library data is sent, and the background "
             "server's scheduler never takes the database writer lease."
         ),
         example=(
@@ -982,7 +982,7 @@ DETAILS: dict[str, SettingDetails] = {
             "(HTTP 404) and no release is visible, while a token with read access shows the "
             "releases to the check. Every update check uses it the same way, resolving the "
             "reference when the check runs: the desktop's scheduled checks and Check for "
-            "Verified Updates, the automation API server's scheduled checks, Check for "
+            "Verified Updates, the background server's scheduled checks, Check for "
             "updates and `beatneat update-check`. The token to create, on GitHub under "
             "Settings > Developer settings > Personal access tokens > Fine-grained tokens: "
             "Repository access: Only select repositories with DanTheRealMan/beatneat alone "

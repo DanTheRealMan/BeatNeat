@@ -2,7 +2,9 @@
 
 A run's owner is ``host:pid:token`` (``automation/runs.OperationRunManager.owner``). Its process
 number alone is not enough: a number is reused once the process ends (even by this very
-process), and a process on another computer cannot be asked. A run that measures writes its
+process). So since 0.9.9 the token ends with the process's start (:func:`new_owner`), and a
+process that started at another time is another one (``process_alive.program_still_runs``).
+A process on another computer cannot be asked. A run that measures writes its
 checkpoints, which only the writer may (the process that holds the database writer lease), so
 each segment records the lease it runs under (``progress.writer``: the lease's holder, whose
 token is new with every program) and one decision, :func:`owns`, serves both the lane share
@@ -41,13 +43,24 @@ import threading
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any, Final
+from uuid import uuid4
 
 from beatneat.db.writer_lease import LEASE_TTL, _is_stale
+from beatneat.process_alive import process_started_at, program_still_runs
 
 _LOCK: Final = threading.Lock()
 _LOCAL: set[str] = set()
 # The lease row as ``owns`` reads it: its holder, heartbeat and acquisition time.
 LEASE_SQL: Final = "SELECT holder, heartbeat_at, acquired_at FROM writer_leases WHERE id = 1"
+
+
+def new_owner() -> str:
+    """A new owner in this process, with its start time as the writer lease's holder has it."""
+
+    pid = os.getpid()
+    started = process_started_at(pid)
+    birth = "" if started is None else f".p{started}"
+    return f"{socket.gethostname()}:{pid}:{uuid4().hex[:8]}{birth}"
 
 
 def register(owner: str) -> None:
@@ -111,7 +124,7 @@ def owns(
     if not owner or not process_id:
         return None
     if _here(owner, host):
-        if not process_exists(int(process_id)):
+        if not program_still_runs(owner, int(process_id), process_exists):
             return False
         if int(process_id) == os.getpid():
             return local(owner)
@@ -157,7 +170,8 @@ def recoverable(
     if found is not False or owner is None or process_id is None:
         return False
     if _here(owner, host) and (
-        int(process_id) == os.getpid() or not process_exists(int(process_id))
+        int(process_id) == os.getpid()
+        or not program_still_runs(owner, int(process_id), process_exists)
     ):
         # Its process is gone, or its number is this process's now: ended.
         return True
@@ -203,6 +217,7 @@ __all__ = [
     "LEASE_SQL",
     "holds_lease",
     "local",
+    "new_owner",
     "owner_gone",
     "owner_live",
     "owns",

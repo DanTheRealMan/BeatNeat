@@ -1,4 +1,4 @@
-"""Folder artwork keeps its guarded quarantine and Plex actions on the five-step page."""
+"""Folder artwork keeps its guarded recovery moves and Plex actions on the shared tool page."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QShortcut
-from PySide6.QtWidgets import QFileDialog
+from PySide6.QtWidgets import QAbstractButton, QDialog, QFileDialog, QListWidget
 from tests.unit.application.test_v0743_folder_art import club_style, cover_image, write_track
 
 from beatneat.application.cover_fact_reader import read_front_picture
@@ -114,20 +114,21 @@ def test_review_keys_and_filters_keep_approved_folders(
         page.setStyleSheet(stylesheet_for_theme(theme))
         panel = page.picture_panel
         assert isinstance(panel, FolderArtworkPanel)
-        assert page.table.rowCount() == 40
+        sheet = panel.sheet
+        assert page.filter_value("state") == "clear"
+        assert sheet.model.rowCount() == 40 and sheet.view.isVisible()
         assert "200" in panel.now_words.text() and "400" in panel.proposed_words.text()
-        qtbot.waitUntil(lambda: panel.proposed.width() == (192 if width == 1366 else 340))
+        qtbot.waitUntil(lambda: panel.proposed.width() == panel.now.width() >= 96)
         page.activateWindow()
-        page.table.setFocus()
-        qtbot.keyClick(page.table, Qt.Key.Key_A)
+        sheet.view.setFocus()
+        qtbot.keyClick(sheet.view, Qt.Key.Key_A)
         qtbot.waitUntil(lambda: len(page.checked_rows()) == 1)
-        assert panel.similar.isVisible()
-        panel.similar.click()
+        assert sheet.model.rowCount() == 39 and sheet.banner.isVisible()
+        sheet.choose_clear.click()
         assert len(page.checked_rows()) == 40
+        assert page.filter_value("state") == "approved" and sheet.model.rowCount() == 40
         page.set_filter_values({"state": "waiting"})
-        assert page.table.rowCount() == 0 and page.preview_button.isEnabled()
-        page.set_filter_values({"state": "approved"})
-        assert page.table.rowCount() == 40
+        assert sheet.model.rowCount() == 0 and page.apply_button.isEnabled()
 
 
 def test_exact_folder_without_art_keeps_saved_intake_protection(qtbot: Any, tmp_path: Path) -> None:
@@ -139,9 +140,9 @@ def test_exact_folder_without_art_keeps_saved_intake_protection(qtbot: Any, tmp_
         page = _audit_page(qtbot, service, folder)
         panel = page.picture_panel
         assert isinstance(panel, FolderArtworkPanel)
-        assert "managed by hand" in panel.reason.text()
-        assert not panel.own.isVisible()
-        assert not page.preview_button.isEnabled()
+        assert "manage this folder by hand" in panel.reason.text()
+        assert not panel.others.isVisible()
+        assert not page.apply_button.isEnabled()
 
 
 def test_no_cover_can_stay_unresolved_or_use_a_local_image(
@@ -157,18 +158,20 @@ def test_no_cover_can_stay_unresolved_or_use_a_local_image(
         panel = page.picture_panel
         assert isinstance(panel, FolderArtworkPanel)
         assert "No usable front cover" in panel.reason.text()
-        assert not panel.use.isEnabled() and panel.find_image.isVisible()
-        assert not page.preview_button.isEnabled()
+        assert not panel.use.isEnabled() and panel.find_image.isEnabled()
+        assert not page.apply_button.isEnabled()
         monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(chosen), ""))
-        panel.own.click()
+        panel.own.trigger()
         qtbot.waitUntil(lambda: panel.use.isEnabled())
         assert "500" in panel.proposed_words.text()
         panel.use.click()
-        assert page.preview_button.isEnabled()
+        assert page.apply_button.isEnabled()
         assert read_front_picture(track) is None
 
 
-def test_ten_renditions_and_mixed_embeds_use_the_picture_strip(qtbot: Any, tmp_path: Path) -> None:
+def test_ten_pictures_are_offered_and_mixed_covers_are_named(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     folder = tmp_path / "Album"
     names = (
         "Folder.jpg",
@@ -193,11 +196,22 @@ def test_ten_renditions_and_mixed_embeds_use_the_picture_strip(qtbot: Any, tmp_p
         page = _audit_page(qtbot, service, folder)
         panel = page.picture_panel
         assert isinstance(panel, FolderArtworkPanel)
-        assert "10 cover renditions" in panel.strip_title.text()
-        assert "2 different pictures" in panel.strip_title.text()
+        assert page.filter_value("state") == "waiting"  # Never a clear upgrade.
         assert "1 track" in panel.now_words.text()
         assert "different covers" in panel.reason.text()
-        assert panel.all_covers.isVisible() and panel.all_covers.text() == "All 10…"
+        panel.refresh_menu()
+        assert panel.pick.isVisible() and panel.pick.text() == "Pick from the 10 pictures found…"
+
+        def choose(dialog: QDialog) -> QDialog.DialogCode:
+            listing = dialog.findChild(QListWidget)
+            assert listing is not None and listing.count() == 10
+            listing.setCurrentRow(3)
+            return QDialog.DialogCode.Accepted
+
+        monkeypatch.setattr(QDialog, "exec", choose)
+        panel.pick.trigger()
+        assert page.rows[0].payload.picked == 3
+        assert page.rows[0].payload.decision == "waiting"
 
 
 def test_generated_stand_in_is_previewed_and_written_offline(qtbot: Any, tmp_path: Path) -> None:
@@ -223,15 +237,13 @@ def test_generated_stand_in_is_previewed_and_written_offline(qtbot: Any, tmp_pat
         page = _audit_page(qtbot, service, track.parent)
         panel = page.picture_panel
         assert isinstance(panel, FolderArtworkPanel)
-        panel.find_image.click()
+        panel.find_image.trigger()
         qtbot.waitUntil(lambda: panel.use.isEnabled())
         assert "Generated" in panel.proposed_words.text()
         panel.use.click()
-        page.preview()
-        qtbot.waitUntil(lambda: not page.busy)
         assert page.apply_button.isEnabled(), page.log.toPlainText()
         assert read_front_picture(track) is None
-        page.apply()
+        page.apply_checked()
         qtbot.waitUntil(lambda: not page.busy and page.undo_button.isEnabled())
         assert read_front_picture(track) is not None
 
@@ -257,7 +269,7 @@ def test_folder_cover_explains_why_the_only_song_cannot_be_written(
         assert any(seed.source_path.name in line and "Empty file" in line for line in preview.lines)
 
 
-def test_a_folder_cover_writes_only_after_preview_and_undo_restores_exact_bytes(
+def test_a_folder_cover_writes_only_after_the_question_and_undo_restores_exact_bytes(
     qtbot: Any, tmp_path: Path
 ) -> None:
     seed = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-folder-cover")
@@ -269,20 +281,23 @@ def test_a_folder_cover_writes_only_after_preview_and_undo_restores_exact_bytes(
         panel = page.picture_panel
         assert isinstance(panel, FolderArtworkPanel)
         panel.use.click()
-        assert page.preview_button.isEnabled() and not page.apply_button.isEnabled()
-        page.preview()
+        assert page.apply_button.isEnabled(), page.message_label.text()
+        page._confirm = lambda *_args: seed.source_path.read_bytes() != before
+        page.apply_checked()
         qtbot.waitUntil(lambda: not page.busy, timeout=10_000)
         assert seed.source_path.read_bytes() == before
-        assert page.apply_button.isEnabled(), page.message_label.text()
-        page.apply()
+        assert page.rows[0].payload.decision == "approved" and len(page.checked_rows()) == 1
+        page._confirm = lambda *_args: seed.source_path.read_bytes() == before
+        page.apply_checked()
         qtbot.waitUntil(lambda: not page.busy and page.undo_button.isEnabled(), timeout=10_000)
         assert read_front_picture(seed.source_path).data == image.read_bytes()
+        page._confirm = lambda *_args: True
         page.undo()
         qtbot.waitUntil(lambda: not page.busy and not page.undo_button.isEnabled(), timeout=10_000)
         assert seed.source_path.read_bytes() == before
 
 
-def test_changed_picture_fails_closed_after_preview(qtbot: Any, tmp_path: Path) -> None:
+def test_changed_picture_fails_closed_after_the_plan(qtbot: Any, tmp_path: Path) -> None:
     seed = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-folder-cover")
     image = seed.media_directory / "Folder.jpg"
     image.write_bytes(cover_image(10, size=450))
@@ -292,10 +307,9 @@ def test_changed_picture_fails_closed_after_preview(qtbot: Any, tmp_path: Path) 
         panel = page.picture_panel
         assert isinstance(panel, FolderArtworkPanel)
         panel.use.click()
-        page.preview()
-        qtbot.waitUntil(lambda: not page.busy and page.apply_button.isEnabled(), timeout=10_000)
-        image.write_bytes(cover_image(11, size=450))
-        page.apply()
+        # The picture changes while the question is shown.
+        page._confirm = lambda *_args: bool(image.write_bytes(cover_image(11, size=450)))
+        page.apply_checked()
         qtbot.waitUntil(lambda: not page.busy, timeout=10_000)
         assert seed.source_path.read_bytes() == before
         assert "changed" in page.message_label.text()
@@ -369,10 +383,10 @@ def test_many_albums_show_individual_posters_and_keep_plex_repair(
         page = _audit_page(qtbot, service, folder)
         panel = page.picture_panel
         assert isinstance(panel, FolderArtworkPanel)
-        assert panel.strip_title.text() == "132 albums in this folder"
-        assert "128 albums need a cover" in panel.proposed_words.text()
-        assert not panel.proposed.pixmap().isNull()
-        assert panel.all_covers.text() == "All 132…"
+        assert page.filter_value("state") == "shared"
+        assert panel.all_albums.text() == "Show all 132 albums…"
+        assert "128 albums have no cover" in panel.proposed_words.text()
+        assert len(panel.proposed.covers) == 4
         assert panel.quarantine.isVisible() and panel.repair.isVisible()
         panel.repair.click()
         qtbot.waitUntil(lambda: bool(executed) and not page.busy, timeout=10_000)
@@ -405,17 +419,21 @@ def test_saved_opt_in_finds_a_checked_same_album_image_destination_outside_the_a
         page = _audit_page(qtbot, service, seed.media_directory)
         panel = page.picture_panel
         assert isinstance(panel, FolderArtworkPanel)
+        panel.refresh_menu()
         assert not panel.include_siblings.isVisible()
         service.update_settings({"folder_art_find_album_folders_outside_audit": True})
         page.audit()
-        qtbot.waitUntil(lambda: not page.busy and panel.include_siblings.isVisible())
-        assert page.table.rowCount() == 1
+        qtbot.waitUntil(lambda: not page.busy)
+        panel.refresh_menu()
+        assert panel.include_siblings.isVisible() and panel.include_siblings.isEnabled()
+        assert len(page.visible_rows()) == 1
         assert panel._sibling_paths() == (second_track,)
         assert not page.checked_rows()
         assert not (second_track.parent / "Folder.jpg").exists()
         service.update_settings({"intake_folders": [str(second_track.parent)]})
         page.audit()
         qtbot.waitUntil(lambda: not page.busy)
+        panel.refresh_menu()
         assert not panel.include_siblings.isVisible()
         assert panel._sibling_paths() == ()
 
@@ -446,12 +464,15 @@ def test_embedded_donor_changed_after_preview_does_not_write_its_sibling(
         panel = page.picture_panel
         assert isinstance(panel, FolderArtworkPanel)
         panel.use.click()
-        page.preview()
-        qtbot.waitUntil(lambda: not page.busy)
         assert page.apply_button.isEnabled(), page.log.toPlainText() or panel.reason.text()
-        with donor.open("ab") as handle:
-            handle.write(b"the original picture is still present, but the file changed")
-        page.apply()
+
+        def confirm(*_args: Any) -> bool:
+            with donor.open("ab") as handle:
+                handle.write(b"the original picture is still present, but the file changed")
+            return True
+
+        page._confirm = confirm
+        page.apply_checked()
         qtbot.waitUntil(lambda: not page.busy, timeout=10_000)
         assert seed.source_path.read_bytes() == original
         assert not page.undo_button.isEnabled()
@@ -510,13 +531,11 @@ def test_folder_cover_run_continues_after_the_first_finished_folder(
         page._confirm = lambda _parent, spec: not confirmed.append(spec)
         panel = page.picture_panel
         assert isinstance(panel, FolderArtworkPanel)
-        for row in page.rows:
-            assert page.select_key(row.key)
-            panel.use.click()
-        page.preview()
-        qtbot.waitUntil(lambda: not page.busy)
+        for _row in range(2):
+            panel.use.click()  # The next folder follows by itself.
+        assert len(page.checked_rows()) == 2
         assert page.apply_button.isEnabled(), page.log.toPlainText()
-        page.apply()
+        page.apply_checked()
         try:
             qtbot.waitUntil(lambda: len(executed) == 1)
             button = page.cancel_button if interrupt == "cancel" else page.pause_button
@@ -551,7 +570,9 @@ def test_folder_cover_run_continues_after_the_first_finished_folder(
             with answer_with(cancel=True) as asked:
                 page.cancel_button.click()
             assert asked and "Undo can still put them back" in asked[-1].detail
-            qtbot.waitUntil(lambda: not page.continue_button.isVisible(), timeout=20_000)
+            qtbot.waitUntil(
+                lambda: not page.busy and not page.continue_button.isVisible(), timeout=20_000
+            )
             assert page.message_label.text().startswith("Cancelled.")
             assert executed == [seed.source_path] and page.undo_button.isEnabled()
             run = service.list_operation_runs(operation="artwork.cover_only_batch.execute")
@@ -585,64 +606,17 @@ def test_folder_cover_run_continues_after_the_first_finished_folder(
             assert second_track.read_bytes() == second_original
 
 
-def test_folder_picture_controls_follow_the_first_and_later_rows(qtbot: Any) -> None:
-    from dataclasses import replace
-
-    from PySide6.QtGui import QAccessible
-
-    from beatneat.ui.folder_art_review import FolderPicture, FolderReview
-    from beatneat.ui.tool_adapters_folder_art import review_row
-
+def test_an_empty_drawer_offers_nothing_to_the_keyboard(qtbot: Any) -> None:
     page = ToolRunPage(lambda: None)
     qtbot.addWidget(page)
     page.open_tool(FolderArtworkTool(), last_audit=None)
+    page.resize(1366, 768)
     page.show()
     panel = page.picture_panel
     assert isinstance(panel, FolderArtworkPanel)
-
-    def check_empty() -> None:
-        for control in (panel.all_covers, panel.strip, panel.strip_title):
-            assert control.isHidden()
-            assert QAccessible.queryAccessibleInterface(control).state().invisible
-        page.setFocus()
-        for _ in range(40):
-            qtbot.keyClick(page.focusWidget() or page, Qt.Key.Key_Tab)
-            assert not panel.all_covers.hasFocus()
-            assert not panel.strip.hasFocus()
-
-    check_empty()
-    folder = Path("Album")
-    covers = tuple(
-        FolderPicture(folder / f"Image{i}.jpg", "file", (str(i), "0", 600, 600, 200), b"")
-        for i in range(9)
-    )
-    review = FolderReview(
-        folder=folder,
-        facts={
-            "classification": "single_album",
-            "album_count": 1,
-            "manual_lane": False,
-            "untitled_track_count": 0,
-            "unread_track_count": 0,
-            "eligible_for_quarantine": False,
-        },
-        paths=(folder / "Track.mp3",),
-        now=None,
-        candidates=covers,
-        counts=(),
-        distinct_pictures=len(covers),
-        preferred_pixels=600,
-        cap=1200,
-        preserve_original=True,
-        save_back=False,
-        save_discs=False,
-        plex_enabled=False,
-    )
-    panel.show_row(review_row(review))
-    assert panel.all_covers.isVisible() and panel.all_covers.text()
-    assert panel.strip.isVisible() and panel.strip_title.isVisible()
-    assert not QAccessible.queryAccessibleInterface(panel.all_covers).state().invisible
-    panel.show_row(review_row(replace(review, candidates=covers[:1], distinct_pictures=1)))
-    assert panel.all_covers.isHidden() and panel.strip.isVisible()
-    panel.show_row(review_row(replace(review, candidates=(), distinct_pictures=0)))
-    check_empty()
+    page.setFocus()
+    for _ in range(30):
+        qtbot.keyClick(page.focusWidget() or page, Qt.Key.Key_Tab)
+        focus = page.focusWidget()
+        assert focus is not page.table
+        assert not (isinstance(focus, QAbstractButton) and panel.isAncestorOf(focus))

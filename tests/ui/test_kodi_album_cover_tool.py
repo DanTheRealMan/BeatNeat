@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QLabel, QWidget
 from pytestqt.qtbot import QtBot
 
 from beatneat.ui import write_confirmation
-from beatneat.ui.tool_catalog import TOOL_GROUPS
+from beatneat.ui.tool_catalog import TOOL_ALIASES
 from beatneat.ui.tool_run import ToolRunPage
 from beatneat.ui.write_confirmation import WriteConfirmationPanel, WriteConfirmationSpec
 
@@ -156,7 +156,7 @@ def _progress(_done: int, _total: int, _text: str) -> None:
 
 
 def _tool() -> KodiAlbumCoverTool:
-    assert any(entry.key == "kodi_album_covers" for group in TOOL_GROUPS for entry in group.tools)
+    assert TOOL_ALIASES["kodi_album_covers"].key == "media_servers"
     from beatneat.ui.kodi_album_cover_tool import KodiAlbumCoverTool
 
     return KodiAlbumCoverTool()
@@ -165,12 +165,13 @@ def _tool() -> KodiAlbumCoverTool:
 def test_cover_check_keeps_the_reason_and_refuses_unrelated_or_mixed_scopes() -> None:
     tool = _tool()
     service = Service(_item(1), _item(2, "replace"), _item(3, "unchanged"), _item(4, "held"))
-    assert not tool.audit(service, _progress, lambda: False).rows
+    with pytest.raises(ValueError, match="Name the Kodi device first"):
+        tool.audit(service, _progress, lambda: False)
     assert not service.calls
     rows = tool.audit(service, _progress, lambda: False, query=DEVICE).rows
     assert [row.selectable for row in rows] == [True, True, False, False]
-    assert "PNG" in rows[3].why
-    assert rows[1].needs_choice
+    assert "PNG" in tool.why(rows[3]).text
+    assert not rows[0].needs_choice and rows[1].needs_choice
     for selected in (rows[:2], rows[2:], rows[:1] * 2):
         assert tool.preview(service, selected, query=DEVICE).spec is None
     assert tool.preview(service, rows[:1], query={"device": "Loft"}).spec is None
@@ -269,9 +270,8 @@ def test_new_covers_list_all_targets_and_cancel_only_between_writes() -> None:
         lambda: service.completed == 2,
     )
     assert (outcome.count, outcome.undo_operation_id) == (2, "selection")
-    assert "2 of 31" in outcome.message and "Activity" in outcome.message
-    assert "Kodi library" in outcome.message
-    assert "scan" in outcome.message.lower()
+    assert "2 of 31" in outcome.message
+    assert "Scan saved folders in Kodi" in outcome.message
     assert progress[-1] == (2, 31)
     assert not any(op in {PREVIEW, EXECUTE} for op, _ in service.calls)
     assert [args for op, args in service.calls if op == GROUP + "execute"] == [
@@ -281,7 +281,7 @@ def test_new_covers_list_all_targets_and_cancel_only_between_writes() -> None:
 
 
 def test_refresh_tool_explains_what_to_do_for_a_new_cover_even_when_nothing_is_cached() -> None:
-    from beatneat.ui.kodi_library_tool import KodiLibraryTool
+    from beatneat.ui.kodi_library_tool import KodiCachedPicturesTool
 
     class NothingCached:
         def invoke(
@@ -290,11 +290,11 @@ def test_refresh_tool_explains_what_to_do_for_a_new_cover_even_when_nothing_is_c
             assert operation == "media_servers.kodi.covers.preview"
             return {"status": "nothing_cached", "headline": "No cover cached.", "lines": []}
 
-    result = KodiLibraryTool().audit(
+    result = KodiCachedPicturesTool().audit(
         NothingCached(),
         _progress,
         lambda: False,
-        query={"action": "covers", "folder": "M:/Music/Clouds"},
+        query={"folder": "M:/Music/Clouds"},
     )
     assert not result.rows
     assert "scan" in result.read_note.lower() and "replac" in result.read_note.lower()
@@ -361,11 +361,9 @@ def test_device_change_during_modal_confirmation_blocks_execute(qtbot: QtBot) ->
     qtbot.waitUntil(lambda: not page.busy and not page.filling, timeout=15000)
     assert page.rows, page.message_label.text()
     page.set_checked([page.rows[0].key])
-    page.preview()
-    qtbot.waitUntil(lambda: not page.busy, timeout=15000)
-    page.apply()
-    assert confirmations and not service.completed and not page.busy
-    assert "changed" in page.message_label.text()
+    page.apply_button.click()
+    qtbot.waitUntil(lambda: bool(confirmations) and not page.busy, timeout=15000)
+    assert not service.completed
     page.shutdown()
 
 
@@ -415,14 +413,13 @@ def test_offer_scan_after_partial_save_lists_only_confirmed_new_folders(qtbot: Q
     page.audit()
     wait()
     page.set_checked([row.key for row in page.rows])
-    page.preview()
-    wait()
-    page.apply()
+    page.apply_button.click()
     wait()
     assert "scan" in confirmations[0].plain_text().lower()
     assert service.completed == 2
     assert not any(op in (SCAN, SCAN_PREVIEW) for op, _ in service.calls)
-    assert "Scan saved folders" in page.message_label.text()
+    shown = page._view.shell.outcome.message_label.text()
+    assert "Scan saved folders" in shown and "2 of 3" in shown
     assert any("Scan saved folders" in action.text() for action in page.more_menu.actions())
     page.run_action("scan")
     wait()
@@ -489,9 +486,7 @@ def test_picture_group_undo_confirms_only_current_matches(qtbot: QtBot, approve:
     page.audit()
     wait()
     page.set_checked([row.key for row in page.rows])
-    page.preview()
-    wait()
-    page.apply()
+    page.apply_button.click()
     wait()
     page.undo()
     wait()
@@ -541,9 +536,7 @@ def test_local_picture_selection_can_hold_between_writes_and_continue_or_cancel(
         page.audit()
         wait()
         page.set_checked([row.key for row in page.rows])
-        page.preview()
-        wait()
-        page.apply()
+        page.apply_button.click()
         qtbot.waitUntil(reached.is_set)
         assert page.job.pause()
         release.set()

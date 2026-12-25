@@ -9,7 +9,9 @@ confirmation id binds each item's state, its exact track rating keys, the plan a
 
 ``plex.artists.merge.execute`` re-plans, refuses on any change, journals each group in the
 artist repair journal (migration ``0065_plex_artist_repair_events``, ``kind`` ``merge``) before
-its Plex request, sends Plex's merge (``PUT /library/metadata/{primary}/merge?ids=``: the call of
+its Plex request, reads the artist's items once more just before it (0.9.9: an artist that is no
+longer what was confirmed is left out, ``outcome`` ``changed``, and the others go on), sends Plex's
+merge (``PUT /library/metadata/{primary}/merge?ids=``: the call of
 the artist-name unification's ``plex_artist_merges``) and verifies as the unification does: the
 duplicates are gone, the primary keeps its agent match and holds every track with its rating
 key. When the primary's title is another spelling, the canonical spelling is then set, locked
@@ -25,10 +27,12 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, ClassVar, Final, cast
 from uuid import uuid4
 
+from beatneat.application.home_overview import plural
 from beatneat.application.plex_artist_audit import (
     item_facts,
     merge_settings,
@@ -36,6 +40,7 @@ from beatneat.application.plex_artist_audit import (
     title_identity,
 )
 from beatneat.application.plex_integration import (
+    PlexArtist,
     PlexArtistDetails,
     PlexClient,
     PlexIntegrationError,
@@ -93,9 +98,19 @@ REFUSAL_MESSAGES: Final[dict[str, str]] = {
         "No other Plex item is titled for this item's artist in the audit (or Plex no longer "
         "lists the item); audit again."
     ),
+    "new_item": (
+        "Plex added another item for this artist after the audit, and a merge without it would "
+        "leave the artist listed twice; audit again."
+    ),
     "membership_unreadable": "Plex did not list an item's tracks completely; nothing is merged.",
     "not_mergeable": "The artist's items cannot be merged here (see the blockers and reasons).",
 }
+
+
+# 0.9.9: items added this long before the artist list was read are looked at too: reading the list
+# takes minutes, and the Plex server has its own clock. Known items are skipped by their key.
+_ADDED_MARGIN_SECONDS: Final = 3_600
+_READ_WORKERS: Final = 8
 
 
 def _titled_for(title: str, key: str) -> bool:
@@ -107,6 +122,32 @@ def _titled_for(title: str, key: str) -> bool:
     return in_order is not None and artist_spelling_key(in_order) == key
 
 
+def _state(item: PlexArtistDetails, tracks: Sequence[PlexTrackMembership]) -> dict[str, Any]:
+    """What a confirmation binds of one artist item."""
+
+    return {
+        **item.document(),
+        "track_count": len(tracks),
+        "track_rating_keys": sorted((track.rating_key for track in tracks), key=rating_key_order),
+        "album_rating_keys": sorted(
+            {str(track.album_rating_key) for track in tracks if track.album_rating_key},
+            key=rating_key_order,
+        ),
+    }
+
+
+def _new_items(client: PlexClient, library_key: str, snapshot: _Snapshot) -> list[PlexArtist]:
+    """0.9.9: the artist items Plex added after the artist list was read (one small request)."""
+
+    known = {artist.rating_key for artist in snapshot.catalog.artists}
+    since = max(0, int(snapshot.listed_at) - _ADDED_MARGIN_SECONDS)
+    return [
+        artist
+        for artist in client.list_artists_added_since(library_key, since_epoch=since)
+        if artist.rating_key not in known
+    ]
+
+
 class PlexArtistMergeOperations(PlexArtistRepairOperations):
     """Preview and execute merging an artist's duplicate Plex items (no Undo: see the note)."""
 
@@ -116,6 +157,13 @@ class PlexArtistMergeOperations(PlexArtistRepairOperations):
 
     def preview_merge(self, rating_keys: Sequence[str]) -> dict[str, Any]:
         """Read every item of the named items' artists again; bind the merges' state and plans."""
+
+        return self._planned_merges(rating_keys)[0]
+
+    def _planned_merges(
+        self, rating_keys: Sequence[str]
+    ) -> tuple[dict[str, Any], list[dict[str, Any]], _Snapshot]:
+        """The preview, its entries and the audit they come from."""
 
         keys = _rating_keys(rating_keys, maximum=MAX_MERGE_ITEMS)
         settings, client, mapper = self._context()
@@ -141,7 +189,32 @@ class PlexArtistMergeOperations(PlexArtistRepairOperations):
                 continue
             requested.setdefault(identity_key, []).append(key)
         groups: list[dict[str, Any]] = []
+        try:
+            # The audit can be ten minutes old: an item added since is no member of any plan.
+            added = (
+                _new_items(client, str(settings.plex_library_key), snapshot) if requested else []
+            )
+        except PlexIntegrationError as exc:
+            raise ValueError(str(exc) or type(exc).__name__) from exc
         for identity_key, named in requested.items():
+            newer = [
+                artist.rating_key
+                for artist in added
+                if artist.title and _titled_for(artist.title, identity_key)
+            ]
+            if newer:
+                refused.append(
+                    {
+                        "identity_id": f"k:{identity_key}",
+                        "canonical": snapshot.result.merges[identity_key].canonical,
+                        "rating_keys": named,
+                        "requested_rating_keys": named,
+                        "reason": "new_item",
+                        "new_rating_keys": newer,
+                        "message": REFUSAL_MESSAGES["new_item"],
+                    }
+                )
+                continue
             try:
                 entry = self._plan_group(client, mapper, snapshot, identity_key, settings=planned)
             except PlexIntegrationError as exc:
@@ -166,7 +239,7 @@ class PlexArtistMergeOperations(PlexArtistRepairOperations):
             "groups": [entry["authority"] for entry in groups],
         }
         confirmation_id = _digest(authority) if groups else None
-        return {
+        document = {
             "confirmation_id": confirmation_id,
             "preview_id": confirmation_id,
             "groups": [
@@ -185,6 +258,7 @@ class PlexArtistMergeOperations(PlexArtistRepairOperations):
             "media_files_changed": False,
             "library_preferences_changed": False,
         }
+        return document, groups, snapshot
 
     def _plan_group(
         self,
@@ -286,22 +360,8 @@ class PlexArtistMergeOperations(PlexArtistRepairOperations):
                 }
             }
 
-        def state(key: str) -> dict[str, Any]:
-            item, tracks = read[key]
-            return {
-                **item.document(),
-                "track_count": len(tracks),
-                "track_rating_keys": sorted(
-                    (track.rating_key for track in tracks), key=rating_key_order
-                ),
-                "album_rating_keys": sorted(
-                    {str(track.album_rating_key) for track in tracks if track.album_rating_key},
-                    key=rating_key_order,
-                ),
-            }
-
-        primary = state(cast(str, plan.primary))
-        duplicates = [state(key) for key in plan.duplicates]
+        primary = _state(*read[cast(str, plan.primary)])
+        duplicates = [_state(*read[key]) for key in plan.duplicates]
         retitle = None if plan.retitle is None else plan.retitle.document()
         return {
             "identity_id": f"k:{identity_key}",
@@ -342,9 +402,10 @@ class PlexArtistMergeOperations(PlexArtistRepairOperations):
 
         0.8.22: ``is_cancelled`` is asked before each artist; a stopped merge says
         ``cancelled`` and lists the artists it did not start (``remaining_rating_keys``).
+        0.9.9: an artist that changes while the others are merged is left out (``changed``).
         """
 
-        preview = self.preview_merge(rating_keys)
+        preview, entries, snapshot = self._planned_merges(rating_keys)
         if preview["confirmation_id"] is None:
             raise ValueError("No selected artist item can be merged; nothing was sent to Plex.")
         if confirmation_id != preview["confirmation_id"]:
@@ -356,13 +417,12 @@ class PlexArtistMergeOperations(PlexArtistRepairOperations):
         store = self._store()
         activity = WorkflowActivityEventStore(self._service.session_factory)
         batch_id = uuid4().hex
-        entries = cast(list[dict[str, Any]], preview["groups"])
-        scope = f"{len(entries)} Plex artist merge(s)"
+        scope = plural(len(entries), "Plex artist merge")
         activity.append(
             operation_kind="plex_sync",
             event_type="STARTED",
             source_path=scope,
-            message=f"Plex artist merge started: {len(entries)} artist(s).",
+            message=f"Plex artist merge started: {plural(len(entries), 'artist')}.",
             operation_id=batch_id,
         )
         outcomes: list[dict[str, Any]] = []
@@ -373,7 +433,10 @@ class PlexArtistMergeOperations(PlexArtistRepairOperations):
                     remaining = entries[index - 1 :]
                     break
                 outcomes.append(
-                    self._merge(client, store, entry, batch_id=batch_id, settings=settings)
+                    self._still_as_confirmed(
+                        client, str(settings.plex_library_key), snapshot, entry
+                    )
+                    or self._merge(client, store, entry, batch_id=batch_id, settings=settings)
                 )
                 if progress is not None:
                     progress(index, len(entries), str(entry["canonical"]))
@@ -402,8 +465,14 @@ class PlexArtistMergeOperations(PlexArtistRepairOperations):
             event_type="COMPLETED",
             source_path=scope,
             message=(
-                f"Plex artist merge: {counts.get('verified', 0)} artist(s) merged and verified, "
-                f"{counts.get('unverified', 0)} not verified, {counts.get('failed', 0)} failed."
+                f"Plex artist merge: {plural(counts.get('verified', 0), 'artist')} "
+                "merged and verified, "
+                f"{counts.get('unverified', 0)} not verified, {counts.get('failed', 0)} failed"
+                + (
+                    f", {counts['changed']} left out (changed since the confirmation)."
+                    if "changed" in counts
+                    else "."
+                )
             ),
             operation_id=batch_id,
         )
@@ -412,11 +481,17 @@ class PlexArtistMergeOperations(PlexArtistRepairOperations):
             "status": "completed" if counts.get("verified", 0) == len(outcomes) else "attention",
             "groups": outcomes,
             "group_count": len(outcomes),
-            "merged_count": sum(len(outcome.get("merged_rating_keys", [])) for outcome in outcomes),
+            # Only what Plex merged: not the items of a refused or left-out artist.
+            "merged_count": sum(
+                len(outcome["merged_rating_keys"])
+                for outcome in outcomes
+                if outcome.get("steps_done")
+            ),
             "outcome_counts": dict(sorted(counts.items())),
             "verified_count": counts.get("verified", 0),
             "unverified_count": counts.get("unverified", 0),
             "failed_count": counts.get("failed", 0),
+            "changed_count": counts.get("changed", 0),
             "undo": {"available": False, "note": MERGE_UNDO_NOTE},
             "plex_effects": MERGE_EFFECTS,
             "media_files_changed": False,
@@ -427,15 +502,66 @@ class PlexArtistMergeOperations(PlexArtistRepairOperations):
                     "cancelled": True,
                     "remaining_count": len(remaining),
                     "remaining_rating_keys": [
-                        str(key)
-                        for entry in remaining
-                        for key in (entry.get("rating_keys") or [entry.get("primary_rating_key")])
-                        if key
+                        key for entry in remaining for key in entry["requested_rating_keys"]
                     ],
                 }
                 if remaining
                 else {}
             ),
+        }
+
+    @staticmethod
+    def _outcome_of(entry: dict[str, Any]) -> dict[str, Any]:
+        """What every outcome of an artist names."""
+
+        return {
+            "identity_id": entry["identity_id"],
+            "canonical": entry["canonical"],
+            "canonical_source": entry.get("canonical_source"),
+            "primary_rating_key": str(entry["primary"]["rating_key"]),
+            "operation_id": None,
+            "title_before": entry["primary"].get("title"),
+            "merged_rating_keys": [str(item["rating_key"]) for item in entry["duplicates"]],
+        }
+
+    def _still_as_confirmed(
+        self, client: PlexClient, library_key: str, snapshot: _Snapshot, entry: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """0.9.9: None when the artist's items are still as they were confirmed, else the outcome:
+        a merge has no Undo, and those before it can have taken long.
+
+        Small requests, sent together: these items, the tracks of each, and what Plex added."""
+
+        bound = {str(item["rating_key"]): item for item in (entry["primary"], *entry["duplicates"])}
+        try:
+            with ThreadPoolExecutor(
+                max_workers=min(_READ_WORKERS, len(bound) + 2), thread_name_prefix="plex-artist-now"
+            ) as executor:
+                details = executor.submit(client.read_artist_details, list(bound))
+                newer = executor.submit(_new_items, client, library_key, snapshot)
+                tracks = {key: executor.submit(client.list_artist_membership, key) for key in bound}
+                now = {item.rating_key: item for item in details.result()}
+                same = now.keys() >= bound.keys() and not any(
+                    artist.title
+                    and _titled_for(artist.title, entry["identity_id"].partition(":")[2])
+                    for artist in newer.result()
+                )
+                # The tracks of an item that is gone cannot be read, and don't matter.
+                same = same and all(
+                    _state(now[key], tracks[key].result()) == item for key, item in bound.items()
+                )
+        except (PlexIntegrationError, ValueError) as exc:
+            message = str(exc) or type(exc).__name__
+            return self._outcome_of(entry) | {
+                "outcome": "failed",
+                "message": "Plex did not list the artist's items just before the merge, so nothing "
+                f"was merged: {message}",
+            }
+        if same:
+            return None
+        return self._outcome_of(entry) | {
+            "outcome": "changed",
+            "message": "Plex lists other items, titles or tracks than were confirmed; not merged.",
         }
 
     def _merge(
@@ -473,15 +599,7 @@ class PlexArtistMergeOperations(PlexArtistRepairOperations):
         retitle = None if entry.get("retitle") is None else _step_from(entry["retitle"])
         operation_id = uuid4().hex
         label = str(entry["canonical"])
-        outcome: dict[str, Any] = {
-            "identity_id": entry["identity_id"],
-            "canonical": entry["canonical"],
-            "canonical_source": entry.get("canonical_source"),
-            "primary_rating_key": key,
-            "operation_id": operation_id,
-            "title_before": primary.get("title"),
-            "merged_rating_keys": duplicate_keys,
-        }
+        outcome = self._outcome_of(entry) | {"operation_id": operation_id}
         steps = [{"kind": "merge", "duplicate_rating_keys": duplicate_keys}]
         if retitle is not None:
             steps.append(retitle.document())
@@ -491,8 +609,8 @@ class PlexArtistMergeOperations(PlexArtistRepairOperations):
                 event_type="STARTED",
                 artist_rating_key=key,
                 message=(
-                    f"Merging {len(duplicate_keys)} duplicate Plex artist item(s) into {key} "
-                    f"({label})."
+                    f"Merging {plural(len(duplicate_keys), 'duplicate Plex artist item')} "
+                    f"into {key} ({label})."
                 ),
                 details={
                     "kind": "merge",
@@ -597,8 +715,8 @@ class PlexArtistMergeOperations(PlexArtistRepairOperations):
             event_type="VERIFIED" if verified else "UNVERIFIED",
             artist_rating_key=key,
             message=(
-                f"{label!r}: one artist item ({key}) holds all {len(expected)} track(s) with "
-                "unchanged rating keys."
+                f"{label!r}: one artist item ({key}) holds all "
+                f"{plural(len(expected), 'track')} with unchanged rating keys."
                 if verified
                 else f"{label!r}: Plex accepted the merge; a fresh read does not show all of it."
             ),

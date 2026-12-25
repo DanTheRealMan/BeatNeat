@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
 from beatneat.application.job_progress import STATE_WORDS, progress_text, time_left_text
 from beatneat.messages import viewing_draft
 from beatneat.ui import review_messages as msg
+from beatneat.ui.action_availability import set_action_blocker
 from beatneat.ui.activity_jobs import job_name, job_state
 from beatneat.ui.layout_items import nested_layouts
 from beatneat.ui.window_jobs import (
@@ -255,6 +256,24 @@ class OperationRunJob(WindowJob[QObject]):
         self.progress.done = int(progress.get("done") or 0)
         self.progress.total = progress.get("total")
         self.progress.started = bool(run)
+
+    def show_buttons(
+        self, *, pause: bool, continue_: bool, cancel: bool, continue_reason: str = ""
+    ) -> None:
+        """0.9.9: the page's three buttons, for the run that ``update`` was given and what each
+        can do now. Only those the run has a use for are there: Pause while it runs, Continue
+        while it is paused, Cancel in both, none of them before and after. One that waits says
+        for what, in its tooltip, which a screen reader reads too."""
+
+        asked = self.state in {"pausing", "cancelling"}
+        wait = msg.HOME_WAITING_SAFE() if asked else msg.AUDIO_RUN_WAIT()
+        for button, enabled, used, reason in (
+            (self._pause_button, pause, asked or self.state == "running", wait),
+            (self._continue_button, continue_, self.state == "paused", continue_reason or wait),
+            (self._cancel_button, cancel, self.active(), wait),
+        ):
+            set_action_blocker(button, "" if enabled else reason)
+            button.setVisible(enabled or used)
 
     def active(self) -> bool:
         return self.state in {"running", "pausing", "stopping", "paused", "cancelling"}

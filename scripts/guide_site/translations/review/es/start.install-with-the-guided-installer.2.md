@@ -45,7 +45,7 @@
    | Escritorio (complemento de plataforma de Qt) | La ventana se puede abrir |
    | Chromaprint fpcalc, ffmpeg (con ffprobe) | Cada programa se ejecuta desde su ruta real registrada |
    | Complemento de reconocimiento de voz | Se carga y, si descargaste su modelo, este está en caché |
-   | Servidor de automatización | El servidor se inicia en un puerto libre, responde a `/health` y se detiene |
+   | Servidor en segundo plano | El servidor se inicia en un puerto libre, responde a `/health` y se detiene |
    | Accesos directos e inicio al iniciar sesión | Inician el lanzador y este existe |
    | Línea de comandos en PATH | La carpeta `bin` está en tu PATH |
 
@@ -56,7 +56,7 @@
 
    Si falla una comprobación, el instalador revierte la instalación e indica qué debes
    corregir. Si todas se superan, te ofrece iniciar la aplicación de escritorio o el
-   servidor de automatización.
+   servidor en segundo plano.
 
 **Origen de los programas.** «Automático» da preferencia
 a una versión compatible del gestor de paquetes. Si el gestor solo ofrece una versión
@@ -99,7 +99,7 @@ En el archivo de respuestas, los equivalentes son `program_route` y
 **Pasar de la aplicación empaquetada para Windows a la instalación guiada.** En
 **Ajustes > Actualizaciones y diagnósticos > Diagnósticos y mantenimiento**,
 elige **Añadir o quitar complementos…** para abrir esta guía.
-Cierra esa copia de BeatNeat y detén su servidor de automatización. Después ejecuta
+Cierra esa copia de BeatNeat y detén su servidor en segundo plano. Después ejecuta
 el instalador guiado descrito más arriba con la misma cuenta de Windows. El instalador
 usa los ajustes, las carpetas de la biblioteca y la base de datos de tu cuenta. Hace
 una copia de seguridad de la base de datos antes de abrirla con la nueva versión e

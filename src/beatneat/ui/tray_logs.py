@@ -37,6 +37,7 @@ from beatneat.application.tray_logs import LogLine, LogTail, check_folder, read_
 from beatneat.messages import display_date, viewing_draft
 from beatneat.platform_paths import AppPaths
 from beatneat.ui import review_messages as words
+from beatneat.ui.table_fit import explain_cut_titles
 from beatneat.ui.theme import THEME_TOKENS, resolve_theme
 
 type _Reply = LogTail | Path | None
@@ -121,6 +122,7 @@ class LogTable(QTableWidget):
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        explain_cut_titles(header)
         self._fit = QTimer(self)
         self._fit.setSingleShot(True)
         self._fit.timeout.connect(self._fit_rows)

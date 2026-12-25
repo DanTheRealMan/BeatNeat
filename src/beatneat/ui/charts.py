@@ -98,6 +98,7 @@ from beatneat.ui.action_icons import NO_ACTION_ICON, set_action_icon
 from beatneat.ui.analytics_labels import display_result, heading, metric_title, note
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.documentation_rendering import theme_tokens
+from beatneat.ui.table_fit import explain_cut_titles
 from beatneat.ui.table_widgets import (
     PersistentTableBehavior,
     fit_table_contents,
@@ -1474,6 +1475,7 @@ def prepare_table(table: QTableWidget) -> None:
     header.setSortIndicatorShown(True)
     header.setStretchLastSection(True)
     header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+    explain_cut_titles(header)
 
 
 class ChartTable(QTableWidget):

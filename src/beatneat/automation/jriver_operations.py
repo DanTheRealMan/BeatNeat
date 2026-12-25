@@ -22,16 +22,25 @@ the Home row either way.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any, Final
 
+from sqlalchemy.orm import sessionmaker
+
 from beatneat.application.jriver_follow_up import FollowUpRefused, JRiverFollowUp
 from beatneat.application.jriver_library import JRiverLibrary
-from beatneat.application.media_server_health import save_media_server_health
+from beatneat.application.media_server_follow_up_recovery import discard_media_server_send
+from beatneat.application.media_server_health import (
+    read_media_server_health,
+    save_media_server_health,
+)
 from beatneat.providers.media_server_http import MediaServerRequestError
 
 if TYPE_CHECKING:
+    from sqlalchemy import Connection
+
     from beatneat.config import UserSettings
     from beatneat.db.engine import SessionFactory
 
@@ -67,6 +76,7 @@ class JRiverOperations:
         self.follow_up = follow_up or JRiverFollowUp(session_factory, settings)
         self.library = JRiverLibrary(self.follow_up, session_factory)
         self._health_data_directory = health_data_directory
+        self.follow_up.saving_state = self.saving_state
 
     def enabled(self) -> bool:
         return bool(self._settings().media_server_jriver.enabled)
@@ -75,12 +85,16 @@ class JRiverOperations:
     def save_health(self, state: str, *, detail: str = "") -> None:
         if self._health_data_directory is None:
             return
+        left = False
         try:
-            waiting = int(self.follow_up.waiting().get("change_count") or 0)
+            document = self.follow_up.waiting()
+            waiting, left = int(document.get("change_count") or 0), _left(document)
         except Exception:
             waiting = 0
-        if state == "clear" and waiting:
+        if state == "clear" and (waiting or left):
             state = "waiting"
+        if state == "waiting":
+            waiting = max(1, waiting)  # a playlist repair counts as one
         if state == "clear":
             # 0.8.64: a removed copy whose history could not be carried is a Needs you
             # notice (a warning), naming the files.
@@ -92,6 +106,52 @@ class JRiverOperations:
             self._settings(),
             {"jriver": {"status": state, "waiting": waiting, "detail": detail}},
         )
+
+    def _saved_state(self) -> str:
+        if self._health_data_directory is None:
+            return ""
+        saved = read_media_server_health(self._settings(), self._health_data_directory)
+        return next((server.state for server in saved if server.label == "JRiver"), "")
+
+    def save_left(self) -> None:
+        """0.9.9: what Home shows after a change ended, failed or was cancelled (no network):
+        "waiting" while something can go on or a playlist is short, and no longer than that. A
+        problem that Home names stays."""
+
+        saved = self._saved_state()
+        if saved not in {"clear", "unknown", "waiting"}:
+            return
+        try:
+            left = _left(self.follow_up.waiting())
+        except Exception:
+            return  # not known now: the hourly retry looks again
+        if left or saved == "waiting":
+            self.save_health("waiting" if left else "clear")
+
+    @contextmanager
+    def saving_state(self) -> Iterator[None]:
+        """0.9.9: around a playlist repair or an Undo: Home says "waiting" before the first
+        write, so it does too when BeatNeat is stopped in the middle."""
+
+        if self._saved_state() == "clear":
+            self.save_health("waiting")
+        try:
+            yield
+        finally:
+            self.save_left()
+
+    def discard_send(
+        self, connection: Connection, arguments: Mapping[str, Any], result: object
+    ) -> dict[str, Any]:
+        """0.9.9: a cancelled send or repair, in its run's transaction, and what is left."""
+
+        receipt = discard_media_server_send(connection, arguments, result)
+        JRiverOperations(
+            sessionmaker(bind=connection),
+            self._settings,
+            health_data_directory=self._health_data_directory,
+        ).save_left()
+        return receipt
 
     # ---- after each write --------------------------------------------------------------------
     def follow_receipts(
@@ -192,8 +252,9 @@ class JRiverOperations:
         return _with_not_carried(result, self.not_carried())
 
     def undo(self, follow_up_id: str) -> dict[str, Any]:
-        result = self.follow_up.undo(follow_up_id)
-        self.save_health("clear")
+        with self.saving_state():
+            result = self.follow_up.undo(follow_up_id)
+            self.save_health("clear")
         return result
 
     def copy_history(
@@ -219,9 +280,10 @@ class JRiverOperations:
         if not self.enabled():
             return {"status": "disabled"}
         waiting = self.follow_up.waiting()
-        if not waiting["items"]:
+        if not _left(waiting):
+            self.save_left()
             return {"status": "clear"}
-        if self._settings().jriver_update_mode == "with_apply":
+        if waiting["items"] and self._settings().jriver_update_mode == "with_apply":
             result = self.follow_up.send_waiting_automatically()
             self.save_health(_state_of(result), detail=_version_of(result))
             return result
@@ -232,6 +294,13 @@ class JRiverOperations:
             return {"status": "not_answering"}
         self.save_health("waiting")
         return {"status": "waiting"}
+
+
+def _left(waiting: Mapping[str, Any]) -> bool:
+    """0.9.9: whether something waits or can go on, or a playlist misses songs that BeatNeat
+    didn't put back."""
+
+    return bool(waiting.get("items") or waiting.get("unfinished_playlists"))
 
 
 def _state_of(result: Mapping[str, Any]) -> str:

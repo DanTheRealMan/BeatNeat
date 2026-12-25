@@ -33,14 +33,14 @@ if TYPE_CHECKING:
     from beatneat.db.writer_lease import LeaseHolder
     from beatneat.providers.cache import ProviderCache
 
-SAVING_ON_SERVER: Final = "Key stored · saving its reference through the automation server…"
-SAVED_ON_SERVER: Final = "Its reference was saved through the automation server."
+SAVING_ON_SERVER: Final = "Key stored · saving its reference through the background server…"
+SAVED_ON_SERVER: Final = "Its reference was saved through the background server."
 WAITS_FOR_SAVE: Final = (
     "Key stored. This window is read-only. When it can write again, click Save to save "
     "the reference."
 )
 SERVER_REFUSED: Final = (
-    "Key stored. The automation server did not save its reference ({reason}). Save Settings once "
+    "Key stored. The background server did not save its reference ({reason}). Save Settings once "
     "this window can write."
 )
 
@@ -137,7 +137,7 @@ class CredentialReferences(QObject):
         def save(_progress: object) -> str:
             writer = lease.connect_tool_server(expected_holder=job.holder)
             if writer is None:
-                raise RuntimeError("the automation server no longer holds the writer lease")
+                raise RuntimeError("the background server no longer holds the writer lease")
             writer.call("settings.update", {"changes": {job.field: job.reference}})
             return job.field
 

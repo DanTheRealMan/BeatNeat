@@ -61,6 +61,7 @@ from beatneat.domain.artist_names import (
     unify_typography,
 )
 from beatneat.domain.audio_quality import QualityProfile, QualitySettings
+from beatneat.domain.lossy_origin import cutoffs_decide, early_end, resolution_is_real
 from beatneat.domain.naming_parts import names_without_year
 
 ProofKind = Literal[
@@ -726,6 +727,9 @@ class CopyFacts:
     # from a remaster (its title or album names one) and remasters count as better audio when
     # the measured factors tie; False when the setting is off.
     remaster: bool = False
+    # The lossy file this lossless file was made from, when that is known. Such a copy ranks as
+    # that file (:func:`ranked_as`): ``lossless`` is then False and ``bitrate`` its source's.
+    origin: aq.LossyOrigin | None = None
 
     @property
     def name(self) -> str:
@@ -777,6 +781,26 @@ class RankedCopy:
         return self.kept and self.repair is not None
 
 
+def ranked_as(facts: CopyFacts) -> CopyFacts:
+    """The copy as every ranking compares it.
+
+    A lossless file that BeatNeat's journals know was made from a lossy one (``origin``) counts as
+    that file: lossy, with its source's bit rate, never its own. Every other copy is returned as
+    it is: a measured cutoff takes no file out of its class (:func:`unproven_replacement`).
+    """
+
+    if facts.origin is None:
+        return facts
+    kbps = facts.origin.bitrate_kbps
+    bitrate = None if not kbps else round(kbps * 1000)
+    if not facts.lossless and facts.bitrate == bitrate:
+        return facts
+    return replace(facts, lossless=False, bitrate=bitrate)
+
+
+# Two copies whose audio ends within this much of each other tie before the path decides: their
+# lines name the same frequency.
+REACH_TIE_HZ: Final = 100.0
 FORMAT_CLASS_SETTING: Final = "Duplicate copies: formats"
 
 
@@ -784,12 +808,14 @@ _CRITERIA_LABELS: Final[Mapping[str, str]] = {
     "lossless": "lossless audio",
     "bitrate": "a higher effective bit rate",
     "integrity": "a better integrity verdict",
+    "origin": "not been made from another file (the other copy was)",
     # 0.8.36 part DQ: the measured quality tied; the other copy's finding needs a repair.
     "repair": "no repair needed (the other copy's finding is repairable)",
     "location": "the preferred location",
     "folder_fit": "a folder that fits its tags (its album's or artist's folder)",
     "tags": "tags BeatNeat wrote or a reviewer verified",
     "standard_name": "the standard file name (the name the naming template renders)",
+    "reach": "audio that reaches a higher frequency",
     "path": "the shorter path, then A to Z (last tie-break)",
     # 0.7.96 (ruling dc): a remaster, which typically has better audio.
     "remaster": "a remaster (remasters typically have better audio)",
@@ -851,7 +877,9 @@ def describe(facts: CopyFacts, priority: Sequence[str]) -> tuple[str, ...]:
 
     location = location_rank(facts.path, priority)[1]
     return (
-        "lossless"
+        facts.origin.phrase
+        if facts.origin is not None
+        else "lossless"
         if facts.lossless
         else f"{facts.bitrate_kbps} kbps"
         if facts.bitrate
@@ -875,8 +903,13 @@ def copy_sort_key(
 ) -> tuple[object, ...]:
     """The key :func:`rank_copies` sorts by (higher is better)."""
 
+    facts = ranked_as(facts)
     names = criteria(order, prefer_fitting_folders=prefer_fitting_folders, remaster=facts.remaster)
-    return tuple(_value(facts, name, priority) for name in names)
+    return (
+        *(_value(facts, name, priority) for name in names[:3]),
+        1 if facts.origin is None else 0,
+        *(_value(facts, name, priority) for name in names[3:]),
+    )
 
 
 def deciding_criterion(
@@ -925,15 +958,50 @@ def deciding_step(
             prefer_fitting_folders=prefer_fitting_folders,
         )
         return "path" if loss is None else loss.stage
-    names = criteria(
-        order,
-        prefer_fitting_folders=prefer_fitting_folders,
-        remaster=winner.remaster or other.remaster,
+    winner, other = ranked_as(winner), ranked_as(other)
+    names = _with_origin(
+        criteria(
+            order,
+            prefer_fitting_folders=prefer_fitting_folders,
+            remaster=winner.remaster or other.remaster,
+        ),
+        (winner, other),
     )
+    own_source = _with_own_source((winner, other))
     for name in names:
-        if _value(winner, name, priority) != _value(other, name, priority):
+        if _basic_value(winner, name, priority, own_source) != _basic_value(
+            other, name, priority, own_source
+        ):
             return name
     return "path"
+
+
+ORIGIN_STEPS: Final = ("origin.source", "origin.original")
+
+
+def _with_origin(names: tuple[str, ...], copies: Sequence[CopyFacts]) -> tuple[str, ...]:
+    """The basic model's criteria with the origin ones, when a copy was made from a lossy file:
+    its own source first, and after the quality criteria the original file."""
+
+    if all(facts.origin is None for facts in copies):
+        return names
+    position = max(names.index("integrity"), names.index("bitrate")) + 1
+    first, second = ORIGIN_STEPS
+    return (first, *names[:position], second, *names[position:])
+
+
+def _with_own_source(copies: Sequence[CopyFacts]) -> frozenset[str]:
+    return aq.with_own_source({facts.path: facts.origin for facts in copies})
+
+
+def _basic_value(
+    facts: CopyFacts, name: str, priority: Sequence[str], own_source: frozenset[str]
+) -> object:
+    if name == "origin.source":
+        return 0 if facts.path in own_source else 1
+    if name == "origin.original":
+        return 0 if facts.origin is not None else 1
+    return _value(facts, name, priority)
 
 
 def rank_copies(
@@ -966,6 +1034,7 @@ def rank_copies(
             prefer_fitting_folders=prefer_fitting_folders,
             per_format_class=per_format_class,
         )
+    copies = [ranked_as(facts) for facts in copies]
     names, value, repaired = _basic_steps(
         copies,
         order=order,
@@ -1013,7 +1082,7 @@ def rank_copies(
                 location=entry,
                 location_rank=location,
                 reasons=reasons,
-                decided_by=decided,
+                decided_by=decided if decided == "format_class" else aq.factor_of(decided),
                 key=key(facts),
                 deciding_stage=decided,
                 successor=None if successor is None else successor.path,
@@ -1102,9 +1171,10 @@ def quality_view(facts: CopyFacts) -> aq.CopyQuality:
     """One copy as the detailed model compares it: the profile's header completed with the
     inventory's facts (a ``.m4p`` file is DRM-protected whatever its profile says)."""
 
+    origin = facts.origin
     header = aq.merged_header(
         facts.quality,
-        codec=suffix_codec(facts.path, lossless=facts.lossless),
+        codec=suffix_codec(facts.path, lossless=facts.lossless or origin is not None),
         lossless=facts.lossless,
         bitrate=facts.bitrate,
         sample_rate=facts.sample_rate,
@@ -1113,6 +1183,8 @@ def quality_view(facts: CopyFacts) -> aq.CopyQuality:
     )
     if PureWindowsPath(facts.path).suffix.casefold() == ".m4p" and not header.drm:
         header = replace(header, drm=True)
+    if origin is not None:
+        header = aq.source_header(header, origin)
     return aq.CopyQuality(
         key=facts.path,
         profile=facts.quality,
@@ -1120,19 +1192,38 @@ def quality_view(facts: CopyFacts) -> aq.CopyQuality:
         integrity=facts.integrity,
         duration=facts.duration,
         fingerprint_ber=facts.fingerprint_ber,
+        origin=origin,
         source=facts,
     )
 
 
+def audio_reach(copy: aq.CopyQuality) -> float | None:
+    """How high a lossless copy's audio was measured to reach (lossy ones all tie)."""
+
+    if not copy.header.lossless:
+        return 0.0
+    return None if copy.decoded is None else copy.decoded.cutoff_hz
+
+
+def _reach_text(copy: aq.CopyQuality) -> str:
+    reach = audio_reach(copy)
+    return f"{reach / 1000:.1f} kHz" if reach else ""
+
+
 def _tie_stages(
-    priority: Sequence[str], *, prefer_fitting_folders: bool, remaster: bool = False
+    priority: Sequence[str],
+    *,
+    quality: QualitySettings,
+    prefer_fitting_folders: bool,
+    remaster: bool = False,
 ) -> list[aq.Stage]:
     """The 0.7.61-0.7.63 tie-breaks after the quality factors (the path is a total order);
-    0.7.96 (ruling dc): with ``remaster`` a remaster first."""
+    0.7.96 (ruling dc): with ``remaster`` a remaster first. 0.9.9: before the path decides, the
+    lossless copy whose audio was measured to reach higher, where cutoffs count."""
 
     names = [*(["remaster"] if remaster else []), "location"]
     names += [*(["folder_fit"] if prefer_fitting_folders else []), "tags"]
-    names += ["standard_name", "path"]
+    names.append("standard_name")
 
     def stage(name: str) -> aq.Stage:
         return aq.Stage(
@@ -1141,7 +1232,10 @@ def _tie_stages(
             describe=lambda copy: _ranking_value(copy.source, name, priority),
         )
 
-    return [stage(name) for name in names]
+    stages = [stage(name) for name in names]
+    if cutoffs_decide(quality):
+        stages.append(aq.Stage("reach", audio_reach, absolute=REACH_TIE_HZ, describe=_reach_text))
+    return [*stages, stage("path")]
 
 
 def _basic_steps(
@@ -1158,12 +1252,16 @@ def _basic_steps(
     if quality is not None and quality.repairs_better_copies:
         position = max(names.index("integrity"), names.index("bitrate")) + 1
         names = (*names[:position], "repair", *names[position:])
+    names = _with_origin(names, copies)
+    own_source = _with_own_source(copies)
 
     def value(facts: CopyFacts, name: str) -> object:
         if name == "integrity" and facts.path in repaired:
             return INTEGRITY_ORDER["pass"]
         if name == "repair":
             return 0 if facts.integrity == "repairable" else 1
+        if name in ORIGIN_STEPS:
+            return _basic_value(facts, name, priority, own_source)
         return _value(facts, name, priority)
 
     return names, value, repaired
@@ -1171,6 +1269,23 @@ def _basic_steps(
 
 def _class_stage() -> aq.Stage:
     return aq.Stage("lossless", lambda copy: 1 if copy.header.lossless else 0)
+
+
+def quality_summary(facts: CopyFacts, quality: QualitySettings, *, brief: bool = False) -> str:
+    """A copy's quality in a few words, as the ranking counts it (``audio_quality.summary``)."""
+
+    return _view_summary(quality_view(ranked_as(facts)), quality, brief=brief)
+
+
+def _view_summary(view: aq.CopyQuality, quality: QualitySettings, *, brief: bool) -> str:
+    return aq.summary(
+        view.header,
+        view.decoded,
+        quality,
+        brief=brief,
+        origin=view.origin,
+        container="" if view.origin is None else suffix_codec(view.key, lossless=True),
+    )
 
 
 def _view_key(view: aq.CopyQuality) -> str:
@@ -1187,6 +1302,7 @@ def detailed_pairwise(
 ) -> aq.Loss | None:
     """The stage at which ``other`` drops out against ``winner`` alone (detailed model)."""
 
+    winner, other = ranked_as(winner), ranked_as(other)
     views = [quality_view(winner), quality_view(other)]
     context = aq.group_context(views, quality)
     stages = [
@@ -1195,11 +1311,134 @@ def detailed_pairwise(
         *aq.ordered_stages(quality, context),
         *_tie_stages(
             priority,
+            quality=quality,
             prefer_fitting_folders=prefer_fitting_folders,
             remaster=winner.remaster or other.remaster,
         ),
     ]
-    return aq.pairwise(views[0], views[1], stages, key=_view_key)
+    loss = aq.pairwise(views[0], views[1], stages, key=_view_key)
+    return _class_loss(views[1]) if loss is not None and loss.stage == "lossless" else loss
+
+
+def _class_loss(view: aq.CopyQuality) -> aq.Loss:
+    """Why a lossy copy, or one made from a lossy file, loses to a real lossless one."""
+
+    if view.origin is not None:
+        return aq.Loss("authenticity.source", 0, 1, view.origin.phrase, "real lossless audio")
+    return aq.Loss("lossless", 0, 1, FORMAT_CLASS_LABELS["lossy"], FORMAT_CLASS_LABELS["lossless"])
+
+
+def unproven_resolution(
+    kept: CopyFacts,
+    removed: CopyFacts,
+    *,
+    quality: QualitySettings | None,
+    priority: Sequence[str] = DEFAULT_LOCATION_PRIORITY,
+    prefer_fitting_folders: bool = True,
+    deciding_stage: str | None = None,
+) -> bool:
+    """Whether a lossless copy would be removed only because the kept one claims a higher bit
+    depth or sample rate, and nothing measured shows that the extra detail is real.
+
+    A file never analysed can hold padded 16-bit audio or a decoded MP3, so such a pair is a
+    person's to decide (:func:`lossy_origin.resolution_is_real`). ``deciding_stage``: where the
+    removed copy lost, when the ranking already said it."""
+
+    if quality is None or not quality.detailed:
+        return False
+    kept, removed = ranked_as(kept), ranked_as(removed)
+    if not kept.lossless or not removed.lossless:
+        return False
+    if deciding_stage is None:
+        loss = detailed_pairwise(
+            kept,
+            removed,
+            quality=quality,
+            priority=priority,
+            prefer_fitting_folders=prefer_fitting_folders,
+        )
+        deciding_stage = None if loss is None else loss.stage
+    return deciding_stage == "resolution.depth" and not resolution_is_real(
+        kept.quality, quality.transcode_sensitivity
+    )
+
+
+UnprovenCode = Literal["kept_copy_lossy", "kept_copy_origin_unclear", "kept_copy_detail_unproven"]
+
+
+def unproven_replacement(
+    kept: CopyFacts,
+    removed: CopyFacts,
+    *,
+    order: QualityOrder = "lossless_bitrate_integrity",
+    priority: Sequence[str] = DEFAULT_LOCATION_PRIORITY,
+    prefer_fitting_folders: bool = True,
+    quality: QualitySettings | None = None,
+    possible_origin: aq.LossyOrigin | None = None,
+    deciding_stage: str | None = None,
+) -> UnprovenCode | None:
+    """Why a person decides before ``removed`` goes for ``kept``, or None.
+
+    - ``kept_copy_lossy``: a lossless copy would go for a lossy one.
+    - ``kept_copy_origin_unclear``: the kept lossless copy may come from a lossy file, and the
+      removed one would win if it did. Either ``possible_origin`` names that file (the journal
+      knows it, but not whether the file is still the same), or the kept copy's audio ends early
+      (:func:`lossy_origin.early_end`) and the removed one wasn't measured to end there too.
+      Or both count as lossy, the journal knows what one of them was made from, and the removed
+      one would win by the known bit rates: only a measured cutoff speaks against it, and that
+      can be where the recording itself ends.
+    - ``kept_copy_detail_unproven``: :func:`unproven_resolution`.
+    """
+
+    kept, removed = ranked_as(kept), ranked_as(removed)
+
+    def loses(kept: CopyFacts, quality: QualitySettings | None) -> bool:
+        first = rank_copies(
+            [kept, removed],
+            order=order,
+            priority=priority,
+            prefer_fitting_folders=prefer_fitting_folders,
+            quality=quality,
+        )[0]
+        return first.facts.path == removed.path
+
+    # The detailed model without what the cutoffs say: a copy's known bit rate counts in full.
+    by_known_rates = (
+        replace(quality, transcode_sensitivity="off")
+        if quality is not None and quality.detailed
+        else None
+    )
+    if not kept.lossless:
+        if removed.lossless:
+            return "kept_copy_lossy"
+        journaled = kept.origin is not None or removed.origin is not None
+        if by_known_rates is not None and journaled and loses(kept, by_known_rates):
+            return "kept_copy_origin_unclear"
+        return None
+    doubt = possible_origin
+    if doubt is None and (early := early_end(kept.quality, quality)) is not None:
+        measured = None if removed.quality is None else removed.quality.decoded
+        # Where both copies end is the recording's own end: it says nothing of either.
+        if measured is None or not aq.same_band(early.cutoff_hz, measured.cutoff_hz):
+            doubt = aq.LossyOrigin(bitrate_kbps=early.implied_kbps)
+    if doubt is not None:
+        counted = replace(kept, origin=doubt)
+        if loses(counted, quality) or (
+            possible_origin is not None
+            and by_known_rates is not None
+            and loses(counted, by_known_rates)
+        ):
+            return "kept_copy_origin_unclear"
+    if unproven_resolution(
+        kept,
+        removed,
+        quality=quality,
+        priority=priority,
+        prefer_fitting_folders=prefer_fitting_folders,
+        deciding_stage=deciding_stage,
+    ):
+        return "kept_copy_detail_unproven"
+    return None
 
 
 def detailed_best(
@@ -1211,6 +1450,7 @@ def detailed_best(
 ) -> CopyFacts:
     """The best of some copies under the detailed model (DRM last, lossless first)."""
 
+    copies = [ranked_as(facts) for facts in copies]
     views = [quality_view(facts) for facts in copies]
     context = aq.group_context(views, quality)
     stages = [
@@ -1219,6 +1459,7 @@ def detailed_best(
         *aq.ordered_stages(quality, context),
         *_tie_stages(
             priority,
+            quality=quality,
             prefer_fitting_folders=prefer_fitting_folders,
             remaster=any(facts.remaster for facts in copies),
         ),
@@ -1250,9 +1491,11 @@ def rank_copies_detailed(
     (not DRM-protected). Every other copy is removed in favour of the kept copy of its own class.
     """
 
+    copies = [ranked_as(facts) for facts in copies]
     views = [quality_view(facts) for facts in copies]
     ties = _tie_stages(
         priority,
+        quality=quality,
         prefer_fitting_folders=prefer_fitting_folders,
         remaster=any(facts.remaster for facts in copies),
     )
@@ -1307,17 +1550,9 @@ def rank_copies_detailed(
             return replace(found, best=stage.value(kept), best_detail=stage.describe(kept))
         if view.header.drm and not kept.header.drm:
             return aq.Loss("drm", 0, 1, "DRM-protected", "not protected")
-        return aq.Loss(
-            "lossless",
-            0,
-            1,
-            FORMAT_CLASS_LABELS[format_class(view.header.lossless)],
-            FORMAT_CLASS_LABELS[format_class(kept.header.lossless)],
-        )
+        return _class_loss(view)
 
-    summaries = {
-        view.key: aq.summary(view.header, view.decoded, quality, brief=True) for view in views
-    }
+    summaries = {view.key: _view_summary(view, quality, brief=True) for view in views}
     ranked: list[RankedCopy] = []
     for index, view in enumerate(order):
         facts = view.source
@@ -1377,6 +1612,7 @@ _STEP_LABELS: Final[Mapping[str, str]] = {
     "authenticity": "Real quality, not a transcode",
     "resolution": "Stereo and resolution",
     "bitrate": "Bit rate",
+    "origin": "Original file",
     "encoding": "Encoding",
     "level": "Level and dynamic range",
     "fingerprint": "Fingerprint closest to the others",
@@ -1387,6 +1623,7 @@ _STEP_LABELS: Final[Mapping[str, str]] = {
     "folder_fit": "Folder fits its tags",
     "tags": "Reviewed tags",
     "standard_name": "Standard file name",
+    "reach": "Audio reaches higher",
     "path": "Shorter path, then A to Z",
 }
 _LABELLED_TIES: Final = ("remaster", "location", "folder_fit", "tags", "standard_name", "path")
@@ -1412,6 +1649,11 @@ def _ranking_value(facts: CopyFacts, name: str, priority: Sequence[str]) -> str:
         return STANDARD_NAME_LABELS[facts.standard_name]
     if name == "remaster":
         return "Yes" if facts.remaster else "No"
+    if facts.origin is not None:
+        phrase = facts.origin.phrase
+        return phrase[0].upper() + phrase[1:]
+    if name == "origin":
+        return "Original file"
     return "Lossless" if facts.lossless else "Lossy"
 
 
@@ -1424,7 +1666,8 @@ def ranking_evidence(
     quality: QualitySettings | None = None,
 ) -> tuple[RankingRound, ...]:
     """Replay the same stages for the copies that competed for each actual keeper."""
-    copies = [entry.facts for entry in ranked]
+    copies = [ranked_as(entry.facts) for entry in ranked]
+    counted = {facts.path: facts for facts in copies}
     detailed = quality is not None and quality.detailed
     rounds: list[RankingRound] = []
     for entry in ranked:
@@ -1432,21 +1675,24 @@ def ranking_evidence(
             continue
         winner = entry.facts.path
         round_facts = [
-            copy.facts for copy in ranked if copy.facts.path == winner or copy.successor == winner
+            counted[copy.facts.path]
+            for copy in ranked
+            if copy.facts.path == winner or copy.successor == winner
         ]
         views = [quality_view(facts) for facts in round_facts]
         if detailed and quality is not None:
-            bucket = _quality_bucket(quality_view(entry.facts))
+            bucket = _quality_bucket(quality_view(counted[winner]))
             context = aq.group_context(
                 [view for view in views if _quality_bucket(view) == bucket], quality
             )
             factors = ("drm", *quality.factors, *_LABELLED_TIES)
             stages = [
                 aq.drm_stage(),
-                _class_stage(),
+                *_class_stages(counted[winner]),
                 *aq.ordered_stages(quality, context),
                 *_tie_stages(
                     priority,
+                    quality=quality,
                     prefer_fitting_folders=prefer_fitting_folders,
                     remaster=any(facts.remaster for facts in copies),
                 ),
@@ -1465,11 +1711,51 @@ def ranking_evidence(
         if observed.get("integrity.repair") == "decides":
             position = factors.index("remaster")
             factors = (*factors[:position], "integrity.repair", *factors[position:])
+        if observed.get("reach") == "decides":
+            factors = (*factors[:-1], "reach", "path")
         if detailed and observed.get("lossless") == "decides":
             factors = (factors[0], "lossless", *factors[1:])
+        factors = _origin_row(factors, observed)
         rows = [_ranking_row(factor, views, stages, observed, priority) for factor in factors]
         rounds.append(RankingRound(tuple(view.key for view in views), tuple(rows), winner))
     return tuple(rounds)
+
+
+def _class_stages(winner: CopyFacts) -> list[aq.Stage]:
+    """The format-class step of an explanation. Beside a real lossless winner, a copy made from a
+    lossy file drops out for its origin, not for its format: the reason its row shows."""
+
+    if not winner.lossless:
+        return [_class_stage()]
+    return [
+        aq.Stage(
+            "lossless", lambda copy: 1 if copy.header.lossless or copy.origin is not None else 0
+        ),
+        aq.Stage(
+            "authenticity.source",
+            lambda copy: 1 if copy.header.lossless else 0,
+            describe=lambda copy: (
+                "real lossless audio" if copy.origin is None else copy.origin.phrase
+            ),
+        ),
+    ]
+
+
+def _origin_row(factors: Sequence[str], observed: Mapping[str, aq.StepState]) -> tuple[str, ...]:
+    """The steps with the origin ones as one row, where it was compared; no row without them."""
+
+    names = [name for name in factors if name not in ORIGIN_STEPS]
+    if not any(name in observed for name in ORIGIN_STEPS):
+        return tuple(names)
+    detailed = "drm" in names
+    if observed.get("origin.source") == "decides":
+        position = 1 if detailed else 0
+    elif detailed:
+        place = names.index("bitrate") + 1 if "bitrate" in names else 0
+        position = place or min(names.index(name) for name in _LABELLED_TIES if name in names)
+    else:
+        position = max(names.index("integrity"), names.index("bitrate")) + 1
+    return (*names[:position], "origin", *names[position:])
 
 
 def _basic_evidence_stages(
@@ -1506,7 +1792,7 @@ def _ranking_row(
     tied = next((stage for stage in reversed(matching) if observed.get(stage.name) == "tie"), None)
     stage = decisive or tied or (matching[0] if matching else None)
     state: aq.StepState = "decides" if decisive else "tie" if tied else "not_needed"
-    if factor == "lossless" or stage is None:
+    if factor == "lossless" or stage is None or factor == "origin":
         values: tuple[str | None, ...] = tuple(
             _ranking_value(view.source, factor, priority) for view in views
         )
@@ -1541,7 +1827,7 @@ def _loss_reason(loss: aq.Loss | None) -> str:
         return "the copies tie on every quality factor and every tie-break"
     if loss.stage == "lossless":
         return f"the kept copy is {loss.best_detail} ({loss.detail} here)"
-    if loss.stage == "drm" or aq.factor_of(loss.stage) in aq.QUALITY_FACTORS:
+    if loss.stage in {"drm", *ORIGIN_STEPS} or aq.factor_of(loss.stage) in aq.QUALITY_FACTORS:
         return aq.loss_sentence(loss)
     return (
         "the copies tie on every quality factor; the kept copy wins the tie-break: "
@@ -1557,8 +1843,8 @@ def cast_view(view: aq.CopyQuality | None) -> aq.CopyQuality:
 
 def detailed_kept_because(ranked: Sequence[RankedCopy]) -> str:
     """Why the detailed model kept the first copy: "Kept FLAC 16/44.1 kHz, no transcode signs;
-    removed FLAC 16/44.1 kHz, a 16.0 kHz cutoff (transcoded from lossy, about 128 kbps): the kept
-    copy has no transcode signs."""
+    removed FLAC 16/44.1 kHz, ends at about 16 kHz (an old recording or a converted MP3): the
+    kept copy has no transcode signs."""
 
     winner = ranked[0]
     kept = [entry for entry in ranked if entry.kept]
@@ -1584,7 +1870,9 @@ def detailed_kept_because(ranked: Sequence[RankedCopy]) -> str:
     return "; ".join(parts) + "."
 
 
-TIE_BREAK_CRITERIA: Final = frozenset({"location", "folder_fit", "tags", "standard_name", "path"})
+TIE_BREAK_CRITERIA: Final = frozenset(
+    {"location", "folder_fit", "tags", "standard_name", "reach", "path"}
+)
 
 
 def _quality_decided(ranked: Sequence[RankedCopy]) -> bool:
@@ -1622,10 +1910,25 @@ def repair_sentence(ranked: Sequence[RankedCopy]) -> str:
     )
 
 
+def origin_sentence(ranked: Sequence[RankedCopy], explained: str = "") -> str:
+    """The copies made from a lossy file and what they count as ("" when none, or when
+    ``explained``, the sentence before it, already says so)."""
+
+    made = [entry.facts for entry in ranked if entry.facts.origin is not None]
+    if not made or "made from" in explained:
+        return ""
+    return "".join(
+        f" {facts.name} was {facts.origin.phrase}, so it counts as that file."
+        for facts in made
+        if facts.origin is not None
+    )
+
+
 def kept_because(ranked: Sequence[RankedCopy]) -> str:
     """Why the first copy is kept, as a sentence (0.8.36 part DQ: with the planned repair)."""
 
-    return _kept_because(ranked) + repair_sentence(ranked)
+    sentence = _kept_because(ranked)
+    return sentence + origin_sentence(ranked, sentence) + repair_sentence(ranked)
 
 
 def _kept_because(ranked: Sequence[RankedCopy]) -> str:
@@ -1758,6 +2061,7 @@ __all__ = [
     "FORMAT_CLASS_RULES",
     "INTEGRITY_LABELS",
     "INTEGRITY_ORDER",
+    "ORIGIN_STEPS",
     "OTHER_FOLDERS",
     "PROOF_KINDS",
     "PROOF_LABELS",
@@ -1804,10 +2108,14 @@ __all__ = [
     "lossless_suffix",
     "name_standardness",
     "neighbour_keys",
+    "origin_sentence",
+    "quality_summary",
     "rank_copies",
+    "ranked_as",
     "repair_sentence",
     "sync_backup_folder",
     "title_key",
+    "unproven_resolution",
     "validate_location_priority",
     "version_words",
 ]

@@ -100,7 +100,7 @@ from __future__ import annotations
 import os
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -145,6 +145,7 @@ from beatneat.domain.listener_history import (
     plan_history_carry,
     points_to_stars,
 )
+from beatneat.filesystem.long_paths import effective_max_path
 from beatneat.providers.credentials import (
     CredentialResolutionError,
     CredentialResolver,
@@ -220,6 +221,58 @@ _JOURNAL_LOOKBACK: Final = 2_000
 # The most files the parent scan's same-tags guard reads in the folder above; more count as a
 # same-tags copy there (0.8.64, T1018).
 NEAR_ROWS: Final = 20_000
+
+
+# 0.9.9: Windows' "file not found" and "path not found". A network path, a server or a drive that it
+# doesn't find is a FileNotFoundError as well, and says nothing about the file.
+_NOT_THERE: Final = frozenset({None, 0, 2, 3})
+_PATH_NOT_FOUND: Final = 3  # also what Windows says of a path that is too long for it
+
+
+def look_at[T](read: Callable[[str], T], path: str) -> T | None:
+    """0.9.9: is it there? What ``read`` found, or None when ``path`` is clearly gone. Any other
+    answer (access denied, a timeout, no network) is raised: then nobody knows."""
+
+    try:
+        return read(path)
+    except NotADirectoryError:
+        return None
+    except FileNotFoundError as error:
+        answer = getattr(error, "winerror", None)
+        limit = effective_max_path()
+        too_long = limit is not None and len(path) > limit - 12
+        if answer not in _NOT_THERE or (answer == _PATH_NOT_FOUND and too_long):
+            raise
+        return None
+
+
+def names_in_folder(folder: str) -> frozenset[str] | None:
+    """0.9.9: every name in a folder, in one look (``look_at``). None: the folder is gone."""
+
+    def names(path: str) -> frozenset[str]:
+        with os.scandir(path) as found:
+            return frozenset(item.name for item in found)
+
+    return look_at(names, folder)
+
+
+def file_is_gone(file: str) -> bool:
+    """0.9.9: whether a file is clearly gone; an error that doesn't tell is raised."""
+
+    return look_at(os.stat, file) is None
+
+
+def why_not_read(error: Exception) -> str:
+    """0.9.9: a few words for the error of ``look_at``."""
+
+    if isinstance(error, PermissionError):
+        return "access denied"
+    if isinstance(error, TimeoutError):
+        return "no answer in time"
+    if isinstance(error, FileNotFoundError):
+        return "network path, drive or name not found"
+    number = getattr(error, "winerror", None) or getattr(error, "errno", None)
+    return f"error {number}" if number else "an error"
 
 
 @dataclass(frozen=True, slots=True)
@@ -577,6 +630,7 @@ class KodiFollowUp:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         folder_exists: Callable[[str], bool] = os.path.isdir,
         file_exists: Callable[[str], bool] = os.path.exists,
+        folder_names: Callable[[str], Collection[str] | None] | None = None,
         timing: ScanTiming | None = None,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
@@ -602,12 +656,18 @@ class KodiFollowUp:
         self._clock = clock
         self.folder_exists = folder_exists
         self.file_exists = file_exists
+        # 0.9.9: the names in a folder. A caller with files of its own and no such list is asked
+        # about each file.
+        self.folder_names = folder_names or (
+            names_in_folder if file_exists is os.path.exists else None
+        )
         self.timing = timing or ScanTiming()
         self._sleep = sleep
         self._monotonic = monotonic
         self.journal = MediaServerFollowUpJournal(factory)
         self.history = HistoryCopyStore(factory)
         self._lock = threading.RLock()
+        self._answers: dict[str, tuple[str, str]] = {}  # ``take_answers``
         # 0.8.64 (T1018): the folders above that this send scanned, and why it left one alone
         # (by server path), so each parent is scanned at most once per send.
         self._parents_scanned: set[str] = set()
@@ -659,8 +719,26 @@ class KodiFollowUp:
         )
 
     def connect(self, view: KodiSettings) -> tuple[KodiClient, KodiSupport]:
-        client = self.client(view)
-        return client, support_for(client.version())
+        try:
+            client = self.client(view)
+            support = support_for(client.version())
+        except (MediaServerRequestError, FollowUpRefused) as error:
+            refused = isinstance(error, FollowUpRefused)
+            self._answers[view.connection.url] = (
+                "not_configured" if refused else _reason(error),
+                "",
+            )
+            raise
+        reason = {"untested": "version_not_tested", "too_old": "too_old"}.get(support.state, "")
+        self._answers[view.connection.url] = (reason, support.version_text)
+        return client, support
+
+    def take_answers(self) -> dict[str, tuple[str, str]]:
+        """0.9.9: what each Kodi that was asked since the last call answered, by its address: why
+        it can't be used ("" when it can) and its version."""
+
+        answers, self._answers = self._answers, {}
+        return answers
 
     # ---- the shared-library guard -----------------------------------------------------------
     @staticmethod

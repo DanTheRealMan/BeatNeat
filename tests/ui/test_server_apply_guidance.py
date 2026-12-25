@@ -37,14 +37,14 @@ def test_apply_explains_the_connected_writer_and_resets_on_disconnect(
     disconnected = hints()
     assert all("keep reading" in text and "Take over writing" not in text for text in disconnected)
     monkeypatch.setattr(lease, "tool_server_connected", lambda: True)
-    assert all("The automation server applies the changes you confirm." in text for text in hints())
-    update = "Update the automation server to use this Review action."
+    assert all("The background server applies the changes you confirm." in text for text in hints())
+    update = "Update the background server to use this Review action."
     monkeypatch.setattr(lease, "review_request_blocker", lambda: update)
     assert all(update in text for text in hints())
     monkeypatch.setattr(lease, "tool_server_connected", lambda: False)
     assert hints() == disconnected
     monkeypatch.setattr(lease, "review_read_only_hint", lambda _verb: "")
-    assert all("automation server" not in text and "Take over" not in text for text in hints())
+    assert all("background server" not in text and "Take over" not in text for text in hints())
     window.close()
 
 
@@ -58,7 +58,7 @@ def test_a_local_writer_that_goes_offline_reports_the_failed_preview(
 
         def unreachable(*, expected_holder: object) -> None:
             calls.append(expected_holder)
-            raise DesktopServerUnavailable("The automation server is offline.")
+            raise DesktopServerUnavailable("The background server is offline.")
 
         monkeypatch.setattr(window.writer_lease_controller, "connect_tool_server", unreachable)
         for count, action in enumerate(

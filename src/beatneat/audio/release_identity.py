@@ -38,7 +38,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from os import PathLike
-from typing import Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from mutagen import File as MutagenFile
 from mutagen import MutagenError
@@ -50,6 +50,10 @@ from beatneat.domain.release_identity import (
     MusicBrainzTags,
     normalize_values,
 )
+
+if TYPE_CHECKING:
+    from beatneat.audio.formats import MediaFormat
+    from beatneat.audio.id3_reader import ID3Metadata
 
 _MUSICBRAINZ_UFID_OWNER: Final = "http://musicbrainz.org"
 _UFID_KEY: Final = f"ufid:{_MUSICBRAINZ_UFID_OWNER}"
@@ -335,6 +339,85 @@ def read_musicbrainz_identifiers(path: str | PathLike[str]) -> MusicBrainzIdenti
         return MusicBrainzIdentifiers()
 
 
+@dataclass(frozen=True, slots=True)
+class AlbumTags:
+    """What a file itself says of its album, from one read (0.9.9): the album and the album
+    artist as a scan reads them, and its MusicBrainz identifiers."""
+
+    identifiers: MusicBrainzIdentifiers
+    album: str | None = None
+    album_artist: str | None = None
+
+
+def read_album_tags(path: str | PathLike[str]) -> AlbumTags | None:
+    """The album tags of one file; ``None`` when its tags cannot be read: then nothing is known of
+    its album, and nobody may write identifiers for one."""
+
+    from beatneat.audio.formats import MATROSKA, WEBM, media_format_for_path
+
+    metadata: ID3Metadata | None
+    try:
+        if media_format_for_path(path) in {MATROSKA, WEBM}:
+            from beatneat.audio.matroska_media import metadata_of, read_file, tag_pairs
+
+            file = read_file(path, quick=True)
+            tags: Any = tag_pairs(file)
+            metadata = metadata_of(file)
+        else:
+            tags = _readable_tags(path)
+            if tags is None:
+                return None
+            metadata = _scanned_metadata(tags, media_format_for_path(path))
+        if metadata is None:
+            # Nothing read above, or a container whose scan looks in more than one place.
+            from beatneat.audio.media import inspect_media
+
+            inspection = inspect_media(path)
+            if inspection.status == "error":
+                return None
+            metadata = inspection.metadata
+        identifiers = musicbrainz_identifiers_from_tags(tags)
+    except (OSError, TypeError, ValueError, AttributeError, KeyError):
+        return None
+    return AlbumTags(identifiers, metadata.album, metadata.album_artist)
+
+
+def _scanned_metadata(tags: Any, media_format: MediaFormat | None) -> ID3Metadata | None:
+    """The metadata a scan takes from these loaded tags; None when it also looks elsewhere (the
+    INFO list of a WAV without an album in its ID3 tag) or not at this tag (ID3 before a FLAC)."""
+
+    from mutagen._vorbis import VCommentDict
+    from mutagen.apev2 import APEv2
+    from mutagen.asf import ASFTags
+    from mutagen.mp4 import MP4Tags
+
+    if isinstance(tags, ID3):
+        from beatneat.audio.formats import MP2, MP3, WAV
+        from beatneat.audio.id3_reader import metadata_from_id3_tags
+
+        metadata = metadata_from_id3_tags(tags)
+        if type(tags) is ID3:
+            return metadata if media_format in {MP3, MP2, None} else None
+        return None if media_format == WAV and metadata.album is None else metadata
+    if isinstance(tags, MP4Tags):
+        from beatneat.audio.mp4_reader import metadata_from_mp4_tags
+
+        return metadata_from_mp4_tags(tags)
+    if isinstance(tags, VCommentDict):
+        from beatneat.audio.vorbis_comments import metadata_from_comments
+
+        return metadata_from_comments(tags, artwork_count=0)
+    if isinstance(tags, APEv2):
+        from beatneat.audio.ape_media import metadata_from_ape_tags
+
+        return metadata_from_ape_tags(tags)
+    if isinstance(tags, ASFTags):
+        from beatneat.audio.asf_media import metadata_from_asf_tags
+
+        return metadata_from_asf_tags(tags)
+    return None
+
+
 def read_exact_edition_tag_keys(path: str | PathLike[str]) -> ExactEditionTagKeys | None:
     """Read edition keys together so the metadata needs to be opened only once."""
     tags = _readable_tags(path)
@@ -496,6 +579,7 @@ __all__ = [
     "FIELD_NAMES",
     "TAG_SYSTEM_KEYS",
     "VORBIS_KEYS",
+    "AlbumTags",
     "MusicBrainzIdentifiers",
     "MusicBrainzTags",
     "ReleaseIdentifiers",
@@ -507,6 +591,7 @@ __all__ = [
     "field_of_key",
     "musicbrainz_identifiers_from_tags",
     "musicbrainz_values_written",
+    "read_album_tags",
     "read_musicbrainz_identifiers",
     "read_release_identifiers",
     "release_identifiers_from_tags",

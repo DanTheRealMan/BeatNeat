@@ -8,7 +8,7 @@ from beatneat.automation.desktop_server import (
     LONG_PREVIEW_TIMEOUT_SECONDS,
     DesktopServerUnavailable,
 )
-from beatneat.ui.folder_art_review import FolderPicture, FolderReview
+from beatneat.ui.folder_art_review import FolderPicture, FolderReview, _read_cover
 from beatneat.ui.tool_adapters_folder_art import FolderArtworkTool
 from beatneat.ui.tool_run import ToolRow
 from beatneat.ui.tool_server_service import ToolServerService
@@ -26,17 +26,25 @@ def test_tool_frames_use_exact_server_preview_and_receipt():
                 "A read-only desktop must preview with the writer that will apply."
             )
 
-        def execute_comment_frames_repair(self, *, paths, confirmation_id):
+        def execute_comment_frames_repair(self, *, paths, confirmation_id, progress=None):
             raise AssertionError("The local read-only service must not execute.")
 
         def undo_comment_frames_repair(self, operation_id):
             raise AssertionError("The local read-only service must not undo.")
 
+    waited = []
+
     class Server:
-        def call(self, operation, arguments):
+        def call(self, operation, arguments, *, timeout=None):
             calls.append((operation, arguments))
+            waited.append(timeout)
             return {"authority": "server"}
 
+        def run_operation(self, operation, arguments, *, progress, control):
+            runs.append((operation, arguments))
+            return {"authority": "server"}
+
+    runs = []
     tools = ToolServerService(Local(), Server())  # type: ignore[arg-type]
     path = Path("library") / "track.mp3"
     assert tools.preview_comment_frames_repair(paths=[path]) == {"authority": "server"}
@@ -51,6 +59,18 @@ def test_tool_frames_use_exact_server_preview_and_receipt():
             {"paths": [str(path)], "confirmation_id": "exact"},
         ),
         ("library.comment_frames.repair.undo", {"operation_id": "receipt"}),
+    ]
+    # Reading or putting back 256 files takes longer than one answer usually may ...
+    assert waited == [LONG_PREVIEW_TIMEOUT_SECONDS, None, LONG_PREVIEW_TIMEOUT_SECONDS]
+    # ... and the page's write is a run with progress.
+    tools.execute_comment_frames_repair(
+        paths=[path], confirmation_id="exact", progress=lambda *_said: None
+    )
+    assert runs == [
+        (
+            "library.comment_frames.repair.execute",
+            {"paths": [str(path)], "confirmation_id": "exact"},
+        )
     ]
     assert not tools.derived_writes_allowed()
 
@@ -167,6 +187,44 @@ def test_duplicate_removal_preview_allows_time_for_plex_membership_checks():
     ]
 
 
+@pytest.mark.parametrize(
+    ("method", "arguments", "operation"),
+    [
+        (
+            "preview_artist_name_unify",
+            {"identity_ids": ["k:act"]},
+            "library.artist_names.unify.preview",
+        ),
+        ("undo_artist_name_unify", {"operation_id": "u"}, "library.artist_names.unify.undo"),
+    ],
+)
+def test_an_artist_names_plan_and_undo_are_runs_that_are_followed(method, arguments, operation):
+    """Both can take longer than one answer may: the whole library and Plex are read."""
+
+    calls = []
+    answers = [{"file_count": 2}, {"cancelled": True}]
+
+    class Local:
+        def preview_artist_name_unify(self, *, identity_ids):
+            raise AssertionError("The writer that will apply plans the files.")
+
+        def undo_artist_name_unify(self, operation_id):
+            raise AssertionError("The local read-only service must not undo.")
+
+    class Server:
+        def run_operation(self, operation, arguments, *, progress):
+            progress(1, 2, "")
+            calls.append((operation, arguments))
+            return answers.pop(0)
+
+    tools = ToolServerService(Local(), Server())  # type: ignore[arg-type]
+    assert getattr(tools, method)(**arguments) == {"file_count": 2}
+    assert calls == [(operation, arguments)]
+    # Cancelled in Activity: said as such, never taken for a plan with nothing in it.
+    with pytest.raises(DesktopServerUnavailable, match="cancelled in Activity"):
+        getattr(tools, method)(**arguments)
+
+
 def approved_folder_row(track: Path, picture: FolderPicture) -> ToolRow:
     review = FolderReview(
         folder=track.parent,
@@ -189,6 +247,7 @@ def approved_folder_row(track: Path, picture: FolderPicture) -> ToolRow:
         save_discs=False,
         plex_enabled=False,
         decision="approved",
+        seen=(_read_cover(track, {})[0],),  # what the check finds in the track
     )
     return ToolRow(str(track.parent), (), "", payload=review)
 

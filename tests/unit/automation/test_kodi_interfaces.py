@@ -3,6 +3,7 @@ and Home (0.8.63)."""
 
 from __future__ import annotations
 
+import asyncio
 import socket
 import threading
 import time
@@ -13,6 +14,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from mcp import Client
 from tests.fake_kodi import FakeKodi, history_of
 from tests.fake_mcws import FakeMCWS
 
@@ -31,6 +33,7 @@ from beatneat.automation.jriver_operations import (
     retry_schedule,
 )
 from beatneat.automation.kodi_operations import KodiOperations
+from beatneat.automation.mcp_server import create_mcp_server
 from beatneat.automation.media_server_operations import MediaServerOperations
 from beatneat.automation.media_server_programs import MediaServerPrograms
 from beatneat.automation.runs import RUN_SPECS
@@ -41,6 +44,7 @@ from beatneat.db.operation_run_repository import OperationRunRepository
 from beatneat.providers import media_server_jriver, media_server_kodi
 from beatneat.providers.media_server_jriver import encode_jriver_credential
 from beatneat.ui.home_configuration import _media_rows
+from beatneat.ui.media_servers_page import CheckControls
 
 pytestmark = pytest.mark.allow_loopback
 SERVER_ROOT = "smb://nas/Music"
@@ -634,3 +638,70 @@ def test_kodi_saved_playlist_repair_has_typed_interfaces_and_local_effects() -> 
         assert capability.mutates_media is (step == "execute")
         assert capability.mutates_database is (step == "execute")
         assert capability.confirmation == ("preview_id" if step == "execute" else "none")
+
+
+def test_the_clean_preview_names_every_song_when_it_is_asked_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.9.9: the window asks for every song, through the server too, so it is an argument and no
+    local control. A caller that doesn't ask gets the first songs and a count, as before."""
+
+    asked: list[dict[str, Any]] = []
+
+    def preview(_self: Any, **options: Any) -> dict[str, Any]:
+        asked.append(options)
+        return {"status": "nothing_to_clean"}
+
+    monkeypatch.setattr(AutomationService, "preview_kodi_clean", preview)
+    engine = create_database(tmp_path / "test.sqlite3")
+    try:
+        paths = AppPaths(tmp_path, tmp_path / "cache", tmp_path / "logs", tmp_path / "test.sqlite3")
+        service = AutomationService(
+            paths=paths, engine=engine, session_factory=create_session_factory(engine)
+        )
+        operation = "media_servers.kodi.clean.preview"
+        service.invoke(operation, {"device": "Den"})
+        assert asked[0].get("every_song") is False
+        with pytest.raises(ValueError, match="every_song"):
+            service.invoke(operation, {"device": "Den", "every_song": "yes"})
+        controls = CheckControls(lambda *_: None, lambda: False)
+        service.invoke(operation, {"device": "Den", "every_song": True}, controls=controls)
+        assert asked[1].keys() == {"device", "every_song", "is_cancelled", "progress"}
+        assert asked[1]["every_song"] is True
+    finally:
+        engine.dispose()
+
+
+def test_every_interface_carries_the_folders_that_were_really_deleted(
+    service: AutomationService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.9.9: a Clean whose preview names folders without a song on disk needs their names."""
+
+    asked: list[Any] = []
+
+    def clean(_self: Any, confirmation: str, **options: Any) -> dict[str, Any]:
+        asked.append((confirmation, options.get("deleted_folders")))
+        return {"status": "completed"}
+
+    monkeypatch.setattr(KodiOperations, "clean", clean)
+    operation, one, folders = "media_servers.kodi.clean", "f" * 32, ["M:\\Music\\DiskB"]
+    service.invoke(operation, {"confirmation_id": one})
+    service.invoke(operation, {"confirmation_id": one, "deleted_folders": folders})
+    for wrong in ("M:\\Music\\DiskB", [""], [1]):
+        with pytest.raises(ValueError, match="deleted_folders"):
+            service.invoke(operation, {"confirmation_id": one, "deleted_folders": wrong})
+
+    client = TestClient(create_api_app(service, api_token="kodi-token"))
+    headers, route = {"Authorization": "Bearer kodi-token"}, "/v1/media-servers/kodi/clean"
+    for body in ({}, {"deleted_folders": folders}):
+        answer = client.post(route, headers=headers, json={"confirmation_id": one, **body})
+        assert answer.status_code == 200
+
+    async def through_mcp() -> None:
+        async with Client(create_mcp_server(service)) as mcp:
+            for body in ({}, {"deleted_folders": folders}):
+                await mcp.call_tool("media_servers_kodi_clean", {"confirmation_id": one, **body})
+
+    service.update_ai_app_access(True)
+    asyncio.run(through_mcp())
+    assert [(who, list(names)) for who, names in asked] == [(one, []), (one, folders)] * 3

@@ -38,9 +38,9 @@ WAIT_TEXT: Final = "Wait until idle, then take over"
 DRAIN_NOW_TEXT: Final = "Drain now"
 TakeoverChoice = Literal["wait", "now"]
 _STAGE_TITLES: Final[dict[str, str]] = {
-    "checking": "Reading what the automation API server is doing…",
-    "waiting_for_idle": "Waiting until the automation API server is idle…",
-    "draining": "The automation API server is draining…",
+    "checking": "Reading what the background server is doing…",
+    "waiting_for_idle": "Waiting until the background server is idle…",
+    "draining": "The background server is draining…",
     "taking_lease": "Taking the database writer lease…",
 }
 

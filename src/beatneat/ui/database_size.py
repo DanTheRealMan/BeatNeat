@@ -623,7 +623,7 @@ class MakeDatabaseSmallerDialog(QDialog):
         self.status.setText(
             f"Done. The database becomes about {format_bytes(int(result['size_bytes']))} (now "
             f"{format_bytes(int(result['source_bytes']))}) when BeatNeat next starts with no "
-            "other BeatNeat process running (stop the automation server too): the start "
+            "other BeatNeat process running (stop the background server too): the start "
             "writes the smaller copy, checks it and swaps it in, a few minutes for a large "
             "database. The current file is kept beside it as "
             "inventory-before-compaction-<time>.sqlite3; you can remove it once you are happy."

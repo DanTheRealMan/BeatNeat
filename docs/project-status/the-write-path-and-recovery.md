@@ -36,7 +36,10 @@
   0.8.65: a batch asked to keep its files (`when_stopped="keep_written"`, for Bulk Apply) stops
   at the file it cannot finish, keeps the files already written and sets only that file aside;
   a stopped batch is closed at the next start or by Reconcile inventory once its files are
-  settled, counting files written, put back and not started. Everything such a batch wrote can be
+  settled, counting files written, put back and not started. 0.9.9: when the batch moved songs and
+  stopped before it updated their playlists, the next start puts the songs back, or the batch
+  stays in the recovery list with its Undo (always with Plex or Navidrome connected, because only
+  the Undo takes the songs' history there along). Everything such a batch wrote can be
   put back in one go (`review.stopped_batch_undo.*`, Activity's **Undo everything this batch
   wrote…**), each file through its own Undo, newest first, with its repairs when asked; a file
   changed since, or without a backup, is refused and listed. Only the files the confirmed

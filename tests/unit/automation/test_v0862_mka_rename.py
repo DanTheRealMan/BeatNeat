@@ -586,7 +586,7 @@ def test_the_check_up_counts_the_proposed_names(
     try:
         from beatneat.automation.checkup_operations import _run_explicit_audit
 
-        found, text = _run_explicit_audit(
+        counts = _run_explicit_audit(
             service,
             "content_mismatch",
             lambda: False,
@@ -595,4 +595,5 @@ def test_the_check_up_counts_the_proposed_names(
         )
     finally:
         service.close()
-    assert found == 1 and ".mka" in text
+    # The words of the tool's own page.
+    assert counts.found == 1 and counts.summary == "1 file to rename"

@@ -19,7 +19,7 @@ import pytest
 
 from beatneat.config import UserSettings
 from beatneat.db.engine import create_database, create_session_factory
-from beatneat.ui import tool_catalog
+from beatneat.ui import artist_names_tool, tool_adapters_tags, tool_catalog, whole_check_tool
 from beatneat.ui.main_window import MainWindow
 
 
@@ -85,7 +85,9 @@ def test_each_tools_audit_runs_as_a_long_lived_build(
         yield
         entered.append("out")
 
-    monkeypatch.setattr(tool_catalog, "long_lived_build", recorded)
+    # Release IDs, Credits and Copied comments share the check of ``whole_check_tool``.
+    for module in (tool_adapters_tags, artist_names_tool, whole_check_tool):
+        monkeypatch.setattr(module, "long_lived_build", recorded)
     adapter = tool_catalog.ADAPTERS[key]
     outcome = adapter.audit(_Service(), lambda *_args: None, lambda: False)
 

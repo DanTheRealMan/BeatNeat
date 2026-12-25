@@ -63,7 +63,7 @@ def test_second_server_is_read_only_until_the_holder_stops(tmp_path: Path) -> No
     try:
         assert first.start()
         assert not second.start()
-        assert second.other_holder and "automation API server" in second.other_holder
+        assert second.other_holder and "background server" in second.other_holder
         with second_engine.connect() as connection:  # reads still work
             assert connection.execute(text("SELECT count(*) FROM writer_leases")).scalar_one() == 1
         with (

@@ -67,7 +67,7 @@ def test_the_full_decode_check_window_names_them() -> None:
         "selected": 2,
         "processed": 2,
         "stored": 0,
-        "by_status": {},
+        "by_status": {"kept_earlier_result": 2},  # as the run counts them
         "kept_earlier": 2,
     }
     assert result_text(kept) == (
@@ -83,11 +83,11 @@ def test_the_full_decode_check_window_names_them() -> None:
 def test_the_window_labels_a_glitch_row(qtbot: Any) -> None:
     from PySide6.QtWidgets import QWidget
 
-    from beatneat.ui.decode_verify_dialog import DecodeVerifyDialog
+    from beatneat.ui.decode_verify_dialog import DecodeVerifyPage
 
     owner = QWidget()
     qtbot.addWidget(owner)
-    dialog = DecodeVerifyDialog(owner)
+    dialog = DecodeVerifyPage(owner)
     dialog.show_items(
         [
             {
@@ -120,11 +120,11 @@ def test_the_window_marks_a_row_awaiting_a_header_recheck(qtbot: Any) -> None:
 
     from PySide6.QtWidgets import QWidget
 
-    from beatneat.ui.decode_verify_dialog import DecodeVerifyDialog
+    from beatneat.ui.decode_verify_dialog import DecodeVerifyPage
 
     owner = QWidget()
     qtbot.addWidget(owner)
-    dialog = DecodeVerifyDialog(owner)
+    dialog = DecodeVerifyPage(owner)
     dialog.show_items(
         [
             {
@@ -152,29 +152,29 @@ def test_the_window_offers_the_glitch_check_alone(
 
     from tests.ui.test_v0837rp_desktop import _Service, _window
 
-    from beatneat.ui.decode_verify_dialog import DecodeVerifyDialog
+    from beatneat.ui.decode_verify_dialog import DecodeVerifyPage
 
     service = _Service()
     service.release.set()
     window = _window(qtbot, tmp_path)
     monkeypatch.setattr(window, "_create_ui_automation_service", lambda: service)
-    dialog = DecodeVerifyDialog(window)
+    dialog = DecodeVerifyPage(window)
     qtbot.addWidget(dialog)
     dialog.show()
     assert not dialog.workers.isVisible()
-    dialog.mode.setCurrentIndex(dialog.mode.findData("stream_only"))
-    assert dialog.mode.currentText() == "MP3s not checked for glitches yet (no decode)"
+    dialog.mode.set_value("stream_only")
+    assert dialog.mode.cards["stream_only"].button.text() == "Quick glitch check for MP3s"
     assert dialog.workers.isVisible() and dialog.workers.value() == 2
-    # It sits in the window's Which files row, not in a window of its own.
-    assert dialog.isAncestorOf(dialog.workers) and not dialog.workers.isWindow()
-    assert dialog.workers.parentWidget() is dialog.mode.parentWidget()
+    # It sits under the cards that say which files, not in a window of its own.
+    assert dialog.scope.isAncestorOf(dialog.workers) and not dialog.workers.isWindow()
+    assert dialog.scope.isAncestorOf(dialog.mode)
     assert (dialog.workers.minimum(), dialog.workers.maximum()) == (1, 8)
     assert dialog.workers.accessibleName() == "MP3s the glitch check reads at once"
     dialog.workers.setValue(3)
     assert dialog.start()
     qtbot.waitUntil(lambda: not dialog.running, timeout=10_000)
     assert service.audits[0]["mode"] == "stream_only" and service.audits[0]["workers"] == 3
-    dialog.mode.setCurrentIndex(dialog.mode.findData("missing"))
+    dialog.mode.set_value("missing")
     assert not dialog.workers.isVisible()
     dialog.shutdown()
     window.close()
@@ -202,7 +202,7 @@ def test_the_glitch_check_alone_says_what_it_did() -> None:
         "with the rest."
     )
     assert result_text({**run, "selected": 0, "stored": 0, "glitches": 0}) == (
-        "Every MP3 is checked for glitches; nothing to do. No file changed."
+        "No MP3 to check for glitches now. No file changed."
     )
 
 
@@ -214,14 +214,14 @@ def _local_window(qtbot: Any, service: Any, monkeypatch: Any) -> Any:
 
     from PySide6.QtWidgets import QWidget
 
-    from beatneat.ui.decode_verify_dialog import DecodeVerifyDialog
+    from beatneat.ui.decode_verify_dialog import DecodeVerifyPage
 
     owner = QWidget()
     qtbot.addWidget(owner)
     monkeypatch.setattr(owner, "_create_ui_automation_service", lambda: service, raising=False)
-    dialog = DecodeVerifyDialog(owner)
+    dialog = DecodeVerifyPage(owner)
     qtbot.addWidget(dialog)
-    dialog.mode.setCurrentIndex(dialog.mode.findData("stream_only"))
+    dialog.mode.set_value("stream_only")
     dialog.workers.setValue(1)
     dialog.show()
     qtbot.waitUntil(lambda: not dialog._reader.busy, timeout=10_000)
@@ -266,18 +266,18 @@ def test_a_share_outage_in_the_window_offers_continue(
     try:
         assert dialog.start()
         qtbot.waitUntil(lambda: not dialog.running and not dialog._reader.busy, timeout=10_000)
-        assert dialog.status_label.text().startswith("Paused: the network share could not be")
+        assert dialog.status_text.startswith("Paused: the network share could not be")
         assert read == ordered[:2]
-        assert dialog.pause_button.isEnabled() and dialog.pause_button.text() == "Continue"
+        assert dialog.continue_button.isVisible() and dialog.continue_button.isEnabled()
         assert dialog.cancel_button.isEnabled() and not dialog.start_button.isEnabled()
         online[0] = True
-        dialog.pause_button.click()
+        dialog.continue_button.click()
         qtbot.waitUntil(lambda: not dialog.running and not dialog._reader.busy, timeout=10_000)
         # The same choices, from the file the outage left unread on.
         assert read == [*ordered[:2], *ordered[1:]]
         assert audits == [{"mode": "stream_only", "since": None, "workers": 1}] * 2
         assert [_row(service, path).measurement.stream_state for path in ordered] == ["checked"] * 3
-        assert dialog.pause_button.text() == "Pause" and dialog.start_button.isEnabled()
+        assert not dialog.run_line.isVisible() and dialog.start_button.isEnabled()
     finally:
         dialog.shutdown()
 
@@ -310,7 +310,7 @@ def test_cancel_after_an_outage_in_the_window_keeps_what_was_checked(
         qtbot.waitUntil(lambda: not dialog.running and not dialog._reader.busy, timeout=10_000)
         with answer_with(cancel=True):
             dialog.cancel()
-        assert dialog.status_label.text().startswith("Cancelled.")
+        assert dialog.status_text.startswith("Cancelled.")
         assert not dialog.paused and dialog.start_button.isEnabled()
         assert _row(service, ordered[0]).measurement.stream_state == "checked"
     finally:
@@ -352,7 +352,7 @@ def test_the_window_reading_after_a_run_puts_nothing_on_hold(
         assert held_keys(service.session_factory, service._settings()) == frozenset()
         # The list shows it as Strict judges it.
         listed = {dialog.table.item(index, 0).text() for index in range(dialog.table.rowCount())}
-        assert str(other) in listed
+        assert other.name in listed
     finally:
         dialog.shutdown()
 
@@ -389,15 +389,15 @@ def test_continue_in_the_window_counts_from_the_first_file(
     try:
         assert dialog.start()
         qtbot.waitUntil(lambda: not dialog._runner.busy and not dialog._reader.busy, timeout=15_000)
-        assert dialog.pause_button.text() == "Continue" and read == ordered[:2]
+        assert dialog.continue_button.isVisible() and read == ordered[:2]
         online[0] = True
-        dialog.pause_button.click()
+        dialog.continue_button.click()
         qtbot.waitUntil(lambda: not dialog._runner.busy and not dialog._reader.busy, timeout=15_000)
         assert read == [*ordered[:2], *ordered[1:]]
         assert (dialog.progress_bar.value(), dialog.progress_bar.maximum()) == (3, 3)
-        assert dialog.status_label.text().startswith(
-            "Checked 3 MP3s for glitches without decoding them"
-        ), dialog.status_label.text()
+        assert dialog.status_text.startswith("Checked 3 MP3s for glitches without decoding them"), (
+            dialog.status_text
+        )
     finally:
         dialog.shutdown()
 
@@ -436,7 +436,7 @@ def _paused_after_the_first_of_three(qtbot: Any, library: Any, monkeypatch: Any)
     dialog = _local_window(qtbot, service, monkeypatch)
     assert dialog.start()
     qtbot.waitUntil(lambda: not dialog._runner.busy and not dialog._reader.busy, timeout=15_000)
-    assert dialog.pause_button.text() == "Continue"
+    assert dialog.continue_button.isVisible()
     assert (dialog.progress_bar.value(), dialog.progress_bar.maximum()) == (1, 3)
     return service, ordered, dialog, online, hold
 
@@ -469,7 +469,7 @@ def test_continue_in_the_window_estimates_over_the_whole_check(
         )
         hold.update(waiting=threading.Event(), release=threading.Event())
         online[0] = True
-        dialog.pause_button.click()
+        dialog.continue_button.click()
         qtbot.waitUntil(
             lambda: hold["waiting"].is_set() and dialog._progress.started, timeout=5_000
         )
@@ -510,7 +510,7 @@ def test_continue_in_the_window_keeps_the_first_count_when_another_check_took_a_
         online[0] = True
         saved = service.audit_decodes(mode="stream_only", paths=[ordered[1]], workers=1)
         assert saved["stored"] == 1
-        dialog.pause_button.click()
+        dialog.continue_button.click()
         qtbot.waitUntil(lambda: not dialog._runner.busy and not dialog._reader.busy, timeout=15_000)
         assert all(_row(service, path).measurement.stream_state == "checked" for path in ordered)
         assert (dialog.progress_bar.value(), dialog.progress_bar.maximum()) == (2, 3)
@@ -550,18 +550,18 @@ def test_continue_in_the_window_counts_no_file_now_waiting_for_verify(
     try:
         assert dialog.start()
         qtbot.waitUntil(lambda: not dialog._runner.busy and not dialog._reader.busy, timeout=15_000)
-        assert dialog.pause_button.text() == "Continue"
+        assert dialog.continue_button.isVisible()
         assert (dialog.progress_bar.value(), dialog.progress_bar.maximum()) == (1, 3)
         online[0] = True
         service.update_settings({"decode_verify_sensitivity": "strict"})
-        dialog.pause_button.click()
+        dialog.continue_button.click()
         qtbot.waitUntil(lambda: not dialog._runner.busy and not dialog._reader.busy, timeout=15_000)
         assert [_row(service, path).measurement.stream_state for path in ordered] == [
             "checked",
             None,
             None,
         ]
-        assert "2 MP3s wait" in dialog.status_label.text()
+        assert "2 MP3s wait" in dialog.status_text
         assert (dialog.progress_bar.value(), dialog.progress_bar.maximum()) == (1, 3)
     finally:
         dialog.shutdown()
@@ -601,13 +601,13 @@ def test_continue_in_the_window_counts_a_waiting_file_once(
     try:
         assert dialog.start()
         qtbot.waitUntil(lambda: not dialog._runner.busy and not dialog._reader.busy, timeout=15_000)
-        assert dialog.pause_button.text() == "Continue"
+        assert dialog.continue_button.isVisible()
         assert (dialog.progress_bar.value(), dialog.progress_bar.maximum()) == (0, 3)
         assert service.audit_decodes(paths=[ordered[0]])["rejudged"] == 1
         online[0] = True
-        dialog.pause_button.click()
+        dialog.continue_button.click()
         qtbot.waitUntil(lambda: not dialog._runner.busy and not dialog._reader.busy, timeout=15_000)
-        assert "Checked 3 MP3s" in dialog.status_label.text(), dialog.status_label.text()
+        assert "Checked 3 MP3s" in dialog.status_text, dialog.status_text
         assert (dialog.progress_bar.value(), dialog.progress_bar.maximum()) == (3, 3)
     finally:
         dialog.shutdown()
@@ -643,7 +643,7 @@ def test_a_cancel_during_a_decode_in_the_window_counts_no_file(
     owner = QWidget()
     qtbot.addWidget(owner)
     monkeypatch.setattr(owner, "_create_ui_automation_service", lambda: service, raising=False)
-    dialog = decode_verify_dialog.DecodeVerifyDialog(owner)
+    dialog = decode_verify_dialog.DecodeVerifyPage(owner)
     qtbot.addWidget(dialog)
     dialog.show()
 
@@ -657,7 +657,7 @@ def test_a_cancel_during_a_decode_in_the_window_counts_no_file(
         dialog.cancel_button.click()
         release.set()
         qtbot.waitUntil(idle, timeout=15_000)
-        assert "Cancelled after 0 files" in dialog.status_label.text()
+        assert "Cancelled after 0 files" in dialog.status_text
         assert (dialog.progress_bar.value(), dialog.progress_bar.maximum()) == (0, 3)
     finally:
         release.set()

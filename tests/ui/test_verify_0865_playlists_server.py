@@ -69,16 +69,37 @@ def _open(
     assert action is not None and action.isEnabled()
     action.trigger()
     page = window.tools_workspace.pages.currentWidget()
-    dialog = page.findChild(PlexPlaylistsDialog)
-    assert dialog is not None
-    qtbot.waitUntil(lambda: dialog.available and dialog.target.count() >= 1, timeout=15_000)
-    return dialog
+    assert isinstance(page, PlexPlaylistsDialog)
+    _settled(qtbot, page)
+    return page
+
+
+def _settled(qtbot: Any, dialog: PlexPlaylistsDialog, timeout: int = 20_000) -> None:
+    """Wait for the running step, the re-read of the lists and the live preview."""
+
+    def still() -> bool:
+        return (
+            dialog.available
+            and dialog._loaded
+            and not dialog._live.busy
+            and not dialog._live_timer.isActive()
+        )
+
+    qtbot.waitUntil(still, timeout=timeout)
+    qtbot.wait(20)
+    qtbot.waitUntil(still, timeout=timeout)
+
+
+def _said(dialog: PlexPlaylistsDialog) -> str:
+    return dialog.outcome.message_label.text()
 
 
 def _save(qtbot: Any, dialog: PlexPlaylistsDialog) -> None:
-    dialog.name.setText("Synthetic evening")
+    dialog.destination.name.setText("Synthetic evening")
+    _settled(qtbot, dialog)
     dialog.save_button.click()
-    qtbot.waitUntil(lambda: dialog.recipe.count() == 1 and dialog.available, timeout=15_000)
+    _settled(qtbot, dialog)
+    assert dialog.recipe.count() == 1
 
 
 @pytest.mark.allow_loopback
@@ -94,28 +115,23 @@ def test_create_undo_and_delete_from_a_read_only_desktop(
     plex, path = playlist_models[0]
     dialog = _open(qtbot, window, monkeypatch, entry, plex, path)
     _save(qtbot, dialog)
-    dialog.preview_button.click()
-    qtbot.waitUntil(lambda: dialog.available, timeout=20_000)
-    assert dialog.apply_button.isEnabled(), dialog.status.text()
-    shown = [dialog.before.item(row, 1).text() for row in range(dialog.before.rowCount())]
+    assert dialog.apply_button.isEnabled(), dialog.bar.why_label.text()
     proposed = [row["rating_key"] for row in dialog._preview["after"]]
-    print(entry, shown, proposed)
+    assert dialog.comparison.table.model().rowCount() == len(proposed)
     assert len(proposed) >= 2 and not plex.lists
     dialog._confirm = lambda _parent, _spec: True
     dialog.apply_button.click()
-    qtbot.waitUntil(lambda: dialog.available, timeout=20_000)
-    print("after apply:", dialog.status.text())
+    _settled(qtbot, dialog)
     assert [row.rating_key for row in plex.list_playlist_items("7")] == proposed
-    dialog.undo_button.click()
+    dialog.bar.undo_button.click()
     qtbot.waitUntil(lambda: not plex.lists and dialog.available, timeout=20_000)
-    print("after undo:", dialog.status.text())
+    _settled(qtbot, dialog)
     if dialog.recipe.currentIndex() < 0:
         dialog.recipe.setCurrentIndex(0)
     window.show()  # the deletion is confirmed only on a visible page
     qtbot.waitUntil(dialog.isVisible)
-    dialog.delete_recipe_button.click()
+    dialog.delete_button.click()
     qtbot.waitUntil(lambda: dialog.recipe.count() == 0 and dialog.available, timeout=20_000)
-    print("after delete:", dialog.status.text())
 
 
 def _slow_selection(monkeypatch: pytest.MonkeyPatch, seconds: float) -> list[float]:
@@ -150,10 +166,10 @@ def test_a_long_review_preview_reaches_the_read_only_desktop(
     dialog = _open(qtbot, window, monkeypatch, "review", plex, path)
     _save(qtbot, dialog)
     finished = _slow_selection(monkeypatch, 33)
-    dialog.preview_button.click()
-    qtbot.waitUntil(lambda: dialog.available and bool(finished), timeout=60_000)
-    print("status:", dialog.status.text())
-    assert dialog.apply_button.isEnabled(), dialog.status.text()
+    dialog.summary.check_button.click()
+    qtbot.waitUntil(lambda: bool(finished), timeout=60_000)
+    _settled(qtbot, dialog)
+    assert dialog.apply_button.isEnabled(), dialog.bar.why_label.text()
 
 
 @pytest.mark.allow_loopback
@@ -170,13 +186,13 @@ def test_a_long_review_execute_reports_its_result(
     plex, path = playlist_models[0]
     dialog = _open(qtbot, window, monkeypatch, "review", plex, path)
     _save(qtbot, dialog)
-    dialog.preview_button.click()
-    qtbot.waitUntil(dialog.apply_button.isEnabled, timeout=20_000)
+    assert dialog.apply_button.isEnabled(), dialog.bar.why_label.text()
     finished = _slow_selection(monkeypatch, 33)
     dialog._confirm = lambda _parent, _spec: True
     dialog.apply_button.click()
-    qtbot.waitUntil(lambda: dialog.available, timeout=60_000)
-    status, at_return = dialog.status.text(), bool(plex.lists)
+    # The recipe is previewed again on the server before the change: two long reads.
+    qtbot.waitUntil(lambda: dialog._runner.phase != "execute", timeout=110_000)
+    status, at_return = _said(dialog), bool(plex.lists)
     qtbot.waitUntil(lambda: bool(finished) and bool(plex.lists), timeout=30_000)
     qtbot.wait(500)
     print(
@@ -187,7 +203,7 @@ def test_a_long_review_execute_reports_its_result(
         "| playlist there later:",
         {k: len(v[1]) for k, v in plex.lists.items()},
         "| undo offered:",
-        dialog.changes.count(),
+        len(dialog.history.changes),
     )
     assert at_return and "usable response" not in status
 
@@ -204,8 +220,7 @@ def test_lost_execute_response_follows_the_same_run_and_offers_undo(
     plex, path = playlist_models[0]
     dialog = _open(qtbot, verified_menu_window, monkeypatch, "review", plex, path)
     _save(qtbot, dialog)
-    dialog.preview_button.click()
-    qtbot.waitUntil(dialog.apply_button.isEnabled, timeout=20_000)
+    assert dialog.apply_button.isEnabled(), dialog.bar.why_label.text()
     submit, get = DesktopServer.submit, DesktopServer.get
     execute_runs: list[str] = []
     disconnected = Event()
@@ -237,16 +252,19 @@ def test_lost_execute_response_follows_the_same_run_and_offers_undo(
     try:
         dialog.apply_button.click()
         qtbot.waitUntil(
-            lambda: disconnected.is_set() and "may still be running" in dialog.status.text(),
+            lambda: (
+                disconnected.is_set()
+                and "may still be running" in dialog.run_line.progress_label.text()
+            ),
             timeout=12_000,
         )
         assert not dialog.available
     finally:
         allow_reconnect.set()
 
-    qtbot.waitUntil(lambda: dialog.available and dialog.changes.count() == 1, timeout=20_000)
-    assert dialog.status.text() == "Plex verified the playlist order."
+    qtbot.waitUntil(lambda: dialog.available and len(dialog.history.changes) == 1, timeout=20_000)
+    assert _said(dialog).startswith("Plex verified “Synthetic evening”")
     assert len(execute_runs) == 1
-    assert dialog.undo_button.isEnabled() and len(plex.lists) == 1
-    dialog.undo_button.click()
+    assert dialog.bar.undo_button.isEnabled() and len(plex.lists) == 1
+    dialog.bar.undo_button.click()
     qtbot.waitUntil(lambda: dialog.available and not plex.lists, timeout=20_000)

@@ -13,7 +13,7 @@
   },
   "src/beatneat/assets/browser_review/review.html": {
     "literal": 91,
-    "sha256": "868888ed2e27635460584fb928d80c7f6396013fbf552ad251300a192ba979d0"
+    "sha256": "94ee66429a95e82f13efea36c203877e7cffb0276e9d23c6666f5bd03f53192a"
   },
   "src/beatneat/assets/browser_review/review.js": {
     "literal": 47,
@@ -95,7 +95,7 @@
   },
   "src/beatneat/ui/artwork_apply_controller.py": {
     "literal": 31,
-    "sha256": "e7d82560aa8a24e86113471096e4f99bcfc2304ac849f084ee146c5fec561fbd"
+    "sha256": "7496d2c7473874599f1467dc54cbb412284b47dfb145f80a0f1c121e9c5d8e6d"
   },
   "src/beatneat/ui/artwork_lookup_controller.py": {
     "literal": 49,
@@ -135,7 +135,7 @@
   },
   "src/beatneat/ui/automation_access_settings.py": {
     "literal": 29,
-    "sha256": "cb891820799a2880d72eb58a36ef232b7efef63e6cf272579ad310abed7fbe22"
+    "sha256": "ec29ca0fdf9748ca49a39cb3157d072408252de828620e8aa4bc627da6f9b95c"
   },
   "src/beatneat/ui/backup_controls.py": {
     "choice": 11,
@@ -148,7 +148,7 @@
   },
   "src/beatneat/ui/browser_review_settings.py": {
     "literal": 21,
-    "sha256": "40b34adf54c418118d5c978bc8521d623ec4a6f836a608d2b26b007667d60b1e"
+    "sha256": "a312d5bf5b705875f92a3f4d2c0d1ceef2cf0fb10020502de7a951551ca4e1fd"
   },
   "src/beatneat/ui/cache_space_settings.py": {
     "literal": 2,
@@ -181,7 +181,7 @@
   },
   "src/beatneat/ui/database_size.py": {
     "literal": 31,
-    "sha256": "3fd6031b6c8709e03e9bb9e2847540c33f74e1a17e357aea879b75c3224c3bc5"
+    "sha256": "8f1fbbb310c121d1eee5f482184813cb6451f53b3da9ad4ece17ff1f66d2a7af"
   },
   "src/beatneat/ui/decode_verify_settings.py": {
     "literal": 4,
@@ -190,7 +190,7 @@
   "src/beatneat/ui/design_system.py": {
     "choice": 6,
     "literal": 26,
-    "sha256": "93a582a19f19f716d77c2fbd64119ac8402d8963864ce0d6ffe1edbed563f6bd"
+    "sha256": "afbedfb68d9cd3829672b1cd6b7cc173575175a233b1a88432e99816fd959e87"
   },
   "src/beatneat/ui/desktop_notifications.py": {
     "literal": 1,
@@ -247,7 +247,7 @@
   },
   "src/beatneat/ui/filename_rename_controller.py": {
     "literal": 5,
-    "sha256": "51e4c5381fbe400ebb4145676af20790dd06a8390e6c15cec27203320caa50be"
+    "sha256": "2ff10820ae656a84d7caca2861c1d01f0368e6e20df390683cca56c68194d7d1"
   },
   "src/beatneat/ui/fingerprint_controller.py": {
     "literal": 12,
@@ -284,12 +284,12 @@
   },
   "src/beatneat/ui/full_auto_controller.py": {
     "literal": 58,
-    "sha256": "c860b5223e4da7d800ffb4842d442310f9ebb6adfe735e0485953214c465e6e4"
+    "sha256": "abf541732b368bc8670f710967a877397758d367c91c289ce32629d0aace3ed1"
   },
   "src/beatneat/ui/full_auto_panel.py": {
     "choice": 1,
     "literal": 31,
-    "sha256": "31bbe4d8bebeacefc2cc64a629730bfcdc025fb7ed4ba389e522553626e5c634"
+    "sha256": "d0e467c22f5693ee01b700ad72648b4f9782e2e1bb0653433a468ca2a8596a33"
   },
   "src/beatneat/ui/full_auto_quality_settings.py": {
     "literal": 14,
@@ -378,7 +378,7 @@
   },
   "src/beatneat/ui/library_delete_controller.py": {
     "literal": 16,
-    "sha256": "67b668bd0262f3fd4321815fcbda5cce3ab73a8ed2ab93b9c048e52042da0552"
+    "sha256": "fa162430204064aff25f27afa24a8363af0f1ff7c2cd2bd83cb20d21847d5ab9"
   },
   "src/beatneat/ui/library_page.py": {
     "choice": 1,
@@ -387,7 +387,7 @@
   },
   "src/beatneat/ui/library_processing_controller.py": {
     "literal": 23,
-    "sha256": "c5dde476bc385417a17b2cb110a56e41e872354668107286c01d06036973012a"
+    "sha256": "a02c5ac5c3ea40748f250daa54f2976681bfa3592b5aa832dd11bc65a5871792"
   },
   "src/beatneat/ui/library_workspace.py": {
     "choice": 1,
@@ -436,7 +436,7 @@
   },
   "src/beatneat/ui/maintenance_controller.py": {
     "literal": 43,
-    "sha256": "3ab5f5a48eda3f7f9b44aa716bb55085a522cdccb46f0f26c6724d670dfea2a3"
+    "sha256": "17eb2f59ef0c5d9d33be483455ea07416af7a19854e4b4126d089351e89702b2"
   },
   "src/beatneat/ui/media_server_follow_up.py": {
     "literal": 5,
@@ -464,7 +464,7 @@
   },
   "src/beatneat/ui/native_setup.py": {
     "literal": 4,
-    "sha256": "3267f80ddce58e5da61b5a2b1a4509c80732a1f71ade71f443539076735fb701"
+    "sha256": "1ff9b616b642ed4186930c18fc2daa95cb631b390753e2de5272db0c46ba9375"
   },
   "src/beatneat/ui/navidrome_moves.py": {
     "literal": 1,
@@ -520,6 +520,11 @@
     "literal": 13,
     "sha256": "203f15ab6e7147ee457f39bb372a03a5e16bb3f388e92576644bf324640fb1b6"
   },
+  "src/beatneat/ui/playlist_builder_parts.py": {
+    "choice": 2,
+    "literal": 1,
+    "sha256": "b53c0fab6eff9d2ab6f4d237e019cc26c374c82a18b5272b430cbfa7842488bb"
+  },
   "src/beatneat/ui/playlist_check_controller.py": {
     "literal": 3,
     "sha256": "386db6ad841a72e988d42e7e0b7af0e34d993e9241f0ae48ec42bca0a852e058"
@@ -545,22 +550,21 @@
     "sha256": "339345f1ba2b0f61cc172d09c9c908c4e1dfe1312d70969684b2b4bd0a22e613"
   },
   "src/beatneat/ui/plex_playlists_dialog.py": {
-    "choice": 2,
-    "literal": 8,
-    "sha256": "8bf368d346ea91daee828af28fbeccdd58aa2b3d2309b991a5258e2df89b95bc"
+    "choice": 3,
+    "sha256": "51559acdcd121a5232d2c9358bdd66fa717c69d8166ec7509b1f3d09a80c1510"
   },
   "src/beatneat/ui/plex_read_retry_settings.py": {
     "literal": 4,
     "sha256": "720ea6f648fc1461e72eda081fd0052cdb9535329efe4d290a42874797f9c7e1"
   },
+  "src/beatneat/ui/plex_sidecars_page.py": {
+    "literal": 1,
+    "sha256": "27ada9f4336ad7042f98787d5944667c5fd9b036bca896591c6ee5ffc787a037"
+  },
   "src/beatneat/ui/plex_sync_controller.py": {
     "choice": 1,
     "literal": 15,
     "sha256": "e0cc904ddc60be0f2c9a7209930a33412fc727dc782500f021a4e3b43714e7df"
-  },
-  "src/beatneat/ui/plex_sync_form.py": {
-    "literal": 2,
-    "sha256": "72d5bdcd6cdab8f011ef1263784d9a8332568a81e08657cc252e686e3df5ab36"
   },
   "src/beatneat/ui/plugin_manager.py": {
     "literal": 17,
@@ -577,7 +581,7 @@
   "src/beatneat/ui/plugin_signing_dialog.py": {
     "choice": 1,
     "literal": 28,
-    "sha256": "a877d2610ecd4ab61f8657bf293782ce2f32e8c184f979a69b1dd209b38dda8b"
+    "sha256": "31b073718afc24a6999b03d776db1c594e67fe66d0c9e4c5d1fbe53c74f6bb15"
   },
   "src/beatneat/ui/program_download.py": {
     "choice": 2,
@@ -639,11 +643,11 @@
   "src/beatneat/ui/review_apply_controller.py": {
     "choice": 1,
     "literal": 62,
-    "sha256": "40f9f70c57462334c915b9004933f23447a937e697c4dcb94eb3aec0e1369db8"
+    "sha256": "4529e572cc44933e845721ed2bb6c199b23f093fd8b48d41ef414644b5a758d1"
   },
   "src/beatneat/ui/review_approvals_controller.py": {
     "literal": 24,
-    "sha256": "082e324af3b520f3305e9e28a21811c31b0a478e52615d926e1f8283db2ed837"
+    "sha256": "16918224a11bb03620976d6d68edace60e9f2da1a36785738396e22b8e1ed68c"
   },
   "src/beatneat/ui/review_bulk.py": {
     "literal": 10,
@@ -654,8 +658,8 @@
     "sha256": "a4449b3fa9df3c5cb649b0dbca27f8a1d37dd6cd0589e69387f099c958e28be4"
   },
   "src/beatneat/ui/review_discogs_styles_dialog.py": {
-    "literal": 16,
-    "sha256": "bfb095d51a4826536ee5a7ba6221ccfcd553598dce36f18442f38aca3f153119"
+    "literal": 15,
+    "sha256": "0d08b613b7746b51faa97c0f8dd7c48d125e6aba2459f534bff5fd44b1741e1c"
   },
   "src/beatneat/ui/review_fields_controller.py": {
     "literal": 16,
@@ -689,8 +693,8 @@
   },
   "src/beatneat/ui/review_page.py": {
     "choice": 1,
-    "literal": 66,
-    "sha256": "550aef2cb853b65a117785a65933411ec653c50c2171950ce1c8f785c7ebed1b"
+    "literal": 64,
+    "sha256": "5b7f3dda3d7710be3aead2fd18fd443ff00a45773b739586ef181b4bf0a78494"
   },
   "src/beatneat/ui/review_progress.py": {
     "literal": 4,
@@ -710,7 +714,7 @@
   },
   "src/beatneat/ui/review_selection_controller.py": {
     "literal": 30,
-    "sha256": "d7ad6382265f5c2c0ee0fd35eb3310575fb7c3121293a7b2dd5c591433fd39d3"
+    "sha256": "6968d4241e81f5439f4c08b44efd4085125e52995a8e24e4130ddbd7015f672c"
   },
   "src/beatneat/ui/review_title_label.py": {
     "choice": 1,
@@ -745,6 +749,10 @@
     "literal": 14,
     "sha256": "aa7a509eb79b9b7f5e276f8acb027c6a410c85137a3163bc4cf3a794ca013edb"
   },
+  "src/beatneat/ui/segmented_choice.py": {
+    "choice": 1,
+    "sha256": "a6d93a7e57780c89fddd02522ea6bf7bf4bc367cd1f82843618daf636317bdd7"
+  },
   "src/beatneat/ui/server_review_apply.py": {
     "literal": 1,
     "sha256": "4221765369b620f2dc4a7610b6a7e929b9b885cef45d34403af721176be0abb2"
@@ -759,8 +767,8 @@
   },
   "src/beatneat/ui/settings_controls.py": {
     "choice": 2,
-    "literal": 98,
-    "sha256": "51d65a09fb65b67ede91b520d1ed88f7df9248ddce6f77a41c746d4fa889ed27"
+    "literal": 97,
+    "sha256": "59d77aad036401eb0259e3c5ad9a4eaebcb4b1defc80ab1e1339db12e0f38e12"
   },
   "src/beatneat/ui/settings_credentials.py": {
     "literal": 4,
@@ -825,9 +833,13 @@
     "literal": 8,
     "sha256": "346727726579a1b5399fd02885f926969e296563706e09fcd58fb529cf0c8649"
   },
-  "src/beatneat/ui/tools_workspace.py": {
+  "src/beatneat/ui/tool_page_view.py": {
+    "choice": 1,
+    "sha256": "8a5b047492b8217dbc6a406d10db9278490dfed6bcb0df000930b1de67818d8a"
+  },
+  "src/beatneat/ui/tools_list.py": {
     "choice": 2,
-    "sha256": "be84f5214b7b2fb428272b2ce8162bce3919c1445948f889a3299a48875497d2"
+    "sha256": "f46e63031018d674f70f35b442b3e83dcfef1ce58d8f593a2d3d416fd5d15b5a"
   },
   "src/beatneat/ui/tour.py": {
     "literal": 10,
@@ -839,7 +851,7 @@
   },
   "src/beatneat/ui/track_server_runs.py": {
     "literal": 6,
-    "sha256": "582ca97122737a1d051f6c8639c518e303d03261b95ab1ec12570d3c9c4b876f"
+    "sha256": "98de3ad23a564c7497537f2ac00e24c56c2f614d0ec236d891f12b38f8ca26f6"
   },
   "src/beatneat/ui/tranche_settings.py": {
     "literal": 4,
@@ -901,7 +913,7 @@
   },
   "src/beatneat/ui/write_safety_settings.py": {
     "literal": 26,
-    "sha256": "9924b92200ba74ccfb0a476cc5fdcae1c2e17c583dcdcac366d0c045f8be8250"
+    "sha256": "10e268b5f8267a5b25f7bcbfc58dc2ca71fb0a45109277ad2e21acb80cecd737"
   },
   "src/beatneat/ui/writer_handover_dialog.py": {
     "literal": 3,
@@ -909,12 +921,12 @@
   },
   "src/beatneat/ui/writer_handover_settings.py": {
     "literal": 5,
-    "sha256": "ab91e0f415fb7bfb675552b77fd12ef723555268b0aec4ede032419e99144042"
+    "sha256": "affc4e50982fd69fbef8bec181f5e84885eb99908ca59e0b26bf164307a24b50"
   },
   "src/beatneat/ui/writer_lease_controller.py": {
     "choice": 5,
     "literal": 63,
-    "sha256": "24e6d42f47da013bf4c1b1c679f6b58a5e0b4453ca7fdfd7fe6bdb592963ec22"
+    "sha256": "ea71bd198752898c4849e16334f8c26a5004d5f214994ddffc9e89fde2d662c3"
   },
   "src/beatneat/ui/writer_takeover_dialog.py": {
     "literal": 5,

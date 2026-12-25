@@ -17,7 +17,6 @@ from beatneat.application.activity_feed import (
     ActivityEntry,
     ActivityTrack,
 )
-from beatneat.automation.desktop_server import LONG_PREVIEW_TIMEOUT_SECONDS
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.ui import activity_wiring
 from beatneat.ui.activity_workspace import ActivityRow, UndoState
@@ -150,14 +149,18 @@ class _Writer:
     """The operations, here or behind the server."""
 
     def __init__(self, result: dict[str, Any]) -> None:
-        self.result, self.calls, self.waited = result, [], []
+        self.result, self.calls, self.runs = result, [], []
 
-    def invoke(self, operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def invoke(
+        self, operation: str, arguments: dict[str, Any], *, controls: Any = None
+    ) -> dict[str, Any]:
         self.calls.append((operation, dict(arguments)))
         return self.result
 
-    def call(self, operation: str, arguments: Any, *, timeout: float | None = None) -> Any:
-        self.waited.append(timeout)
+    def run_operation(self, operation: str, arguments: Any, *, progress: Any, control: Any) -> Any:
+        self.runs.append(operation)
+        assert control() is None
+        progress(1, 3, "Background server")
         return self.invoke(operation, arguments)
 
 
@@ -212,8 +215,8 @@ def test_one_undo_puts_every_song_of_the_trim_back(
     assert len(spec.rows) == 3 and "original files" in spec.summary
     assert writer.calls == [(RUN_UNDO, {"run_id": RUN})]
     if routed:
-        # Hundreds of songs take longer than one answer usually may.
-        assert writer.waited == [LONG_PREVIEW_TIMEOUT_SECONDS]
+        # Hundreds of songs take longer than one answer may: it is a run.
+        assert writer.runs == [RUN_UNDO]
     if left:
         assert seen.told == [] and seen.warned == [
             (

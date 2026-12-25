@@ -56,4 +56,4 @@ def test_finished_panel_counts_covers_embedded_on_held_tracks(qtbot: Any, tmp_pa
             ],
         }
     )
-    assert "1 held track(s) got their reviewed cover (cover only)" in panel.summary_label.text()
+    assert "1 held track got its reviewed cover (cover only)" in panel.summary_label.text()

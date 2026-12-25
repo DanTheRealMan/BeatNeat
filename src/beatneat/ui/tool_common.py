@@ -1,7 +1,7 @@
 """What every tool adapter of the five-step page shares (0.8.37, part RD2).
 
 The adapters of ``ui/tool_catalog.py`` (0.8.9-0.8.36) and the ones whose windows retired in 0.8.37
-(``ui/tool_adapters_duplicates.py``, ``ui/tool_adapters_plex.py``) read the automation service's
+(``ui/tool_adapters_duplicates.py``, ``ui/plex_artists_tool.py``) read the automation service's
 results with the same helpers: a mapping or a list of mappings out of a JSON-like value, a planned
 value as one line, a preview's planned changes as the structured confirmation's rows, the files a
 preview left out as problems, and counted nouns ("1 file", "3 files").
@@ -14,6 +14,7 @@ from pathlib import PureWindowsPath
 from typing import Any, Final
 
 from beatneat.application.activity_feed import short_folder
+from beatneat.ui import review_messages as words
 from beatneat.ui.write_confirmation import ChangeRow
 
 MAX_FILES: Final = 256
@@ -57,6 +58,12 @@ def value_text(value: object) -> str | None:
     return text or None
 
 
+def _path_field(*, keeps_paths: bool, moved: bool) -> str:
+    if keeps_paths:
+        return words.GENRE_SHORTENED()
+    return words.FOLDER_ART_LOCATION() if moved else words.TOOL_ADAPTER_FILE_NAME()
+
+
 def change_rows(
     files: Sequence[Mapping[str, Any]], *, label: Any = None, keeps_paths: bool = False
 ) -> tuple[ChangeRow, ...]:
@@ -88,10 +95,12 @@ def change_rows(
             rows.append(
                 ChangeRow(
                     track,
-                    "Renamed to fit" if keeps_paths else "Location" if moved else "File name",
+                    _path_field(keeps_paths=keeps_paths, moved=moved),
                     short_folder(path) if moved else PureWindowsPath(path).name,
                     short_folder(target) if moved else PureWindowsPath(target).name,
                     f"{path} → {target}",
+                    # Its field is translated, so it can't tell the summary what it is.
+                    kind="names",
                 )
             )
     return tuple(rows)

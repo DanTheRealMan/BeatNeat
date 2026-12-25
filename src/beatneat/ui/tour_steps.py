@@ -187,8 +187,8 @@ TOUR_STEPS: tuple[TourStep, ...] = (
         "tools-list",
         "toolsCheckupHeader",
         "Library check-up",
-        "See what saved audits found and select Review to run the tool again. Browse All tools "
-        "below, or press Ctrl+K to find one.",
+        "See what the saved checks found and select Review with its number to go through it. "
+        "Every tool is in the list below; Ctrl+K finds one.",
     ),
     TourStep(
         "tools-steps",
@@ -197,6 +197,8 @@ TOUR_STEPS: tuple[TourStep, ...] = (
         "For tools that write, audit, review the findings, preview and apply. To undo a "
         "file change, you need its backup.",
         sample="tool-run",
+        # 0.9.9: a tool on the redesigned page shows its own step line.
+        fallback="toolRunPageSteps",
     ),
     TourStep(
         "activity-undo",

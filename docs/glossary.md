@@ -150,7 +150,7 @@ the *confirmation id* of its preview. See [Automation](automation.md).
 ### Operation run
 <!-- help:glossary.operation-run -->
 
-A long operation running on the automation server as a resumable job, with its progress, pause,
+A long operation running on the background server as a resumable job, with its progress, pause,
 resume and stop. A run pauses at a safe boundary when the server drains.
 
 ### Preview
@@ -238,7 +238,7 @@ before 0.8.58.)
 ### Tranche job
 <!-- help:glossary.tranche-job -->
 
-A reviewed decisions document written end to end by the automation server, with hash checks and
+A reviewed decisions document written end to end by the background server, with hash checks and
 its state kept in the database. It pairs with Full Auto's dry-run plan. See
 [Plan a tranche, then run it](user-guide/full-auto.md#plan-a-tranche-then-run-it).
 
@@ -264,7 +264,7 @@ verified transaction. Only amber controls start a write.
 <!-- help:glossary.writer-lease -->
 
 The single claim on the database that lets one BeatNeat process write at a time: the desktop
-or the automation server. The other is read-only until it takes over. See
+or the background server. The other is read-only until it takes over. See
 [One writer at a time](user-guide/automation-server.md#one-writer-at-a-time).
 
 ## State words

@@ -16,7 +16,7 @@ from beatneat.ui.removal_wording import duplicate_safety_text
     "language,files,recheck,bin_name,back",
     [
         ("de", "Dateien", "Erneut prüfen", "Windows-Papierkorb", "Zurück zu Werkzeuge"),
-        ("fr", "Fichiers", "Revérifier", "Corbeille Windows", "Retour"),
+        ("fr", "Fichiers", "Recontrôler", "Corbeille Windows", "Retour"),
         ("es", "Archivos", "Volver a comprobar", "Papelera de reciclaje de Windows", "Volver"),
     ],
 )

@@ -249,7 +249,7 @@ def test_the_start_applies_it_under_the_writer_lease_rule(database: Path) -> Non
     service.schedule()
 
     postponed = apply_pending_restore_at_startup(
-        database, database.parent, holder=lambda _path: "automation API server (process 1)"
+        database, database.parent, holder=lambda _path: "background server (process 1)"
     )
     assert postponed.status == "none"
     assert postponed.compaction is not None and postponed.compaction.status == "postponed"

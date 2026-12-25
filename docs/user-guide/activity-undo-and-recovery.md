@@ -292,8 +292,10 @@ can still undo has its own amber **Undo this track…** (leveling) or **Undo thi
 - It uses the tool's own Undo of that one file, the same one Tools offers, after the same single
   confirmation.
 - The changed file goes to managed recovery and the original is in its place again.
-- A file that stopped, and an album the app stopped in the middle of, offer no Undo here. BeatNeat settles such an album at the next start. A file changed since is refused with the
-  reason.
+- A file that failed, and an album the app stopped in the middle of, offer no Undo here. BeatNeat
+  settles such an album at the next start. A file changed since is refused with the reason.
+- A file that stopped in the middle (0.9.9) says where its original is, with the full path. Undo
+  puts the original back.
 
 **A trim of several songs** ([Trim song starts and ends](tools.md#trim-song-starts-and-ends)) is one row,
 such as *Trimmed 250 songs*:
@@ -343,11 +345,27 @@ message's **View** open Activity at the right row. Automation clients read the s
 `history.activity` and a row's tracks and steps with `history.activity.detail` (see [Activity for
 automation clients](automation-server.md#activity-for-automation-clients)).
 
+### Undo covers, names and Plex artist items
+<!-- help:recovery.undo-covers-names-and-plex-artist-items -->
+
+These changes have their Undo on their row in Activity for as long as the backups are kept, also
+after you opened another tool or started BeatNeat again:
+
+- *Embedded 3 covers*: **Undo all 3…** puts the original files back. For one song, open the row and
+  choose **Undo this file…** beside it. A song that changed since is left as it is and named.
+- *Moved 3 folder images to recovery*: the images go back to their folders. One whose place is taken
+  stays in the recovery folder, and the row keeps the Undo for it. An image that went to the Recycle
+  Bin has no Undo here.
+- [Files named as another format](tools.md#files-named-as-another-format): the files get their old
+  names back.
+- *Plex artist repair finished*: the row undoes the whole repair, and each artist has a row too. What
+  changed in Plex since stays as it is.
+
 ### Undo album pictures
 <!-- help:recovery.undo-album-pictures -->
 
 When you [save new covers together](media-servers.md#save-a-shared-album-cover) in
-**Tools > Kodi album covers**, look for one row in **Activity**. To undo just one cover,
+**Tools > Media servers > Kodi > Album covers**, look for one row in **Activity**. To undo just one cover,
 open the row and choose **Undo this picture…** beside its file.
 
 The row's **Undo** button counts saved pictures you haven't undone yet. The confirmation
@@ -374,8 +392,28 @@ in recovery. If you cancel or the confirmation expires, open the row again to re
 the remaining pictures.
 
 Undo leaves the songs and Kodi's cached covers unchanged. To update what you see in Kodi,
-refresh cached covers in **Tools > Kodi library**. Scan the folder in Kodi to show an
+refresh the folder in **Tools > Media servers > Kodi > Cached pictures**. Scan the folder in Kodi to show an
 embedded picture again.
+
+### Changes in other programs
+<!-- help:recovery.changes-in-other-programs -->
+
+A change that a tool makes in Kodi, JRiver or a Plex playlist is one row in Activity, under
+**Tools** or **Plex**. So is each use of **Give back lost approvals**. Your music files stay as
+they are:
+
+| Row | Undo |
+|---|---|
+| *Kodi · Clean library*, *Kodi · Cached pictures* | None. The row says **No Undo**. |
+| *JRiver · Repaired 3 playlists*, *Plex · Repaired 3 playlists* | Each playlist gets its former places back. |
+| *Plex playlists · Road Songs*, *Removed 3 repeats from Road Songs* | The playlist is as it was. A new one is removed. |
+| *Gave back 12 approvals* | They are marked as used again. |
+
+- It is the same Undo as in the tool, with the same confirmation.
+- What changed in Plex or JRiver since stays as it is, and the row or the message says so.
+- **The Undo isn't finished** means that a part is still to do. Choose **Undo…** again.
+- Repeats that you removed twice from one playlist go back one at a time, the newest first.
+- A request to read folders again, such as **Refresh after writes**, changes nothing and has no row.
 
 ## All journal entries
 <!-- help:recovery.all-journal-entries -->
@@ -528,10 +566,32 @@ a write when the bytes prove what happened, and leaves it **Recovery required** 
   Apply and Rename look again for about five seconds. If the name is still listed but the file
   can no longer be opened, the delete is under way: the write is recorded as done, with a note.
   Only a file that is still there and opens counts as not removed.
+- **Conversions and leveling whose drive went away** (0.9.9). Connect the drive and start BeatNeat
+  again. It finishes the song or puts the original back. Until then the row in Activity names the
+  original in the recovery folder. Another file at the song's place stays. Move it away, and Undo or
+  the next start goes on. If the recovery folder is missing, the row names it.
+- **A converted song that you changed since** (0.9.9), its tags for example, stays when you ask for
+  Undo. The row names the original in the recovery folder.
+  - If you deleted the converted song, Undo puts the original back.
+  - If the converted song has another name now, Undo changes nothing and says where it is. The row
+    names the copy of the original as well.
+  - If it has another name now and you changed it as well, BeatNeat can't tell it from another song.
+    Undo puts the original back, and both files stay.
+  - If the conversion kept the original and you deleted that original since, Undo changes nothing.
+    The converted song is the last one you have. The row names the copy in the recovery folder.
 - **Batches that stopped** (0.8.65). A batch waits only while one of its files still needs
   recovery. Once every file is settled, the next start closes the batch, and so does
   **Reconcile inventory**; select the batch together with its files to close all of them in one
   go. The closed batch says how many files were written, put back and not started.
+- **Songs moved, but their playlist wasn't updated** (0.9.9). BeatNeat changes a playlist's lines
+  with the last song of a batch. If BeatNeat closed before that, the next start puts the songs back
+  to their old names, so the playlist works again.
+  - If a song can't go back, or you changed the playlist's lines since, nothing is moved. The entry
+    stays in **Needs you** and names the playlist.
+  - If Plex or Navidrome is connected, the entry stays too, and you undo the batch yourself while
+    that server is running. The songs then keep their plays, ratings and playlist places there.
+  - Choose **Undo everything this batch wrote…** on its row in Activity, or correct the playlist
+    yourself. The entry closes once no line names an old place.
 - **Undo everything this batch wrote** (0.8.65). The row of a Bulk Apply that stopped and kept
   the files it wrote offers **Undo everything this batch wrote…**. While it checks the files, the
   status line counts them. If some files had a repair before the Bulk Apply wrote their tags, you

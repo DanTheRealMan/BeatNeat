@@ -562,74 +562,54 @@ def test_adding_a_row_to_a_long_activity_list_does_not_measure_every_row_again(
     qtbot.waitUntil(lambda: row.height() == folded, timeout=5_000)
 
 
-# --- T-10: Tools builds its groups one per turn -------------------------------------------------
+# --- T-10: Tools builds its groups after its first frame ----------------------------------------
 
 
-def test_tools_opens_with_its_notes_and_builds_its_groups_and_steps_later(
+def test_tools_opens_first_and_builds_its_groups_and_steps_later(
     qtbot: Any, session_factory: SessionFactory
 ) -> None:
-    from PySide6.QtWidgets import QLabel, QToolButton
-
     from beatneat.ui.tool_catalog import TOOL_GROUPS, TOOLS_BY_KEY
 
     tools = _tools(qtbot, session_factory)
     built: list[object] = []
     tools.widgets_built.connect(built.append)
     try:
-        # Nothing but the page's frame at first: no group, no five-step page. The Plex setup
-        # note sits above the folded catalog, so it shows while the catalog is closed.
-        assert tools._groups_to_build and not tools.run_page_built
-        assert tools.plex_note.isVisibleTo(tools)
-        assert not tools.list_widget.isVisibleTo(tools)
+        # Nothing but the page's frame at first: no group, no five-step page.
+        page = tools.list_page
+        assert page.waiting_groups == len(TOOL_GROUPS) and not tools.run_page_built
+        assert page.checkup_panel.isVisibleTo(tools)
         tools.show()
         QApplication.processEvents()
         assert not built
-        # The notes get their text after the first frame; the groups wait for the catalog.
-        qtbot.waitUntil(
-            lambda: any(
-                "once Plex is set up" in label.text()
-                for label in tools.plex_note.findChildren(QLabel)
-            ),
-            timeout=5_000,
-        )
-        QApplication.processEvents()
-        assert not built and len(tools._groups_to_build) == len(TOOL_GROUPS)
-        catalog = tools.findChild(QToolButton, "toolsCatalogToggle")
-        assert catalog is not None
-        catalog.click()
-        qtbot.waitUntil(lambda: not tools._groups_to_build, timeout=5_000)
-        assert len(built) == len(TOOL_GROUPS)
+        # The groups' headings follow the first frame (with the Plex group's note); a group's
+        # rows are built when it unfolds.
+        qtbot.waitUntil(lambda: not page.waiting_groups, timeout=5_000)
+        assert built == [*tools.groups.values(), page.plex_note] and not page._rows
+        tools.refresh_states()
+        qtbot.waitUntil(lambda: tools.groups["plex"].open, timeout=5_000)
+        assert built[-1] is tools.groups["plex"].body
+        assert page._rows and "artist_names" not in page._rows
         assert set(tools.rows) == set(TOOLS_BY_KEY)
+        assert len(built) == 2 * len(TOOL_GROUPS) + 1
         assert tools.groups["plex"].isVisibleTo(tools)
         assert tools.rows["plex_sidecars"].isVisibleTo(tools)
         assert all(
             not row.isVisibleTo(tools) for row in tools.rows.values() if row.entry.requires_plex
         )
-        order = [
-            tools.list_widget.layout().itemAt(index).widget()
-            for index in range(tools.list_widget.layout().count())
-        ]
-        assert tools.plex_note not in order and tools.duplicates_note not in order
-        assert [frame for frame in order if frame in tools.groups.values()] == [
-            tools.groups[group.key] for group in TOOL_GROUPS
-        ]
-        # The check-up leads; the Duplicates link and the Plex setup note follow, then the
-        # catalog's toggle and its list.
-        hub_layout = tools.list_widget.parentWidget().layout()
-        positions = [
-            hub_layout.indexOf(widget)
+        # The check-up leads, the filters and the groups follow.
+        QApplication.processEvents()
+        tops = [
+            widget.mapTo(page, widget.rect().topLeft()).y()
             for widget in (
-                tools._checkup,
-                tools.duplicates_note,
-                tools.plex_note,
-                catalog,
-                tools.list_widget,
+                page.checkup_panel,
+                page.chips,
+                *(tools.groups[group.key] for group in TOOL_GROUPS),
             )
         ]
-        assert -1 not in positions and positions == sorted(positions), positions
+        assert tops == sorted(set(tops)), tops
         # The five-step page is built when asked for, and handed to the window.
-        page = tools.run_page
-        assert tools.run_page_built and built[-1] is page
+        run_page = tools.run_page
+        assert tools.run_page_built and built[-1] is run_page
     finally:
         tools.shutdown()
 
@@ -642,23 +622,26 @@ def test_asking_for_the_rows_builds_every_group_at_once(
     tools = _tools(qtbot, session_factory)
     try:
         assert set(tools.rows) == set(TOOLS_BY_KEY)
-        assert not tools._groups_to_build
+        assert not tools.list_page.waiting_groups
         assert tools.rows["artist_names"].open_button.objectName() == "toolOpen_artist_names"
     finally:
         tools.shutdown()
 
 
-def test_finder_can_reach_any_tool_before_the_catalog_loads(
+def test_the_search_reaches_any_tool_before_the_groups_are_built(
     qtbot: Any, session_factory: SessionFactory
 ) -> None:
     tools = _tools(qtbot, session_factory)
     tools.show()
     try:
-        assert tools._groups_to_build
+        assert tools.list_page.waiting_groups
         tools._finder.setText("Loudness tags")
-        assert not tools._groups_to_build
-        assert tools.rows["audio_leveling"].isVisibleTo(tools)
-        assert not tools.rows["release_ids"].isVisibleTo(tools)
+        assert tools.list_page.waiting_groups
+        results = tools.list_page.results
+        assert results.isVisibleTo(tools)
+        # The phrase opens the tool with its choice made; the tool itself follows.
+        assert [match.action for match in results.matches] == ["audio_leveling_tags", ""]
+        assert {match.key for match in results.matches} == {"audio_leveling"}
     finally:
         tools.shutdown()
 

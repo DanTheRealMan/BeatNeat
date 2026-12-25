@@ -40,14 +40,14 @@ def test_leveling_search_shortcut(
                 lambda *, method=None: opened.append(method),
             )
             tools._finder.setText(query)
-            row = tools.rows["audio_leveling"]
-            assert row.isVisibleTo(tools)
-            row.open_button.setText("An unrelated caption")
-            row.open_button.click()
+            results = tools.list_page.results
+            assert results.isVisibleTo(tools)
+            assert results.matches[0].action == "audio_leveling_tags"
+            results.rows[0].click()
             assert opened == ["tags"]
-            tools._finder.clear()
+            assert not tools._finder.text()
             monkeypatch.setattr(tools, "open_tool", opened.append)
-            row.open_button.click()
+            tools.rows["audio_leveling"].open_button.click()
             assert opened == ["tags", "audio_leveling"]
         finally:
             window.close()

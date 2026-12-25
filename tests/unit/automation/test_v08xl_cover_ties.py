@@ -531,7 +531,7 @@ def test_the_setting_lives_everywhere_and_v72_profiles_predate_it(tmp_path: Path
     assert UserSettings().mixed_covers_ties == "ask"
     with pytest.raises(ValueError):
         UserSettings.model_validate({"mixed_covers_ties": "pick"})
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert set(V08XL_PROFILE_FIELDS) == {"mixed_covers_ties"}
     assert "mixed_covers_ties" in SETTING_DETAILS
     (reference,) = [row for row in SETTINGS_REFERENCE if row.field == "mixed_covers_ties"]
@@ -588,6 +588,7 @@ def test_the_setting_lives_everywhere_and_v72_profiles_predate_it(tmp_path: Path
         | _settings_profile.V0950_PROFILE_FIELDS
         | _settings_profile.V0960_PROFILE_FIELDS
         | _settings_profile.V0980_PROFILE_FIELDS
+        | _settings_profile.V0990_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["settings"]["duplicate_copies_analysis_workers"] = 3

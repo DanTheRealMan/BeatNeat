@@ -240,7 +240,7 @@ def test_profiles_carry_the_portable_fields_and_keep_the_local_ones(tmp_path: Pa
         target,
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _CHANGED} == _CHANGED
     assert not set(_LOCAL) & set(document["settings"])
     assert set(_LOCAL) <= set(document["preserved_on_import"])
@@ -286,6 +286,7 @@ def test_profiles_carry_the_portable_fields_and_keep_the_local_ones(tmp_path: Pa
         | _settings_profile.V0950_PROFILE_FIELDS
         | _settings_profile.V0960_PROFILE_FIELDS
         | _settings_profile.V0980_PROFILE_FIELDS
+        | _settings_profile.V0990_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["settings"]["duplicate_copies_analysis_workers"] = 3

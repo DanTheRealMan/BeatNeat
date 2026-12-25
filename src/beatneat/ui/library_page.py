@@ -22,9 +22,10 @@ from collections.abc import Callable, Collection, Sequence
 from contextlib import suppress
 from contextvars import copy_context
 from dataclasses import dataclass, replace
+from functools import partial
 from html import escape
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 import shiboken6
 from PySide6.QtCore import (
@@ -68,6 +69,7 @@ from beatneat.application.mka_names import (
     library_note,
     noted_names,
 )
+from beatneat.application.review_queue_rows import MAX_ROWS, review_shows_any
 from beatneat.application.worker_reads import inventory_rows_estimate, read_in_worker
 from beatneat.audio.formats import SUPPORTED_MEDIA_LABEL
 from beatneat.automation.duplicate_plex_refresh import library_plex_source
@@ -386,6 +388,10 @@ type _CustomDetailsKey = tuple[int, str, int, int, int, int]
 class _CustomDetailsRead:
     key: _CustomDetailsKey
     text: str = ""
+
+
+# How often Review's rows of tracks it does not list are read again before it says so.
+_REVIEW_READS: Final = 2
 
 
 class LibraryPage(WindowController):
@@ -959,8 +965,8 @@ class LibraryPage(WindowController):
             self._window.navigation_controller.setup_open_settings("plex_enabled")
             return
         if paths:
-            self._window.plex_sync_controller.start_plex_sync_worker(
-                "preview", tuple(path.absolute() for path in paths)
+            self._window.plex_sync_controller.open_sync_page(
+                "tracks", tuple(path.absolute() for path in paths)
             )
 
     def _albums_play(self, path: Path) -> None:
@@ -2147,8 +2153,11 @@ class LibraryPage(WindowController):
             self._window.library_actions_controller.selected_inventory_paths()
         )
 
-    def show_paths_in_review(self, selected: tuple[Path, ...]) -> None:
-        """Open Review with these tracks' proposals selected (the Library, an album)."""
+    def show_paths_in_review(
+        self, selected: tuple[Path, ...], *, proposals_wait: bool = False
+    ) -> None:
+        """Open Review with these tracks' proposals selected (the Library, an album, a tool).
+        ``proposals_wait``: the caller knows that each of them has one."""
 
         paths = tuple(Path(path).absolute() for path in selected)
         if not paths:
@@ -2158,16 +2167,51 @@ class LibraryPage(WindowController):
             self._window.review_workspace.filter_chips.set_current("all")
             self._window.review_queue_controller.show_review_filter_change()
         self._window.navigation.setCurrentRow(Workspace.REVIEW)
-        # 0.8.33: matched with the loaded rows' index, not a ``Path`` made per queue row.
-        wanted = self._window.review_queue_controller.review_paths_in_queue(paths)
-        if not wanted or not self._window.review_queue_controller.select_review_paths(wanted):
-            missing = len(paths) - len(wanted)
-            self._window.review_page.review_action_status.setText(
-                words.LIBRARY_REVIEW_NONE()
-                if not wanted
-                else words.LIBRARY_REVIEW_MISSING(n=missing)
-            )
+        self._select_in_review(paths, proposals_wait, reads=_REVIEW_READS)
         self._window.review_page.review_table.setFocus()
+
+    def _select_in_review(self, paths: tuple[Path, ...], proposals_wait: bool, reads: int) -> None:
+        """Select the rows of ``paths``. 0.9.9: the rows shown can be older than the proposals
+        (another program made them, or a check on the background server): these tracks are read
+        again first, at most ``reads`` times."""
+
+        queue, status = (
+            self._window.review_queue_controller,
+            self._window.review_page.review_action_status,
+        )
+        if reads < _REVIEW_READS:
+            status.clear()  # it said that they were being read
+        # 0.8.33: matched with the loaded rows' index, not a ``Path`` made per queue row.
+        wanted = queue.review_paths_in_queue(paths)
+        if wanted:
+            queue.select_review_paths(wanted)
+        missing = len(paths) - len(wanted)
+        if not missing:
+            return
+        found = frozenset(wanted)
+        absent = tuple(path for path in paths if path not in found)
+        if reads and (proposals_wait or self._waits_in_review(absent)):
+            status.setText(words.HANDOFF_READING())
+            queue.reload_review_queue(
+                # The first read of the queue still runs: it brings these rows too.
+                after_write=bool(self._window._review_items),
+                changed_paths=absent,
+                follow_saved_covers=False,
+                then=partial(self._select_in_review, paths, proposals_wait, reads - 1),
+            )
+            return
+        status.setText(
+            words.LIBRARY_REVIEW_MISSING(n=missing) if wanted else words.LIBRARY_REVIEW_NONE()
+        )
+
+    def _waits_in_review(self, paths: tuple[Path, ...]) -> bool:
+        """Whether Review would show a proposal of one of these tracks, as stored now. A whole
+        library is not asked about."""
+
+        if len(paths) > MAX_ROWS:
+            return False
+        with self._window._session_factory() as session:
+            return review_shows_any(session, paths)
 
     @Slot()
     def refresh_library_roots(self, *_args: object) -> None:

@@ -454,6 +454,7 @@ def _write_cover(
     receipts: list[dict[str, Any]] = []
     failed: list[str] = []
     reason: str | None = None
+    in_doubt = False  # 0.9.9: the reason then stays the one that names the changed file
     for paths in groups.values():
         plan = _cover_plan(service, cover, paths, data, mime, settings)
         try:
@@ -465,11 +466,14 @@ def _write_cover(
             )
         except (ArtworkMutationError, OSError, ValueError) as exc:
             failed.extend(str(path) for path in paths)
-            reason = str(exc)
+            reason = reason if in_doubt else str(exc)
+            in_doubt = in_doubt or bool(getattr(exc, "recovery_paths", ()))
             continue
         receipts.extend(item for item in written.get("receipts", []) if isinstance(item, dict))
         if written.get("failed_paths"):
             failed.extend(str(path) for path in written["failed_paths"])
+            if written.get("recovery_paths") and not in_doubt:
+                reason, in_doubt = None, True
             reason = reason or str(written.get("partial_failure") or "")
     if not receipts:
         raise ValueError(reason or "The cover could not be written.")

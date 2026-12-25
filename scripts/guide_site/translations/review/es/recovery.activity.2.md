@@ -26,19 +26,21 @@ las filas, abre el registro de cada fila al abrirla.
 - BeatNeat recuerda esta elección como parte del estado de la interfaz, igual que el
   ancho de las columnas. No es un ajuste y los perfiles de ajustes no la incluyen.
 
-Al abrir una ejecución de Normalización del volumen o Conversión de formato, verás sus
+Al abrir una ejecución de Nivelar el volumen o Conversión de formato, verás sus
 archivos. Cada archivo cuyos cambios aún pueda deshacer la herramienta tiene su propio
-botón ámbar **Deshacer en esta pista…** (normalización) o **Deshacer en este archivo…**
+botón ámbar **Deshacer en esta pista…** (nivelación) o **Deshacer en este archivo…**
 (conversión).
 
 - El botón usa la misma opción de deshacer para ese archivo que ofrece la herramienta
   en Herramientas y pide la misma confirmación, una sola vez.
 - El archivo modificado pasa a la zona de recuperación gestionada y el original vuelve
   a su sitio.
-- Aquí no puedes deshacer los cambios de un archivo cuyo procesamiento se detuvo ni
+- Aquí no puedes deshacer los cambios de un archivo cuyo procesamiento falló ni
   los de un álbum que la aplicación dejó a medias. BeatNeat resuelve el caso del álbum
   en el siguiente arranque. Si un archivo ha cambiado desde entonces, BeatNeat rechaza
   la operación y te explica por qué.
+- Si un archivo se quedó a medias (0.9.9), se indica dónde está su original, con la ruta
+  completa. Al deshacer, el original vuelve a su sitio.
 
 **El recorte de varias canciones** ([Recortar el inicio y el final de las canciones](tools.md#trim-song-starts-and-ends))
 ocupa una fila, por ejemplo *Se recortaron 250 canciones*.

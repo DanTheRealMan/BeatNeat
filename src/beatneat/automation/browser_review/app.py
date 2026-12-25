@@ -149,8 +149,8 @@ CREDENTIAL_SECONDS: Final = 2.0
 # The native broker's refusal after the configured API token changed while the server runs: it
 # still holds the token it started with, so new launches wait for a restart.
 TOKEN_CHANGED_MESSAGE: Final = (
-    "The API token changed while the automation server runs, so every browser session ended. "
-    "Restart the automation server to use the new token, then open Review in a browser again."
+    "The API token changed while the background server runs, so every browser session ended. "
+    "Restart the background server to use the new token, then open Review in a browser again."
 )
 JOB_ACTIONS: Final = ("pause", "continue", "cancel")
 # The browser's earlier word for its stop that keeps progress, accepted as Pause (deprecated).
@@ -388,7 +388,7 @@ class BrowserReviewRuntime:
         writer = self._apply_writer()
         revision = session.authorization
         if writer is None or revision is None or verification == "disabled":
-            raise ApplyRefused("Apply files in the desktop until the automation server can write.")
+            raise ApplyRefused("Apply files in the desktop until the background server can write.")
         return settings, ApplyAuthority(
             writer,
             revision,

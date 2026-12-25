@@ -41,10 +41,15 @@ always know what the app found, what it proposes, and which control will change 
 
 Three consequences drive every decision below:
 
-1. **Amber means "this changes files" and nothing else.** Write buttons, Undo, the apply bar and
-   write summaries are amber; warnings, charts, highlights and states never are. A screen with no
+1. **Amber means "this changes something outside BeatNeat's own records" and nothing else.** That
+   is a music file, Plex or another media server. Write buttons, Undo, the apply bar and write
+   summaries are amber; warnings, charts, highlights and states never are. A screen with no
    amber on it cannot change anything on disk. This makes the safety contract in
    [`docs/data-safety.md`](../data-safety.md) visible without a permanent banner.
+   Reading, and changes to BeatNeat's own records (a saved choice, a decision), are **indigo**.
+   A change that cannot be undone, or that removes something, is red.
+   The redesigned tool pages follow this from 0.9.9 on. A tool that still has the older page
+   draws a change to Plex in indigo until it moves.
 2. **Guided by default, depth on demand.** Each screen's default view covers the essential job.
    Evidence, advanced settings, tools and journal detail are one consistent click away, with
    sticky "always show" preferences.
@@ -69,8 +74,8 @@ meaning:
 | Hue | Tokens | Means | Never |
 |---|---|---|---|
 | Neutral | `bg`, `sunk`, `surface`, `raised`, `raised-2`, `line`, `line-strong`, `text`, `text-2`, `muted` | Everything at rest: rows, panels, facts, read-only states. | — |
-| Indigo | `accent`, `accent-hover`, `accent-soft`, `on-accent`, `focus` | The next action, the current place, the selection, keyboard focus, a decision waiting for you. | A write. |
-| Amber | `write`, `write-hover`, `on-write`, `write-text`, `write-soft` | A control or summary that changes files. | Warnings, charts, states, decoration. |
+| Indigo | `accent`, `accent-hover`, `accent-soft`, `on-accent`, `focus` | The next action, the current place, the selection, keyboard focus, a decision waiting for you, a change to BeatNeat's own records. | A change to files, Plex or a server. |
+| Amber | `write`, `write-hover`, `on-write`, `write-text`, `write-soft` | A control or summary that changes something outside BeatNeat: music files, Plex, another server. | Warnings, charts, states, decoration. |
 | Green | `ok`, `ok-soft` | Written and verified; good health. | A plain fact such as "Read". |
 | Red | `danger`, `danger-soft` | Stopped (Blocked, Failed), errors, refusals and moves to the Recycle Bin. | Emphasis. |
 
@@ -108,7 +113,7 @@ underscores in Qt keys, and a few keep older names (`raised-2` is `raised2`, `on
 | `line-strong` | `line_strong` | `#6A7691` | `#7A8396` | Control boundaries: inputs, secondary buttons, checkboxes, combo boxes (at least 3:1). |
 | `text` | `text` | `#E8ECF4` | `#171A22` | Primary text on every surface (at least 12:1). |
 | `text-2` | `text2` | `#A5AFC2` | `#4C5567` | Secondary text, control labels and neutral badge words (at least 6.3:1). |
-| `muted` | `muted` | `#8C97AC` | `#5F697C` | Captions, column headers, helper lines and absent values (at least 4.6:1). |
+| `muted` | `muted` | `#8C97AC` | `#5F697C` | Captions, column headers, helper lines and absent values (at least 4.6:1). The edge of the boxes in tables and lists (at least 3:1 in every row). |
 | `accent` | `accent` | `#7C8CF8` | `#4555D8` | The next action: primary buttons, the current place, selection, links (at least 4.9:1). |
 | `accent-hover` | `accent2` | `#9AA6FF` | `#3644C4` | Hover and pressed fill of a primary button. |
 | `on-accent` | `accent_ink` | `#080A10` | `#FFFFFF` | Label and icon on an accent fill (at least 5.9:1). |
@@ -158,7 +163,7 @@ Windows**. Follow Windows uses Midnight while Windows uses dark mode and Dayligh
 It is the default on a new installation. An existing installation keeps its saved theme.
 
 Before building the window and at each theme change, `ui/appearance.py` requests the matching
-Qt colour scheme for native controls such as the checkboxes in tables. Follow Windows releases
+Qt colour scheme for the controls Windows draws. Follow Windows releases
 the override and reads Windows' app preference (`AppsUseLightTheme`) independently of that request.
 It switches live on `colorSchemeChanged`. An unknown scheme shows Midnight.
 
@@ -523,7 +528,7 @@ look-alikes, a tool's results (and the tools' full windows) and Activity rows th
   a section title is drawn by some styles and not others): Play and show; Identify and research;
   Review and tags; Covers; Files; Plex; Audio checks; Undo. A list shows only the groups it has.
 - **Selection actions only.** The menu holds the actions on the selected tracks; the
-  library-wide tools (Release IDs, Credits, Artist name spellings, Comment frames, the Plex tools,
+  library-wide tools (Release IDs, Credits, Artist name spellings, Copied comments, the Plex tools,
   Folder posters, Open Duplicates, Convert WAV and SHN, Plex setup), Review's rechecks
   of the whole queue and the Undo of the last change of any file stay in **More**. A tool opened
   on the selection stays and says so ("Folder posters for this album…").
@@ -540,15 +545,15 @@ look-alikes, a tool's results (and the tools' full windows) and Activity rows th
   one track for this.").
 - **Review in a read-only window** keeps Approve, Keep as is and
   Apply enabled (a click after the other process stopped takes the lease, as any change does) but
-  says what they will do: their tooltips and the apply bar's detail ("Read-only: the automation
+  says what they will do: their tooltips and the apply bar's detail ("Read-only: the background
   server is writing. Take over writing to approve here, or approve through the server.") and the
-  guidance line ("Read-only: the automation server is writing. Decisions are refused here."). While
-  the window is connected to the automation server, the server records the decisions: the buttons
-  keep their own tooltips and the guidance ends with "The automation server records your
+  guidance line ("Read-only: the background server is writing. Decisions are refused here."). While
+  the window is connected to the background server, the server records the decisions: the buttons
+  keep their own tooltips and the guidance ends with "The background server records your
   decision."; with several songs selected, both say that it records them one song at a time. A
   click is refused before anything starts and says so, never only in a tooltip: the window's
   status line and the write-refused banner carry the whole sentence ("Not approved · read-only:
-  the automation server is writing. Take over writing to approve here, or approve through the
+  the background server is writing. Take over writing to approve here, or approve through the
   server."); Review's own status line, where space is short, carries its first sentence and the
   whole as its tooltip. A write job the lease refuses after it started says "Apply stopped",
   never "not applied" (a file may have been written before its record was refused).
@@ -798,15 +803,15 @@ details and every other action are one click away.
     integrity checks;
   - Plex: Sync with Plex, Sync Plex folder, Plex setup (only while setup is due), Plex artist
     items…, Duplicate albums in Plex…, Folder posters…;
-  - Tags and names: Artist name spellings…, Release IDs…, Credits…, Comment frames…, Duplicate
+  - Tags and names: Artist name spellings…, Release IDs…, Credits…, Copied comments…, Duplicate
     copies tool…;
   - Library: Export….
-  Each entry calls Tools' action for that tool: the five-step tools (Artist names, Release IDs,
-  Credits, Comment frames, Plex artist items, Duplicate albums) open
+  Each entry calls Tools' action for that tool: the tools of the shared page (Artist names, Release IDs,
+  Credits, Copied comments, Plex artist items, Duplicate albums) open
   their page in Tools
   (`MainWindow._open_tool`),
   the others the window or action Tools' Open calls; the duplicate tools stay under Duplicates ›
-  More, and Tools links there (`toolsDuplicatesNote`, **Open Duplicates**).
+  More, and Tools' own **Duplicates** row (`toolOpen_duplicates`) opens that workspace.
 - **The table:** Title, Artist, Album, Year, Length, Format, State, Folder. Rows are neutral; the
   State column carries the badge (section 3; a running stage shows its words, "Fingerprinting…",
   in a neutral pill). Folder is relative to its library folder (the folder's name for a file at
@@ -1247,17 +1252,56 @@ the place to see and undo what happened (`activityPage`).
 
 ### 9.5a Tools
 
-Tools is built from `ui/tools_workspace.py`, `ui/tool_run.py`, `ui/tool_catalog.py` and
-`application/tool_states.py` (`toolsPage`).
+Tools is built from `ui/tools_workspace.py`, `ui/tools_list_page.py`, `ui/tools_list.py`,
+`ui/tools_checkup.py`, `ui/tool_run.py`, `ui/tool_catalog.py` and `application/tool_states.py`
+(`toolsPage`).
 
-- **The list** (`toolsList`): the title, one line ("Maintenance for your files and Plex. Every tool
-  audits first (read-only), then previews, applies and can undo."), then the groups as panels
-  (`toolsGroup_plex`, `toolsGroup_tags`, `toolsGroup_audio`): the heading and its note, then one row
-  per tool (`toolRow_<key>`): its name (`body-strong`), what it does (`caption`), its state as a
-  `StateBadge` with the tool's own words (the vocabulary's tone, emphasis and glyph: Never run is
-  Not started, N to fix is Ready, OK is Applied, damage is Blocked, a failed sync Failed) and
-  **Open** (`toolOpen_<key>`). The Plex group shows once Plex is set up; until then a note offers
-  **Set up Plex**.
+- **The list** (`toolsListPage`, 0.9.9): one list, what needs the person first. From the top:
+  - the title and the search (`toolsFinder`) with its keys beside it (`Ctrl+K`);
+  - while a tool runs, a line in the accent colour (`toolsRunning`): its name, how far it is, **Show
+    …** and, when another tool waits for it, **Don't wait**;
+  - the check-up's panel (`toolsCheckupHeader`): when it ran, what it found, **Check again** and the
+    page's primary button **Review N findings**. An empty library gets **Add a music folder** here;
+  - the filters with their numbers (All, Needs attention, Never run, Reads only, Recently used) and
+    **Collapse all groups**;
+  - the groups (`toolsGroup_plex`, `toolsGroup_servers`, `toolsGroup_tags`, `toolsGroup_audio`).
+- **A group** is one panel. Its heading (`toolsGroupHeader`) is a button that folds it: a painted
+  triangle, the name (`heading`), a note with the number of tools and one badge that sums up its
+  tools. The first group with something to do is open; what the person folds stays folded.
+- **A row** (`toolOpen_<key>`) is a button, 44 px or higher, with a line between rows:
+  - the name (`body-strong`) and what the tool does (`caption`, `muted`);
+  - what it changes, as on its page: *Reads only* outlined, *Changes …* in `write-text` on
+    `write-soft`;
+  - its badge. What needs the person, what is well and what is damaged are a `StateBadge`. The last
+    run is grey and solid (`toolFactBadge`); an old result and "Select tracks first" are grey and
+    outlined. A tool without a saved result has no badge.
+  - *OK* is only for a check that read everything. Files that were not read ("2 not checked") or
+    never checked ("2 never checked") take it away, and so does a saved result without a scope
+    ("Check again").
+  - A group's badge is green only when each of its tools that checks the whole library is clear.
+    Before that it is a grey `toolFactBadge` ("3 of 5 tools up to date") that names the others in
+    its tooltip.
+  - The badges never shrink: where the words get less than 34 letters, the badges go under them
+    (`WordsFirstLayout`).
+- **The search** replaces the list with its results: the name, what the tool does or the word that
+  matched, and the chosen row in `accent-bg`. No match offers the closest tools and Help; Enter
+  opens the closest one when there is only one. A screen reader hears the number of tools found.
+- **Plex not set up**: the Plex group shows a note with **Set up Plex** above the tools that work
+  without it, and its heading says how many need Plex.
+- **Library check-up** (`toolsCheckup`, 0.9.9) is a page of its own with **Back to Tools**:
+  - the title, when it was checked and what that read; **Check again** is primary, **Deep check…**
+    asks first (`deepCheckDialog`), with what it would read, where it runs and how long that takes.
+    **Start** waits until that is counted;
+  - **Needs you**: one table (`toolsFindingList`), the largest number first. The number is in the
+    display font (`heading`), then what it counts and its tool, when it was checked, and **Review
+    N**. An old result has an outlined **out of date** badge and **Check this again**, or **Open**
+    where opening the tool starts no check. Eight rows show; **Show N more** adds the rest. Damaged
+    files are always among the eight;
+  - tracks without a cover in a panel of their own, then the quiet lines **All clear**, **Out of
+    date** and **Not checked here**, then the deep check with its weekly time;
+  - nothing to do: a green line, only when nothing is out of date, unread or without a cover. Failed
+    reads are red and keep the last list with its time.
+  - In a narrow window or with Large text the time moves under the words.
 - **The five steps** (`toolRunPage`), one reusable page each converted tool fills in through a
   `ToolAdapter`: **Back to Tools**, the title, the description (at most 640 px wide), **More about
   this tool** (its Help topic) and, for a tool that still has a window, **Open the full tool**; the
@@ -1279,32 +1323,103 @@ Tools is built from `ui/tools_workspace.py`, `ui/tool_run.py`, `ui/tool_catalog.
   the results. The selected row's full detail sits beside the table in a horizontal splitter.
   The **Results** tab (`toolRunLowerTabs`) sits below the table. Artist names, Release IDs
   and Credits carry every option of their retired windows this way.
-- 0.8.37: Comment frames, Plex artist items and the duplicate copies
+- 0.8.37: Copied comments (Comment frames until 0.9.8), Plex artist items and the duplicate copies
   tool and Duplicate albums too. The More menu may hold a tool's second kind of change, drawn in
   `write-text` after a line (Merge duplicate items…, Repair playlists…, Repair Various Artists
   splits): it plans, asks the one structured
   confirmation, then writes. A tool that moves files to the Recycle Bin has the red `remove`
   button in Apply's place (**Remove copies…**) and **Restore…** for Undo. A tool opened from
   another workspace says where Back goes (**Back to Duplicates**, **Back to Library**).
-- Converted: Artist names, Release IDs, Credits, Comment frames, Plex artist items, Duplicate
-  albums, Files named as another format. Read cover facts, Integrity audit and Full decode check
-  use a three-step read page. Audio repairs and Plex playlists use five steps through Undo
-  when a receipt supports it. Sync to Plex uses five steps ending in verified readback.
-- **Read cover facts** (`ui/cover_facts_dialog.py`, `coverFactsDialog`; Tags and names and the
-  Albums view's offer) uses the shared Tools page with Scope, Read covers and Review results. The title
-  (`heading`), what is read (body), the coverage line (`coverFactsCoverageLabel`, `bodyStrong`:
-  "Covers read for N of M tracks · last read today 22:10", local time), a progress bar
-  (`coverFactsProgressBar`) and status line (`coverFactsStatusLabel`, `caption`) while it reads, and
-  the buttons **Read cover facts** / **Read the remaining N** (`coverFactsStartButton`,
-  `primary`), **Pause** / **Continue** (`coverFactsPauseButton`) and **Cancel…**
-  (`coverFactsCancelButton`). Back returns to Tools or the workspace the read opened from.
+- Converted: Artist names, Release IDs, Credits, Copied comments, Plex artist items, Duplicate
+  albums, Files named as another format. Integrity audit uses a three-step read page. Read cover
+  facts and Full decode check stand on the redesigned page (0.9.9). Audio repairs and Plex
+  playlists use five steps through Undo when a receipt supports it. Sync to Plex uses five steps
+  ending in verified readback.
+- **Read cover facts** (`ui/cover_facts_dialog.CoverFactsPage`; Tags and names and the Albums
+  view's offer) stands on the redesigned page (`ToolShell`), with Scope, Check and Review.
+  - The coverage card: the percentage (`heading`), a thin bar, three numbers (with cover facts,
+    not read yet, changed since they were read), when a read last stored some (local time), what
+    is read, and a quiet link to the setting for scans.
+  - One button at a time: **Read N tracks** (`primary`), or **Pause**, **Continue** and
+    **Cancel…** in the running line.
+  - The result card: the finished read's sentence, then **Show N albums with a small cover** and
+    **Show N albums with mixed covers**.
+  - Back returns to Tools or the workspace the read opened from.
+
   Its badge in the list: Never run (Not started), N to read (Ready), OK · when (Applied).
+- **Full decode check** (`ui/decode_verify_dialog.DecodeVerifyPage`; Audio files and Home's
+  full-decode line) stands on the redesigned page, with Scope, Check and Review.
+  - Four cards for which files; only **Every file again** has a number, the one known beforehand.
+    A date or the files read at once stand under the cards for the choice that needs them.
+  - A chip for each verdict above the list, and the selected file in full beside it with **Play**
+    and **Show in Library**.
+  - One amber action, **Replace N from backup…**, for the selected damaged MP3 and FLAC files,
+    with its own preview and confirmation; **Undo N replacements…** then stands above it.
 - **Genres** (`ui/genres_page.py`, `genresToolPage`; Tags and names) uses the five-step indicator.
   The audit shows the reason and source filters, genre choices and backup space. Its table shows
   each track's current genres, proposed genres, source and evidence. Preview lists the count and
   backup requirements. **Apply…** and **Undo last batch…** use the write action style and each
   opens one confirmation. Pause, Continue and Cancel use the shared controls and show progress
   against the counted scope. **Back to Tools** leaves a running repair in the activity strip.
+
+#### The redesigned tool page (0.9.9)
+
+Every tool moves to one page, `ToolShell` in `ui/tool_shell.py`. A page has the older look or the
+new one, never a mix. From top to bottom:
+
+| Part | Class (file in `ui/`) | What it shows |
+|---|---|---|
+| Header | `ToolHeader`, `TouchChips` (`tool_header.py`) | Back, the name, chips that say what the tool touches, Help, one line on what it does. |
+| Steps | `StepRail` (`tool_steps.py`) | Scope · Check · Review · Apply · Done, a short fact under each. A tool that only reads ends at Review. |
+| Notice | `ReadOnlyNotice` (`tool_read_only.py`) | A window that only reads says so, with the button that asks to switch. |
+| Scope | `ScopeCards`, `CoverageLine` (`tool_scope.py`) | What to check and how much that is. No card is chosen for the person. |
+| Result | `OutcomeCard` (`tool_status_line.py`) | How the last step ended, in green, red or neutral, always with a mark and words. |
+| Summary | `CheckSummary` (`tool_status_line.py`) | What the last check found, when, and **Check** or **Check again**. |
+| Running step | `RunLine` (`tool_status_line.py`) | Progress, Pause, Continue, Cancel. Amber while the step changes something. |
+| Filters | `CountChips` (`tool_chips.py`) | One chip is chosen. Each has the number of results in it, for the whole result. |
+| Results | `ChangeCellDelegate` (`tool_changes.py`) | Now → After in one painted cell; **Needs your choice** and **Left out** with the reason. |
+| Detail pane | `WhyInspector` (`tool_inspector.py`) | Why this change, the values now and after, the file, Play and Show in Library. IDs stay folded. |
+| Bar | `ToolActionBar`, `DoneBar` (`tool_action_bar.py`) | What is chosen, why Apply waits, Apply, and Undo after a write. |
+
+Rules of the page:
+
+- **Apply is always in view.** While it is off, the reason stands beside it, not only in a tooltip.
+- Apply has no Preview button before it. It plans the ticked changes ("Planning 9 changes…", with
+  Cancel), then asks once. Cancel goes back to Review and keeps the ticks.
+- Leaving the tool while it plans gives the plan up. Its question never opens over another page.
+- After Apply or Undo only the files it touched are checked again. The rest of the list stays
+  ready, and the line under the heading says how many results changed since the check.
+- Results of another scope than the page shows are **Out of date**. Apply waits for a new check,
+  or for the scope that was checked.
+- A tick never moves to another change. A result that comes back different is not ticked.
+- A result that Apply left out, refused, failed or could not confirm comes back without its tick,
+  and says why. Only one that a cancelled Apply never reached keeps it.
+- The header promises only the Undo there is: for the listed changes, and with the chosen
+  **Backup strategy**. **Undo for some** stands there when only a part can be taken back.
+- A check that did not end says **Not finished**. It never says that nothing was found.
+- "Nothing found", a green step and a green card need an answer for every item of the scope. What
+  could not be checked, or can't be put right here, is counted and named instead.
+- The result card keeps room for its words. Its buttons wrap beside them.
+- The current cell has a thin frame along its own edge. Nothing else looks like a check box.
+- With the keyboard, the focus goes from Apply to Cancel, and back when nothing is written.
+- Tab goes down the page as it is read: header, scope, **Check**, chips and filter, results, Why,
+  **Apply**. Shift+Tab goes back the same way. A list is one stop, and so are the scope cards and
+  the chips: the arrow keys move inside them. Every stop has a name for a screen reader.
+- The page says where the Undo is: here and in Activity, or only here.
+- A tool that changes one item at a time has no **Tick all**.
+- The question's first column is named for what it lists: Track, Artist, Album or Playlist.
+- **Tick all** never ticks a result that waits for the person's decision. When a filter hides
+  ticked pictures that Apply includes, the bar and the question say how many.
+- Buttons name the result and the count: **Repair 9 files…**, not **Apply**.
+- One primary button in each step. Escape goes back only while nothing runs.
+- A tool that only reads has no Apply. Its bar holds **More**, when it offers something there.
+- The steps, filters, options, chips and bar wrap at large text sizes and in long languages. No
+  word is cut.
+- Under about 110 letters of width the detail pane stands below the results.
+- A result's state always has a word or a mark beside its color.
+- A screen reader hears a change as "Now X, after Y".
+
+Styles are in `ui/tool_page_styles.py`.
 
 ### 9.6 Settings
 
@@ -1559,6 +1674,7 @@ In order:
    Now (struck through) and After (`body-strong`); a rename is a File name row, a move a Location
    row. Like every table, each header sorts.
 5. The transaction steps, folded under **How this is done**, with how Undo restores the files.
+   **Can be undone** is a badge beside the chip; what has no Undo is said in view.
 6. The footer: what stays unchanged, the `Ctrl+Enter` key cap, **Cancel** and the one button whose
    words match the title (`write`, or `remove` for the Recycle Bin).
 

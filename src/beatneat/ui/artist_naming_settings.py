@@ -98,6 +98,14 @@ class ArtistNamingSettingsGroup(ScalarSettingsEditors):
             "switch",
             terms=("artists", "collaborations", "guests", "MusicBrainz", "Navidrome"),
         ),
+        ScalarSettingRow(
+            "song_artists_id3v24",
+            "Change older MP3 tags for the list",
+            "songArtistsId3v24CheckBox",
+            "",
+            "switch",
+            terms=("ID3v2.3", "ID3v2.4", "tag version", "car stereo", "artists"),
+        ),
         # 0.9.8: artist names in your own alphabet.
         ScalarSettingRow(
             "artist_names_alphabet",

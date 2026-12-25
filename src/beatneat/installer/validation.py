@@ -449,13 +449,13 @@ class Validator:
 
     def server(self) -> CheckResult:
         if not self.plan.server:
-            return CheckResult("server", "Automation server", "skip", "not checked")
+            return CheckResult("server", "Background server", "skip", "not checked")
         connection = read_connection(self.ctx)
         running = str(connection.get("url", "")) if connection else ""
         if running and (answer := health(running)) is not None:
             return CheckResult(
                 "server",
-                "Automation server",
+                "Background server",
                 "pass" if answer.get("application_version") == self.plan.version else "warn",
                 f"your server is running and answers /health "
                 f"(version {answer.get('application_version')}); not started again",
@@ -496,7 +496,7 @@ class Validator:
         if answer is None:
             return CheckResult(
                 "server",
-                "Automation server",
+                "Background server",
                 "fail",
                 f"it did not answer /health on port {port}"
                 + (f" (log: {log_path})" if log_path else ""),
@@ -506,20 +506,20 @@ class Validator:
         if reservations.pending():
             return CheckResult(
                 "server",
-                "Automation server",
+                "Background server",
                 "fail",
                 "A restart reservation remains after validation.",
-                "Finish restarting the automation server, then run setup again.",
+                "Finish restarting the background server, then run setup again.",
             )
         version = answer.get("application_version")
         if version != self.plan.version:
             return CheckResult(
-                "server", "Automation server", "fail", f"it reports version {version}", ""
+                "server", "Background server", "fail", f"it reports version {version}", ""
             )
         detail = f"started on port {port}, answered /health, " + (
             "stopped" if stopped else "had to be ended"
         )
-        return CheckResult("server", "Automation server", "pass", detail)
+        return CheckResult("server", "Background server", "pass", detail)
 
     def _stop_server(
         self, process: ProcessHandle, url: str, health_answer: dict[str, Any] | None
@@ -627,7 +627,7 @@ def run_validation(
         ("doctor", "Health check (doctor)", validator.doctor),
         ("database", "Database", validator.database),
         ("settings", "Settings", validator.settings),
-        ("server", "Automation server", validator.server),
+        ("server", "Background server", validator.server),
     ]
 
     def run_ordered() -> list[CheckResult]:

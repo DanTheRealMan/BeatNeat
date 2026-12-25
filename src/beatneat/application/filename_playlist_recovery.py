@@ -32,6 +32,7 @@ from beatneat.application.path_readiness import (
 from beatneat.application.playlist_file_transactions import (
     PlaylistSwap,
     discard_prepared_playlist_swaps,
+    discard_unrecorded_stages,
     playlist_backup,
     playlist_before_is_intact,
     playlist_stage,
@@ -45,6 +46,7 @@ from beatneat.application.playlist_file_transactions import (
     require_written_playlist,
     settle_review_playlist_swaps,
     undo_shared_playlist,
+    unrecorded_playlist_stages,
 )
 from beatneat.application.playlist_file_updates import (
     require_playlist_original,
@@ -277,12 +279,12 @@ def _recover_filename_playlists(
     prepared = store.playlist_checkpoint(operation_id, "PREPARED")
     ready = store.playlist_checkpoint(operation_id, "READY")
     if prepared is None:
-        if checkpoint.event_type != "INTENT_RECORDED" or _has_unproven_stages(plan, operation_id):
-            raise FilenameRenameError(
-                "Nothing proves where an unfinished playlist copy comes from."
-            )
-        _destination_evidence(plan, undo=not undo, left=_omitted_lyrics(store, checkpoint))
+        unproven = "Nothing proves where an unfinished playlist copy comes from."
+        if checkpoint.event_type != "INTENT_RECORDED":
+            raise FilenameRenameError(unproven)
         owner = checkpoint.parent_operation_id or operation_id
+        copies = _unrecorded_copies(plan, operation_id, _recovery_path(plan, owner), undo=undo)
+        _destination_evidence(plan, undo=not undo, left=_omitted_lyrics(store, checkpoint))
         for edit in plan.playlist_edits:
             if undo and edit.shared:
                 # 0.9.8: other albums' lines may have changed since; this Undo changed nothing.
@@ -293,6 +295,8 @@ def _recover_filename_playlists(
                 require_written_playlist(edit)
             else:
                 require_playlist_original(edit)
+        if not discard_unrecorded_stages(copies, operation_id):
+            raise FilenameRenameError(unproven)
         _record_outcome(checkpoint, store, recovery_required=False)
         return
     swaps = playlist_swaps_from_evidence(
@@ -318,13 +322,23 @@ def _recover_filename_playlists(
     discard_prepared_playlist_swaps(swaps, operation_id)
 
 
-def _has_unproven_stages(plan: FilenameRenamePlan, operation_id: str) -> bool:
-    for edit in plan.playlist_edits:
-        if any(
-            path_present(playlist_stage(edit, operation_id, name)) for name in ("next", "prior")
-        ):
-            return True
-    return False
+def _unrecorded_copies(
+    plan: FilenameRenamePlan, operation_id: str, recovery: Path, *, undo: bool
+) -> tuple[NfoFileSnapshot, ...]:
+    """0.9.9: the playlist copies this Rename (or its Undo) had prepared when the program ended
+    before it recorded them; no song had moved yet. All are proven before the first one goes.
+    Any other file at such a name raises and stays."""
+
+    changes: dict[Path, Path | None] = {
+        member.source.path: member.target_path for member in plan.members
+    }
+    return tuple(
+        copy
+        for edit in plan.playlist_edits
+        for copy in unrecorded_playlist_stages(
+            edit, operation_id, playlist_backup(recovery, edit), changes, undo=undo
+        )
+    )
 
 
 def _omitted_lyrics(

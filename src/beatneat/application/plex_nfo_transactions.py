@@ -75,6 +75,29 @@ def _collision_message(stage: Path) -> str:
     return f"A file already exists at {stage}. It was left in place. Check Activity."
 
 
+def _refusal(error: BaseException, target: Path) -> str | None:
+    """0.9.9: why the system refused a change, in words; None when a fresh preview helps.
+
+    A read-only file or folder gives the same plan at every preview, so "preview again" alone
+    would never end. The caller has settled the operation: nothing changed."""
+
+    cause: BaseException | None = error
+    while cause is not None and not isinstance(cause, OSError):
+        cause = cause.__cause__
+    if cause is None or isinstance(cause, FileExistsError | FileNotFoundError):
+        return None  # the files are other than they were previewed
+    where = cause.filename
+    folder = Path(os.fsdecode(where)).parent if isinstance(where, str | bytes) else target.parent
+    if isinstance(cause, PermissionError):
+        return (
+            f"{target.name} was not changed. BeatNeat can't write in {folder}: the file or the "
+            "folder is read-only, your account may not write there, or another program has the "
+            "file open."
+        )
+    reason = cause.strerror or type(cause).__name__
+    return f"{target.name} was not changed. {folder}: {reason}."
+
+
 class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
     """Publish verified sidecar bytes with one preview and exact backup, recovery and Undo."""
 
@@ -180,7 +203,8 @@ class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
                 raise CompanionFileError(
                     f"The {self._label} publication needs recovery. Review its receipt."
                 ) from exc
-            raise CompanionFileError(self._preview_again) from exc
+            refused = _refusal(exc, plan.target) if receipt.phase == "ABORTED" else None
+            raise CompanionFileError(refused or self._preview_again) from exc
 
         receipt = self._settle(event, plan, events)
         if receipt.phase != "COMMITTED":
@@ -248,9 +272,9 @@ class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
                 raise CompanionFileError(
                     f"{self._label} Undo needs recovery. Review its receipt."
                 ) from exc
-            raise CompanionFileError(
-                f"{self._label} Undo stopped before the sidecar changed."
-            ) from exc
+            stopped = f"{self._label} Undo stopped before the sidecar changed."
+            refused = _refusal(exc, plan.target) if receipt.phase == "UNDO_ABORTED" else None
+            raise CompanionFileError(f"{stopped} {refused}" if refused else stopped) from exc
 
         receipt = self._settle(event, plan, events)
         if receipt.phase != "UNDONE":

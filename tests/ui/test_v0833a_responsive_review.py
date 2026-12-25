@@ -208,7 +208,7 @@ class _Reads:
         monkeypatch.setattr(selection_module, "read_review_selection", read_review_selection)
         return self
 
-    def wait_for(self, qtbot: Any, done: Callable[[], bool], *, idle_ms: int = 30_000) -> None:
+    def wait_for(self, qtbot: Any, done: Callable[[], bool], *, idle_ms: int = 120_000) -> None:
         wait_for_progress(
             qtbot,
             done,

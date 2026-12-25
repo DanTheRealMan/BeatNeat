@@ -14,6 +14,7 @@ from typing import Final
 from beatneat.audio.formats import SUPPORTED_MEDIA_SUFFIXES
 from beatneat.audio.lossless_codec import (
     LOCAL_AUDIO_INPUT_OPTIONS,
+    MOST_SURPLUS_SAMPLES,
     StreamingRunner,
     run_streaming,
 )
@@ -24,6 +25,9 @@ _MAX_START_MS: Final = 86_400_000
 _PILOT_SAMPLE_RATE: Final = 16_000
 _PILOT_FRAME_WIDTH: Final = 2
 _DECODE_TIMEOUT_SECONDS: Final = 30
+# The same wrong clock can end a healthy place early; reading this much further makes up for it.
+_FURTHER_MS: Final = -(-MOST_SURPLUS_SAMPLES * 1000 // _PILOT_SAMPLE_RATE)
+_NOTHING_FOLLOWS: Final = "Choose a complete excerpt that ends before the track ends."
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,7 +119,42 @@ def decode_recognition_excerpt(
     wanted = length_ms * _PILOT_SAMPLE_RATE // 1000 * _PILOT_FRAME_WIDTH
     # Decode one extra millisecond to prove the submission cannot contain the entire track.
     # Drop that millisecond before building the one immutable audition/upload payload.
-    limit = wanted + _PILOT_SAMPLE_RATE // 1000 * _PILOT_FRAME_WIDTH
+    samples = _decode_place(
+        ffmpeg, source, start_ms, length_ms + 1, is_cancelled=is_cancelled, runner=runner
+    )
+    if 0 <= wanted - len(samples) <= MOST_SURPLUS_SAMPLES * _PILOT_FRAME_WIDTH:
+        samples = _decode_place(
+            ffmpeg,
+            source,
+            start_ms,
+            length_ms + 1 + _FURTHER_MS,
+            is_cancelled=is_cancelled,
+            runner=runner,
+        )
+    if len(samples) <= wanted:
+        raise ValueError(_NOTHING_FOLLOWS)
+    return _canonical_wav(
+        bytes(samples[:wanted]),
+        first=first,
+        channels=1,
+        sample_width=_PILOT_FRAME_WIDTH,
+        sample_rate=_PILOT_SAMPLE_RATE,
+    )
+
+
+def _decode_place(
+    ffmpeg: str,
+    source: Path,
+    start_ms: int,
+    length_ms: int,
+    *,
+    is_cancelled: Callable[[], bool] | None,
+    runner: StreamingRunner,
+) -> bytearray:
+    """At most ``length_ms`` of audio, without the samples too many a healthy file can give."""
+
+    asked = length_ms * (_PILOT_SAMPLE_RATE // 1000) * _PILOT_FRAME_WIDTH
+    limit = asked + MOST_SURPLUS_SAMPLES * _PILOT_FRAME_WIDTH
     samples = bytearray()
 
     def collect(chunk: bytes) -> None:
@@ -138,7 +177,7 @@ def decode_recognition_excerpt(
         "-i",
         str(source),
         "-t",
-        f"{(length_ms + 1) / 1000:.3f}",
+        f"{length_ms / 1000:.3f}",
         "-map",
         "0:a:0",
         "-ac",
@@ -159,15 +198,11 @@ def decode_recognition_excerpt(
         raise ValueError("The excerpt decoder is unavailable.") from None
     if decoded.cancelled or decoded.timed_out or decoded.returncode != 0:
         raise ValueError("The excerpt could not be decoded.")
-    if len(samples) <= wanted or len(samples) % _PILOT_FRAME_WIDTH:
-        raise ValueError("Choose a complete excerpt that ends before the track ends.")
-    return _canonical_wav(
-        bytes(samples[:wanted]),
-        first=first,
-        channels=1,
-        sample_width=_PILOT_FRAME_WIDTH,
-        sample_rate=_PILOT_SAMPLE_RATE,
-    )
+    if len(samples) % _PILOT_FRAME_WIDTH:
+        raise ValueError(_NOTHING_FOLLOWS)
+    # The surplus sits at the start, where earlier audio can come before a small jump.
+    del samples[: max(0, len(samples) - asked)]
+    return samples
 
 
 def decode_recognition_snapshot(

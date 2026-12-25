@@ -24,7 +24,7 @@ import hashlib
 import json
 import time
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
@@ -42,10 +42,12 @@ from beatneat.application.credits_audit import (
     DEFAULT_ITEM_STATUSES,
     STATUS_MESSAGES,
     STATUSES,
+    AuditedFile,
     CreditPlan,
     CreditsAuditItem,
     RepairScope,
     audit_files,
+    copy_candidates,
     credit_files,
     load_write_journal,
     summarize,
@@ -89,6 +91,7 @@ from beatneat.db.credits_repository import (
     record_credits_decision,
 )
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
+from beatneat.db.left_out_files import LeftOut
 from beatneat.db.repositories import RootRepository, normalize_path
 from beatneat.domain.naming import with_visible_filename
 
@@ -103,6 +106,9 @@ MAX_REPAIR_FILES: Final = 256
 REPORT_CHUNK: Final = 256
 # 0.8.20: a page is read in chunks this big when it can be paused or stopped.
 PAGE_CHUNK: Final = 16
+# 0.9.9: a check of a whole scope reads this many files between two chances to stop, a whole
+# number of rounds of the eight parallel readers.
+CHECK_CHUNK: Final = 64
 _PREVIEW_ACTION: Final = "library.credits.repair.preview"
 UNDO_NOTE: Final = (
     "Undo credits repair restores the files from the repair's verified backups. With "
@@ -189,9 +195,10 @@ def read_page[F, T](
     progress: Callable[[int, int | None, str], None] | None,
     is_cancelled: Callable[[], bool] | None,
     text: str,
+    size: int | None = None,
 ) -> tuple[list[F], list[T], bool]:
-    """Audit one page's ``files``: at once, or (``is_cancelled`` given) in chunks of
-    ``PAGE_CHUNK`` with a stop between two of them. Returns the files read, what ``audit``
+    """Audit one page's ``files``: at once, or (``is_cancelled`` given) in chunks of ``size``
+    (``PAGE_CHUNK``) with a stop between two of them. Returns the files read, what ``audit``
     gave for them and whether the page stopped early (0.8.20, the desktop's Pause and Stop)."""
 
     if is_cancelled is None:
@@ -201,15 +208,127 @@ def read_page[F, T](
         return list(files), results, False
     read: list[F] = []
     results = []
-    for start in range(0, len(files), PAGE_CHUNK):
+    size = size or PAGE_CHUNK
+    for start in range(0, len(files), size):
         if is_cancelled():
             return read, results, True
-        chunk = files[start : start + PAGE_CHUNK]
+        chunk = files[start : start + size]
         results.extend(audit(chunk))
         read.extend(chunk)
         if progress is not None:
             progress(len(read), len(files), text)
     return read, results, False
+
+
+def scope_id(files: Sequence[Any]) -> str:
+    """The list of files a check walks, in a few characters (0.9.9): a place in it (``offset``)
+    is good only while the list is the same."""
+
+    digest = hashlib.sha256()
+    for item in files:
+        digest.update(f"{item.record_id}\0{item.path}\n".encode("utf-8", "surrogatepass"))
+    return digest.hexdigest()
+
+
+def place_in(files: Sequence[Any], offset: int, known: str | None) -> int:
+    """Where a check goes on: at ``offset``, or at the first file when its ``scope_id`` (``known``)
+    says that it stopped in another folder, or that files came or went since."""
+
+    return offset if not offset or known is None or known == scope_id(files) else 0
+
+
+def undo_kept(settings: UserSettings) -> bool:
+    """Whether a repair written now can be undone: its backups are kept after the write."""
+
+    return settings.backup_strategy == "full_file"
+
+
+def _add_numbers(total: dict[str, Any], part: Mapping[str, Any]) -> None:
+    """Add one chunk's summary to the check's: numbers add up, also those in a table."""
+
+    for name, value in part.items():
+        if isinstance(value, Mapping):
+            table = total.setdefault(name, {})
+            for key, number in value.items():
+                table[key] = table.get(key, 0) + number
+        elif isinstance(value, int):
+            total[name] = total.get(name, 0) + value
+        else:
+            total[name] = value
+
+
+def check_whole[F](
+    files: Sequence[F],
+    audit: Callable[[Sequence[F]], tuple[Sequence[Any], Mapping[str, Any]]],
+    *,
+    kind: Callable[[Any], str],
+    repairable: str,
+    limit: int,
+    offset: int,
+    progress: Callable[[int, int | None, str], None] | None,
+    is_cancelled: Callable[[], bool] | None,
+    text: str,
+    left_out: LeftOut,
+) -> dict[str, Any]:
+    """Read every file of a scope from ``offset`` on, with a stop between two chunks of
+    ``CHECK_CHUNK`` (0.9.9, internal: the desktop's check of the credits and of the copied
+    comments).
+
+    ``audit`` gives a chunk's items and its summary. Every file of the kind ``repairable`` is
+    listed, and the first ``limit`` of each other kind; the rest of a chunk is let go, so a large
+    library costs little memory. The summary counts every file read. ``progress`` counts from the
+    first file of the scope, also when the check goes on at ``offset``. The files the last scan
+    left out (``left_out``) count as gone through from the start: they are part of the scope.
+    """
+
+    def report(read: int, _total: int | None, said: str) -> None:
+        if progress is not None:
+            left = left_out.unread
+            progress(left + offset + read, left + len(files), said)
+
+    documents: list[dict[str, Any]] = []
+    summary: dict[str, Any] = {}
+    listed: Counter[str] = Counter()
+
+    def read(chunk: Sequence[F]) -> Sequence[Any]:
+        items, numbers = audit(chunk)
+        _add_numbers(summary, numbers)
+        for item in items:
+            name = kind(item)
+            if name == repairable or listed[name] < limit:
+                listed[name] += 1
+                documents.append(item.document())
+        return ()
+
+    done, _nothing, cancelled = read_page(
+        files[offset:],
+        read,
+        progress=report,
+        is_cancelled=is_cancelled or (lambda: False),
+        text=text,
+        size=CHECK_CHUNK,
+    )
+    next_offset = offset + len(done)
+    return {
+        "items": documents,
+        "count": len(documents),
+        "written_files_total": len(files),
+        "scanned": len(done),
+        "offset": offset,
+        "next_offset": next_offset if next_offset < len(files) else None,
+        "summary": summary,
+        "summary_scope": "scope",
+        "left_out": left_out.document(named=True),
+        "read_only": True,
+        **({"cancelled": True, "scope_id": scope_id(files)} if cancelled else {}),
+    }
+
+
+def _kind(item: CreditsAuditItem) -> str:
+    """The audit's status, and apart: the files that hold every credit a repair could write but
+    lost something else it leaves as it is."""
+
+    return "beyond_repair" if item.status == "ok" and item.not_repaired else item.status
 
 
 class CreditsOperations:
@@ -236,18 +355,32 @@ class CreditsOperations:
         self,
         *,
         paths: Sequence[Path] | None = None,
+        folder: Path | None = None,
         statuses: Sequence[str] | None = None,
         limit: int = DEFAULT_AUDIT_LIMIT,
         offset: int = 0,
         report: bool = False,
         progress: Callable[[int, int | None, str], None] | None = None,
         is_cancelled: Callable[[], bool] | None = None,
+        whole: bool = False,
+        known_scope: str | None = None,
     ) -> dict[str, Any]:
         """Read-only: one page of written files (or every one, streamed to a report).
 
         ``is_cancelled`` (0.8.20, internal: the desktop's Pause and Stop): a page is read in
         chunks of ``PAGE_CHUNK`` files and stops between two of them; the result then holds the
         files read so far, ``cancelled`` is true and ``next_offset`` is the first file not read.
+
+        ``whole`` and ``folder`` (0.9.9, internal: the desktop's check) read every file of the
+        scope from ``offset`` on in one call (``check_whole``): the journal is loaded once, the
+        counts are those of the whole scope, whatever its status every file is counted, and
+        ``summary["beyond_repair"]`` counts the files whose only losses a repair leaves alone.
+        ``left_out`` counts the files of the scope that the last scan could not read or could not
+        reach, and apart those that are gone (``db/left_out_files.py``), also of a page; the
+        whole check names the first ones.
+        ``undo`` says whether a repair could be undone. A check that stopped early has a
+        ``scope_id``: with it as ``known_scope`` the next one goes on at ``offset`` only in the same
+        list of files, else it starts over (``offset`` 0 in the result).
         """
 
         if not 1 <= limit <= MAX_AUDIT_LIMIT or offset < 0:
@@ -258,17 +391,52 @@ class CreditsOperations:
         started = time.monotonic()
         factory = self._service.session_factory
         journal = load_write_journal(factory)
+        with factory() as session:
+            left_out = LeftOut.of(session)
         files = credit_files(
-            factory, journal, paths=None if paths is None else [_absolute(p) for p in paths]
+            factory,
+            journal,
+            paths=None if paths is None else [_absolute(p) for p in paths],
+            folder=None if folder is None else _absolute(folder),
+            left_out=left_out,
         )
         journal_seconds = time.monotonic() - started
         report_document: dict[str, Any] | None = None
         scope = self._scope()
         cancelled = False
+        if whole:
+            offset = place_in(files, offset, known_scope)
+        last = None if whole or report else offset + limit
+        # Looked up once for every file of this call: each look-up reads the whole Library table.
+        copies = copy_candidates(factory, files[0 if report else offset : last])
+
+        def compare(chunk: Sequence[AuditedFile]) -> list[CreditsAuditItem]:
+            return audit_files(factory, chunk, scope=scope, copies_by_size=copies)
+
+        if whole:
+
+            def read(chunk: Sequence[AuditedFile]) -> tuple[Sequence[Any], dict[str, Any]]:
+                found = compare(chunk)
+                beyond = sum(_kind(item) == "beyond_repair" for item in found)
+                return found, {**summarize(found), "beyond_repair": beyond}
+
+            checked = check_whole(
+                files,
+                read,
+                kind=_kind,
+                repairable="lost",
+                limit=limit,
+                offset=offset,
+                progress=progress,
+                is_cancelled=is_cancelled,
+                text="Credits compared.",
+                left_out=left_out,
+            )
+            return {**checked, "undo": {"available": undo_kept(self._settings())}}
         if report:
             items: list[CreditsAuditItem] = []
             for start in range(0, len(files), REPORT_CHUNK):
-                items.extend(audit_files(factory, files[start : start + REPORT_CHUNK], scope=scope))
+                items.extend(compare(files[start : start + REPORT_CHUNK]))
                 if progress is not None:
                     progress(len(items), len(files), "Credits compared.")
             report_document = self._write_report(items, wanted)
@@ -276,7 +444,7 @@ class CreditsOperations:
         else:
             page_files, items, cancelled = read_page(
                 files[offset : offset + limit],
-                lambda chunk: audit_files(factory, chunk, scope=scope),
+                compare,
                 progress=progress,
                 is_cancelled=is_cancelled,
                 text="Credits compared.",
@@ -289,6 +457,7 @@ class CreditsOperations:
             "count": len(documents),
             "matching": len(selected),
             "written_files_total": len(files),
+            "left_out": left_out.document(),
             "scanned": len(page_files),
             "offset": 0 if report else offset,
             "limit": limit,
@@ -573,7 +742,10 @@ class CreditsOperations:
             "skipped_count": len(planned["skipped"]),
             "path_changes": [],
             "recovery_capacity": jsonable(capacity),
-            "undo": {"available": True, "note": UNDO_NOTE},
+            "undo": {
+                "available": undo_kept(cast(UserSettings, planned["settings"])),
+                "note": UNDO_NOTE,
+            },
         }
 
     def execute(
@@ -643,9 +815,9 @@ class CreditsOperations:
             # 0.8.x (unreleased): Plex indexes the files renamed to fit.
             "plex_sync": sync_renamed(self._service, written),
             "skipped_count": len(planned["skipped"]),
-            "backup_retained": settings.backup_strategy == "full_file",
+            "backup_retained": undo_kept(settings),
             "undo": {
-                "available": bool(written["files"]) and settings.backup_strategy == "full_file",
+                "available": bool(written["files"]) and undo_kept(settings),
                 "operation_id": undo_id,
                 "kind": "bulk" if bulk_id else "single" if file_ids else None,
                 "note": UNDO_NOTE,
@@ -739,4 +911,14 @@ class CreditsOperations:
         }
 
 
-__all__ = ["MAX_REPAIR_FILES", "UNDO_NOTE", "CreditRepairPlan", "CreditsOperations"]
+__all__ = [
+    "MAX_REPAIR_FILES",
+    "UNDO_NOTE",
+    "CreditRepairPlan",
+    "CreditsOperations",
+    "check_whole",
+    "place_in",
+    "read_page",
+    "scope_id",
+    "undo_kept",
+]

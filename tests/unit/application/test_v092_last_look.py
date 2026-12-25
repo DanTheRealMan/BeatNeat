@@ -494,7 +494,7 @@ def test_the_text_says_where_both_files_are(
     song, original, text = operation(tmp_path, arrive)
     assert marked and song.read_bytes() == _RIVAL
     assert f'"{song}"' in text and "open in another program" not in text
-    (place,) = re.findall(r'(?:before|original) is at "([^"]+)"', text)
+    (place,) = re.findall(r'(?:before|original) is (?:in recovery )?at "([^"]+)"', text)
     assert Path(place).read_bytes() == original
 
 

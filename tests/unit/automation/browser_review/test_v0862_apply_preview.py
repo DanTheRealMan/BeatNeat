@@ -11,6 +11,7 @@ from mutagen.id3 import ID3, TDRC
 from PIL import Image
 from sqlalchemy import select
 
+from beatneat.application.song_artists import tag_version_preview
 from beatneat.automation.browser_review.apply_authority import ApplyRefused
 from beatneat.automation.browser_review.apply_preview import BrowserApplyPreview, PreviewPaths
 from beatneat.db.models import (
@@ -83,6 +84,32 @@ def test_the_browser_says_which_year_a_new_album_folder_gets(
     assert planner.prepare([ref], service._settings())[1]["album_years"] == [says]
     script = review.runtime.assets["review.js"].data.decode("utf-8")
     assert "plan.album_years" in script
+
+
+def test_the_browser_counts_the_files_that_move_to_a_newer_tag_version(
+    review: Review, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.9.9: the shared preview's own line. Only a chosen change has one."""
+
+    service, seed = review.service, review.seeded
+    review.settings(path_update_mode="keep_current")
+    service.approve(seed.source_path, seed.candidate_id)
+    with service.session_factory() as db:
+        item = IdentificationReviewRepository(db).get_queue_item(seed.source_path)
+    assert item is not None
+    ref = review.runtime.refs.row(item.inventory_record_id)
+    planner = BrowserApplyPreview(service, review.runtime.model)
+    assert "tag_version_note" not in planner.prepare([ref], service._settings())[1]
+
+    counted = tag_version_preview(1)
+    invoke = service.invoke
+    monkeypatch.setattr(
+        service, "invoke", lambda operation, arguments: {**invoke(operation, arguments), **counted}
+    )
+    shown = planner.prepare([ref], service._settings())[1]["tag_version_note"]
+    assert shown.startswith("1 file changes to ID3v2.4") and "car stereos" in shown
+    script = review.runtime.assets["review.js"].data.decode("utf-8")
+    assert "plan.tag_version_note" in script
 
 
 def test_changed_review_and_ambiguous_selections_are_refused(review: Review) -> None:

@@ -770,6 +770,7 @@ class SettingsControls(WindowController):
                 ReviewerValuesSettingsGroup,
                 "approve_values_without_research",
                 "review_garbled_letters",
+                "tag_import_blank_cells",
             )
         )
         # 0.7.42: WAV/SHN -> FLAC conversion (ui/lossless_conversion_settings.py).
@@ -1356,6 +1357,7 @@ class SettingsControls(WindowController):
                 "confidence_refit_min_examples",
                 "commercial_recognition",
                 "commercial_recognition_",
+                "local_lyrics_enabled",
                 "lyrics_",
                 "musicbrainz_recheck_",
                 "research_album_sequence_evidence",
@@ -2409,6 +2411,7 @@ class SettingsControls(WindowController):
                 form,
                 WriteSafetySettingsGroup,
                 "tag_editor_",
+                "tag_names_allow_overwrite",
                 "comment_frames_restore_trailer",
                 "credits_",
                 "isolate_failure_class",
@@ -3028,7 +3031,7 @@ class SettingsControls(WindowController):
         self.check_updates_button.clicked.connect(
             self._window.maintenance_controller._check_for_updates
         )
-        self.open_update_page_button: QPushButton = QPushButton("Open Release Page")
+        self.open_update_page_button: QPushButton = QPushButton(words.OPEN_RELEASE_PAGE())
         self.open_update_page_button.setObjectName("openUpdatePageButton")
         self.open_update_page_button.setEnabled(False)
         self.open_update_page_button.clicked.connect(
@@ -3079,7 +3082,7 @@ class SettingsControls(WindowController):
         if getattr(sys, "frozen", False):
             addon_note = QLabel(
                 "Optional add-ons need the guided uv installer. It can use your current "
-                "settings and database. Close this copy and stop its automation server before "
+                "settings and database. Close this copy and stop its background server before "
                 "switching."
             )
             addon_note.setWordWrap(True)

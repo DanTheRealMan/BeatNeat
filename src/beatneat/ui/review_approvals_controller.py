@@ -49,6 +49,7 @@ from beatneat.application.approve_as_is import (
 )
 from beatneat.application.artwork_mutation import ArtworkProvenance
 from beatneat.application.evidence_confidence import KNOWN_PROPOSAL_PROVIDERS
+from beatneat.application.home_overview import plural
 from beatneat.application.metadata_mutation import MetadataMutationError, capture_source_identity
 from beatneat.application.mutation_plan import SourceIdentity
 from beatneat.application.review_rows import (
@@ -546,12 +547,12 @@ class ReviewApprovalsController(JobController):
         skipped_note = (
             (f" · {unrecognized_note}" if preview.unknown_count else "")
             + (
-                f" · {preview.plugin_count:,} plugin proposal(s) left for your review"
+                f" · {plural(preview.plugin_count, 'plugin proposal')} left for your review"
                 if preview.plugin_count
                 else ""
             )
             + (
-                f" · {preview.damaged_count:,} damaged source(s) left for manual review"
+                f" · {plural(preview.damaged_count, 'damaged source')} left for manual review"
                 if preview.damaged_count
                 else ""
             )
@@ -621,7 +622,8 @@ class ReviewApprovalsController(JobController):
                 return
             if recorded.inline_error is None:
                 self._window.status_label.setText(
-                    f"Approved {approved:,} proposals · no MP3 files were changed" + skipped_note
+                    f"Approved {plural(approved, 'proposal')} · no MP3 files were changed"
+                    + skipped_note
                 )
             else:
                 self._window.status_label.setText(
@@ -1139,7 +1141,7 @@ class ReviewApprovalsController(JobController):
             if artwork_snapshot is not None and shared_artwork_count:
                 return (
                     "Approved with selected artwork · cover saved; proposed to "
-                    f"{shared_artwork_count} matching album track(s); ready to Apply"
+                    f"{plural(shared_artwork_count, 'matching album track')}; ready to Apply"
                 )
             return (
                 (
@@ -1151,9 +1153,9 @@ class ReviewApprovalsController(JobController):
                     else "Approved · ready to Apply; current tags unchanged"
                 )
                 if single
-                else f"Approved {len(targets)} proposals · current tags unchanged"
+                else f"Approved {plural(len(targets), 'proposal')} · current tags unchanged"
                 + (
-                    f" · {skipped_damaged} damaged source(s) skipped for manual review"
+                    f" · {plural(skipped_damaged, 'damaged source')} skipped for manual review"
                     if skipped_damaged
                     else ""
                 )
@@ -1686,8 +1688,13 @@ class ReviewApprovalsController(JobController):
         if len(targets) > 1 and damaged_selected:
             # 0.7.40: a damaged source is approved and applied only on its own.
             page.review_action_status.setText(
-                f"Approve & Apply stopped · {damaged_selected} selected track(s) are damaged "
-                "sources; deselect them or handle each one on its own · no file changed"
+                f"Approve & Apply stopped · {plural(damaged_selected, 'selected track')} "
+                + (
+                    "is a damaged source; deselect it or handle it on its own"
+                    if damaged_selected == 1
+                    else "are damaged sources; deselect them or handle each one on its own"
+                )
+                + " · no file changed"
             )
             return
         self._window.review_queue_controller.capture_review_continuation(replace_existing=True)

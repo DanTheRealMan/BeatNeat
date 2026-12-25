@@ -74,7 +74,7 @@ class ReviewRouteGap(RuntimeError):
     pass
 
 
-_READ_ONLY = "This window is read-only while the automation server writes."
+_READ_ONLY = "This window is read-only while the background server writes."
 REPOSITORY = Path(__file__).resolve().parents[2]
 
 # Only platform paths and external I/O are redirected. The child runs the normal CLI with its

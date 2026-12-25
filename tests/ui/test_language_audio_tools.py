@@ -75,8 +75,7 @@ def test_loudness_displays_the_exact_preview_before_a_write(
         assert backup in asks[-1][2]
         if language == "en":
             assert asks[-1][2] == (
-                "Write the displayed tag changes for 1 files? "
-                "A verified backup is kept for each file."
+                "Write the displayed tag changes for 1 file? A verified backup of the file is kept."
             )
         dialog._write()
         assert submitted == [
@@ -396,5 +395,5 @@ def test_repair_activity_jobs_keep_the_same_label_for_completion(qtbot: QtBot) -
         assert job_name(frame.label) == "Réparation des dernières trames"
         assert job_name(repair.label) == "Réparation du son"
         assert frame.controls.writes_files and repair.controls.writes_files
-        assert "suspendue" in frame.controls.pause_note
+        assert "mise en pause" in frame.controls.pause_note
     assert job_name(frame.label) == frame.label

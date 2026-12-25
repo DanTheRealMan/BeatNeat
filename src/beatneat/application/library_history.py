@@ -12,6 +12,9 @@ whether the app did it. :class:`LibraryHistory` answers from the database alone,
   record (``inventory_path_history``) and lossless conversions (the source's FLAC);
 * **written**: every path a committed write, cover write, MPEG Layer II conversion, RIFF or
   audio repair or truncated-frame repair changed in place (its bytes changed on purpose);
+* **known**: each path's size at its last scan or write, and whether a scan saw it changed outside
+  the app since; **writes** gives the journaled writes of one path (their sizes and hashes), read
+  only when asked for: a written path alone never proves that its file is still whole;
 * **removals**: every completed managed removal (``duplicate_recovery_events``: duplicate
   copies, Library Delete, unreadable files) by its path, with its recovery copy, its kept copy
   and whether a restore brought it back.
@@ -27,13 +30,16 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat import platform_paths
 from beatneat.filesystem.path_identity import library_key
+
+if TYPE_CHECKING:
+    from beatneat.application.credits_audit import JournalIndex, JournalWrite
 
 # A removal of these kinds was a duplicate copy's (the duplicates pass, or the early August
 # removal kind).
@@ -88,6 +94,19 @@ class Removal:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class KnownFile:
+    """What the Library last recorded of a file: its size, and a change made outside since."""
+
+    size: int
+    outside: bool = False
+    modified_time_ns: int | None = None
+
+
+def _no_writes(_key: str) -> list[JournalWrite]:
+    return []
+
+
 @dataclass(slots=True)
 class LibraryHistory:
     """The records' answers (see the module); build it with :func:`load_history`."""
@@ -99,6 +118,12 @@ class LibraryHistory:
     former: dict[str, int] = field(default_factory=dict)
     moves: dict[str, str] = field(default_factory=dict)
     written: set[str] = field(default_factory=set)
+    # The paths a conversion or an audio repair changed, with the sizes it left (as far as it
+    # recorded them): these are not in the write journal.
+    reshaped: dict[str, set[int]] = field(default_factory=dict)
+    known: dict[str, KnownFile] = field(default_factory=dict)
+    # The committed writes that led to a path, newest first.
+    writes: Callable[[str], list[JournalWrite]] = _no_writes
     removals: dict[str, list[Removal]] = field(default_factory=dict)
     stats: Counter[str] = field(default_factory=Counter)
 
@@ -204,14 +229,15 @@ def _optional_int(value: object) -> int | None:
 
 
 def _load_inventory(session: Session, history: LibraryHistory) -> None:
-    for record_id, normalized, path, status, discovered in session.execute(
+    for record_id, normalized, path, status, discovered, size, modified, outside in session.execute(
         text(
-            "SELECT id, normalized_path, path, status, discovered_at FROM inventory_records "
-            "ORDER BY id"
+            "SELECT id, normalized_path, path, status, discovered_at, size_bytes, "
+            "modified_time_ns, outside_change_observed_at_ns FROM inventory_records ORDER BY id"
         )
     ):
         key = str(normalized)
         history.seen.add(key)
+        history.known[key] = KnownFile(int(size or 0), outside is not None, modified)
         history.record_path[int(record_id)] = str(path)
         moment = _moment(discovered)
         if moment is not None:
@@ -246,6 +272,35 @@ def _load_journal(session_factory: sessionmaker[Session], history: LibraryHistor
                 if target_key != source_key:
                     history.moves[source_key] = target_key
     history.stats["journal_operations"] = len(index.events)
+    history.writes = _Writes(session_factory, index)
+
+
+class _Writes:
+    """The journaled writes of the few paths a caller asks about (sizes and hashes, no tags)."""
+
+    def __init__(self, session_factory: sessionmaker[Session], index: JournalIndex) -> None:
+        from beatneat.application.credits_audit import WriteJournal
+
+        self._session_factory = session_factory
+        self._index = index
+        self._journal = WriteJournal()
+        self._keys: set[str] = set()
+        self._operations: set[str] = set()
+
+    def __call__(self, key: str) -> list[JournalWrite]:
+        from beatneat.application.credits_audit import chain_of, extend_write_journal
+
+        if key not in self._keys:
+            extend_write_journal(
+                self._session_factory,
+                self._journal,
+                self._index,
+                [key],
+                loaded_keys=self._keys,
+                loaded_operations=self._operations,
+                before_states=False,
+            )
+        return chain_of(self._journal, Path(key))
 
 
 def _load_conversions(session: Session, history: LibraryHistory) -> None:
@@ -268,6 +323,8 @@ def _load_conversions(session: Session, history: LibraryHistory) -> None:
             continue
         source_key, target_key = path_key(source), path_key(target)
         history.written.update((source_key, target_key))
+        for key in (source_key, target_key):
+            history.reshaped.setdefault(key, set())
         history.seen.add(source_key)
         if source_key != target_key:
             history.moves[source_key] = target_key
@@ -277,20 +334,28 @@ def _load_conversions(session: Session, history: LibraryHistory) -> None:
         ("riff_mp3_repair_events", ("REPAIRED",)),
         ("audio_repair_events", ("REPAIRED",)),
     ):
-        for (source,) in session.execute(
+        for source, payload in session.execute(
             text(
-                f"SELECT source_path FROM {table} WHERE event_type IN "  # nosec B608 # fixed table names
+                f"SELECT source_path, payload_document FROM {table} WHERE event_type IN "  # nosec B608 # fixed table names
                 f"({', '.join(repr(value) for value in done)})"
             )
         ):
             history.written.add(path_key(str(source)))
+            _reshape(history, str(source), _details(payload).get("size_bytes"))
             history.stats[f"{table}_entries"] += 1
     # 0.8.64: a rolled-back trim changed nothing; a pending one may have (until it is settled).
-    for (path,) in session.execute(
-        text("SELECT path FROM audio_repair_receipts WHERE state != 'rolled_back'")
+    for path, size in session.execute(
+        text("SELECT path, after_size FROM audio_repair_receipts WHERE state != 'rolled_back'")
     ):
         history.written.add(path_key(str(path)))
+        _reshape(history, str(path), size)
         history.stats["truncated_frame_repairs"] += 1
+
+
+def _reshape(history: LibraryHistory, path: str, size: object) -> None:
+    sizes = history.reshaped.setdefault(path_key(path), set())
+    if isinstance(size, int) and not isinstance(size, bool):
+        sizes.add(size)
 
 
 def _load_removals(session: Session, history: LibraryHistory) -> None:
@@ -406,6 +471,7 @@ def recovery_state(removal: Removal) -> str:
 
 __all__ = [
     "MAX_HOPS",
+    "KnownFile",
     "LibraryHistory",
     "Removal",
     "load_history",

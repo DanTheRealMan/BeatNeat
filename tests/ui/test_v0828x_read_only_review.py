@@ -52,7 +52,7 @@ from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.writer_takeover import API_SERVER_KIND, MCP_SERVER_KIND, takeover_route
 
 _WAIT_MS = 30_000
-_SERVER_READ_ONLY = "This window is read-only while the automation server writes."
+_SERVER_READ_ONLY = "This window is read-only while the background server writes."
 _LOCAL = f"{_SERVER_READ_ONLY} Check the server or keep reading here."
 _REMOTE = f"{_SERVER_READ_ONLY} You can keep reading here or stop the server where it runs."
 NOT_APPROVED = f"Not approved · {_REMOTE}"
@@ -224,9 +224,9 @@ def test_a_window_connected_to_the_server_says_its_decision_is_recorded(
 
         guidance = page.review_operator_guidance.text()
         assert "refused" not in guidance and "read-only" not in guidance
-        assert guidance.endswith("The automation server records your decision.")
+        assert guidance.endswith("The background server records your decision.")
         assert page.approve_button.toolTip().endswith(
-            "The automation server records your decision."
+            "The background server records your decision."
         )
         own = [control.toolTip() for control in decisions]
         assert not any("read-only" in words or "Take over" in words for words in own)

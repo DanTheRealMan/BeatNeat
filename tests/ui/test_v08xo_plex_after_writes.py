@@ -739,7 +739,8 @@ def test_review_apply_updates_plex_through_one_service(
     assert plex.tracks["300"].title == "Synthetic Verified Title"
     assert len(set(services)) == 1, "the preview and the execute share one service"
     assert _not_updated(window) is None
-    assert "Plex Sync verified" in window.status_label.text()
+    # "finished", not "verified": this Plex gives no picture to compare the cover with.
+    assert "Plex Sync finished" in window.status_label.text()
     window.close()
 
 
@@ -1253,51 +1254,6 @@ def test_the_review_tour_window_still_builds_with_plex_settings(qtbot: Any, tmp_
     assert navigation is not None and queue is not None
     window.close()
     assert not window.plex_sync_controller._automatic_timer.isActive()
-
-
-def test_plex_check_comparison_restores_its_column_sort_and_width(
-    qtbot: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QDialog
-
-    seeded, session_factory = _seed(tmp_path, "plex-comparison-layout")
-    preview = {
-        "comparisons": [
-            {
-                "source_path": str(seeded.source_path),
-                "status": "different",
-                "differences": {"title": ["Current value", "Plex value"]},
-            },
-        ]
-    }
-
-    def change_layout(dialog: QDialog) -> QDialog.DialogCode:
-        table = dialog.findChild(QTableView, "plexComparisonTable")
-        table.setColumnWidth(0, 210)
-        table.sortByColumn(1, Qt.SortOrder.DescendingOrder)
-        from beatneat.ui.table_widgets import PersistentTableBehavior
-
-        behavior = table.horizontalHeader().findChild(PersistentTableBehavior)
-        assert behavior is not None
-        qtbot.waitUntil(lambda: not behavior._save_timer.isActive())
-        return QDialog.DialogCode.Rejected
-
-    def restored_layout(dialog: QDialog) -> QDialog.DialogCode:
-        table = dialog.findChild(QTableView, "plexComparisonTable")
-        assert table.columnWidth(0) == 210
-        assert table.horizontalHeader().sortIndicatorSection() == 1
-        assert table.horizontalHeader().sortIndicatorOrder() == Qt.SortOrder.DescendingOrder
-        return QDialog.DialogCode.Rejected
-
-    window = _window(qtbot, seeded, session_factory)
-    monkeypatch.setattr(QDialog, "exec", change_layout)
-    assert not window.plex_sync_controller._confirm_plex_sync_preview(preview, track_count=1)
-    window.close()
-    reopened = _window(qtbot, seeded, session_factory)
-    monkeypatch.setattr(QDialog, "exec", restored_layout)
-    assert not reopened.plex_sync_controller._confirm_plex_sync_preview(preview, track_count=1)
-    reopened.close()
 
 
 def test_the_activity_strip_names_the_plex_jobs(qtbot: Any, tmp_path: Path) -> None:

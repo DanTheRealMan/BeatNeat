@@ -53,7 +53,8 @@ Quand la fenêtre s’ouvre, elle présente d’abord un récapitulatif.
    deux copies d’un morceau portent le même nom, le fichier apparaît sous le nom de chacune.
    Pour un très grand lot, les deux graphiques se replient tant que la liste reste ouverte.
    Pour un seul fichier, les modifications s’affichent immédiatement.
-6. **Déroulement** déplie les étapes de la transaction.
+6. **Déroulement** déplie les étapes de la transaction. À côté du titre, **Annulation possible**
+   signale que toute la modification peut être annulée (dans Outils).
 7. L’unique bouton reprend le texte du titre. `Ctrl+Enter` l’active, `Enter` ne l’active jamais
    et `Esc` annule l’opération. Pendant le comptage des modifications d’un grand lot, le bouton
    et `Ctrl+Enter` restent inactifs et le pied de fenêtre indique « Comptage des modifications… ».

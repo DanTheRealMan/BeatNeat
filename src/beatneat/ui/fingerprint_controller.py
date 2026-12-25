@@ -140,7 +140,7 @@ class FingerprintController(JobController):
             operation_kind="research",
             event_type="STARTED",
             source_path=f"{len(paths)} selected Library files",
-            message=f"Fingerprinting started for {len(paths)} selected Library file(s).",
+            message=f"Fingerprinting started for {plural(len(paths), 'selected Library file')}.",
         )
         adapter = self._window._configured_fingerprint_adapter(self._window._user_settings)
         service = FingerprintService(self._window._session_factory, adapter)

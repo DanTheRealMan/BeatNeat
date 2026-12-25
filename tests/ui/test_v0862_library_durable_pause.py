@@ -305,7 +305,7 @@ def test_closing_the_window_keeps_the_integrity_audit_left_like_a_pause(
 def _pause_research(window: MainWindow, paths: tuple[Path, ...], done: int, *, mode: str) -> None:
     controller = window.identification_controller
     controller._identification_mode = mode  # type: ignore[assignment]
-    controller._identification_paths = paths
+    controller._identification_paths = controller._run_paths = paths
     controller._identification_completed_paths = set(paths[:done])
     controller.job.begin(len(paths))
     controller.job.busy = lambda: True
@@ -327,7 +327,9 @@ def test_paused_research_continues_after_a_restart_with_exactly_the_tracks_left(
     paths = _tracks(tmp_path, 5)
     _pause_research(_window(qtbot, factory), paths, 2, mode=mode)
     saved = _saved(path, "identification")
-    assert saved is not None and saved.details == {"mode": mode}
+    # 0.9.9: with the tracks it did, so that the results after a restart count them too.
+    assert saved is not None
+    assert saved.details == {"mode": mode, "listed": [str(track) for track in paths[:2]]}
 
     again = _window(qtbot, factory)
     again._provider_settings_ready = lambda: True  # type: ignore[method-assign]
@@ -337,6 +339,7 @@ def test_paused_research_continues_after_a_restart_with_exactly_the_tracks_left(
     assert job.state == "stopped" and job.can_continue()
     assert "2 of 5 tracks done" in job.line()
     assert again._resumable_identification_paths == paths[2:]
+    assert again._research_paths == paths
     assert again.library_page.resume_identification_button.isEnabled()
     assert controller._identification_mode == mode
 

@@ -42,7 +42,9 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.activity_feed import (
     FORMAT_CONVERSION_JOURNAL,
+    FORMAT_RENAME,
     LETTER_REPAIR,
+    PLEX_ARTIST_UNDO,
     SETTLEMENT_PREVIEW,
     SETTLEMENT_UNDO,
     TOOL_SOURCES,
@@ -50,7 +52,9 @@ from beatneat.application.activity_feed import (
     ActivityEntry,
     ActivityTrack,
     FieldChange,
+    WriteDescription,
 )
+from beatneat.application.program_activity import PROGRAM_SOURCES, ProgramChange
 from beatneat.messages import display_time, viewing_draft
 from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON
@@ -58,6 +62,7 @@ from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.design_system import GlyphLabel
 from beatneat.ui.documentation_rendering import FlowLayout, theme_tokens
 from beatneat.ui.home_glyphs import HomeGlyph, paint_home_glyph
+from beatneat.ui.program_words import program_words
 from beatneat.ui.widget_paint import widget_painter
 
 # The filter chips, in order: (key, label).
@@ -282,6 +287,8 @@ _SOURCES = {
 def _change_title(entry: ActivityEntry) -> str:
     """Render standard journal changes from their categories. Keep tool-specific titles intact."""
     change = entry.change
+    if isinstance(entry.description, ProgramChange):
+        return program_words(entry.description)[0]
     if change is not None and entry.source == LETTER_REPAIR:
         return msg.LETTERS_UNDONE() if change.is_undo else msg.LETTERS_REPAIRED()
     if not viewing_draft() or change is None or entry.source in TOOL_SOURCES:
@@ -292,10 +299,10 @@ def _change_title(entry: ActivityEntry) -> str:
         "artwork": (msg.HOME_EMBEDDED, msg.HOME_RESTORED_COVER),
         "filename": (msg.HOME_RENAMED, msg.HOME_RESTORED_NAME),
         "duplicate_removal": (msg.HOME_RECYCLED_DUPLICATE, msg.HOME_RESTORED_DUPLICATE),
-        "folder_art": (msg.HOME_MOVED_ART, msg.HOME_MOVED_ART),
+        "folder_art": (msg.HOME_MOVED_ART, msg.FOLDER_ART_RESTORED),
         "library_removal": (msg.HOME_RECYCLED, msg.HOME_RECYCLED),
     }
-    return names[change.category][int(change.is_undo)](n=change.count)
+    return names[change.category][int(change.is_undo)](n=change.count).rstrip(".")
 
 
 def row_detail(entry: ActivityEntry) -> str:
@@ -306,9 +313,9 @@ def row_detail(entry: ActivityEntry) -> str:
     if change is None:
         source = _BY.get(entry.source)
         dropped = {source or "", "From Full Auto", "backups verified"}
-        words = [
-            part.rstrip(".") for part in entry.detail.split(" · ") if part and part not in dropped
-        ]
+        facts = entry.description
+        detail = program_words(facts)[1] if isinstance(facts, ProgramChange) else entry.detail
+        words = [part.rstrip(".") for part in detail.split(" · ") if part and part not in dropped]
         head, rest = ([], words) if entry.source == "full_auto" else (words[:1], words[1:])
         return " · ".join([*head, when, *([_SOURCES[entry.source]()] if source else []), *rest])
     parts: list[str] = []
@@ -336,6 +343,12 @@ def row_detail(entry: ActivityEntry) -> str:
         parts.append(msg.HOME_MANAGED())
     if entry.outcome == "undone":
         parts.append(msg.HOME_LATER_UNDONE())
+    elif (
+        viewing_draft()  # else the title says it
+        and isinstance(entry.description, WriteDescription)
+        and entry.description.already_back
+    ):
+        parts.append(msg.ACTIVITY_GROUP_BACK(n=entry.description.already_back))
     return " · ".join(parts)
 
 
@@ -665,7 +678,8 @@ class HomeActivityRow(QFrame):
             return
         button = self.undo_button
         if button is None:
-            label = msg.HOME_UNDO() if entry.count <= 1 else msg.HOME_UNDO_ALL(count=entry.count)
+            count = entry.undo_count
+            label = msg.HOME_UNDO() if count <= 1 else msg.HOME_UNDO_ALL(count=count)
             if entry.source == "album_cover_group":
                 label = msg.HOME_UNDO_PICTURE(n=entry.count)
             button = QPushButton(label, self.action_box)
@@ -695,6 +709,9 @@ class HomeActivityRow(QFrame):
             if entry.source == "album_cover_group"
             else f"{entry.tracks[0].detail} {msg.HOME_CONFIRMATION()}"
             if entry.source == "album_cover_file" and entry.tracks
+            else msg.HOME_CONFIRMATION()
+            if entry.source in {*PROGRAM_SOURCES, FORMAT_RENAME}
+            or entry.undo_operation == PLEX_ARTIST_UNDO
             else msg.HOME_RESTORE_FILES()
         )
 

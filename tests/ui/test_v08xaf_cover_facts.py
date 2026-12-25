@@ -1,5 +1,5 @@
-"""Desktop for the cover facts (0.8.14): the Read cover facts window (coverage line, read,
-pause, resume, stop, hide while reading, the window's close stopping it), MainWindow's
+"""Desktop for the cover facts (0.8.14): the Read cover facts page (coverage card, read,
+pause, continue, cancel, hide while reading, the window's close stopping it), MainWindow's
 ``open_cover_facts_dialog`` and ``cover_facts_changed``, the Tools entry and its badge, and the
 two Library & files rows. Temporary synthetic files only."""
 
@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtWidgets import QComboBox, QLabel, QPushButton, QSpinBox
+from PySide6.QtWidgets import QComboBox, QPushButton, QSpinBox
 from tests.ui.settings_layout_check import assert_placed
 from tests.ui.test_v0784_curation_rule_settings import _form_row
 from tests.unit.automation.cover_facts_support import picture, track
@@ -23,14 +23,15 @@ from beatneat.config import AppPaths, UserSettings
 from beatneat.db.cover_facts_repository import CoverFactsStore
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.settings_repository import UserSettingsRepository
-from beatneat.ui.cover_facts_dialog import CoverFactsDialog, coverage_text, result_text
+from beatneat.ui.cover_facts_dialog import CoverFactsPage, coverage_text, result_text
 from beatneat.ui.cover_facts_settings import ROW_LABELS
 from beatneat.ui.documentation_business_logic import SETTINGS_BY_FIELD
 from beatneat.ui.job_choices import answer_with
 from beatneat.ui.main_window import MainWindow
+from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.setting_details import SETTING_DETAILS
 from beatneat.ui.tool_catalog import TOOLS_BY_KEY
-from beatneat.ui.tool_run import READ_ONLY_STEP_NAMES, STEP_CHOOSE, STEP_RESULTS, STEP_RUN
+from beatneat.ui.tool_steps import PAGE_CHECK, PAGE_REVIEW
 
 
 def _library(tmp_path: Path) -> tuple[Any, Path]:
@@ -64,41 +65,52 @@ def window(qtbot: Any, tmp_path: Path) -> Any:
         opened.close()
 
 
-def _dialog(window: MainWindow) -> CoverFactsDialog:
+def _dialog(window: MainWindow) -> CoverFactsPage:
     window.open_cover_facts_dialog()
-    dialog = window._cover_facts_dialog
-    assert isinstance(dialog, CoverFactsDialog)
+    dialog = window._cover_facts_page
+    assert isinstance(dialog, CoverFactsPage)
     return dialog
 
 
 def test_the_window_reads_the_facts_and_announces_the_change(qtbot: Any, window: Any) -> None:
     main, factory = window
     dialog = _dialog(main)
-    assert dialog.isVisible() and dialog.windowTitle() == "Read cover facts"
-    label = dialog.findChild(QLabel, "coverFactsCoverageLabel")
-    assert label is not None
-    qtbot.waitUntil(lambda: "Covers read for 0 of 5 tracks" in label.text(), timeout=10_000)
-    start = dialog.findChild(QPushButton, "coverFactsStartButton")
-    assert start is not None and start.isEnabled() and start.text() == "Read cover facts"
+    assert dialog.isVisible() and dialog.accessibleName() == "Read cover facts"
+    card, start = dialog.card, dialog.start_button
+    qtbot.waitUntil(lambda: dialog.left == 5, timeout=10_000)
+    assert card.headline_label.text() == "0% of your tracks have cover facts"
+    assert [figure.number.text() for figure in (card.read, card.left, card.changed)] == [
+        "0",
+        "5",
+        "0",
+    ]
+    assert start.isEnabled() and start.isVisible() and start.text() == "Read 5 tracks"
     assert start.property("kind") == "primary"  # a read, never amber
-    # 0.8.58: a read-only tool's three steps, never the five of a tool that writes.
-    assert TOOLS_BY_KEY["cover_facts"].writes is False
-    assert dialog.steps.names == READ_ONLY_STEP_NAMES
-    assert dialog.steps.current == STEP_CHOOSE
+    # 0.8.58: a tool that only reads has no Apply and no Undo (0.9.9: on the redesigned frame).
+    assert TOOLS_BY_KEY["cover_facts"].writes is False and dialog.header.touches.touches == (
+        "reads",
+    )
+    assert dialog.steps.names == ("Scope", "Check", "Review") and dialog.bar.isHidden()
+    assert dialog.steps.current == PAGE_CHECK
     with qtbot.waitSignal(main.cover_facts_changed, timeout=20_000):
         start.click()
-        assert dialog.steps.current == STEP_RUN
+        # One button at a time: Pause and Cancel stand where Read was.
+        assert not start.isVisible() and dialog.run_line.isVisible()
     qtbot.waitUntil(lambda: not dialog.running, timeout=20_000)
-    assert dialog.steps.current == STEP_RESULTS
-    status = dialog.findChild(QLabel, "coverFactsStatusLabel")
-    assert status is not None and "Read the cover facts of 5 tracks" in status.text()
-    assert "No file changed" in status.text()
-    qtbot.waitUntil(lambda: "Covers read for 5 of 5 tracks" in label.text(), timeout=10_000)
-    assert "last read today" in label.text()
+    assert dialog.steps.current == PAGE_REVIEW and dialog.run_line.isHidden()
+    status = dialog.outcome.message_label
+    assert "Read the cover facts of 5 tracks" in status.text()
+    assert "No file changed" in status.text() and dialog.outcome.tone == "ok"
+    qtbot.waitUntil(lambda: dialog.left == 0, timeout=10_000)
+    assert card.headline_label.text() == "100% of your tracks have cover facts"
+    assert card.last_label.text().startswith("Last read today")
+    assert "Covers read for 5 of 5 tracks" in card.accessibleName()
+    # Nothing is left to read: no start that would do nothing.
+    assert not start.isEnabled() and "already has cover facts" in start.toolTip()
     assert CoverFactsStore(factory).counts()["rows"] == 5
     # Opening it again shows the same window.
     main.open_cover_facts_dialog()
-    assert main._cover_facts_dialog is dialog
+    assert main._cover_facts_page is dialog
 
 
 def test_pause_resume_stop_and_hide_while_reading(
@@ -116,27 +128,31 @@ def test_pause_resume_stop_and_hide_while_reading(
     monkeypatch.setattr(cover_facts_runs, "read_cover_facts", slow_reader)
     monkeypatch.setattr(cover_facts_runs, "CHUNK", 1)
     dialog = _dialog(main)
-    pause = dialog.findChild(QPushButton, "coverFactsPauseButton")
-    # 0.8.61: Pause, Continue (the same button) and Cancel; no Stop.
-    stop = dialog.findChild(QPushButton, "coverFactsCancelButton")
+    # 0.8.61: Pause, Continue and Cancel; no Stop.
+    pause, stop, go_on = dialog.pause_button, dialog.cancel_button, dialog.continue_button
     assert dialog.findChild(QPushButton, "coverFactsStopButton") is None
-    assert pause is not None and stop is not None and stop.text() == "Cancel…"
+    assert stop.text() == "Cancel…"
     assert not pause.isEnabled() and not stop.isEnabled()
     assert dialog.start()
     assert started.wait(10)
     qtbot.waitUntil(pause.isEnabled, timeout=10_000)
-    # Hidden, the read goes on.
-    dialog.close()
+    # In another workspace, the read goes on.
+    main.navigation.setCurrentRow(Workspace.LIBRARY)
     assert not dialog.isVisible() and dialog.running
     # 0.8.62: Pause ends the read's segment after the file being read (an operation run, kept
-    # for Continue after a restart too); the same button then says Continue.
+    # for Continue after a restart too); Continue then stands where Pause was.
     pause.click()
     gate.set()
     qtbot.waitUntil(lambda: dialog.paused, timeout=20_000)
-    assert pause.text() == "Continue" and not dialog.running
-    pause.click()
+    main.open_cover_facts_dialog()
+    assert go_on.isVisible() and pause.isHidden() and not dialog.running
+    assert dialog.run_line.title_label.text() == "Paused"
+    assert "also after you close BeatNeat" in dialog.run_line.note_label.text()
+    # 0.9.8: one way to go on, not two.
+    assert not dialog.start_button.isVisible() and not dialog.start_button.isEnabled()
+    go_on.click()
     qtbot.waitUntil(lambda: dialog.read.run_job.run.get("status") == "completed", timeout=20_000)
-    assert not dialog.paused and pause.text() == "Pause"
+    assert not dialog.paused and dialog.run_line.isHidden()
     assert CoverFactsStore(factory).counts()["rows"] == 5
 
 
@@ -172,8 +188,7 @@ def test_stop_keeps_what_was_read_and_close_stops_the_read(
             assert dialog.cancel()
         gate.set()
     qtbot.waitUntil(lambda: not dialog.running, timeout=20_000)
-    status = dialog.findChild(QLabel, "coverFactsStatusLabel")
-    assert status is not None
+    status = dialog.outcome.message_label
     qtbot.waitUntil(lambda: status.text().startswith("Cancelled after"), timeout=10_000)
     assert "facts read are kept" in status.text()
     stored = CoverFactsStore(factory).counts()["rows"]
@@ -208,20 +223,18 @@ def test_the_read_waits_while_a_write_of_the_window_runs(qtbot: Any, window: Any
     main, factory = window
     writing = threading.Event()
     writing.set()
-    dialog = CoverFactsDialog(
-        main._create_ui_automation_service, writes_running=writing.is_set, parent=main
-    )
+    dialog = CoverFactsPage(main._create_ui_automation_service, writes_running=writing.is_set)
+    qtbot.addWidget(dialog)
     original = cover_facts_runs.WRITE_WAIT_POLL_SECONDS
     cover_facts_runs.WRITE_WAIT_POLL_SECONDS = 0.05
     try:
         assert dialog.start()
-        status = dialog.findChild(QLabel, "coverFactsStatusLabel")
-        assert status is not None
-        qtbot.waitUntil(lambda: "Waiting for a write" in status.text(), timeout=10_000)
+        note = dialog.run_line.note_label
+        qtbot.waitUntil(lambda: "Waiting for a write" in note.text(), timeout=10_000)
         assert CoverFactsStore(factory).counts()["rows"] == 0
         writing.clear()
         qtbot.waitUntil(lambda: not dialog.running, timeout=20_000)
-        assert "waited while a write ran" in status.text()
+        assert "waited while a write ran" in dialog.outcome.message_label.text()
     finally:
         cover_facts_runs.WRITE_WAIT_POLL_SECONDS = original
         dialog.shutdown()
@@ -234,8 +247,8 @@ def test_tools_lists_the_tool_with_its_badge(qtbot: Any, window: Any) -> None:
     assert (entry.group, entry.opens, entry.help_topic) == ("tags", "run", "cover-facts")
     assert read_tool_states(factory)["cover_facts"].text == "Never run"
     main.tools_wiring.open_tool_window("cover_facts")
-    dialog = main._cover_facts_dialog
-    assert isinstance(dialog, CoverFactsDialog) and dialog.isVisible()
+    dialog = main._cover_facts_page
+    assert isinstance(dialog, CoverFactsPage) and dialog.isVisible()
     assert dialog.start()
     qtbot.waitUntil(lambda: not dialog.running, timeout=20_000)
     state = read_tool_states(factory)["cover_facts"]
@@ -254,10 +267,10 @@ def test_texts() -> None:
     assert result_text(
         {"selected": 4, "status": "completed", "by_outcome": {"picture": 3, "unavailable": 1}}
     ) == (
-        "Read the cover facts of 3 tracks. 1 could not be read now and wait for the next read. "
+        "Read the cover facts of 3 tracks. 1 could not be read now and waits for the next read. "
         "No file changed."
     )
-    assert "1 changed since the last scan and are read after the next scan." in result_text(
+    assert "1 changed since the last scan and is read after the next scan." in result_text(
         {
             "selected": 2,
             "status": "completed",

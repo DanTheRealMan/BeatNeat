@@ -129,7 +129,9 @@ import hashlib
 import json
 import os
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePath, PureWindowsPath
@@ -497,6 +499,28 @@ def _line_matches_mappings(line: Mapping[str, Any], mappings: Sequence[NetworkPa
     return _same_file(actual, str(line["server_path"]))
 
 
+@dataclass(frozen=True, slots=True)
+class _ShortPlaylist:
+    """0.9.9: a playlist that BeatNeat cleared and didn't fill to the end. ``order`` is what it
+    was getting (None: the journal's copy can't be read)."""
+
+    playlist_id: int
+    name: str
+    held: int
+    order: tuple[int, ...] | None
+
+
+@dataclass(frozen=True, slots=True)
+class _LeftShort:
+    """0.9.9: a playlist that a journaled line began to rebuild and didn't finish, and the JRiver
+    library it is in (None: JRiver didn't say)."""
+
+    playlist_id: int
+    name: str
+    line: Mapping[str, Any]
+    library: object
+
+
 @dataclass
 class _SendContext:
     """0.8.64: one send's shared reads: the own fields this session allows, each line's state,
@@ -650,6 +674,8 @@ class JRiverFollowUp:
         # One follow-up step at a time in this process: the desktop, an operation run and the
         # hourly retry never interleave events of one follow-up.
         self._lock = threading.RLock()
+        # 0.9.9: around each playlist repair and its Undo (JRiverOperations: what Home shows).
+        self.saving_state: Callable[[], AbstractContextManager[None]] = nullcontext
 
     # ---- the connection ---------------------------------------------------------------------
     def view(self) -> JRiverSettings:
@@ -822,7 +848,13 @@ class JRiverFollowUp:
 
         view = self.view()
         if not view.connection.url:
-            return {"server": SERVER, "status": "not_configured", "items": [], "change_count": 0}
+            return {
+                "server": SERVER,
+                "status": "not_configured",
+                "items": [],
+                "change_count": 0,
+                "unfinished_playlists": self.short_playlists(),
+            }
         items: list[dict[str, Any]] = []
         open_entries = self.journal.open_entries(view.scope)
         for entry in open_entries:
@@ -848,6 +880,8 @@ class JRiverFollowUp:
             "status": "waiting" if items else "clear",
             "items": items,
             "change_count": total,
+            # 0.9.9: playlists that BeatNeat left without some of their songs, at any address.
+            "unfinished_playlists": self.short_playlists(),
             "headline": (
                 f"{LABEL}: {total:,} {'change' if total == 1 else 'changes'} waiting"
                 if items
@@ -936,7 +970,7 @@ class JRiverFollowUp:
         unfinished lines, offered under its own confirmation (no network: the journal says)."""
 
         batches = []
-        for entry in sorted(entries, key=lambda value: value.started_at):
+        for entry in sorted(entries, key=lambda value: value.sequence):
             events = self.journal.events(entry.entry_id)
             preview = latest_preview(events)
             if preview is not None and isinstance(preview.details.get("confirmation_id"), str):
@@ -1662,7 +1696,7 @@ class JRiverFollowUp:
             repair = (
                 own is not None
                 and entry.started.get("kind") == PLAYLIST_REPAIR_KIND
-                and entry.started_at >= own.started_at
+                and entry.sequence > own.sequence
                 and any(
                     isinstance(copy, Mapping) and copy.get("path") == local
                     for copy in entry.started.get("removed_copies") or ()
@@ -2011,6 +2045,163 @@ class JRiverFollowUp:
         projected[kept_path] = {**now, **new}
         giving.add((str(carry["follow_up_id"]), int(carry["n"])))
 
+    def _left_short(self, entry: JournalEntry, *, every: bool = False) -> list[_LeftShort]:
+        """0.9.9: the playlists that this send or its Undo began to rebuild and didn't finish
+        (``every``: all that it names)."""
+
+        found: list[_LeftShort] = []
+        if entry.started.get("server") != SERVER:
+            return found
+        events = self.journal.events(entry.entry_id)
+        preview = latest_preview(events)
+        if preview is None or (entry.state in {"UNDONE", "CANCELLED"} and not every):
+            return found
+        states = line_states(events)
+        undoing = {
+            (event.details.get("rebuilding"), event.details.get("playlist_id"))
+            for event in events
+            if event.event_type == "UNDO_STARTED"
+        }
+        for line in preview.details.get("lines") or ():
+            number = int(line["n"])
+            state = states.get(number)
+            playlists = [line] if line.get("action") == "playlist" else line.get("playlists")
+            for item in playlists or ():
+                playlist_id = int(item["playlist_id"])
+                if (
+                    every
+                    or state == "ENTRY_BACKUP"
+                    or (
+                        (number, playlist_id) in undoing
+                        and state not in {"ENTRY_UNDONE", "ENTRY_UNDO_SKIPPED"}
+                    )
+                ):
+                    name = str(item.get("name") or "")
+                    found.append(
+                        _LeftShort(playlist_id, name, line, preview.details.get("library"))
+                    )
+        return found
+
+    def short_playlists(self) -> list[str]:
+        """0.9.9: the names of the playlists that BeatNeat left short, whatever address JRiver had
+        then (no network)."""
+
+        names = [
+            short.name
+            for entry in self.journal.interrupted_entries()
+            for short in self._left_short(entry)
+        ]
+        return list(dict.fromkeys(names))
+
+    def short_lines(self) -> dict[str, frozenset[int]]:
+        """0.9.9: the journaled lines that left a playlist short, by follow-up."""
+
+        return {
+            entry.entry_id: frozenset(int(short.line["n"]) for short in self._left_short(entry))
+            for entry in self.journal.interrupted_entries()
+        }
+
+    def former_repairs(self) -> frozenset[str]:
+        """0.9.9: the playlist repairs under another JRiver address that left a playlist short, or
+        that went on or were undone under this one: their Undo belongs here too."""
+
+        scope = self.view().scope
+        short = [entry for entry in self.journal.interrupted_entries() if self._left_short(entry)]
+        return frozenset(
+            str(entry.started.get("repair_id") or "")
+            for entry in (*short, *self.journal.entries_at(scope))
+            if entry.scope != scope and entry.started.get("kind") == PLAYLIST_REPAIR_KIND
+        )
+
+    def _crosses_over(self, entry: JournalEntry, scope: str) -> bool:
+        """0.9.9: whether an Undo of another address may run here, once it is proven that this is
+        the same library."""
+
+        return (
+            bool(self._left_short(entry))
+            or entry.started.get("repair_id") in self.former_repairs()
+            or any(item.entry_id == entry.entry_id for item in self.journal.entries_at(scope))
+        )
+
+    def unfinished_playlists(
+        self, client: JRiverClient, listed: Sequence[JRiverPlaylist], library: str | None
+    ) -> dict[int, str]:
+        """0.9.9: which of the ``listed`` playlists a send or an Undo began to rebuild and didn't
+        finish. Songs can be missing there, and only the journal of that change has them: a new
+        change would keep the short list as the old order. Continue or Undo of that change fills
+        them. JRiver's address may have changed since: then the playlist's id and name, or the
+        files that the journal names, say whether it is this one. In doubt the playlist
+        counts."""
+
+        scope = self.view().scope
+        found: dict[int, str] = {}
+        for entry in self.journal.interrupted_entries():
+            for short in self._left_short(entry):
+                if entry.scope == scope:
+                    found[short.playlist_id] = short.name
+                    continue
+                same = _known_library(short.library, library)
+                for item in listed:
+                    by_id, by_name = item.playlist_id == short.playlist_id, item.name == short.name
+                    if not item.static or not (by_id or by_name) or (same and not by_id):
+                        continue
+                    if (same is not False and by_id and by_name) or _names_files(
+                        client, short.line
+                    ):
+                        found[item.playlist_id] = item.name
+        return found
+
+    def _moved_refusal(self, client: JRiverClient, entries: Iterable[JournalEntry]) -> str:
+        """0.9.9: why a change of another address can't go on or be undone here ("" when it can):
+        this JRiver has to list the playlist by its id and name, and a file that the journal
+        names under its key. Its library's name and path prove nothing: two computers with the
+        same Windows account name have the same ones. Every playlist that is short has to match;
+        when none is, one of the same repair is enough."""
+
+        scope = self.view().scope
+        moved = [entry for entry in entries if entry.scope != scope]
+        if not moved:
+            return ""
+        short = [item for entry in moved for item in self._left_short(entry)]
+        named = short or [
+            item
+            for entry in moved
+            for sent in self._sent_together(entry)
+            for item in self._left_short(sent, every=True)
+        ]
+        listed = {item.playlist_id: item.name for item in client.playlists() if item.static}
+        said = "JRiver had another address when this was sent"
+        for item in named:
+            same = listed.get(item.playlist_id) == item.name and _names_files(client, item.line)
+            if same and not short:
+                return ""
+            if not same and short:
+                said = (
+                    f'BeatNeat left "{item.name}" without some of its songs when JRiver had '
+                    "another address"
+                )
+                break
+        else:
+            if short:
+                return ""
+        return (
+            f"{said}, and BeatNeat can't tell whether this is the same JRiver library. Nothing was "
+            "changed. Load that library, or set JRiver's former address in Settings, then try "
+            "again."
+        )
+
+    def _sent_together(self, entry: JournalEntry) -> list[JournalEntry]:
+        """0.9.9: the follow-ups of the entry's repair; any other change stands alone."""
+
+        repair = entry.started.get("repair_id")
+        if entry.started.get("kind") != PLAYLIST_REPAIR_KIND or not repair:
+            return [entry]
+        return [
+            item
+            for item in self.journal.entries_of_kind(PLAYLIST_REPAIR_KIND, scope=entry.scope)
+            if item.started.get("repair_id") == repair
+        ]
+
     def _plan_playlists(
         self,
         client: JRiverClient,
@@ -2028,12 +2219,25 @@ class JRiverFollowUp:
         if "playlists" not in cache:
             cache["playlists"] = client.playlists()
             cache["playlist_keys"] = {}
+            cache["unfinished"] = self.unfinished_playlists(
+                client, cache["playlists"], cache.get("library")
+            )
         listed: Sequence[JRiverPlaylist] = cache["playlists"]
         keys_by_playlist: dict[int, tuple[int, ...] | None] = cache["playlist_keys"]
         budget = len(json.dumps(plan.lines))
         full = False
         for playlist in listed:
             if not playlist.static:
+                continue
+            if playlist.playlist_id in cache["unfinished"]:
+                plan.add(
+                    {
+                        "action": "report",
+                        "file": playlist.name,
+                        "playlist_id": playlist.playlist_id,
+                        "reason": "playlist_unfinished",
+                    }
+                )
                 continue
             if playlist.playlist_id not in keys_by_playlist:
                 try:
@@ -2202,12 +2406,7 @@ class JRiverFollowUp:
         first unfinished entry (an operation run's Continue sends the same confirmation)."""
 
         view = self.view()
-        entries = [
-            entry
-            for entry in self.journal.open_entries(view.scope)
-            if (preview := latest_preview(self.journal.events(entry.entry_id))) is not None
-            and preview.details.get("confirmation_id") == confirmation_id
-        ]
+        entries = self._with_confirmations({confirmation_id}, moved=not automatic)
         if not entries:
             raise FollowUpRefused("Preview the JRiver changes again: that preview is not current.")
         return self._run(
@@ -2218,6 +2417,28 @@ class JRiverFollowUp:
             automatic=automatic,
             continuing=continuing,
         )
+
+    def _with_confirmations(
+        self, confirmations: AbstractSet[str], *, moved: bool
+    ) -> list[JournalEntry]:
+        """The open follow-ups of these confirmations. 0.9.9: also under another address
+        (``moved``) when they left a playlist short there; ``_run`` makes sure that this is the
+        same library. BeatNeat never continues those on its own."""
+
+        scope = self.view().scope
+        found = [
+            entry
+            for entry in self.journal.open_entries()
+            if entry.started.get("server") == SERVER
+            and (preview := latest_preview(self.journal.events(entry.entry_id))) is not None
+            and preview.details.get("confirmation_id") in confirmations
+        ]
+        here = [entry for entry in found if entry.scope == scope]
+        former = [entry for entry in found if entry.scope != scope]
+        return [
+            *here,
+            *(former if moved and any(self._left_short(entry) for entry in former) else ()),
+        ]
 
     def _unlocked_continue_stopped(
         self,
@@ -2231,9 +2452,11 @@ class JRiverFollowUp:
 
         view = self.view()
         confirmations: set[str] = set()
-        for entry in self.journal.open_entries(view.scope):
-            if entry.state not in RESUMABLE or (
-                follow_up_ids is not None and entry.entry_id not in follow_up_ids
+        for entry in self.journal.open_entries(None if follow_up_ids else view.scope):
+            if (
+                entry.state not in RESUMABLE
+                or entry.started.get("server") != SERVER
+                or (follow_up_ids is not None and entry.entry_id not in follow_up_ids)
             ):
                 continue
             if automatic and entry.started.get("kind") == PLAYLIST_REPAIR_KIND:
@@ -2244,12 +2467,9 @@ class JRiverFollowUp:
         if not confirmations:
             return {"status": "no_changes", "follow_ups": []}
         # The stopped batch and the follow-ups previewed with it go on together.
-        entries = [
-            entry
-            for entry in self.journal.open_entries(view.scope)
-            if (preview := latest_preview(self.journal.events(entry.entry_id))) is not None
-            and preview.details.get("confirmation_id") in confirmations
-        ]
+        entries = self._with_confirmations(confirmations, moved=bool(follow_up_ids))
+        if not entries:
+            return {"status": "no_changes", "follow_ups": []}
         return self._run(
             view,
             entries,
@@ -2322,11 +2542,33 @@ class JRiverFollowUp:
                 "message": _ambiguous(library.ambiguous),
                 "follow_ups": [],
             }
+        # 0.9.9: a change of another address needs a proof that this is still the same library.
+        try:
+            refusal = self._moved_refusal(client, [plan[0] for plan in plans])
+        except MediaServerRequestError as error:
+            return {"status": "paused", "follow_ups": [], **_self_pause(_reason(error))}
+        if refusal:
+            return {
+                "status": "waiting",
+                "reason": "library_changed",
+                "message": refusal,
+                "follow_ups": [],
+            }
+        for entry, _events, _lines in plans:
+            if entry.scope != view.scope and entry.state in RESUMABLE:
+                self.journal.append(
+                    entry.entry_id,
+                    entry.scope,
+                    "STOPPED",
+                    "JRiver has another address now, and it is the same library.",
+                    {"reason": "address_changed", "address": view.scope},
+                )
         if total and any(
             (preview := latest_preview(events)) is not None
             and "library" in preview.details
             and not _same_library(preview.details.get("library"), library.identity)
-            for _entry, events, _lines in plans
+            for entry, events, _lines in plans
+            if entry.scope == view.scope
         ):
             return {
                 "status": "waiting",
@@ -2398,7 +2640,9 @@ class JRiverFollowUp:
         }
         if paused is not None and paused.get("reason") != "paused":
             # JRiver cut the send off: the run pauses itself, with the reason in plain words.
-            result.update(_self_pause(str(paused.get("reason") or "")))
+            result.update(
+                _self_pause(str(paused.get("reason") or ""), str(paused.get("message") or ""))
+            )
             if progress is not None:
                 progress(done, total, str(result["message"]))
         return result
@@ -2416,7 +2660,7 @@ class JRiverFollowUp:
         progress: Callable[[int], None] | None,
         context: _SendContext | None = None,
     ) -> dict[str, Any]:
-        scope = view.scope
+        scope = entry.scope  # 0.9.9: its own journal, also when JRiver's address changed since
         follow_up = entry.entry_id
         state = line_states(events)
         backups = line_backups(events)
@@ -2444,6 +2688,14 @@ class JRiverFollowUp:
                     {"at": number, "reason": "stopped"},
                 )
                 return _outcome(follow_up, "paused", counts, done, reason="paused")
+
+            def pause(
+                message: str, reason: str, number: int = number, done: int = done
+            ) -> dict[str, Any]:
+                self.journal.append(
+                    follow_up, scope, "STOPPED", message, {"at": number, "reason": reason}
+                )
+                return _outcome(follow_up, "paused", counts, done, reason=reason)
 
             def backup(
                 values: Mapping[str, str],
@@ -2489,16 +2741,12 @@ class JRiverFollowUp:
             except JRiverTokenRefused:
                 # Refused for a new log-in again: nothing more of this entry was applied, and its
                 # backup stays. Continue reads it again and sends the rest.
-                self.journal.append(
-                    follow_up,
-                    scope,
-                    "STOPPED",
+                return pause(
                     "JRiver refused the sign-in twice during this entry (another program on "
                     "this computer may have signed in to JRiver without a password). Paused; "
                     "Continue picks up at this entry.",
-                    {"at": number, "reason": "token_refused"},
+                    "token_refused",
                 )
-                return _outcome(follow_up, "paused", counts, done, reason="token_refused")
             except ValueError:
                 # 0.8.64 (bus 0124): a value the client refuses before sending it: the line
                 # fails in plain words, and its journaled backup stays for Undo.
@@ -2510,15 +2758,19 @@ class JRiverFollowUp:
                 if isinstance(error, JRiverError) and not error.reason and error.status != 401:
                     result, details = "failed", {"message": str(error)}
                 else:
-                    reason = _reason(error)
-                    self.journal.append(
-                        follow_up,
-                        scope,
-                        "STOPPED",
-                        "JRiver didn't answer. Paused; Continue picks up at this entry.",
-                        {"at": number, "reason": reason},
-                    )
-                    return _outcome(follow_up, "paused", counts, done, reason=reason)
+                    return pause(_NO_ANSWER, _reason(error))
+            if result != "applied" and number in backups:
+                # 0.9.9: a playlist that BeatNeat cleared itself is filled before its line ends.
+                try:
+                    short = self._fill_short(client, support, line, backups[number])
+                except MediaServerRequestError as error:
+                    if not isinstance(error, JRiverError) or error.reason or error.status == 401:
+                        return pause(_NO_ANSWER, _reason(error))
+                    short = [str(line.get("name") or "")]
+                context.playlists_changed()
+                if short:
+                    outcome = pause(_short_words(short[0]), "playlist_short")
+                    return {**outcome, "message": _short_words(short[0])}
             event = {"applied": "ENTRY_APPLIED", "refused": "ENTRY_REFUSED"}.get(
                 result, "ENTRY_FAILED"
             )
@@ -3012,8 +3264,8 @@ class JRiverFollowUp:
             client.rebuild_playlist(playlist_id, after[len(current) :], support, clear=False)
         else:
             return "refused", {
-                "message": f'"{name}" changed during the interrupted repair. Undo rebuilds it '
-                "from the journal.",
+                "message": f'"{name}" was changed in JRiver during the interrupted repair. It '
+                "was left alone.",
                 "reason": "changed",
                 "key": playlist_id,
             }
@@ -3024,12 +3276,102 @@ class JRiverFollowUp:
                 "message": f'JRiver did not keep the new order of "{name}". Undo rebuilds it '
                 "from the journal.",
                 "key": playlist_id,
+                # 0.9.9: what the repair left, so Undo can tell it from a change made in JRiver.
+                "left": {"sha256": keys_digest(readback), "count": len(readback)},
             }
         return "applied", {
             "message": f'"{name}": the kept copies took the removed copies\' places.',
             "key": playlist_id,
             "after": {"sha256": keys_digest(after), "count": str(len(after))},
         }
+
+    def _short_playlists(
+        self,
+        client: JRiverClient,
+        line: Mapping[str, Any],
+        backup: Mapping[str, Any],
+        *,
+        sent: bool,
+        rebuilding: set[tuple[int, int]],
+        key_map: Mapping[int, int],
+    ) -> list[_ShortPlaylist]:
+        """0.9.9: the playlists of ``line`` that hold only the start (or nothing) of the order
+        BeatNeat's own rebuild was giving them. The journal says so: the line's backup is there
+        and its end isn't (``sent``), or its Undo started rebuilding the playlist. Any other
+        short playlist was changed in JRiver."""
+
+        action = line.get("action")
+        if action == "playlist":
+            parts = [(line, backup["values"])]
+        elif action == "give_back":
+            journaled = {int(item["playlist_id"]): item for item in backup.get("playlists") or ()}
+            parts = [
+                (part, journaled[int(part["playlist_id"])])
+                for part in line.get("playlists") or ()
+                if int(part["playlist_id"]) in journaled
+            ]
+        else:
+            return []
+        static = {playlist.playlist_id for playlist in client.playlists() if playlist.static}
+        found = []
+        for part, saved in parts:
+            playlist_id, name = int(part["playlist_id"]), str(part.get("name") or "")
+            undoing = (int(line["n"]), playlist_id) in rebuilding
+            if playlist_id not in static or (sent and not undoing):
+                continue
+            current = client.playlist_keys(playlist_id)
+            try:
+                before = self.snapshots.load(str(saved["snapshot_id"]), str(saved["sha256"]))
+                given = (
+                    apply_changes(before, line["changes"])
+                    if action == "playlist"
+                    else _places_order(self.snapshots, part, int(backup["old"]["key"]))
+                )
+            except (KeyError, ValueError):
+                if not current:
+                    found.append(_ShortPlaylist(playlist_id, name, 0, None))
+                continue
+            old = [key_map.get(key, key) for key in before]
+            orders = [*([old] if undoing else ()), *(() if sent else (given,))]
+            if list(current) in (old, given):
+                continue
+            for order in orders:
+                if len(current) < len(order) and is_prefix(current, order):
+                    found.append(_ShortPlaylist(playlist_id, name, len(current), tuple(order)))
+                    break
+        return found
+
+    def _fill_short(
+        self,
+        client: JRiverClient,
+        support: JRiverSupport,
+        line: Mapping[str, Any],
+        backup: Mapping[str, Any],
+        *,
+        sent: bool = False,
+        rebuilding: set[tuple[int, int]] | None = None,
+        key_map: Mapping[int, int] | None = None,
+    ) -> list[str]:
+        """0.9.9: whatever keeps ``line`` from being sent or undone, a playlist that BeatNeat
+        cleared gets the rest of the order it was getting. The names of those that are still
+        short: their line stays open."""
+
+        names = []
+        for short in self._short_playlists(
+            client,
+            line,
+            backup,
+            sent=sent,
+            rebuilding=rebuilding or set(),
+            key_map=key_map or {},
+        ):
+            if short.order is not None and support.playlist_edits:
+                rest = short.order[short.held :]
+                client.rebuild_playlist(short.playlist_id, rest, support, clear=False)
+                if tuple(client.playlist_keys(short.playlist_id)) == short.order:
+                    continue
+            names.append(short.name)
+        return names
 
     def _send_forget(
         self,
@@ -3367,7 +3709,7 @@ class JRiverFollowUp:
             elif (
                 current != order
                 and keys_digest(current) != part["sha256"]
-                and not (current and is_prefix(current, order))
+                and not is_prefix(current, order)  # empty: cut off right after its Clear
             ):
                 return f'"{name}" changed during the interrupted send. Preview again.'
             found.append((part, current, order))
@@ -3406,7 +3748,10 @@ class JRiverFollowUp:
             raise FollowUpRefused("That JRiver follow-up is not in the journal.")
         if entry.state not in UNDOABLE_HEADS:
             raise FollowUpRefused("Only a sent JRiver follow-up can be undone.")
-        if entry.scope != view.scope:
+        # 0.9.9: what it left short is filled again, whatever address JRiver has now, and what
+        # went on under this address is undone here too.
+        moved = entry.scope != view.scope
+        if moved and not self._crosses_over(entry, view.scope):
             raise FollowUpRefused("That follow-up belongs to another JRiver address.")
         events = self.journal.events(follow_up_id)
         client = self.client(view)
@@ -3421,8 +3766,11 @@ class JRiverFollowUp:
         library = client.library()
         if library.ambiguous is not None:
             raise FollowUpRefused(_ambiguous(library.ambiguous))
+        if moved and (refusal := self._moved_refusal(client, (entry,))):
+            raise FollowUpRefused(refusal)
         if (
-            preview is not None
+            not moved
+            and preview is not None
             and "library" in preview.details
             and not _same_library(preview.details.get("library"), library.identity)
         ):
@@ -3456,6 +3804,14 @@ class JRiverFollowUp:
         # 0.8.64 (T1018): the playlists this follow-up's Undo started rebuilding (line, playlist):
         # only those may be found cut off part-way (a shorter or empty playlist is otherwise a
         # change made in JRiver, and is left alone).
+        # 0.9.9: what a playlist's failed repair left (the list that JRiver kept instead).
+        kept_instead = {
+            int(event.details["n"]): event.details["left"]
+            for event in events
+            if event.event_type == "ENTRY_FAILED"
+            and isinstance(event.details.get("n"), int)
+            and isinstance(event.details.get("left"), Mapping)
+        }
         rebuilding = {
             (int(event.details["rebuilding"]), int(event.details.get("playlist_id") or 0))
             for event in events
@@ -3498,7 +3854,15 @@ class JRiverFollowUp:
                 )
             if line.get("action") == "playlist":
                 return self._undo_playlist(
-                    client, support, line, values, key_map, rebuilding, rebuild_mark
+                    client,
+                    support,
+                    line,
+                    values,
+                    key_map,
+                    rebuilding,
+                    rebuild_mark,
+                    interrupted=sent is None,
+                    left=kept_instead.get(int(line["n"])),
                 )
             if line.get("action") == "import":
                 # 0.8.64 (bus 0120): exactly the values before the import, or left alone.
@@ -3528,7 +3892,7 @@ class JRiverFollowUp:
                 )
             if line.get("removed_copy") and line.get("action") == "carry":
                 if carries is None:
-                    carries = self._carry_records(view.scope, {"library": library.identity})
+                    carries = self._carry_records(entry.scope, {"library": library.identity})
                 newer = _newer_carry_fields(
                     carries, (follow_up_id, int(line["n"])), undone, _line_fields(line)
                 )
@@ -3560,10 +3924,22 @@ class JRiverFollowUp:
             try:
                 result = restore(line, backup, sent)
             except ValueError:
-                return (
+                result = (
                     False,
                     "BeatNeat couldn't send one of the old values to JRiver. It was left alone.",
                 )
+            if not result[0] and (
+                short := self._fill_short(
+                    client,
+                    support,
+                    line,
+                    backup,
+                    sent=sent is not None,
+                    rebuilding=rebuilding,
+                    key_map=key_map,
+                )
+            ):
+                return False, result[1], {"unfinished": short[0]}
             if result[0] and line.get("action") == "carry":
                 undone.add((follow_up_id, int(line["n"])))
             return result
@@ -3576,6 +3952,7 @@ class JRiverFollowUp:
             identity_field="key",
             restore=restore_safely,
             request_reason=_reason,
+            started={"address": view.scope} if moved else None,
         )
 
     def _undo_line(
@@ -3745,7 +4122,10 @@ class JRiverFollowUp:
             if shown is None or not shown.static:
                 return False, f'"{name}" is gone from JRiver. The give-back was left alone.'
             current = list(client.playlist_keys(playlist_id))
-            cut_off = (number, playlist_id) in rebuilding and is_prefix(current, journaled_order)
+            # 0.9.9: the give-back itself was cut off after its Clear (``sent`` is None).
+            cut_off = (
+                (number, playlist_id) in rebuilding and is_prefix(current, journaled_order)
+            ) or (sent is None and is_prefix(current, given))
             if current != journaled_order and current != given and not cut_off:
                 return False, f'"{name}" was changed in JRiver since. The give-back was left alone.'
             orders.append(
@@ -3953,11 +4333,16 @@ class JRiverFollowUp:
         key_map: Mapping[int, int],
         rebuilding: set[tuple[int, int]] | None = None,
         rebuild_mark: Callable[[int, int, str], None] | None = None,
+        *,
+        interrupted: bool = False,
+        left: Mapping[str, Any] | None = None,
     ) -> tuple[bool, str]:
         """0.8.64: rebuild a playlist exactly from its journaled order with Clear + AddFiles
         and read it back, unless it changed in JRiver since (then it is left alone). T1018: a
         shorter (or empty) playlist counts as a rebuild cut off part-way only when this Undo
-        journaled that it started rebuilding it."""
+        journaled that it started rebuilding it, or (0.9.9) when the send journaled its backup
+        and never its end (``interrupted``): then the start of the new order is the send's own.
+        ``left`` is the order a failed send read back."""
 
         if not support.playlist_edits:
             return False, (
@@ -3983,7 +4368,16 @@ class JRiverFollowUp:
             return True, ""
         number = int(line["n"])
         cut_off = (number, playlist_id) in (rebuilding or set()) and is_prefix(current, wanted)
-        if current not in (after, before) and not cut_off:
+        own = (
+            cut_off
+            or (interrupted and is_prefix(current, after))
+            or (
+                left is not None
+                and len(current) == left.get("count")
+                and keys_digest(current) == left.get("sha256")
+            )
+        )
+        if current not in (after, before) and not own:
             return False, "The playlist was changed in JRiver since. It was left alone."
         # A removed copy's old entry comes back only once the copy is restored. Whether an
         # entry is in the library is a search by its file name: File/GetInfo still answers for
@@ -4122,6 +4516,23 @@ def _places_order(
     old_key = int(part["old_key"])
     others = [change for change in part["changes"] if int(change[1]) != old_key]
     return [restored_key if key == old_key else key for key in apply_changes(before, others)]
+
+
+def _known_library(recorded: object, current: object) -> bool | None:
+    """0.9.9: whether JRiver itself says that it is the same library; None: it doesn't say."""
+
+    return None if recorded is None or current is None else _same_library(recorded, current)
+
+
+def _names_files(client: JRiverClient, line: Mapping[str, Any]) -> bool:
+    """0.9.9: whether JRiver lists a file of a journaled line under the entry the line names: the
+    keys are a library's own, so another library doesn't."""
+
+    named = [*(line.get("targets") or {}).items(), *(line.get("paths") or {}).items()]
+    files = [(int(key), str(where[0]), str(where[1])) for key, where in named]
+    if line.get("key") is not None and line.get("server_path") and line.get("separator"):
+        files.append((int(line["key"]), str(line["server_path"]), str(line["separator"])))
+    return any(_listed(client, *file) for file in files)
 
 
 def _same_library(recorded: object, current: object) -> bool:
@@ -4715,12 +5126,23 @@ def _outcome(
 # 0.8.64 (bus 0108): the reasons a JRiver send pauses its own run (``runs.SELF_PAUSE_REASONS``).
 PAUSE_SIGN_IN_REFUSED: Final = "jriver_sign_in_refused"
 PAUSE_NOT_ANSWERING: Final = "jriver_not_answering"
+PAUSE_PLAYLIST_SHORT: Final = "jriver_playlist_short"
+_NO_ANSWER: Final = "JRiver didn't answer. Paused; Continue picks up at this entry."
 
 
-def _self_pause(reason: str) -> dict[str, Any]:
+def _short_words(name: str) -> str:
+    return (
+        f'JRiver holds only a part of "{name}" now. Continue adds the rest, or Undo puts the old '
+        "list back."
+    )
+
+
+def _self_pause(reason: str, message: str = "") -> dict[str, Any]:
     """A send JRiver cut off: its run pauses itself, with the reason in plain words."""
 
-    if reason == "token_refused":
+    if reason == "playlist_short":
+        stop_reason = PAUSE_PLAYLIST_SHORT
+    elif reason == "token_refused":
         stop_reason, message = (
             PAUSE_SIGN_IN_REFUSED,
             "JRiver refused the sign-in twice; Continue tries again.",

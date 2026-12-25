@@ -140,16 +140,88 @@ and the journal listing. The journal is `db/plex_album_merge_repository.py`
 (`PlexAlbumMergeEventStore`, migration `0061_plex_album_merge_events`; `PlexAlbumMergeOperation`
 has `origin` and `folder`). `AutomationService` keeps thin delegates
 (`audit_plex_album_duplicates`, `preview_plex_album_consolidation`,
-`execute_plex_album_consolidation`, `plex_album_merge_journal`); the desktop dialog is
-`AlbumDuplicatesTool` on the five-step page (`ui/tool_adapters_plex.py`; Tools > Plex >
-Duplicate albums and Library > More > Duplicate albums in Plex; until 0.8.37
-`ui/plex_album_duplicates_dialog.py`).
+`execute_plex_album_consolidation`, `plex_album_merge_journal`).
+
+Desktop: `AlbumDuplicatesTool` (`ui/album_duplicates_tool.py`) on the redesigned page; Tools > Plex >
+Duplicate albums and Library > More > Duplicate albums in Plex.
+
+- The check reads every page of groups (`ALBUM_PAGE`). It never passes `is_cancelled` to the
+  analysis: a group whose reads were cut short would look like one to keep separate. A stop takes
+  effect between two pages, or while the catalog is read, and `next_offset` is the first group not
+  yet listed.
+- The groups are worked out once for each check. `_listing` keeps them, their first decisions and the
+  counts beside the album catalog they came from, so a later page only reads its own albums. A new
+  catalog, other artists or a merge work them out again. With 32,000 albums and 2,000 groups the 20
+  pages take 0.7 s instead of 23.6 s, without the time Plex needs.
+- The option `splits` reads the Various Artists splits last. A stop there goes on behind the last
+  group. There is one row for each folder, because the repair selects whole folders.
+- `apply_label` names the change for the chip in view. `preview` and `apply` go by the rows and the
+  plan, never by the chip.
+- No row starts ticked: neither change has an Undo.
+- Continue compares the kept rows with the current list (`_goes_on`, without details) and starts
+  over when it differs. Its result is the whole list (`continue_replaces`).
+- `_Read` holds what the check left open: unknown names, albums without an artist, and tracks the
+  look for splits could not compare. A group that Plex did not return in full is an `unread` row.
+  A folder stopped by the setting, one with undecided tags and an album with too many copies are
+  `unsolved`. `_none` words "nothing found" by what was looked for.
+
+What is merged is what was shown:
+
+- `preview` plans the ticked albums, then compares every plan entry with its row: the copy that
+  stays, the ones that join it, their track counts and their folders (`plex_details.plan_as_shown`,
+  also used by Plex artist items). What differs is left out and the rest is planned again.
+- `execute` reads each group once more just before its merge (`_still_as_confirmed`, through
+  `PlexAlbumDuplicateAuditor.group_now`). The reads go out together: with 40 merges and 20 ms for
+  each request, the whole batch took 4.1 s instead of 3.2 s.
+- Ticked folders are compared by their number of tracks. That plan may come from the ten-minute
+  list, so a difference reads Plex once more before a folder is left out.
+- `same_folder_parts` of an audit group says which copies merge inside a folder and which stay.
+- The log names every merge before Plex gets the first one.
+
+After a change:
+
+- `LookAgain` (`ui/plex_details.py`) puts the reason in a cell of every row that comes back: Plex
+  changed it, or did not confirm it. The page drops the tick of a row whose cells differ. From the
+  second time the reason has a number, so the cells always differ.
+- An album that was merged by folder comes back with `needs_choice`, because its question said that
+  the other copies stay.
+- `forget_plex_lists` drops the lists this window keeps, because a server drops only its own.
+- `recheck` reads the artists' album lists (`artist_groups(group_ids=)`) and checks the files of
+  filed folders (`plex_check`). It never reads the whole library: with 32,000 albums a merged album
+  took one request and 18 ms, a check 1.7 s without the time Plex needs.
+- A row is a folder and the result counts files, so `written` is empty for filed folders: only the
+  check of their files says that they are done. A folder is done when Plex shows every file of it
+  under Various Artists; a file Plex doesn't list is not done.
 
 Tests: `tests/unit/domain/test_v0744_plex_album_duplicate_rules.py`,
 `tests/unit/automation/test_v0744_plex_album_duplicates.py` (fake Plex),
 `tests/unit/automation/test_v0744_plex_album_duplicates_interfaces.py`,
+`tests/unit/automation/test_v099e_album_audit_once.py`,
+`tests/unit/automation/test_v099e_plex_merge_again.py` (changes while a batch runs),
 `tests/unit/db/test_v0744_plex_album_merge_events.py`,
-`tests/ui/test_v0744_plex_album_duplicates_dialog.py`.
+`tests/ui/test_v099e_duplicate_albums.py` (the page),
+`tests/ui/test_v0744_plex_album_duplicates_dialog.py` (the group's full account).
+
+</details>
+
+<details>
+<summary><strong>Repeated tracks in a playlist, on the desktop</strong></summary>
+
+`PlexPlaylistRepeatsTool` (`ui/plex_playlist_repeats_tool.py`) runs
+`plex.playlists.repeats.*` (`automation/plex_playlist_repeats.py`) on the redesigned page.
+
+- The check lists the playlists, then calls `.preview` for each one. That reads the order and
+  plans the repeats; it changes nothing. A playlist Plex does not return is one `unread` row, in
+  neither chip.
+- A row keeps the counts and at most 12 repeated tracks, not the full order.
+- The service's reasons for "not available" become the page's own words (`_blocked`).
+- `recent_undo` comes from `.history`. Its playlist stays under **With repeats**, because
+  `undo_row` offers the Undo only while that row is selected.
+- The bar has one Undo. Every other playlist with an open receipt (`_open_receipts`: the newest of
+  each playlist) has the More action `restore`.
+- `recheck` reads the changed playlist and the journal, never the other playlists. A changed
+  playlist always comes back, because its Restore needs the row.
+- Test: `tests/ui/test_v099e_playlist_repeats.py`.
 
 </details>
 
@@ -351,6 +423,9 @@ Tests: `tests/unit/test_v0758_plex_reads.py`, `tests/ui/test_v0758_plex_read_ret
   `PlexAlbumDuplicateAuditor.artist_groups`, `PlexAlbumDuplicateOperations._verify`,
   `PlexAlbumSplitRepair._same_folder_group` and `artist_name_operations.plan_artist_merge`
   (`library_key` argument).
+- `artist_name_merges.read_merge_now` reads one confirmed merge's artists, their tracks and the
+  joining artists' albums in parallel, right before that merge. `kept_difference` and
+  `joining_difference` compare them with the confirmation.
 - `plan_artist_merge` refuses a duplicate whose tracks point at an album the catalog does not list
   (`albums_not_in_catalog`); the merge result has no unlisted-album shells.
 - Test fakes: `FakeArtistPlex.album(subformat=)`, `.catalog_lag`, `.unfiltered`,
@@ -468,7 +543,21 @@ falling back to `audit` when a listing is incomplete), `ArtistNameOperations._sy
   locks, artist edits, unmatch and match, reparenting, a Plex that files a track back),
   `tests/unit/automation/test_v0762_plex_artist_repair_interfaces.py`,
   `tests/unit/db/test_v0762_plex_artist_repair_events.py`,
-  `tests/ui/test_v0762_plex_artists_dialog.py` (the tool's five-step page, 0.8.37).
+  `tests/ui/test_v099e_plex_artists.py` (the page), `tests/ui/test_v0762_plex_artists_dialog.py`
+  (the item's full account and the settings).
+- Desktop: `PlexArtistsTool` (`ui/plex_artists_tool.py`) on the redesigned page. One check reads
+  every class but `ok`, then the `ok` items with a stale sort title, then the first 1,000 that
+  agree. Only its first call refreshes; the rest come from the cached snapshot. A stopped read
+  keeps nothing, so the tool is `cancellable` and not `resumable`.
+  - An artist with several items is one row (`merge:<identity>`). Its plan names the item that
+    stays, which selects the whole group.
+  - A merge has no Undo. The adapter keeps the last repair's batch, so **Undo repairs…** still
+    works after a merge and after another check.
+  - `_REASONS` puts each refusal code in plain words. A code without words says "It cannot be
+    repaired here."
+  - An item under **Not repaired here** is `unsolved`. It is `unread` when some of its tracks
+    could not be compared, also when the others agree (`partly_known_count`; those come first
+    among the `ok` items). A typed name that no item has counts as `unread` too.
 
 </details>
 
@@ -480,6 +569,33 @@ falling back to `audit` when a listing is incomplete), `ArtistNameOperations._sy
 `automation/plex_artist_repair_operations.py`: `_sort_title_shown` (used by the verification and
 by Undo) and `sort_title_followups` (journal-derived items that an earlier retitle left sorting as
 their previous title; `audit_catalog(stale_sorts=)` and the preview plan them).
+
+</details>
+
+<details>
+<summary><strong>Plex artist items on the desktop</strong></summary>
+
+`PlexArtistsTool` (`ui/plex_artists_tool.py`) shows repairs and merges on the redesigned page.
+
+- Repairs start ticked, because they have an Undo. Merges don't.
+- A merge plan is compared with its row (the item that stays, the ones that join, their track
+  counts); an artist that differs is left out. The preview also refuses an artist for which Plex
+  added an item since the audit (`new_item`, from `list_artists_added_since`), and `execute` reads
+  each artist once more just before its merge.
+- A row that comes back is marked by `LookAgain`, as in Duplicate albums. A merge whose title Plex
+  refused gives way to the repair of the item that is left.
+- `recheck` calls `PlexArtistRepairOperations.items_now(rating_keys)`: those items, the other items
+  of the same artists and their tracks (`allLeaves` of each), as documents of the audit.
+- A merge leaves the Undo of the repairs before it. After that Undo `recheck` also reads the
+  repaired items, because the page asks only for the rows of the last change.
+- An Undo outcome with `can_retry` keeps the Undo: Plex did not answer or refused. An item that
+  changed (`refused`) or is gone is not offered again.
+- Tests: `tests/ui/test_v099e_plex_artists.py`, `tests/unit/automation/test_v099e_plex_reads.py`,
+  `tests/unit/automation/test_v099e_plex_merge_again.py`.
+
+**Long calls on another server.** `ui/tool_server_service.py` sends the merges, repairs and filed
+folders as operation runs, and gives their plans and the Undo of repairs fifteen minutes
+(`_LONG_CALLS`). Test: `tests/ui/test_v099e_server_routes.py`.
 
 </details>
 
@@ -509,7 +625,7 @@ their previous title; `audit_catalog(stale_sorts=)` and the preview plan them).
 - Tests: `tests/unit/domain/test_v0763_plex_artist_merge_rules.py`,
   `tests/unit/automation/test_v0763_plex_artist_merge.py` (`MergingPlex`: Plex's merge and its
   sort-title behaviour), `tests/unit/automation/test_v0763_plex_artist_merge_interfaces.py`,
-  `tests/ui/test_v0763_plex_artist_merge_dialog.py`,
+  `tests/ui/test_v099e_plex_artists.py`, `tests/ui/test_v0763_plex_artist_merge_dialog.py`,
   `tests/unit/domain/test_v0765_plex_artist_merge_agent_canonical.py`,
   `tests/unit/automation/test_v0765_plex_artist_merge_agent_canonical.py` (the synthetic Plex with
   an undecided identity), `tests/ui/test_v0765_plex_merge_spelling.py`.
@@ -580,7 +696,21 @@ their previous title; `audit_catalog(stale_sorts=)` and the preview plan them).
 - `preview_plex_sync` binds `merge_album_splits: false` when `plex_merge_sync_album_splits`
   (default on) is off, and `_execute_plex_sync` passes `merge=` to
   `_consolidate_plex_album_parents` and `_repair_plex_album_splits` (`same_folder_splits(merge=)`).
+- 0.9.9: `MergeableSplits` (`plex_album_split_repair.py`) says which containers a sync may merge.
+  `confirmed` holds the split albums of the confirmed comparison.
+  - `execute_plex_sync(merges_confirmed=True)` fills it. Pass it only where somebody confirmed that
+    comparison: `plex.sync.execute`, `plex.folder_sync.execute` and the page Sync to Plex. A job
+    that previews and executes on its own leaves it out.
+  - Without it, containers are merged only when a shared folder links them, or an album that was one
+    before the edits (`together`). `held_splits` lists the others for the result, and
+    `record_held_splits` for Activity (`tool_run`). A shared `_PlexScanWatch` names an album once for
+    a whole batch.
+  - `_plex_album_split_merge_plan(dates_sent=)` also lists the albums that are apart only while Plex
+    has another date for some of their tracks.
   Desktop `ui/logic_settings.PlexSplitMergeSettingsGroup`.
+- 0.9.9: `plex_sync_coverage.py` names what had no answer. `compare_plex` sets `not_compared` on an
+  item, `_plex_artist_container_plan` and `_verify_plex_artist_containers` add the artists,
+  `_plex_folder_gaps` the folders and the files that are gone. No file is read for it.
 - `_delayed_plex_rechecks(second_poster_recheck=)` adds a second delayed poster check after a
   sync (`plex_second_poster_recheck`, default on; desktop
   `ui/cover_followup_settings.PlexPosterRecheckSettingsGroup`).
@@ -854,9 +984,10 @@ their previous title; `audit_catalog(stale_sorts=)` and the preview plan them).
 - Operations `plex.various_artists_splits.audit`, `.repair.preview`, `.repair.execute`,
   `.journal`; journal `RepairJournal` over `VA_SPLIT_SPEC` (see [Database, migrations and
   retention](database.md)).
-- Desktop: Duplicate albums' More > Show Various Artists splits and Repair Various Artists splits
-  (a pilot or all; write actions of `AlbumDuplicatesTool`; until 0.8.37 the window's phases `va_audit` /
-  `va_preview` / `va_repair`, `choose_repair`, `VA_PILOT_TRACKS`).
+- Desktop: Duplicate albums' check box **Also find Various Artists albums that Plex splits** and its
+  chip **Various Artists splits** (`AlbumDuplicatesTool`). The ticked folders go to
+  `.repair.preview` as `folders`.
+- `execute` drops the kept album catalog after every batch: filing joins albums in Plex.
 - Test: `tests/unit/automation/test_v0789_va_splits.py` (the read-only `plex_fakes.FakePlex` and
   the album-split tests' `SplittingPlex`).
 

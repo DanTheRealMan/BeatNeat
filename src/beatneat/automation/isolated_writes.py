@@ -72,6 +72,7 @@ from beatneat.application.mutation_plan import (
 )
 from beatneat.application.navidrome_identity import changes_song_identity
 from beatneat.application.path_readiness import settings_max_path
+from beatneat.application.run_playlists import PLAYLIST_FAILED, PLAYLIST_STEPS
 from beatneat.application.write_readiness import manifest_path_refusal
 from beatneat.audio.id3_writer import (
     CodecMismatchError,
@@ -88,6 +89,7 @@ from beatneat.db.repositories import normalize_path
 from beatneat.db.review_execution_repository import ReviewExecutionSnapshotRepository
 
 if TYPE_CHECKING:
+    from beatneat.application.run_playlists import RunPlaylists
     from beatneat.automation.service import AutomationService
 
 # After a file's write fails (and the batch was restored), at most this many more rounds write
@@ -253,6 +255,8 @@ class RoundFailed(Exception):
         identities: dict[str, SourceIdentity],
         changed: list[Any],
         path_refused: list[tuple[Any, dict[str, Any]]] | None = None,
+        not_put_back: Sequence[Any] = (),
+        file_in_doubt: bool | None = None,
     ) -> None:
         super().__init__(str(cause))
         self.cause = cause
@@ -267,6 +271,10 @@ class RoundFailed(Exception):
         # 0.7.60: files left out before the round started, a path their write would create
         # being too long (each plan and its ``not_writable_path`` refusal).
         self.path_refused = path_refused or []
+        # 0.9.9: the round's files that were written and could not be put back, and whether the
+        # failed file itself needs recovery (with a batch, often only another one does).
+        self.not_put_back = not_put_back
+        self.file_in_doubt = recovery_required if file_in_doubt is None else file_in_doubt
 
 
 @dataclass(slots=True)
@@ -339,6 +347,24 @@ class WriteOutcome:
         )
         self.same_class_excluded += len(plans)
 
+    def exclude_not_put_back(self, failure: RoundFailed, round_index: int) -> None:
+        """Name the files that this round wrote and could not put back (0.9.9): they are changed,
+        so they are neither written files of the batch nor files it did not get to."""
+
+        self.failed_files.extend(
+            {
+                "path": str(plan.path),
+                "reason": "recovery_required",
+                "message": (
+                    "This file was written before another file of its batch failed, and could "
+                    "not be put back."
+                ),
+                "round": round_index,
+                "recovery_required": True,
+            }
+            for plan in failure.not_put_back
+        )
+
     def record_round(self, failure: RoundFailed, round_index: int, *, isolated: bool) -> None:
         reason, message = failure_reason(failure.cause)
         # 0.7.60: the failure's own detail (errno, the system's message, which path failed).
@@ -350,7 +376,7 @@ class WriteOutcome:
                     "reason": reason,
                     "message": message,
                     "round": round_index,
-                    "recovery_required": failure.recovery_required,
+                    "recovery_required": failure.file_in_doubt,
                     "detail": detail,
                 }
             )
@@ -408,11 +434,26 @@ def failure_reason(exc: BaseException) -> tuple[str, str]:
     return "write_failed", message
 
 
+def failed_playlist(exc: BaseException) -> Path | None:
+    """0.9.9: the local playlist whose change failed, when that is why a write failed."""
+
+    current: BaseException | None = exc
+    for _link in range(12):
+        if current is None:
+            break
+        if isinstance(current, MetadataMutationError) and current.playlist is not None:
+            return current.playlist
+        current = current.__cause__ or current.__context__
+    return None
+
+
 def stop_document(
     exc: BaseException, *, recovery_required: bool, limit_reached: bool = False
 ) -> dict[str, Any]:
-    """Why the write rounds stopped, for ``not_written`` and the ``FAILED`` journal event."""
+    """Why the write rounds stopped, for ``not_written`` and the ``FAILED`` journal event. An
+    error that says itself that its batch was not put back is believed (0.9.9)."""
 
+    recovery_required = recovery_required or getattr(exc, "compensated", None) is False
     _reason, message = failure_reason(exc)
     if recovery_required:
         reason = "recovery_required"
@@ -449,6 +490,31 @@ def chunks_of(files: Sequence[Any], size: int = CHUNK_SIZE) -> list[list[Any]]:
     return chunks
 
 
+def _with_the_failed_playlist(
+    failure: RoundFailed, remaining: Sequence[Any], playlists: RunPlaylists
+) -> list[tuple[Any, dict[str, Any]]]:
+    """0.9.9: when a file failed because a playlist could not be changed, the other files that
+    playlist names, each with why it is left out. The files of its other playlists go on."""
+
+    if (detail_of(failure.cause) or {}).get("step") not in PLAYLIST_STEPS:
+        return []
+    message = failure_reason(failure.cause)[1]
+    playlist = failed_playlist(failure.cause)
+    return [
+        (
+            plan,
+            {
+                "reason": PLAYLIST_FAILED,
+                "message": (
+                    f"{plan.path}: a playlist that names it could not be updated ({message}). "
+                    "The song was left out and not written."
+                ),
+            },
+        )
+        for plan in playlists.sharing(failure.plan, remaining, playlist)
+    ]
+
+
 class IsolatedMetadataWriter:
     """Write a confirmed batch through the metadata transaction, isolating failing files."""
 
@@ -461,13 +527,19 @@ class IsolatedMetadataWriter:
         move_scope: MoveScope = no_move_scope,
         failure_class: FailureClassifier | None = None,
         plan_classes: PlanClasses | None = None,
+        still_as_planned: Callable[[Any], bool] | None = None,
     ) -> None:
+        """``still_as_planned`` (0.9.9) looks into each file once more right before the write, after
+        its identity was read: the write accepts only those bytes. A file that is no longer what
+        the plan was made for is left out (``changed_since_preview``)."""
+
         self._service = service
         self._candidate_prefix = candidate_prefix
         self._record_decision = record_decision
         self._move_scope = move_scope
         self._failure_class = failure_class
         self._plan_classes = plan_classes
+        self._still_as_planned = still_as_planned
 
     def write_isolating(
         self,
@@ -480,6 +552,7 @@ class IsolatedMetadataWriter:
         chunk_size: int = CHUNK_SIZE,
         on_chunk: Callable[[int, dict[str, Any]], None] | None = None,
         reviewed_sources: Mapping[str, SourceIdentity] | None = None,
+        playlists: RunPlaylists | None = None,
     ) -> WriteOutcome:
         """Write the confirmed files; with stop hooks (``is_cancelled``), in chunks (0.8.23).
 
@@ -496,15 +569,30 @@ class IsolatedMetadataWriter:
         Supplied ``reviewed_sources`` bind each file to its preview identity, keyed by
         normalized path. A missing or different identity leaves that file out before its
         decision is recorded.
+
+        0.9.9: with ``playlists`` (the previewed playlist changes of the moves), each
+        transaction also changes its own files' lines in the local playlists. A chunk then
+        holds no more files than its journal can hold with their playlist lines.
         """
 
         reviewed = None if reviewed_sources is None else dict(reviewed_sources)
         if is_cancelled is None:
+            if playlists is not None and len(playlists.split(files, max(1, len(files)))) > 1:
+                raise ValueError("These playlist changes need more than one transaction.")
             return self._write_isolating_batch(
-                files, backup_root, settings, progress, reviewed_sources=reviewed
+                files,
+                backup_root,
+                settings,
+                progress,
+                reviewed_sources=reviewed,
+                playlists=playlists,
             )
         outcome = WriteOutcome()
-        chunks = chunks_of(files, chunk_size)
+        chunks = (
+            chunks_of(files, chunk_size)
+            if playlists is None
+            else playlists.split(files, chunk_size)
+        )
         total = sum(len(chunk) for chunk in chunks)
         done = 0
         chunk_documents: list[dict[str, Any]] = []
@@ -525,7 +613,12 @@ class IsolatedMetadataWriter:
                     progress(offset + completed, total, text)
 
             part = self._write_isolating_batch(
-                chunk, backup_root, settings, chunk_progress, reviewed_sources=reviewed
+                chunk,
+                backup_root,
+                settings,
+                chunk_progress,
+                reviewed_sources=reviewed,
+                playlists=playlists,
             )
             done += len(chunk)
             written = part.written
@@ -572,6 +665,7 @@ class IsolatedMetadataWriter:
         progress: Callable[[int, int, str], None] | None,
         *,
         reviewed_sources: Mapping[str, SourceIdentity] | None,
+        playlists: RunPlaylists | None = None,
     ) -> WriteOutcome:
         """Write the batch; on a file's failure write the rest again without it (bounded).
 
@@ -602,6 +696,7 @@ class IsolatedMetadataWriter:
                     progress,
                     baseline=baseline,
                     reviewed_sources=reviewed_sources,
+                    playlists=playlists,
                 )
             except RoundFailed as failure:
                 if baseline is None:
@@ -611,6 +706,7 @@ class IsolatedMetadataWriter:
                 left_out = (
                     {id(plan) for plan in failure.changed}
                     | {id(plan) for plan, _document in failure.path_refused}
+                    | {id(plan) for plan in failure.not_put_back}
                     | {id(failure.plan)}
                 )
                 remaining = [plan for plan in remaining if id(plan) not in left_out]
@@ -630,8 +726,15 @@ class IsolatedMetadataWriter:
                 if same_class is not None:
                     excluded = {id(plan) for plan in same_class[1]}
                     remaining = [plan for plan in remaining if id(plan) not in excluded]
+                if retry and playlists is not None:
+                    # 0.9.9: its playlist could not be changed, so no song it names is moved.
+                    named = _with_the_failed_playlist(failure, remaining, playlists)
+                    outcome.exclude_path_refused(named, round_index)
+                    excluded = {id(plan) for plan, _document in named}
+                    remaining = [plan for plan in remaining if id(plan) not in excluded]
                 isolate = retry and bool(remaining) and round_index < MAX_ISOLATION_ROUNDS
                 outcome.record_round(failure, round_index, isolated=isolate)
+                outcome.exclude_not_put_back(failure, round_index)
                 if same_class is not None:
                     outcome.exclude_same_class(same_class[1], failure, round_index, same_class[0])
                 if isolate:
@@ -748,13 +851,16 @@ class IsolatedMetadataWriter:
         baseline: Mapping[str, SourceIdentity] | None = None,
         require_complete: bool = False,
         reviewed_sources: Mapping[str, SourceIdentity] | None = None,
+        playlists: RunPlaylists | None = None,
     ) -> dict[str, Any]:
         """Record the decisions, bind the snapshots and write the batch through the seam.
 
         ``baseline`` (an isolation round, 0.7.48): each file's identity from the first round; a
         file whose size or SHA-256 differs from it now is left out (``changed``) instead of
         refusing the batch. With ``reviewed_sources`` set, the first round checks the exact
-        identity from Preview as well, and retries keep that path spelling.
+        identity from Preview as well, and retries keep that path spelling. With ``playlists``
+        (0.9.9) the manifests also hold their files' lines in the local playlists; a file whose
+        playlist is no longer as previewed is left out.
         ``RoundFailed`` reports a failed write and whether recovery is required.
         """
 
@@ -771,18 +877,22 @@ class IsolatedMetadataWriter:
         path_refused: list[tuple[Any, dict[str, Any]]] = []
         max_path = settings_max_path(settings)
 
-        def capture(plan: WritePlan) -> SourceIdentity | MetadataMutationError:
+        # An isolation round accepts only the bytes of the first round: they were looked into.
+        look = self._still_as_planned if baseline is None else None
+
+        def capture(plan: WritePlan) -> tuple[SourceIdentity | MetadataMutationError, bool]:
             try:
-                return capture_source_identity(plan.path)
+                identity = capture_source_identity(plan.path)
             except MetadataMutationError as exc:
-                return exc
+                return exc, False
+            return identity, look is None or look(plan)
 
         # 0.7.57: the files' identities (a full read and SHA-256 each) are read in bounded
         # parallel lanes and used in the files' order, exactly as the serial loop used them.
         with contextlib.closing(
             ordered_reads(capture, files, thread_name_prefix="write-identity")
         ) as captured:
-            for plan, outcome in zip(files, captured, strict=True):
+            for plan, (outcome, as_planned) in zip(files, captured, strict=True):
                 key = normalize_path(plan.path)
                 decision_id = str(uuid4())
                 candidate_id = f"{self._candidate_prefix}{uuid4()}"
@@ -806,7 +916,8 @@ class IsolatedMetadataWriter:
                     identity = outcome
                     reviewed = None if reviewed_sources is None else reviewed_sources.get(key)
                     if (
-                        identity.size_bytes != plan.size_bytes
+                        not as_planned
+                        or identity.size_bytes != plan.size_bytes
                         or identity.modified_time_ns != plan.modified_time_ns
                         or (
                             reviewed_sources is not None
@@ -889,6 +1000,19 @@ class IsolatedMetadataWriter:
                         safe.skipped_occupied_destination,
                     )
                 )
+        if playlists is not None and members:
+            bound_playlists = playlists.bind([member[1] for member in members])
+            path_refused.extend(
+                (members[index][0], document)
+                for index, document in sorted(bound_playlists.left_out.items())
+            )
+            members = [
+                (member[0], manifest, *member[2:])
+                for index, (member, manifest) in enumerate(
+                    zip(members, bound_playlists.manifests, strict=True)
+                )
+                if index not in bound_playlists.left_out
+            ]
         if require_complete and (changed or path_refused):
             raise RoundFailed(
                 cause=MetadataMutationError(
@@ -937,6 +1061,25 @@ class IsolatedMetadataWriter:
                 )
                 continue
             bound.append(member)
+        if (
+            playlists is not None
+            and bound
+            and len(bound) < len(members)
+            and any(member[1].playlist_edits or member[1].playlist_bulk_undo for member in members)
+        ):
+            # 0.9.9: the playlist edits also hold the refused file's lines: plan them again for
+            # the files that are left (the decisions recorded above are not used).
+            return self._write_without_refused(
+                [member[0] for member in bound],
+                backup_root,
+                settings,
+                progress,
+                baseline=baseline,
+                reviewed_sources=reviewed_sources,
+                playlists=playlists,
+                changed=changed,
+                path_refused=path_refused,
+            )
         members = bound
         if not members or (require_complete and path_refused):
             raise RoundFailed(
@@ -1047,6 +1190,8 @@ class IsolatedMetadataWriter:
             )
             round_failed.path_refused = path_refused + round_failed.path_refused
             raise round_failed
+        if playlists is not None:
+            playlists.committed(receipt.manifest for receipt in receipts)
         kept: dict[str, str] = {}  # the backups that have to stay, and why
         if settings.backup_strategy != "full_file":
             # 0.7.96 part B: a write that clears fields keeps its backup, so its
@@ -1054,10 +1199,13 @@ class IsolatedMetadataWriter:
             # does a frames-only write of a duplicate removal's rating frames under
             # frames_only_backup = retain (its carry's Undo restores the file). 0.8.21
             # (0.8.21): so does a genre repair's genre-only write (ruling dm: undoable).
+            # 0.9.9: a playlist's Undo needs every backup of its transaction.
+            grouped = any(manifest.playlist_edits for _plan, manifest, *_rest in members)
             clearing = {
                 normalize_path(manifest.source.path)
                 for plan, manifest, *_rest in members
-                if requires_review_backup(manifest)
+                if grouped
+                or requires_review_backup(manifest)
                 or (
                     getattr(plan, "kind", None) in {"user_frames", "genre_only"}
                     and settings.frames_only_backup == "retain"
@@ -1095,6 +1243,39 @@ class IsolatedMetadataWriter:
             "changed": changed,
             "path_refused": path_refused,
         }
+
+    def _write_without_refused(
+        self,
+        files: Sequence[WritePlan],
+        backup_root: Path,
+        settings: UserSettings,
+        progress: Callable[[int, int, str], None] | None,
+        *,
+        baseline: Mapping[str, SourceIdentity] | None,
+        reviewed_sources: Mapping[str, SourceIdentity] | None,
+        playlists: RunPlaylists,
+        changed: list[Any],
+        path_refused: list[tuple[Any, dict[str, Any]]],
+    ) -> dict[str, Any]:
+        """The same round without the files refused so far (``changed``, ``path_refused``)."""
+
+        try:
+            written = self.write(
+                files,
+                backup_root,
+                settings,
+                progress,
+                baseline=baseline,
+                reviewed_sources=reviewed_sources,
+                playlists=playlists,
+            )
+        except RoundFailed as failure:
+            failure.changed = [*changed, *failure.changed]
+            failure.path_refused = [*path_refused, *failure.path_refused]
+            raise
+        written["changed"] = [*changed, *written["changed"]]
+        written["path_refused"] = [*path_refused, *written["path_refused"]]
+        return written
 
     def round_failure(
         self,
@@ -1137,11 +1318,17 @@ class IsolatedMetadataWriter:
                 for other in failure.refused_member_indexes
                 if other != index and other < len(members)
             ]
+            changed_files = [
+                members[other] for other in failure.not_put_back if other < len(members)
+            ]
+            in_doubt = needs_recovery(failure.failed_member_operation_id)
             return RoundFailed(
                 cause=failure,
                 plan=None if index is None or index >= len(members) else members[index],
-                recovery_required=failure.compensated is False
-                or needs_recovery(failure.failed_member_operation_id),
+                recovery_required=failure.compensated is False or in_doubt,
+                not_put_back=changed_files,
+                # A batch that names no such file leaves only the failed one to look at.
+                file_in_doubt=in_doubt or (failure.compensated is False and not changed_files),
                 restored=failure.completed_members if failure.compensated is True else 0,
                 files_in_round=len(members),
                 bulk_operation_id=failure.operation_id,

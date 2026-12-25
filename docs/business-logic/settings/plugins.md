@@ -67,7 +67,7 @@ Whether reviewed plugins may run, their limits and the plugins on this computer.
 
 **Works with other settings.** Changed only here, in desktop Settings: the automation interfaces refuse to change it, so automation cannot turn it back on. Plugins allowed decides whether an installed plugin runs.
 
-**When to change it.** Turn it off on a computer whose automation server other programs reach, or when only you, at the desktop, should install plugins.
+**When to change it.** Turn it off on a computer whose background server other programs reach, or when only you, at the desktop, should install plugins.
 
 **What never changes.** Whatever it says, an install or a grant always shows its preview first and is recorded in the plugin journal; taking power away (revoke, disable, remove) is never refused and needs no confirmation of its own. A revoke ends every confirmation a preview gave before it, so a later grant always needs a fresh preview. Plugins never write files, tags or the database, never see a credential the app stores, and nothing they propose is applied without your review: their proposals wait in Review with a plugin badge, and Full Auto, Approve all and Album mode leave them alone.
 

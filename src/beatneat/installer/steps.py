@@ -1977,7 +1977,7 @@ class ServerDrain(Step):
         )
         if not result.ok or health(url, 2.0) is not None:
             raise StepFailed(
-                f"the automation server did not stop: {result.summary()}",
+                f"the background server did not stop: {result.summary()}",
                 hint="Stop it yourself (beatneat automation drain) and run the setup again.",
             )
 
@@ -1995,10 +1995,10 @@ def start_server(ctx: Context, port: int) -> None:
     url = f"http://127.0.0.1:{port}"
     for _ in range(120):
         if health(url, 2.0) is not None:
-            ctx.log.info(f"automation server started on port {port}")
+            ctx.log.info(f"background server started on port {port}")
             return
         ctx.env.sleep(1.0)
-    raise StepFailed(f"the automation server did not start again on port {port}")
+    raise StepFailed(f"the background server did not start again on port {port}")
 
 
 def _running_programs(ctx: Context) -> list[ProcessInfo]:

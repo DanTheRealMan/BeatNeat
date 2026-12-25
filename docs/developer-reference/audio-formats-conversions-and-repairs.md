@@ -96,6 +96,17 @@ and the measurement checkpoint commit together. A completed failure or abstentio
 that kind of unattended work until the size, date or decoder rule changes. A person may
 retry it. An earlier undecided field remains labelled unconfirmed and cannot propose a tag.
 
+A place in a healthy Ogg Vorbis file can come back a little too long. After a seek, FFmpeg does
+not know the block before the first one it reads. Its clock is then wrong by up to a quarter of
+the difference between a long and a short block, and `-t` stops by that clock. The usual encoder
+gives up to 448 samples too many. `read_window` accepts at most 2,032 (the largest difference
+the format allows, counted at the output rate) and cuts them off the start. A longer answer
+still counts as interrupted.
+
+The excerpt for paid recognition (`audio/recognition_excerpt.py`) uses the same limit and then
+keeps exactly the approved length. The wrong clock can also end a place early. The excerpt is
+then read once more, 127 ms further. It is still refused when no audio follows its end.
+
 If an initial read returns no audio, `audio/measurement_windows.py` can retry an MP3
 inside a RIFF/WAVE wrapper with a leading ID3 tag. The inspector must locate a continuous
 Layer III frame run in the declared, unclamped `data` chunk. The run must reach the end
@@ -679,7 +690,11 @@ the APEv2/ID3v1 trailer) and `asf_media._data_object_bitrate`.
   from its own open handle (64-byte windows) and audits the content's container.
 - `write_readiness` and the writer's MP4 guard name the rename the file needs.
 - `automation/content_mismatch_operations.ContentMismatchAudit` is `library.content_mismatch.audit`
-  (catalog, dispatch, run spec, HTTP, MCP).
+  (catalog, dispatch, run spec, HTTP, MCP). Each file is opened once (`media.read_container`, which
+  raises where `sniff_container` answers None), so one that can't be opened counts as `unreadable`
+  and one of no known format as `unrecognized` (0.9.9). `counts.left_out` are the files of the scope
+  the last scan left out (`db/left_out_files`); `not_checked` names the first 1,000 of them
+  all. The position of a paused check (version 2) keeps these.
 - `ContentMismatchRename` is `library.content_mismatch.rename.preview` /
   `.execute` / `.undo` (`renamable`: never `mpeg_layer_2`, never a suffix no Library format reads).
   Execute builds one plan with `filename_rename.extension_changes_plan` (naming template
@@ -691,7 +706,7 @@ the APEv2/ID3v1 trailer) and `asf_media._data_object_bitrate`.
   `content_mismatch_files`: `write_readiness.media_write_refusal(..., content_mismatch_files=)`
   adds the tool's sentence and `WriteRefusal.next_step`; Full Auto's
   `_full_auto_rename_content_mismatches` renames the preview's `not_writable_codec_mismatch`
-  refusals. Desktop: `ui/tool_catalog.ContentMismatchTool` (Tools > Audio files; `has_full_tool`
+  refusals. Desktop: `ui/tool_adapters_tags.ContentMismatchTool` (Tools > Audio files; `has_full_tool`
   False hides the run page's Open the full tool). Tests:
   `tests/unit/automation/test_v08xc_content_mismatch_rename.py`.
 

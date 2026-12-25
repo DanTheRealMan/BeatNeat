@@ -111,7 +111,7 @@ def test_legacy_profile_keeps_this_machines_worker_count(tmp_path: Path) -> None
     profile = tmp_path / "profile.json"
     service.export(UserSettings(duplicate_copies_analysis_workers=7), profile)
     document = json.loads(profile.read_text(encoding="utf-8"))
-    assert document["schema"] == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v116"
     assert "duplicate_copies_analysis_workers" not in document["settings"]
     assert "duplicate_copies_analysis_workers" in document["preserved_on_import"]
 
@@ -151,6 +151,7 @@ def test_legacy_profile_keeps_this_machines_worker_count(tmp_path: Path) -> None
         | settings_profile.V0950_PROFILE_FIELDS
         | settings_profile.V0960_PROFILE_FIELDS
         | settings_profile.V0980_PROFILE_FIELDS
+        | settings_profile.V0990_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["preserved_on_import"] = [

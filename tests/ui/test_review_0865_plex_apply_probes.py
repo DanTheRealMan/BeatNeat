@@ -120,7 +120,7 @@ def test_a_queued_server_apply_reports_an_unavailable_confirmation(
         def call(self, operation: str, _arguments: object, *, timeout: float | None = None) -> None:
             assert operation == "review.apply.preview"
             assert timeout == LONG_PREVIEW_TIMEOUT_SECONDS
-            raise DesktopServerRefused("The automation server refused this action", status=400)
+            raise DesktopServerRefused("The background server refused this action", status=400)
 
         def run_operation(self, *_args: object, **_kwargs: object) -> None:
             pytest.fail("An unavailable confirmation must never be sent to the writer")
@@ -143,8 +143,6 @@ def test_a_paused_plex_update_survives_a_manual_comparison(
     qtbot: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, entry: str
 ) -> None:
     """Keep the same automatic scope for Continue after a separate read-only comparison."""
-    from PySide6.QtWidgets import QMessageBox
-
     from beatneat.db.plex_followup_repository import PlexFollowUpRepository
 
     seeded, session_factory = _seed(tmp_path, "pause-then-compare")
@@ -173,19 +171,6 @@ def test_a_paused_plex_update_survives_a_manual_comparison(
         paused = plex._stopped_sync
         assert paused is not None and paused.automatic and paused.paths == paths
 
-        questions: list[str] = []
-        exec_dialog = QMessageBox.exec
-
-        def choose_compare(box: QMessageBox) -> int:
-            if box.objectName() != "pausedPlexComparisonDialog":
-                return exec_dialog(box)
-            questions.append(box.text())
-            label = "Continue" if entry == "continue" else "Keep paused and compare only"
-            next(button for button in box.buttons() if button.text() == label).click()
-            return 0
-
-        monkeypatch.setattr(QMessageBox, "exec", choose_compare)
-
         # Tools > Sync to Plex > Compare, for the selected track.
         window._plex_verified_configuration = window._plex_configuration_signature(
             window._user_settings
@@ -199,11 +184,9 @@ def test_a_paused_plex_update_survives_a_manual_comparison(
         window.navigation.setCurrentRow(Workspace.TOOLS)
         tools = window.tools_workspace
         tools.rows["plex_sync"].open_button.click()
-        form = tools.pages.currentWidget().form
+        form = tools.pages.currentWidget()
         before = len(calls.calls)
-        if entry != "folder":
-            form.compare_button.click()
-        else:
+        if entry == "folder":
 
             def folder_preview(
                 _service: AutomationService, roots: list[Path], **_kwargs: Any
@@ -216,15 +199,21 @@ def test_a_paused_plex_update_survives_a_manual_comparison(
 
             monkeypatch.setattr(AutomationService, "preview_plex_folder_sync", folder_preview)
             monkeypatch.setattr(plex, "selected_sync_roots", lambda: (paths[0].parent,))
+            # Library's own menu opens the same page, with the folders chosen.
             plex.start_manual_plex_folder_sync()
+        else:
+            form.compare_button.click()
+        # 0.9.9: the page asks in its own card instead of a window.
+        assert len(calls.calls) == before
+        assert "is paused with 1 file left" in form.outcome.message_label.text()
+        go_on, compare_only = form.outcome.buttons
+        assert go_on.text() == "Continue the update"
+        (go_on if entry == "continue" else compare_only).click()
         qtbot.waitUntil(
             lambda: len(calls.calls) > before and window._plex_sync_thread is None,
             timeout=_WAIT_MS,
         )
 
-        assert questions == [
-            "A Plex update is paused. Continue it, or keep it paused and compare only?"
-        ]
         if entry == "continue":
             qtbot.waitUntil(
                 lambda: calls.phases()[before:] == ["preview", "execute"], timeout=_WAIT_MS
@@ -236,8 +225,7 @@ def test_a_paused_plex_update_survives_a_manual_comparison(
         assert plex._stopped_sync is not None and plex._stopped_sync.automatic
         assert plex._stopped_sync == paused
         assert plex.sync_job.can_continue()
-        if entry == "tools":
-            assert not form.apply_button.isEnabled()
+        assert not form.apply_button.isEnabled()
         qtbot.waitUntil(lambda: not plex._checkpoint_writes, timeout=_WAIT_MS)
         profile = plex._automatic_profile()
         assert profile is not None
@@ -686,7 +674,8 @@ def test_a_file_outside_the_plex_folders_does_not_stop_the_other_files_update(
                 and not plex.pending_automatic_count
                 and (
                     _not_updated(window) is not None
-                    or "Plex Sync verified" in window.status_label.text()
+                    # Not "verified": this Plex gives no picture to compare the cover with.
+                    or "Plex Sync finished" in window.status_label.text()
                 )
             ),
             timeout=_WAIT_MS,

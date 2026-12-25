@@ -1483,7 +1483,7 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "duplicateTranscodeSensitivityComboBox",
         "Duplicate quality: transcode sensitivity",
         "Balanced (2 kHz)",
-        "Set how far a measured cutoff must fall before a copy looks transcoded.",
+        "Set how far below the expected range a measured cutoff must lie before it counts.",
     ),
     _ref(
         "lossy_origin_duplicate_ranking",
@@ -2392,7 +2392,7 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "accuracyReportScheduleComboBox",
         "Accuracy report",
         "Monthly",
-        "Whether the automation server measures the confident proposals every month.",
+        "Whether the background server measures the confident proposals every month.",
     ),
     _ref(
         "accuracy_report_day",
@@ -2400,7 +2400,7 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "accuracyReportDaySpinBox",
         "Accuracy report day",
         "1",
-        "The day of each month the automation server makes the accuracy report.",
+        "The day of each month the background server makes the accuracy report.",
     ),
     _ref(
         "accuracy_report_time",
@@ -4573,6 +4573,14 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "Save the names on a collaboration as a list alongside the usual Artist tag.",
     ),
     _ref(
+        "song_artists_id3v24",
+        "naming",
+        "songArtistsId3v24CheckBox",
+        "Change older MP3 tags for the list",
+        "Off",
+        "Move an ID3v2.3 tag to ID3v2.4 when it gets the list of separate artists.",
+    ),
+    _ref(
         "artist_names_alphabet",
         "naming",
         "artistNamesAlphabetCheckBox",
@@ -5430,7 +5438,7 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "plexMergeSyncAlbumSplitsCheckBox",
         "Album containers a sync split",
         "On",
-        "Merge the album containers the Plex sync itself split.",
+        "Merge the parts of an album that a Plex sync, or Plex itself, split.",
     ),
     # The built-in Plex check.
     _ref(
@@ -5975,7 +5983,7 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "automationClientRetrySecondsSpinBox",
         "Bridge retry window",
         "45 s",
-        "Set how long the playback bridge retries while the API server is unreachable.",
+        "Set how long the playback bridge retries while the background server is unreachable.",
     ),
     _ref(
         "browser_review_mode",
@@ -6095,7 +6103,7 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "restartDrainedServerOnCloseComboBox",
         "After a take-over, on close",
         "Start the server again",
-        "Restart the automation server when the desktop that took over writing closes.",
+        "Restart the background server when the desktop that took over writing closes.",
     ),
     _ref(
         "server_job_on_window_close",
@@ -6669,7 +6677,7 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "libraryCheckupDeepScheduleComboBox",
         "Scheduled deep check-up",
         "Off",
-        "When the automation server runs deeper read-only audits every week.",
+        "When the background server runs deeper read-only audits every week.",
     ),
     _ref(
         "duplicates_menu_visibility",
@@ -8131,6 +8139,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             "approved_credit_spelling",
             "fill_missing_sort_names",
             "fill_missing_song_artists",
+            "song_artists_id3v24",
             "artist_names_alphabet",
             "fill_missing_conductor",
             "fill_missing_orchestra",
@@ -8540,7 +8549,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
                     + ")."
                 ),
                 DocText(
-                    "<b>Comment frames.</b> Library &gt; Comment Frames (library.comment_frames) "
+                    "<b>Copied comments.</b> Tools &gt; Copied comments (library.comment_frames) "
                     "removes the 'COMM:ID3v1 Comment:eng' frames that earlier writes copied from "
                     "the ID3v1 trailer, only where evidence of the file before the tool's writes "
                     "has no such frame and only while the trailer still holds the comment ("
@@ -8683,8 +8692,9 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
                 ),
                 # 0.8.37 part QX.
                 DocText(
-                    "<b>Scheduled manifest check.</b> The API server checks the Library against "
-                    "its previous manifest on a schedule, weekly on Sunday at 03:00 by default ("
+                    "<b>Scheduled manifest check.</b> The background server checks the Library "
+                    "against its previous manifest on a schedule, weekly on Sunday at 03:00 by "
+                    "default ("
                     + _link("library_manifest_check_schedule")
                     + ", "
                     + _link("library_manifest_check_day")
@@ -9175,10 +9185,12 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
                     + _link("duplicate_copies_quality_factors")
                     + " in order: file errors (the integrity audit, decoder errors counted in "
                     "classes, a FLAC MD5 mismatch), a complete track (no missing audio, cut-off "
-                    "end, dropouts or gaps), no transcode signs (a lossless file with an "
-                    "encoder's brick-wall lowpass, "
+                    "end, dropouts or gaps), no transcode signs (a lossless file that ends "
+                    "early, "
                     + _link("duplicate_copies_transcode_sensitivity")
-                    + "), the real resolution (padded bit depth, upsampled hi-res, mono content), "
+                    + ", loses to a lossless copy that reaches higher, never to a lossy one: it "
+                    "can be an old recording or a converted MP3), the real resolution (padded "
+                    "bit depth, upsampled hi-res, mono content), "
                     "the bit rate as an MP3's ("
                     + _link("duplicate_copies_quality_codec_equivalence")
                     + "; a VBR copy counts "
@@ -9187,7 +9199,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
                     + _link("duplicate_copies_quality_vbr_preference")
                     + "; within "
                     + _link("duplicate_copies_quality_bitrate_band_percent")
-                    + " it ties; a suspected transcode counts as the bit rate its cutoff "
+                    + " it ties; a lossy copy with an early cutoff counts as the bit rate that "
                     "implies), the encoding (VBR, the encoder tier, upconversion, a FLAC's MD5), "
                     "the level (a quiet rip, "
                     + _link("duplicate_copies_quality_quiet_margin_lu")
@@ -9548,7 +9560,12 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
                     "<b>Album containers a sync split.</b> A sync merges the albums Plex split "
                     "when it edited Album Artist or Album only while "
                     + _link("plex_merge_sync_album_splits")
-                    + " is on (default); off, the splits are reported and nothing is merged."
+                    + " is on (default); off, the splits are reported and nothing is merged. An "
+                    "album that Plex had split before is merged too: Sync to Plex lists it and "
+                    "asks first. A sync that does not ask (the automatic update, Full Auto, Bulk "
+                    "Apply, a schedule) merges it only when all its parts are in one folder. It "
+                    "holds an album whose files are in different folders, and names it in "
+                    "Activity: merge it in Tools > Plex > Duplicate albums."
                 ),
                 DocText(
                     "<b>Various Artists albums stay together.</b> A file whose album artist is "

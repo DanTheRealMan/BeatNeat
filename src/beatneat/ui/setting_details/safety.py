@@ -82,7 +82,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         options=(
             on(
-                "Credits and Comment Frames can use earlier values recorded in full as evidence, "
+                "Credits and Copied comments can use earlier values recorded in full as evidence, "
                 "even after a backup is released. The record cannot replace a file backup."
             ),
             off(
@@ -429,7 +429,7 @@ DETAILS: dict[str, SettingDetails] = {
             "back."
         ),
         interactions=(
-            "Library > Comment Frames has its own switch for the same restoration, Restore "
+            "Tools > Copied comments has its own switch for the same restoration, Restore "
             "the comment with a copied frame, used when a copied `COMM:ID3v1 Comment:eng` "
             "frame is the comment's only copy; the two are independent. The repair is "
             "rehearsed (Rehearse tag writes, Rehearse tag writes, checks that the trailer "
@@ -449,7 +449,7 @@ DETAILS: dict[str, SettingDetails] = {
     ),
     "comment_frames_restore_trailer": SettingDetails(
         decides=(
-            "What Library > Comment Frames (comment frames check, repair preview, "
+            "What Tools > Copied comments (its check, repair plan and "
             "confirmation) does with a `COMM:ID3v1 Comment:eng` frame that a write of an "
             "earlier BeatNeat version copied from the ID3v1 trailer, when an earlier save "
             "also emptied the trailer's comment, so the frame is the comment's only copy. The "
@@ -486,7 +486,7 @@ DETAILS: dict[str, SettingDetails] = {
             "so preview again after changing it."
         ),
         when_to_change=(
-            "Turn it off when Library > Comment Frames should only touch files whose trailer "
+            "Turn it off when Tools > Copied comments should only touch files whose trailer "
             "still holds the comment and leave the others for a separate decision."
         ),
         safety=(
@@ -661,7 +661,7 @@ DETAILS: dict[str, SettingDetails] = {
         decides=(
             "What Apply does with an approved change to a file whose integrity audit found "
             "damage. It covers every way Review writes: Apply of one track, Bulk Apply and the "
-            "Apply bar's batch, Album mode, Apply sent to the automation server while this "
+            "Apply bar's batch, Album mode, Apply sent to the background server while this "
             "window is read-only, and the same Apply through the HTTP API, MCP and the command "
             "line. Three of the app's lossless repairs can fix damage. Repair final frames trims "
             "an MP3's cut-short last frame. Repair duration header gives an MP3 a correct "
@@ -742,7 +742,7 @@ DETAILS: dict[str, SettingDetails] = {
             "written only to MPEG Layer III audio, so the file needs converting to a real MP3 "
             "before its tags can be written. It covers every way Review writes: Apply of one "
             "track, Bulk Apply and the Apply bar's batch, Album mode, Apply sent to the "
-            "automation server, and the same Apply through the HTTP API, MCP and the command line."
+            "background server, and the same Apply through the HTTP API, MCP and the command line."
         ),
         options=(
             choice(
@@ -1372,7 +1372,7 @@ DETAILS: dict[str, SettingDetails] = {
             "the step, how long it has run and, for a search through folders, how many folders "
             "it has looked at. A step that makes no progress for this long is cancelled: "
             "nothing is written, the approval stays, and the message names the step that stalled. "
-            "Only the desktop reads this setting: the automation server's previews (CLI, HTTP "
+            "Only the desktop reads this setting: the background server's previews (CLI, HTTP "
             "API and MCP) answer each request on their own."
         ),
         options=(

@@ -16,6 +16,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QComboBox, QLabel, QLineEdit, QListWidget
 from tests.ui.test_v0771c_cover_only_dialog import (  # noqa: F401
+    _apply,
     _open_page,
     _picker,
     _review,
@@ -272,7 +273,8 @@ def test_find_a_representative_image_lists_marked_candidates_and_previews_one(
     )
     service._representative_artwork_factory = lambda: _representative(images)  # type: ignore[attr-defined]
     service.update_settings({"online_lookup_enabled": True})
-    page = _open_page(qtbot, service, track)
+    questions: list[str] = []
+    page = _open_page(qtbot, service, track, confirmations=questions, answer=False)
     dialog = _picker(page)
     picker = dialog.picker
     picker.set_source("discovered")
@@ -288,13 +290,16 @@ def test_find_a_representative_image_lists_marked_candidates_and_previews_one(
     assert all("representative:" in caption for caption in captions)
     assert "Wikimedia Commons" in captions[0] and "generated" in captions[1].casefold()
     assert listed.currentRow() == 0  # nearest first is selected
-    assert "representative images" in picker.discovered_status.text()
+    assert "images can stand in" in picker.discovered_status.text()
     candidate = picker.selected_candidate()
     assert candidate is not None and "representative" in candidate_caption(candidate)
     assert picker.cover_only_arguments()["representative_kind"] == "keyword_image"
 
-    preview = _review(qtbot, page, dialog)
+    _review(qtbot, page, dialog)
+    before = track.read_bytes()
+    preview = _apply(qtbot, page)
     assert preview["representative_kind"] == "keyword_image"
-    assert page._preview is not None and page._preview.spec is not None
-    assert "stand-in" in page._preview.spec.summary
+    (question,) = questions
+    assert "stand-in" in question
+    assert track.read_bytes() == before  # the answer was no
     assert preview["payload_sha256"] != hashlib.sha256(b"").hexdigest()

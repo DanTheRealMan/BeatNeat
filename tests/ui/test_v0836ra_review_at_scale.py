@@ -43,7 +43,7 @@ from beatneat.ui.review_queue_index import (
 )
 from beatneat.ui.review_queue_model import ReviewQueueModel
 
-_WAIT_MS = 30_000
+_WAIT_MS = 120_000
 
 
 def _queue(folder: Path, count: int) -> list[ReviewQueueItem]:

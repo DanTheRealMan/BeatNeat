@@ -57,7 +57,7 @@ def test_bound_list_keys_restore_independent_records_after_restart(
         "operation-history",
         "plex-playlist-order-after",
         "plex-playlist-order-before",
-        "plex-sync-differences",
+        "plex-sync-review",
         "plugin-review-list-preview",
         "recent-jobs",
         "recovery-attention-history",

@@ -534,9 +534,7 @@ def test_a_restore_of_many_pictures_fits_its_journal_entry_and_the_window(
     # More than BeatNeat puts into one operation (24). A longer list wouldn't fit the entry of the
     # removal itself when the folder of the tests has a long name.
     operation, copies = _quarantined(service, tmp_path / "library", 60)
-    tool = FolderArtworkTool.__new__(FolderArtworkTool)
-    tool._audit_document, tool._undo_targets = None, ()
-    out = tool.undo(service, f"{QUARANTINE}:{operation}")
+    out = FolderArtworkTool().undo(service, f"{QUARANTINE}:{operation}")
     assert all(copy.is_file() for copy in copies) and len(out.message) < 4000
     assert f'"{copies[0]}"' in out.message and "55 more copies" in out.message
     assert f'in "{copies[0].parent.parent}"' in out.message

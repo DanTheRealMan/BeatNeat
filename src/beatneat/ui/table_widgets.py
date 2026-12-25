@@ -67,7 +67,7 @@ from beatneat.db.ui_state_repository import (
 from beatneat.messages import display_number, viewing_draft
 from beatneat.ui import review_messages as words
 from beatneat.ui.list_layout_store import layout_store
-from beatneat.ui.table_fit import TableFit, TableFitter, fitter_for
+from beatneat.ui.table_fit import TableFit, TableFitter, explain_cut_titles, fitter_for
 from beatneat.ui.table_paint import TextItemDelegate, TextTableModel
 
 _ROW_CHECKBOX_SIZE = 24
@@ -1322,6 +1322,7 @@ class PersistentTableBehavior(QObject):
         ):
             header.setToolTip(words.LIBRARY_SORT_PAGE())
             header.setAccessibleDescription(words.LIBRARY_SORT_PAGE_NAME())
+        explain_cut_titles(header)
         header.setMinimumSectionSize(_MIN_COLUMN_WIDTH)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(stretch_last and fit is None)
@@ -1703,9 +1704,10 @@ def remember_table_layout(
     default_page_size: int | None = None,
 ) -> PersistentTableBehavior | None:
     # Bind a fixed-schema table after its display defaults and any fitter are installed.
+    header = table.horizontalHeader()
+    explain_cut_titles(header)
     if factory is None:
         return None
-    header = table.horizontalHeader()
     widths = tuple(
         header.sectionSize(index) or header.defaultSectionSize() for index in range(header.count())
     )

@@ -194,7 +194,9 @@ DETAILS: dict[str, SettingDetails] = {
             "tags to write. For a finished song, Fill needs the matching IDs in the file "
             "and an empty list. It never changes IDs. With this option on, MP3 and MP2 "
             "files with ID3v2.4 keep that version on every edit, even for solo songs. "
-            "With ID3v2.3, Apply can remove an outdated list but cannot add a new one. "
+            "Files that have the list keep the newer version with the option off too. "
+            "With ID3v2.3, Apply can remove an outdated list but cannot add a new one, "
+            "unless you turn on Change older MP3 tags for the list. "
             "Preview again if you change the option."
         ),
         when_to_change=(
@@ -213,6 +215,43 @@ DETAILS: dict[str, SettingDetails] = {
             "With Primary artist only (the default), the guest stays in the title and "
             "there is no list. Choose Include and standardize featured artist to keep "
             "The Alders feat. The Feathers in Artist and save both names separately."
+        ),
+    ),
+    "song_artists_id3v24": SettingDetails(
+        decides=(
+            "What happens when a song should get a list of separate artists, but its MP3 or "
+            "MP2 tag is ID3v2.3. Some servers combine the names of such a list into one artist."
+        ),
+        options=(
+            on("Change the tag to ID3v2.4 in the same write that adds the list."),
+            off("Keep the tag's version and leave the list out."),
+        ),
+        default=(
+            "Off. Some old car stereos and older Windows versions show ID3v2.4 files without "
+            "title or artist."
+        ),
+        interactions=(
+            "It needs Save each song artist separately. A song that gets no list keeps its "
+            "version. So does a tag that holds data without an exact place in ID3v2.4, such as "
+            "a damaged field. Every other field is carried over with the same value. The "
+            "preview has its own Tag version line and counts these files. Files that have "
+            "the list keep the newer version on every later edit, whatever you choose here, so "
+            "an album can hold both versions. "
+            "Turning the options off only stops new lists and version changes. Preview again "
+            "if you change the option."
+        ),
+        when_to_change=(
+            "Turn it on when your server reads the list and every player you use reads "
+            "ID3v2.4. Try one song in your car or on an older computer first."
+        ),
+        safety=(
+            "Apply and Full Auto keep the original of each changed file, even with Database "
+            "history only. Fill needs full backups and otherwise leaves the list out. Undo "
+            "brings back the exact original file."
+        ),
+        example=(
+            "The Alders feat. The Feathers is an MP3 with ID3v2.3. The preview shows both "
+            "names under Separate artists and ID3v2.3 → ID3v2.4 under Tag version."
         ),
     ),
     "artist_names_alphabet": SettingDetails(

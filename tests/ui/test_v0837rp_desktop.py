@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QComboBox, QSpinBox
 from beatneat.application.decode_damage import HealthDecode
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.ui.decode_verify_dialog import (
-    DecodeVerifyDialog,
+    DecodeVerifyPage,
     RunToken,
     result_text,
     summary_text,
@@ -25,7 +25,7 @@ from beatneat.ui.decode_verify_dialog import (
 from beatneat.ui.home_health import HomeHealthPanel
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.tool_catalog import TOOLS_BY_KEY
-from beatneat.ui.tool_run import READ_ONLY_STEP_NAMES, STEP_CHOOSE, STEP_RESULTS, STEP_RUN
+from beatneat.ui.tool_steps import PAGE_CHECK, PAGE_REVIEW, PAGE_SCOPE
 
 
 def _window(qtbot: Any, tmp_path: Path) -> MainWindow:
@@ -124,7 +124,7 @@ def test_the_summary_and_result_words() -> None:
             "selected": 90,
         }
     ).startswith(
-        "Cancelled after 40 files; the results so far are kept and Verify checks the rest. "
+        "Cancelled after 40 files; the results so far are kept and Check takes the rest. "
         "1 file could not be found (moved, deleted or its drive is offline). 1 damaged"
     )
     assert result_text({"status": "completed", "selected": 0}).startswith("Every file")
@@ -191,7 +191,7 @@ class _Service:
             self.release.wait(5)
         return {"status": "completed", "stored": 3, "selected": 3, "by_status": {}}
 
-    def preview_backup_replacement(self, paths: list[Path]) -> dict[str, Any]:
+    def preview_backup_replacement(self, paths: list[Path], **_options: Any) -> dict[str, Any]:
         self.previews.append(list(paths))
         return {"items": [], "confirmation_id": None}
 
@@ -202,31 +202,32 @@ def test_the_window_runs_pauses_continues_and_offers_the_backup(
     service = _Service()
     window = _window(qtbot, tmp_path)
     monkeypatch.setattr(window, "_create_ui_automation_service", lambda: service)
-    dialog = DecodeVerifyDialog(window)
+    dialog = DecodeVerifyPage(window)
     qtbot.addWidget(dialog)
     dialog.show()
     qtbot.waitUntil(lambda: dialog.table.rowCount() == 1, timeout=5_000)
-    assert "Verified 2 of 3 files" in dialog.summary_label.text()
+    assert dialog.coverage.text() == "Verified 2 of 3 files · 1 never checked"
     # The summary does not know what the run selects (changed files, files checked again).
-    assert dialog.start_button.text() == "Verify"
+    assert dialog.start_button.text() == "Check"
     assert "MD5" in dialog.table.item(0, 2).text()
-    # 0.8.58: the check writes nothing, so it shows the three read-only steps.
+    # 0.8.58: the check writes no file, so it shows the three steps of a reading tool.
     assert TOOLS_BY_KEY["decode_verify"].writes is False
-    assert dialog.steps.names == READ_ONLY_STEP_NAMES
-    assert dialog.steps.current == STEP_CHOOSE
+    assert dialog.steps.names == ("Scope", "Check", "Review")
+    assert dialog.steps.current == PAGE_SCOPE
     assert dialog.start()
-    assert dialog.steps.current == STEP_RUN
-    qtbot.waitUntil(lambda: "%" in dialog.status_label.text(), timeout=5_000)
-    dialog.toggle_pause()
-    assert dialog.pause_button.text() == "Continue"
-    assert dialog.status_label.text().startswith("Paused")
-    assert dialog.steps.current == STEP_RUN
-    dialog.toggle_pause()
+    assert dialog.steps.current == PAGE_CHECK
+    line = dialog.run_line.progress_label
+    qtbot.waitUntil(lambda: "%" in line.text(), timeout=5_000)
+    dialog.pause_button.click()
+    assert dialog.continue_button.isVisible() and not dialog.pause_button.isVisible()
+    assert line.text().startswith("Paused")
+    assert dialog.steps.current == PAGE_CHECK
+    dialog.continue_button.click()
     service.release.set()
     qtbot.waitUntil(lambda: not dialog.running, timeout=10_000)
     assert service.audits[0]["mode"] == "missing" and service.audits[0]["since"] is None
-    assert dialog.status_label.text().startswith("Verified 3 files")
-    assert dialog.steps.current == STEP_RESULTS
+    assert dialog.outcome.message_label.text().startswith("Verified 3 files")
+    assert dialog.steps.current == PAGE_REVIEW
     dialog.table.selectRow(0)
     assert dialog.replace_button.isEnabled()
     dialog.replace_from_backup()

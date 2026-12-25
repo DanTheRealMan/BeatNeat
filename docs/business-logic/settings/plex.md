@@ -44,7 +44,7 @@ Connections to Plex and other media servers, and what a sync changes there. This
 | `plex_poster_upload` | [Plex and media servers → Sync → Advanced → Plex poster uploads](#setting-plex-poster-upload) | Once per album | `once_per_album` · `per_track` | A sync's first pass uploads each album's canonical cover once, or once per track. | yes |
 | `plex_retry_kept_differences` | [Plex and media servers → Sync → Advanced → Plex differences kept after a repair](#setting-plex-retry-kept-differences) | Once per batch | `once_per_batch` · `every_pass` | Choose whether batch verification retries differences that Plex kept unchanged. | yes |
 | `artist_unify_plex_sync_all_fields` | [Plex and media servers → Sync → Advanced → Artist-name unification](#setting-artist-unify-plex-sync-all-fields) | On | On · Off | Sync all supported Plex fields after unifying artist names, or just artist fields. | yes |
-| `plex_merge_sync_album_splits` | [Plex and media servers → Sync → Advanced → Album containers a sync split](#setting-plex-merge-sync-album-splits) | On | On · Off | Merge the album containers the Plex sync itself split. | yes |
+| `plex_merge_sync_album_splits` | [Plex and media servers → Sync → Advanced → Album containers a sync split](#setting-plex-merge-sync-album-splits) | On | On · Off | Merge the parts of an album that a Plex sync, or Plex itself, split. | yes |
 | `plex_various_artists_after_sync` | [Plex and media servers → Sync → Advanced → Various Artists items](#setting-plex-various-artists-after-sync) | On | On · Off | Bring new Various Artists entries together after a Plex sync. | yes |
 | `plex_second_poster_recheck` | [Plex and media servers → Sync → Advanced → Check posters twice](#setting-plex-second-poster-recheck) | On | On · Off | Check changed Plex posters a second time after the first delayed check. | yes |
 | `plex_recheck_delay_seconds` | [Plex and media servers → Sync → Advanced → Plex re-check delay](#setting-plex-recheck-delay-seconds) | 45 s | 15-44 seconds · 45-120 seconds | Set how long Plex has to settle before the delayed verification. | yes |
@@ -837,11 +837,11 @@ A playlist that holds an entry with a password in its address is never changed o
 <details>
 <summary><b>Kodi: Clean the library</b> · <code>kodi_clean</code> · default: On request</summary>
 
-**What it decides.** Kodi's Clean drops every song whose file Kodi can't find, with its history; this decides whether Tools \> Kodi library offers it.
+**What it decides.** Kodi's Clean drops every song whose file Kodi can't find, with its history; this decides whether Tools \> Media servers offers it.
 
 **Choices and their effect**
 
-- **On request** (`on_request`): Tools \> Kodi library previews the exact songs it would remove and runs it when you confirm. It is refused while a mapped folder or a Kodi music source is not reachable, or while Kodi lists songs outside your mapped folders.
+- **On request** (`on_request`): Tools \> Media servers \> Kodi \> Clean library lists the songs it would remove and runs it when you confirm. It is refused while a mapped folder or a Kodi music source is not reachable, or while Kodi lists songs outside your mapped folders.
 - **Never** (`never`): Clean is refused, even from Tools.
 
 **Default.** On request. Clean never runs on its own.
@@ -987,11 +987,13 @@ A playlist that holds an entry with a password in its address is never changed o
 <details>
 <summary><b>Album containers a sync split</b> · <code>plex_merge_sync_album_splits</code> · default: On</summary>
 
-**What it decides.** When on, Sync to Plex, Full Auto and the batch writers journal, send and verify every join of their own splits; when off, each split is only reported, for the duplicate-album consolidation or Plex Web. Plex makes a new album for every track whose Album Artist or Album a sync edits; after its edits the sync merges the albums of an exact cohort of its tracks and the albums it created that share a folder and an album title under one Plex artist with an existing album, into that album. Every interface reads it.
+**What it decides.** Plex makes a new album for every track whose Album Artist or Album a sync edits. When on, the sync puts those tracks into one album again after its edits: the one the folder already had, if there is one. It can also merge an album that Plex had split before the sync.
+
+When off, each split is only reported, for the duplicate-album consolidation or Plex Web. Every interface reads it.
 
 **Choices and their effect**
 
-- **On**: The sync merges its own splits: each merge is journaled, sent and verified.
+- **On**: The sync merges its own splits. An album that Plex had split before is merged too: Sync to Plex lists it and asks first. A sync that does not ask (the automatic update, Full Auto, Bulk Apply, a schedule) merges it only inside one folder. It holds an album whose files are in different folders, also when each disc has its own.
 - **Off**: Nothing is merged; every split is reported (`merge_disabled`, skipped cohorts) for Plex album duplicates consolidate preview and confirmation or Plex Web.
 
 **Default.** On: without the merge, one sync can leave an album split into many one-track containers, and Plex documents no edit that moves a track into an existing album.
@@ -1002,7 +1004,7 @@ A playlist that holds an entry with a password in its address is never changed o
 
 **When to change it.** Turn it off when you merge albums by hand in Plex Web or want to inspect every split first.
 
-**What never changes.** Only albums provably the sync's own (created after it started, holding only its tracks, not an online agent match) are ever merged; every merge is journaled and verified, and Plex merges have no automatic Undo (Split Apart in Plex Web).
+**What never changes.** A sync that does not ask never merges two albums across folders: it holds them, and Activity names each one with the way to merge it (Tools \> Plex \> Duplicate albums). A sync that you confirm merges no album that its comparison did not list: one that Plex splits after the comparison is reported. Every merge is journaled and verified, and Activity names each merged album. Plex merges have no automatic Undo (Split Apart in Plex Web).
 
 *Settings → Plex and media servers → Sync → Advanced → Album containers a sync split · exported and imported with settings profiles.*
 
@@ -1198,7 +1200,7 @@ A playlist that holds an entry with a password in its address is never changed o
 
 **Example.** After you replace a front cover, a refresh lets Kodi show that replacement.
 
-**Works with other settings.** Used when a Kodi device is on, for every enabled device, a device sharing a library included. Refresh replacements in Tools \> Kodi library. For new pictures use More \> Scan saved folders in Kodi after saving in Kodi album covers.
+**Works with other settings.** Used when a Kodi device is on, for every enabled device, a device sharing a library included. Refresh replacements in Tools \> Media servers \> Kodi \> Cached pictures. For new pictures use More \> Scan saved folders in Kodi after saving in Album covers there.
 
 **When to change it.** Turn it off if Kodi does not show your covers.
 
@@ -1212,11 +1214,11 @@ A playlist that holds an entry with a password in its address is never changed o
 <details>
 <summary><b>Keep a copy of ratings and plays</b> · <code>media_server_history_copy</code> · default: Daily at 03:00</summary>
 
-**What it decides.** How often the automation server reads each connected program's history (stars, play counts, last played) into its own table, so a later carry still has it.
+**What it decides.** How often the background server reads each connected program's history (stars, play counts, last played) into its own table, so a later carry still has it.
 
 **Choices and their effect**
 
-- **Daily at 03:00** (`daily`): The automation server copies them each night.
+- **Daily at 03:00** (`daily`): The background server copies them each night.
 - **Weekly** (`weekly`): The copy is refreshed on Sundays at 03:00.
 - **Off** (`off`): No copy is kept.
 
@@ -1224,7 +1226,7 @@ A playlist that holds an entry with a password in its address is never changed o
 
 **Example.** JRiver removed a moved song's old entry overnight. The new entry still gets its 4 stars and 37 plays from last night's copy.
 
-**Works with other settings.** Used when JRiver Media Center or a Kodi device is on, by the automation server. Copy now runs it at once. A Kodi library shared by several devices is copied once. A carry uses the copy only when the program's own entry is gone.
+**Works with other settings.** Used when JRiver Media Center or a Kodi device is on, by the background server. Copy now runs it at once. A Kodi library shared by several devices is copied once. A carry uses the copy only when the program's own entry is gone.
 
 **When to change it.** Choose Weekly or Off for a library you rarely play in JRiver or Kodi.
 
@@ -1921,7 +1923,7 @@ An album-artist tag that names an act (a composer's soundtrack under the one-com
 <details>
 <summary><b>Plex post-scan sweep</b> · <code>plex_post_scan_sweep</code> · default: Check and repair automatically</summary>
 
-**What it decides.** Whether tracks a Plex scan files under the wrong album are found and repaired, whoever started the scan. Plex gives a track it adds, or adds again after a failed hash match, a new rating key; every 5 minutes the API server checks the tracks above the newest one it checked before (`plex.post_scan_sweep`).
+**What it decides.** Whether tracks a Plex scan files under the wrong album are found and repaired, whoever started the scan. Plex gives a track it adds, or adds again after a failed hash match, a new rating key; every 5 minutes the background server checks the tracks above the newest one it checked before (`plex.post_scan_sweep`).
 
 **Choices and their effect**
 

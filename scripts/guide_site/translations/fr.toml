@@ -246,7 +246,7 @@ si une écriture plus récente a utilisé le même emplacement.
 
 Si BeatNeat a vérifié le déplacement de son dossier de données, **Activité** indique où se
 trouvent désormais les copies de récupération. La récupération et l’annulation vérifient ces
-copies dans le dossier actuel. Le reçu d’origine conserve le chemin enregistré au moment où
+copies dans le dossier actuel. Le justificatif d’origine conserve le chemin enregistré au moment où
 vous avez effectué la modification.
 
 Si un fichier change pendant la comparaison, ouvrez de nouveau **Résoudre…**. Si un lecteur
@@ -256,19 +256,41 @@ volumineuse, vous devez intervenir dans le dossier avant de réessayer.
 '''
 
 [sections."recovery.activity"]
-source_sha256 = "4f5df0309f4a337266aae8e3b10a967ddb37b887f0d9a116c1bd91aa4b986f7f"
+source_sha256 = "192b73fff542c24e68410e38349a82806f104475b73829ecb4caf3f938cc9fee"
 approved = false
 parts = 2
 continued_list = false
 
+[sections."recovery.undo-covers-names-and-plex-artist-items"]
+source_sha256 = "9c9e33f2f6db9fbd8800091a86df0e661fdbd7b06a0ece199c397c50de85e05a"
+approved = false
+text = '''
+### Annuler les modifications de pochettes, de noms et de fiches d’artistes Plex
+
+Ces modifications peuvent être annulées depuis leur ligne dans Activité aussi longtemps que les
+sauvegardes sont conservées, même si vous avez ouvert un autre outil ou redémarré BeatNeat depuis :
+
+- *3 pochettes intégrées* : **Annuler les 3 modifications…** remet les fichiers d’origine en place.
+  Pour un seul morceau, ouvrez la ligne et choisissez **Annuler pour ce fichier…** à côté de lui.
+  Un morceau modifié depuis reste tel quel et son nom est indiqué.
+- *3 images de dossier déplacées vers la récupération* : les images retournent dans leurs dossiers.
+  Si la place d’une image est prise, l’image reste dans le dossier de récupération et la ligne propose
+  toujours l’annulation pour elle. Pour une image envoyée à la Corbeille, aucune annulation n’est
+  proposée ici.
+- [Extensions de fichier incorrectes](tools.md#files-named-as-another-format) : les fichiers
+  retrouvent leurs anciens noms.
+- *Terminé : Plex artist repair (réparation d’artistes Plex)* : la ligne permet d’annuler toute la
+  réparation et chaque artiste a aussi sa propre ligne. Ce qui a changé dans Plex depuis reste tel quel.
+'''
+
 [sections."recovery.undo-album-pictures"]
-source_sha256 = "2e7527381f44108122b0ea8a7c8882d4e5460c1db09416a4fb08f428f6ac8d1d"
+source_sha256 = "9d4c38fee6b03f7985cec92b315e96027dac3b598e314b8374ef3286388db53e"
 approved = false
 text = '''
 ### Annuler les modifications d’images d’album
 
 Quand vous [enregistrez plusieurs nouvelles pochettes à la fois](media-servers.md#save-a-shared-album-cover)
-dans **Outils > Pochettes d’albums Kodi**, cherchez la ligne qui les regroupe dans **Activité**.
+dans **Outils > Serveurs multimédias > Kodi > Pochettes d’album**, cherchez la ligne qui les regroupe dans **Activité**.
 Pour annuler la modification d’une seule pochette, ouvrez la ligne et choisissez
 **Annuler pour cette image…** à côté du fichier correspondant.
 
@@ -300,8 +322,35 @@ de récupération. Si vous annulez l’opération ou si la confirmation expire, 
 pour examiner les images restantes.
 
 L’annulation préserve les morceaux et les pochettes en cache dans Kodi. Pour mettre à jour
-l’affichage dans Kodi, actualisez les pochettes en cache dans **Outils > Bibliothèque Kodi**.
+l’affichage dans Kodi, actualisez le dossier dans **Outils > Serveurs multimédias > Kodi > Images en cache**.
 Lancez une analyse du dossier dans Kodi pour afficher à nouveau une image intégrée.
+'''
+
+[sections."recovery.changes-in-other-programs"]
+source_sha256 = "8d74aa7ed9e8e3ce4a02665828f5784af12e2b028de48fca523ba3add483dfca"
+approved = false
+text = '''
+### Modifications dans d’autres programmes
+
+Une modification qu’un outil effectue dans Kodi, dans JRiver ou dans une liste de lecture Plex occupe
+une ligne dans Activité, sous **Outils** ou **Plex**. Il en va de même chaque fois que vous utilisez
+**Rétablir les approbations perdues**. Vos fichiers musicaux restent tels quels :
+
+| Ligne | Annulation |
+|---|---|
+| *Kodi · Nettoyer la médiathèque*, *Kodi · Images en cache* | Aucune. La ligne indique **Annulation impossible**. |
+| *JRiver · 3 listes de lecture réparées*, *Plex · 3 listes de lecture réparées* | Dans chaque liste de lecture, les morceaux retrouvent leurs anciennes positions. |
+| *Listes de lecture Plex · Road Songs*, *3 répétitions supprimées de Road Songs* | La liste de lecture redevient telle qu’elle était. Si la modification l’avait créée, elle est supprimée. |
+| *12 approbations rétablies* | Elles sont de nouveau marquées comme utilisées. |
+
+- L’annulation est la même que dans l’outil, avec la même confirmation.
+- Ce qui a changé depuis dans Plex ou JRiver reste tel quel. La ligne ou le message l’indique.
+- **L’annulation n’est pas terminée** signifie qu’il en reste une partie à faire. Choisissez à nouveau
+  **Annuler la modification…**.
+- Si vous avez supprimé deux fois des répétitions d’une même liste de lecture, elles reviennent une
+  étape à la fois, en commençant par la plus récente.
+- Une demande de relecture des dossiers, comme **Actualiser après écriture**, ne change rien et n’a pas
+  de ligne.
 '''
 
 [sections."recovery.all-journal-entries"]
@@ -470,7 +519,7 @@ son `facts_token`, `history.recovery_attention.resolve` pour la confirmation et
 '''
 
 [sections."recovery.interrupted-writes"]
-source_sha256 = "ec2a78500770de243f1bb17dca58e390bc7ab9049c5453a726acbc91af7d4640"
+source_sha256 = "1a184ae828f559848941ed3c39aac7cc3b6ddb2f74a7435dd420362f67d18a0e"
 approved = false
 parts = 2
 continued_list = true
@@ -552,8 +601,8 @@ l’application, les résultats de recherche, le cache des fournisseurs et les e
 Avec une grande bibliothèque, elle peut atteindre plusieurs gigaoctets. Quelques types
 d’enregistrements volumineux occupent l’essentiel de cet espace. BeatNeat les stocke sous forme
 compressée et ne conserve chaque empreinte qu’une fois. La compression est sans perte. À la
-lecture, chaque enregistrement est restitué à l’identique, caractère par caractère. Les reçus,
-les exportations, les résultats de **Copier le texte**, les rapports, l’annulation et les
+lecture, chaque enregistrement est restitué à l’identique, caractère par caractère. Les
+justificatifs, les exportations, les résultats de **Copier le texte**, les rapports, l’annulation et les
 résultats de l’automatisation restent inchangés.
 
 Dans **Paramètres > Sauvegarde et récupération > Taille de la base de données**,
@@ -864,7 +913,7 @@ text = '''
 '''
 
 [sections."start.install-with-the-guided-installer"]
-source_sha256 = "6fd689f4f4d9f86f988d7cc290600abf716c76563f363ba4db49800203a5c4ba"
+source_sha256 = "269b5e47095dae9cfca5b5097925e608466615af357acfbbce0f64bbf19e4518"
 approved = false
 parts = 2
 continued_list = true
@@ -1384,7 +1433,7 @@ enregistrer la recherche dans le cache du fournisseur.
 '''
 
 [sections."review.deciding-and-applying"]
-source_sha256 = "2b5cbe30987e8c3147c5688b7f382ddaeac428046f9ee46e1d69dec551e5cca7"
+source_sha256 = "6d84fe2dca9fb4e10047f709198a792ae55bcc21ba2228f9244d3fbbb8a0a887"
 approved = false
 parts = 4
 continued_list = false
@@ -1636,8 +1685,8 @@ est protégé, la valeur reste intacte. La vérification se fait hors ligne. Les
 groupées et le mode automatique ne lancent jamais cette correction.
 
 Le titre reste dans Révision. Vous pouvez revenir aux champs décochés. Si un fichier MP3
-ou MP2 contient aussi une ancienne balise ID3v1, l’aperçu vous le signale. Cette balise
-reste inchangée. Certains lecteurs peuvent donc encore afficher le nom incorrect.
+ou MP2 contient aussi un ancien tag ID3v1, l’aperçu vous le signale. Ce tag
+reste inchangé. Certains lecteurs peuvent donc encore afficher le nom incorrect.
 
 Dans le terminal, l’API HTTP et MCP, filtrez
 `review.queue.page` par `issue:letters` avec `include_counts`. Envoyez les `songs`
@@ -1799,28 +1848,28 @@ approved = false
 text = '''
 ## Enregistrer séparément chaque artiste du morceau
 
-Activez **Paramètres > Balises et noms > Noms des artistes > Avancé > Enregistrer séparément chaque artiste du morceau**.
-L’option est désactivée au départ. La balise Artiste indique toujours « The Alders feat. The Feathers ».
+Activez **Paramètres > Tags et noms > Noms des artistes > Avancé > Enregistrer séparément chaque artiste du morceau**.
+L’option est désactivée au départ. Le tag Artiste indique toujours « The Alders feat. The Feathers ».
 Un serveur qui lit la liste supplémentaire peut retrouver le morceau aussi bien sous The Alders que sous The Feathers.
 
 Dans la révision, vérifiez **Artistes séparés** avant d’appliquer les modifications à un ou
 plusieurs morceaux. BeatNeat reprend les noms tels qu’ils figurent sur l’enregistrement
 MusicBrainz approuvé, dans l’ordre des crédits. La révision signale les différences avec le
-nom principal de chaque artiste. La balise Artiste et les identifiants doivent reprendre
+nom principal de chaque artiste. Le tag Artiste et les identifiants doivent reprendre
 tous les artistes de l’enregistrement dans l’ordre. Si vos paramètres excluent un invité
-de la balise Artiste, le morceau ne reçoit aucune liste. Un groupe dont le nom contient « & »
+du tag Artiste, le morceau ne reçoit aucune liste. Un groupe dont le nom contient « & »
 reste un seul groupe. Un morceau solo ne reçoit aucune liste. L’artiste de l’album reste
 le même.
 
 Si vous conservez l’artiste, la liste reste inchangée. La révision indique aussi
-si une autre balise du fichier contient le nom de l’artiste. Dans ce cas, BeatNeat
+si un autre tag du fichier contient le nom de l’artiste. Dans ce cas, BeatNeat
 laisse la liste intacte. Un saut de ligne dans un nom empêche la création d’une
 liste.
 
 Si cette option est activée, les fichiers MP3 et MP2 en ID3v2.4 conservent cette
 version à chaque modification. Même un morceau solo sans liste peut alors en
 recevoir une si vous ajoutez un invité plus tard. Si l’option est désactivée, les
-règles habituelles de ces balises s’appliquent. Si vous modifiez l’option après
+règles habituelles de ces tags s’appliquent. Si vous modifiez l’option après
 un aperçu, affichez de nouveau l’aperçu avant de confirmer.
 
 Si les noms ou leur ordre changent, l’application des modifications et le mode automatique
@@ -1832,7 +1881,7 @@ correspondante peut être supprimée. BeatNeat garde l’original pour permettre
 **Historique de la base de données uniquement**. Les autres listes restent en place.
 Vérifiez l’aperçu avant d’appliquer les modifications.
 
-Le mode automatique modifie la liste uniquement s’il doit déjà écrire d’autres balises.
+Le mode automatique modifie la liste uniquement s’il doit déjà écrire d’autres tags.
 Son aperçu vous prévient des changements possibles. Consultez le résultat et l’activité
 pour voir les anciens et les nouveaux noms ou la liste conservée. Le maintien d’une liste
 ne bloque jamais le mode automatique.
@@ -1845,7 +1894,7 @@ Navidrome, Kodi, Music Assistant et Emby lisent cette liste. Jellyfin la lit si 
 activez l’option *Prefer non-standard artists tag* de la bibliothèque. Plex l’ignore.
 Dans les fichiers M4A, Emby ne lit que le premier nom.
 
-BeatNeat n’ajoute pas de liste aux MP3 dont les balises utilisent l’ancienne
+BeatNeat n’ajoute pas de liste aux MP3 dont les tags utilisent l’ancienne
 version 2.3. Il en va de même pour les MP2. Certains serveurs regrouperaient les
 deux noms sous un seul artiste. La commande Compléter donne cette explication
 uniquement pour les collaborations. Un morceau solo n’a pas besoin de liste.
@@ -1857,6 +1906,140 @@ correspond au crédit que vous aviez appliqué. Il conserve la version 2.3 et
 n’ajoute pas de nouvelle liste. La commande Annuler rétablit l’ancienne liste.
 '''
 
+[sections."review.older-tags-for-artist-list"]
+source_sha256 = "93ab045d3f775225dde648cab6faed08810648d34effaf5804d7ffaa657f601d"
+approved = false
+text = '''
+### Modifier les anciens tags MP3 pour la liste
+
+De nombreux MP3 ont un tag de version 2.3 (ID3v2.3). Certains serveurs réunissent les noms d’une
+liste de cette version en un seul artiste. BeatNeat n’ajoute donc normalement pas la liste. Ce
+réglage fait passer un tel tag à la version 2.4 (ID3v2.4) au cours de l’écriture qui ajoute la
+liste. Il est désactivé au départ.
+
+**Avant de l’activer :** certains autoradios anciens et d’anciennes versions de Windows affichent
+les fichiers ID3v2.4 sans titre ni artiste. Essayez d’abord un morceau sur chaque lecteur que vous
+utilisez.
+
+1. Activez **Enregistrer séparément chaque artiste du morceau**.
+2. Activez **Modifier les anciens tags MP3 pour la liste** juste en dessous.
+3. Affichez de nouveau l’aperçu du morceau. **Version du tag** indique « ID3v2.3 → ID3v2.4 » sur
+   sa propre ligne et l’avertissement donne le nombre de fichiers modifiés.
+4. Choisissez **Appliquer**. Pour revenir en arrière, choisissez **Annuler la modification**.
+   Le fichier d’origine est restauré à l’identique.
+
+À quoi vous attendre :
+
+- Seul un morceau qui reçoit une liste change. Un morceau solo garde sa version, tout comme un
+  morceau qui a déjà une liste.
+- Le titre, la date, la pochette et tous les autres champs gardent leurs valeurs. La date et les
+  personnes qui ont participé au morceau passent dans les champs correspondants d’ID3v2.4.
+- Un tag dont certaines données n’ont pas d’équivalent exact en ID3v2.4, comme un champ endommagé,
+  reste tel quel. L’aperçu le signale et n’ajoute aucune liste. Un champ vide, comme un commentaire
+  sans texte, n’empêche pas la modification.
+- Un MP3 ou MP2 sans tag reçoit un nouveau tag ID3v2.4.
+- Appliquer et le mode automatique conservent l’original de chaque fichier modifié, même avec
+  **Historique de la base uniquement (les modifications du fichier ne peuvent plus être annulées après validation)**.
+  Compléter nécessite des sauvegardes complètes. Sans elles, cette commande n’ajoute pas la liste
+  et vous explique pourquoi.
+- Les fichiers qui ont déjà une liste d’artistes séparés, pour le morceau ou pour l’album, gardent
+  la version plus récente à chaque modification ultérieure. Un album peut donc contenir les deux
+  versions. Désactiver les deux réglages empêche seulement l’ajout de nouvelles listes et les
+  changements de version. Cela ne supprime jamais une liste.
+'''
+
+[sections."review.artist-alphabet"]
+source_sha256 = "df87aee5d0a32b25fd1d906b3073fbcae0fd19125fb8d03fc0a39bf534d5de26"
+approved = false
+text = '''
+## Noms d’artistes dans votre alphabet
+
+Certains artistes de votre bibliothèque sont peut-être écrits dans un alphabet que vous ne lisez
+pas, comme « Тихий Лис ». BeatNeat peut les écrire dans le vôtre, par exemple « Tikhiy Lis ».
+Cette option est désactivée au départ.
+
+Activez **Paramètres > Tags et noms > Noms des artistes > Avancé > Artist names in your
+alphabet (Noms d’artistes dans votre alphabet)**. Réglez ensuite les deux listes en dessous :
+
+- **Language of the names (Langue des noms)** : des codes de langue, votre premier choix en tête.
+  La valeur par défaut est `en`, l’anglais.
+- **Alphabets you read (Alphabets que vous lisez)** : un nom écrit uniquement dans ces alphabets
+  ne change jamais. La valeur par défaut est l’alphabet latin.
+
+Le nouveau nom est le nom principal de l’artiste dans votre langue sur MusicBrainz, et rien d’autre.
+BeatNeat n’invente jamais un nom et n’en tire aucun du nom de tri. Si un artiste n’a pas de nom de ce
+type, il garde son nom d’origine. Noms des artistes l’affiche avec un lien vers sa page MusicBrainz,
+où chacun peut en ajouter un.
+'''
+
+[sections."review.artist-alphabet-look-up"]
+source_sha256 = "1034701f9421f45cb2f0767c81a347a197714d73f92327b03347dc5e1413c36c"
+approved = false
+text = '''
+### Rechercher les noms
+
+Ouvrez **Outils > Tags et noms > Noms des artistes**. Choisissez **Plus > Rechercher les noms dans
+votre alphabet…**. BeatNeat compte les artistes pour lesquels il doit interroger MusicBrainz et vous
+demande d’abord confirmation. Il envoie une requête par artiste et enregistre chaque réponse. La
+recherche suivante est donc rapide. Aucun fichier ne change pour le moment. Les recherches en ligne
+doivent être activées.
+
+BeatNeat ne recherche un artiste que si votre bibliothèque associe son nom à un seul artiste
+MusicBrainz. Si deux artistes portent le même nom, ce nom reste tel quel.
+
+Un nom enregistré reste utilisé après sa durée de conservation en cache. La recherche suivante
+l’actualise, même pour les artistes que vous avez déjà convertis.
+'''
+
+[sections."review.artist-alphabet-change"]
+source_sha256 = "733b37e7d805e0a6da00c1519579bd60f9e8d820c72bdb77cc9fa2cd5f3b4095"
+approved = false
+text = '''
+### Modifier les noms
+
+Choisissez **Rechercher > Écrits dans un autre alphabet** et **Contrôler**. Chaque ligne signale le
+nouveau nom. Sélectionnez-la pour voir le nom d’origine et la source du nouveau. **Harmoniser … artistes…**
+modifie en une fois les tags Artiste et Artiste de l’album de tous les morceaux de cet artiste. Si vos
+noms de fichiers et de dossiers suivent un modèle, l’outil déplace aussi les fichiers et les dossiers
+vers le nouveau nom et met à jour les lignes des [listes de lecture locales](plex.md#one-spelling-per-artist)
+qui désignent ces morceaux. La confirmation énumère toutes les lignes modifiées. L’annulation rétablit
+les noms et les lignes d’origine. Si vous avez déplacé les morceaux depuis, par exemple avec Renommer,
+annulez d’abord ce renommage.
+
+Un nom reste tel quel si un autre artiste de votre bibliothèque utilise peut-être déjà le nouveau nom.
+Sélectionnez la ligne pour savoir pourquoi et ouvrir les morceaux qui le gardent. C’est
+le cas si la recherche ou Plex associe ce nom à un autre artiste, ou si rien ne prouve que les
+morceaux portant ce nom sont du même artiste. BeatNeat le vérifie à chaque fois. Si des morceaux
+d’un autre artiste arrivent plus tard sous le nouveau nom, les modifications suivantes s’arrêtent donc.
+
+Le nom d’origine reste dans l’historique, dans la sauvegarde qui permet l’annulation et dans les
+identifiants d’artistes MusicBrainz. Aucun tag supplémentaire n’est écrit.
+'''
+
+[sections."review.artist-alphabet-follows"]
+source_sha256 = "72aa4f60f145cc5b1b50e18b234c1760e38278a3b255005e8320716452fd6e4c"
+approved = false
+text = '''
+### Ce que le réglage change ailleurs
+
+- Les approbations écrivent le nouveau nom, y compris pour un artiste invité, comme « Tikhiy Lis
+  feat. Belaya Sova ». Seul l’artiste MusicBrainz de la proposition elle-même est converti.
+- Le mode automatique n’écrit le nouveau nom que dans les morceaux qu’il modifie de toute façon. Il
+  ne modifie jamais un morceau uniquement à cause de ce réglage. L’artiste de l’album suit l’artiste.
+  Un morceau ne mélange donc jamais deux alphabets.
+- L’orthographe que vous avez choisie et celles que le groupe préfère passent en premier.
+- L’orthographe de Plex pour un artiste passe après ce réglage. Plex peut continuer d’afficher son
+  propre nom pour un artiste associé. BeatNeat considère qu’il s’agit du même artiste et ne change
+  rien dans Plex pour cela.
+- Un morceau qui contient une liste distincte d’artistes dans un autre alphabet garde ses noms. La
+  liste et le tag Artiste concordent ainsi.
+
+Si vous désactivez le réglage, les nouvelles approbations gardent l’alphabet d’origine. Noms des
+artistes propose alors de rétablir les noms d’origine, uniquement pour les morceaux que BeatNeat a
+modifiés et qui portent encore le nouveau nom. Les autres morceaux portant ce nom restent intacts.
+Rien ne change tant que vous n’appliquez pas ces propositions.
+'''
+
 [sections."review.fill-missing-conductor"]
 source_sha256 = "92f6b494c1faf84bf5bbf32e9f714902422a9ac27b05ea2d3bbb4d9c0cb2e3e6"
 approved = false
@@ -1864,10 +2047,10 @@ text = '''
 ## Compléter le chef d’orchestre manquant
 
 Deux chefs d’orchestre différents peuvent avoir dirigé deux enregistrements d’une même
-symphonie. Pour les distinguer, activez **Paramètres > Balises et noms > Composers and classical (Compositeurs et musique classique) > Avancé > Compléter le chef d’orchestre manquant**.
-Cette option est désactivée au départ. Vous pouvez laisser l’option **Classical work tags (Balises des œuvres classiques)** désactivée.
+symphonie. Pour les distinguer, activez **Paramètres > Tags et noms > Composers and classical (Compositeurs et musique classique) > Avancé > Compléter le chef d’orchestre manquant**.
+Cette option est désactivée au départ. Vous pouvez laisser l’option **Classical work tags (Tags des œuvres classiques)** désactivée.
 
-1. Approuvez l’enregistrement dans la révision. Les balises que vous saisissez vous-même
+1. Approuvez l’enregistrement dans la révision. Les tags que vous saisissez vous-même
    ne permettent pas d’établir qui a dirigé l’orchestre.
    S’il manque des crédits, ouvrez [Compléter dans la bibliothèque](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists).
    Sélectionnez les morceaux ou toute la bibliothèque, puis **Rechercher les chefs**.
@@ -1921,7 +2104,7 @@ text = '''
 
 Un enregistrement peut aussi indiquer son orchestre et ses solistes. Activez **Compléter l’orchestre manquant**
 ou **Compléter les solistes manquants** à côté de **Compléter le chef d’orchestre manquant** dans
-**Paramètres > Balises et noms > Composers and classical (Compositeurs et musique classique) > Avancé**. Les deux
+**Paramètres > Tags et noms > Composers and classical (Compositeurs et musique classique) > Avancé**. Les deux
 options sont désactivées au départ. Chacune fonctionne seule.
 
 Elles suivent les règles du chef d’orchestre :
@@ -1946,7 +2129,7 @@ et les autres ensembles sont exclus. Plus de 32 solistes demandent une vérifica
 Seuls les enregistrements classiques reçoivent des solistes. La recherche enregistrée doit nommer un
 chef d’orchestre ou un orchestre pour l’enregistrement, ou le relier à une œuvre d’un compositeur
 classique. BeatNeat connaît les plus courants ; ajoutez les autres dans **More composers
-(Autres compositeurs)**. Une chanson pop ou rock garde ses crédits de musiciens hors de ces balises.
+(Autres compositeurs)**. Une chanson pop ou rock garde ses crédits de musiciens hors de ces tags.
 
 Où BeatNeat les enregistre :
 
@@ -1959,7 +2142,7 @@ Où BeatNeat les enregistre :
 
 Les solistes suivent les crédits d’interprètes de MusicBrainz Picard. ID3v2.3 n’a pas de champ pour
 les crédits des musiciens. Sa liste des participants mélange musiciens, ingénieurs du son et producteurs,
-donc les balises de ces fichiers ne changent pas. Les écritures suivantes gardent ID3v2.4 pour un
+donc les tags de ces fichiers ne changent pas. Les écritures suivantes gardent ID3v2.4 pour un
 fichier qui contient des crédits de musiciens. Un crédit dans un autre champ, comme `ENSEMBLE`,
 `TXXX:SOLOISTS`, `PERFORMER (orchestra)` ou `APEv2`, reste en place et l’aperçu nomme le champ.
 
@@ -1979,7 +2162,7 @@ L’option est désactivée au départ. La commande « Appliquer » utilise le
 '''
 
 [sections."review.applying-many-files-at-once"]
-source_sha256 = "8c953b24a41c3e90ae39173acad97a010cd204db2c63a393ec12a2811ff5d13e"
+source_sha256 = "2a9a97ec6db0496bfcc69214d84cd1b7ef7fd7c93dc7b62ffd93efba5c777b21"
 approved = false
 text = '''
 ## Appliquer les modifications à plusieurs fichiers à la fois
@@ -1994,7 +2177,7 @@ La confirmation indique les morceaux écartés parce que leur approbation n’es
   - Le traitement des fichiers suivants ne commence pas. Leurs approbations restent valables et vous pouvez de nouveau appliquer les modifications.
   - Si l’écriture est en fait terminée, le fichier est compté comme écrit et le lot continue. Le nouveau fichier contient alors les octets approuvés, l’original a disparu et la sauvegarde contient l’original.
 - Si l’une des modifications ne peut être annulée qu’avec le lot entier, le lot restaure les fichiers écrits dans l’ordre inverse. C’est le cas lorsqu’un fichier de liste de lecture est commun à plusieurs fichiers du lot, ou pour un lot de paroles ou de modifications de tags. Les fichiers restaurés gardent leurs approbations.
-- Avant la version 0.8.65, tout lot interrompu restaurait les fichiers déjà écrits. Avant la version 0.8.62, les fichiers restaurés perdaient aussi leurs approbations. L’outil [Approbations après un échec d’application](tools.md#approvals-put-back-by-a-failed-apply) les rétablit.
+- Avant la version 0.8.65, tout lot interrompu restaurait les fichiers déjà écrits. Avant la version 0.8.62, les fichiers restaurés perdaient aussi leurs approbations. L’outil [Rétablir les approbations perdues](tools.md#give-back-lost-approvals) les rétablit.
 - Sélectionner plusieurs lignes empêche la recherche automatique de pochettes pour un seul morceau. Si une telle recherche en lecture seule est déjà en cours, la fonction « Application par lot » l’arrête et démarre automatiquement dès que la tâche de recherche se termine. Ainsi, la commande ne semble pas inactive lorsque la recherche occupe le même emplacement de tâche.
 - **Undo the last bulk apply (Annuler la dernière application par lot)** restaure tous les fichiers d’un lot terminé dans l’ordre inverse de validation des écritures si toutes les sauvegardes vérifiées sont encore disponibles. Si seuls certains originaux ont été conservés, utilisez « Annuler la modification » pour chacune des modifications correspondantes dans Activité.
   Pour un lot interrompu qui a conservé des modifications, ouvrez sa ligne dans Activité et choisissez **Annuler toutes les écritures de ce lot…** pour restaurer les fichiers en commençant par le dernier écrit. Si un fichier a changé depuis le traitement du lot, Activité indique pourquoi il a été écarté et poursuit la restauration des autres fichiers.
@@ -2035,7 +2218,7 @@ Pour enregistrer une image dans un dossier, tous les morceaux analysés de ce do
 avoir le même identifiant MusicBrainz d’artiste de l’album. Un conflit entre plusieurs noms
 de fichiers d’affiche peut empêcher l’enregistrement. Si Kodi et Navidrome partagent le même
 dossier d’artiste, le remplacement de `artist.jpg` peut modifier l’image dans les deux lecteurs.
-Activité affiche le reçu de l’opération, les crédits et la commande d’annulation.
+Activité affiche le justificatif de l’opération, les crédits et la commande d’annulation.
 
 Si aucune licence de réutilisation n’est précisée, l’image apparaît avec sa source, les éventuelles
 mentions de droits d’auteur et l’indication **Licence not stated (Licence non précisée)**.
@@ -2102,23 +2285,63 @@ Vous n’avez pas besoin d’afficher d’abord l’aperçu.
 '''
 
 [sections."review.write-a-cover"]
-source_sha256 = "b37d6c14d00b640661fc2eb9f88166ad5589e5b32e9765c1c427a16fc090d2c1"
+source_sha256 = "e4eb3d65f08e3db2985be84eb493595ebfdb6d73bd66014ee4a443dea8c17b5b"
 approved = false
 text = '''
 ## Écrire une pochette
 
-Choisissez **Outils > Écrire une pochette** ou ouvrez cet outil avec des morceaux sélectionnés dans Bibliothèque, Vérification ou Albums. L’outil analyse la sélection et reprend les pochettes déjà vérifiées lorsqu’elles sont disponibles. **Retour** vous ramène à l’espace de travail initial. Vous pouvez examiner jusqu’à 500 morceaux à la fois.
+Choisissez **Outils > Écrire une pochette** ou ouvrez cet outil avec des morceaux sélectionnés dans Bibliothèque, Vérification ou Albums.
+**Contrôler** lit les pochettes avant actuelles de ces morceaux et reprend une pochette que vous avez choisie dans Vérification.
+Vous pouvez examiner jusqu’à 500 morceaux à la fois. Pour un seul morceau, **Morceaux** au-dessus du contrôle propose
+**Ce morceau uniquement** et **Tout l’album de ce morceau**.
 
-1. **Analyser.** Lancez la lecture des pochettes actuelles (face avant). Un MP3 sans tags peut recevoir sa première pochette. Si un fichier est vide ou illisible, la ligne indique pourquoi il a été ignoré. Vous pouvez continuer à travailler sur les autres morceaux. Pour un morceau seul, vous pouvez inclure son album lors de la prochaine analyse. La réutilisation d’une pochette pour tout l’album nécessite l’album et l’artiste de l’album. Si le titre ou l’identifiant de catalogue évoque une compilation, la réutilisation se limite aux morceaux individuels.
-2. **Examiner les résultats.** Comparez **Actuellement** et **Nouvelle**. Choisissez un fichier image local, une adresse HTTPS autorisée pour l’image, une image enregistrée ou un résultat de recherche. **Trouver une image représentative** permet de chercher une [image de remplacement](identification-and-research.md#representative-covers-0786). Chaque album attend votre choix. Vous pouvez aussi utiliser la même pochette pour tous les albums de l’examen en cours. **Annuler** ferme la fenêtre des sources, même pendant une recherche. Tant que **Plus d’options** est replié, son bouton indique si **Conserver l’image Folder en taille réelle** est activé.
-3. **Aperçu.** Les correspondances exactes et les morceaux protégés par la règle du champ de pochette restent décochés. Une pochette existante plus grande reste décochée par défaut. Cochez sa ligne pour examiner son remplacement. Vérifiez les dimensions de l’image sélectionnée et de l’image intégrée ainsi que les noms des fichiers des nouvelles images d’album. L’état initial de la case de l’image du dossier dépend de **Paramètres > Covers and art (Pochettes et images)**.
-   **Mettre à jour l’affiche dans Plex** apparaît si Plex est configuré.
-4. **Appliquer.** **Écrire les pochettes…** ouvre une seule confirmation pour les morceaux cochés et leurs images d’album. Chaque fichier est sauvegardé et vérifié. **Mettre en pause** et **Annuler…** attendent la fin du groupe en cours. **Reprendre** réutilise les mêmes plans tant que le service reste ouvert.
-5. **Annuler si besoin.** La confirmation indique quels fichiers vous pouvez restaurer ici ou dans Activité. **Sauvegarde complète du fichier · Recommandé** conserve les originaux vérifiés. Avec **Historique de la base uniquement (les modifications du fichier ne peuvent plus être annulées après validation)**, vous ne pouvez pas annuler une écriture ordinaire de pochette. Si l’écriture retire une dernière trame MP3 incomplète ou ajoute une image d’album liée, elle conserve toujours la sauvegarde nécessaire à l’annulation. Les mêmes règles s’appliquent dans **Images des dossiers**. Modifier la stratégie de sauvegarde après l’aperçu ne change pas le choix confirmé.
+Chaque album est une carte : sa pochette actuelle, la nouvelle et ce que reçoivent les morceaux.
+
+- **Trouvées en ligne** recherche des pochettes d’album. **Modifier la recherche** montre les mots recherchés.
+  Cette source peut aussi trouver une [image de substitution](identification-and-research.md#representative-covers-0786).
+- **Pochettes enregistrées** contient les images que vous avez déjà vérifiées.
+- **Fichier image** accepte un fichier JPEG ou PNG. **Adresse web** accepte l’adresse d’une image HTTPS
+  autorisée.
+- **Arrêter** met fin à une recherche à tout moment. La pochette reste telle qu’elle était.
+
+Cliquez sur une pochette pour l’utiliser pour l’album. Un clic sur **Actuellement** ou **Nouvelle** montre les deux en taille réelle.
+La carte compte ensuite les morceaux : combien reçoivent la pochette, combien l’ont déjà et combien en ont une
+plus grande et la gardent. **Afficher … morceaux** en donne la liste. Cochez un morceau dont la pochette est plus grande pour la remplacer
+quand même. Les morceaux protégés par votre règle pour les pochettes et les fichiers illisibles sont signalés.
+Le résultat compte séparément les fichiers disparus, ceux qui n’ont pas pu être lus ou qui sont inaccessibles, et les
+pochettes conservées à cause d’un réglage. Ils ne font pas partie des morceaux lus.
+
+Sous les cartes, vous choisissez ce qui est écrit en plus : l’image en taille réelle dans le dossier de l’album (l’état initial
+dépend de **Paramètres > Covers and art (Pochettes et images)**), l’affiche dans Plex si Plex est configuré, et une même pochette
+pour tous les albums de la liste. La case Plex n’est cochée au départ que si vos paramètres mettent Plex à jour après chaque application.
+
+**Écrire les pochettes dans … morceaux…** ouvre une seule confirmation pour tous les albums. Elle indique chaque morceau avec
+sa pochette actuelle, toute nouvelle image d’album et le nombre d’affiches modifiées dans Plex. Chaque fichier est sauvegardé
+et vérifié. **Mettre en pause** et **Annuler** attendent la fin de l’album en cours, et **Reprendre** continue avec le
+même plan.
+
+Un morceau modifié depuis le contrôle, ou illisible pour le moment, est exclu et la confirmation indique pourquoi.
+Il revient décoché. Le clic suivant n’écrase donc jamais une pochette que vous n’avez pas vue. Un morceau
+qui a déjà la nouvelle image est lui aussi décoché au départ. Les albums dont les images ne tiennent pas dans
+une seule écriture restent cochés pour la suivante.
+
+**Annuler la modification** remet dans les fichiers les pochettes qu’ils contenaient avant et l’album attend un nouveau choix. Les affiches dans Plex
+restent telles quelles : choisissez **Synchroniser avec Plex** pour ces morceaux dans Bibliothèque pour les mettre à jour. Après une écriture
+et une annulation, seuls les morceaux modifiés sont relus.
+
+**Sauvegarde complète du fichier · Recommandé** conserve les originaux vérifiés.
+**Historique de la base uniquement (les modifications du fichier ne peuvent plus être annulées après validation)** ne permet pas d’annuler une écriture ordinaire de pochette. Les morceaux sont donc
+décochés au départ : cochez chacun de ceux que vous voulez écrire. Une écriture qui retire une dernière trame MP3 incomplète, ou
+qui ajoute une image d’album liée, conserve toujours la sauvegarde nécessaire à l’annulation. Les mêmes règles s’appliquent dans
+**Images des dossiers**.
+
+Un titre qui ressemble à une compilation ou à un numéro de catalogue ne reçoit des pochettes que pour des morceaux individuels.
+
+Si cette fenêtre est en lecture seule et que le serveur écrit, **Fichier image** fonctionne quand même : le serveur l’écrit.
+Les autres sources indiquent que vous devez d’abord passer en écriture.
 
 Pour un enregistrement en concert, activez **Look for show posters (Rechercher des affiches de concert)** dans **Paramètres > Covers and art (Pochettes et images) > Representative covers (Pochettes représentatives) > Advanced (Avancé)**.
-Dans **Trouver une image représentative**, indiquez comme album la date complète et le lieu du concert, par exemple **2004-02-29 Example Hall**, et comme artiste de l’album le nom de l’artiste sur scène. Si les recherches en ligne sont activées, les affiches de Wikimedia Commons dont l’artiste, le lieu et la date correspondent exactement apparaissent en premier. Viennent ensuite la pochette d’album disponible la plus proche pour cet artiste, puis les autres types de pochettes représentatives activés. Le sélecteur propose un lien vers la page source de Wikimedia Commons. La confirmation indique les crédits, la licence et la source.
-**Aperçu** fixe l’image et le choix de sauvegarde pour l’écriture. Si l’intégration de l’affiche exige une conversion, choisissez-en une autre ou utilisez votre propre fichier image ou une adresse HTTPS autorisée.
+Dans **Trouver une image représentative**, indiquez comme album la date complète et le lieu du concert, par exemple **2004-02-29 Example Hall**, et comme artiste de l’album le nom de l’artiste sur scène. Si les recherches en ligne sont activées, les affiches de Wikimedia Commons dont l’artiste, le lieu et la date correspondent exactement apparaissent en premier. Viennent ensuite la pochette d’album disponible la plus proche pour cet artiste, puis les autres types de pochettes représentatives activés. Le sélecteur propose un lien vers la page source de Wikimedia Commons. La confirmation indique les crédits, la licence et la source, et fixe l’image et le choix de sauvegarde pour l’écriture. Si l’intégration de l’affiche exige une conversion, choisissez-en une autre ou utilisez votre propre fichier image ou une adresse HTTPS autorisée.
 
 L’écriture est bloquée en mode sans échec ou lorsqu’une tâche de fond traite l’un des fichiers. Sans dossier de sauvegarde (Paramètres > Sauvegarde et récupération), l’aperçu est refusé. Pour automatiser l’opération, utilisez `artwork.cover_only.preview`, `artwork.cover_only.execute` et `artwork.cover_only_batch.execute` (voir [automation.md](../automation.md)). L’aperçu répertorie dans `skipped_covers` les fichiers ignorés et les raisons de leur exclusion. Seuls les morceaux de `cohort_paths` peuvent recevoir la pochette. Le fichier qui a servi à sélectionner l’album doit rester accessible pour vérification.
 '''
@@ -2237,7 +2460,7 @@ tels que ’ ou ⁄ comptent chacun pour trois octets.
 '''
 
 [sections."review.tag-history-and-writes-that-would-lose-data"]
-source_sha256 = "86241a0a29eac744f89434038d1f1c368ecbdc45b220742201aee99a847cfb1b"
+source_sha256 = "0bb09d889d1db63a87cab7678eb90213284a87e57591d096910567e5a8282c1d"
 approved = false
 text = '''
 ## Historique des tags et écritures qui entraîneraient une perte de données
@@ -2258,114 +2481,124 @@ text = '''
   de mixage omis, des producteurs regroupés, des labels perdus ou des valeurs réunies par « / ».
   Les commandes `library.credits.repair.preview` et `.execute` permettent de les rétablir à
   l’identique, avec vérification et possibilité d’annulation si les sauvegardes sont conservées.
-- Outre les crédits, les commandes Bibliothèque > Plus > Crédits… et Bibliothèque > Plus > Trames de commentaire…
-  peuvent rétablir d’autres valeurs selon les réglages suivants.
-  - **Restore joined genres (Rétablir les genres regroupés)** et **Restore ID3v1 comments (Rétablir les commentaires ID3v1)**
+- Outre les crédits, les outils **Crédits** et **Commentaires copiés** peuvent rétablir d’autres
+  valeurs selon les réglages suivants.
+  - **Restaurer les genres joints** et **Restaurer les commentaires ID3v1**
     (`credits_restore_genres`, `credits_restore_id3v1_comment`, tous deux activés).
-  - **Restore the comment with a copied frame (Rétablir le commentaire à partir de la trame copiée)**
-    (`comment_frames_restore_trailer`, activé). Si le commentaire ID3v1 a été vidé et que la trame
-    en contient la seule copie, la commande Trames de commentaire de la Bibliothèque rétablit
-    d’abord le commentaire, puis supprime la trame.
+  - **Restaurer le commentaire avec une trame copiée** (`comment_frames_restore_trailer`, activé).
+    Si le commentaire ID3v1 a été vidé et que la copie est la seule qui reste, Commentaires copiés
+    rétablit d’abord le commentaire, puis supprime la copie.
 '''
 
 [sections."review.credits-and-comment-frames-that-earlier-writes-changed"]
-source_sha256 = "12c96c18cc8ac108a97533ef259cada766ccf0fc8134fc7d878afb54ecb470ae"
+source_sha256 = "f326c474b7bf9376e0fb0a102ea9b0bbc61f5ede3fc25e05c5ea6a8e0fc4232a"
 approved = false
 text = '''
 ## Crédits et trames de commentaire modifiés par des écritures antérieures
 
-Deux outils de la Bibliothèque réparent les fichiers qui ont subi des modifications que
-BeatNeat n’effectue plus aujourd’hui. Ils vérifient d’abord les fichiers, créent des sauvegardes
-vérifiées et n’écrivent que les valeurs corrigées. Les autres tags et le son restent intacts.
-Si le chemin est trop long, le réglage **Paths too long to write (Chemins trop longs pour l’écriture)**
-détermine si BeatNeat raccourcit le nom ou ignore le fichier. Voir [Noms trop longs et noms déjà pris](#long-names-and-taken-names).
+Deux outils réparent des fichiers qu’une version antérieure de BeatNeat a modifiés d’une façon qui
+n’a plus cours : **Crédits** et **Commentaires copiés** (nommé Trames de commentaire jusqu’à la
+version 0.9.8). Ouvrez-les depuis **Outils > Tags et noms** ou depuis **Bibliothèque > Plus**.
 
-**Bibliothèque > Plus > Crédits…** (ou **Outils > Tags et noms > Crédits**) répare les crédits
-omis ou regroupés lors d’une écriture antérieure. Il peut s’agir de crédits d’ingénieur du son,
-de mixage ou d’arrangement qui figuraient aux côtés du producteur, de plusieurs producteurs ou
-labels réunis en une seule valeur, ou de plusieurs valeurs d’un tag (codes ISRC, numéros de
-catalogue, commentaires comme la valeur de normalisation du volume d’iTunes) réunies par « / ».
-L’outil suit les [cinq étapes des outils](tools.md).
+Tous deux utilisent [la nouvelle page d’outil](tools.md#the-new-tool-page) et fonctionnent de la même façon :
 
-1. Choisissez les éléments à afficher (**Crédits perdus** par défaut, mais aussi *À vérifier*,
-   *Invérifiables*, *Modifiés depuis l’écriture*, *Illisibles* et *Tous les fichiers écrits*),
-   puis cliquez sur **Analyser** (lecture seule). BeatNeat lit une page de 200 fichiers écrits.
-   **Charger plus de résultats** lit un autre lot. Pendant la lecture, **Mettre en pause** attend
-   la fin de la lecture des fichiers en cours et **Reprendre** passe au fichier suivant.
-   **Annuler…** arrête la lecture et efface le point de reprise. Une analyse en pause conserve
-   les fichiers trouvés et le signale. **Reprendre** poursuit l’analyse là où elle s’était arrêtée.
-   **Réanalyser** vous donne le choix entre **Reprendre à N sur M** et **Recommencer**.
-   L’outil Fiches d’artistes Plex se met en pause et s’arrête de la même façon, mais à la
-   prochaine fiche à comparer. Il écarte la page en cours de lecture et **Reprendre** la relit.
-   Saisissez un dossier dans **Filtrer par dossier (vide pour tous)** pour restreindre
-   immédiatement la liste affichée (l’analyse porte toujours sur tous les fichiers écrits).
-   Pour chaque fichier, BeatNeat indique les éléments de preuve (tags enregistrés lors de
-   l’écriture, sauvegarde conservée ou copie de l’original identique octet pour octet ailleurs
-   dans la bibliothèque), ce qu’il rétablirait et, sous **Non réparé**, ce qu’il ne peut
-   pas rétablir (par exemple une valeur qu’aucun encodage de tags ne peut conserver à l’identique).
-   Le volet à côté du tableau présente le fichier sélectionné en détail. Chaque
-   modification prévue y figure avec les valeurs avant et après. Pour chaque perte que l’outil ne peut
-   pas réparer, vous trouverez une explication et les mesures que vous pouvez prendre.
-2. Cochez les fichiers à réparer et choisissez **Aperçu** (jusqu’à 256 fichiers à la fois).
-   L’aperçu ne prévoit de rétablir que les crédits perdus. Il simule aussi en mémoire
-   chaque écriture. Si la simulation échoue, le fichier est
-   écarté avec la mention *not writable staging (prévu)* (échec prévu de l’écriture de la copie de travail).
-   Il ne bloquera donc pas la réparation par la suite.
-3. **Appliquer…** demande une seule confirmation, puis écrit les modifications. L’onglet
-   **Résultats** répertorie les fichiers réparés, ceux dont la réparation a échoué avec le motif
-   de l’échec et ceux écartés parce qu’un autre fichier avec la même valeur prévue a échoué.
-4. **Annuler la modification…** restaure les fichiers réparés à partir des sauvegardes (avec la
-   stratégie *Sauvegarde complète du fichier · Recommandé*).
+1. **Chercher dans.** Choisissez un dossier, ou laissez le champ vide pour lire tous les fichiers écrits par BeatNeat.
+2. **Contrôler** compare chaque fichier à ce que l’on sait de son état avant l’écriture : ce que
+   BeatNeat a noté, une sauvegarde conservée ou une copie exacte ailleurs dans la bibliothèque. Le
+   contrôle se contente de lire. **Mettre en pause** garde la position et **Reprendre** continue au
+   fichier suivant. Dans un autre dossier, ou si des fichiers ont été ajoutés ou retirés, le contrôle
+   repart du début.
+3. **Examiner.** Les fichiers à réparer sont cochés, sauf si votre réglage de sauvegarde ne
+   permet aucune annulation. Dans ce cas, vous les cochez vous-même. Sélectionnez un fichier pour voir
+   chaque valeur avant et après, et pourquoi.
+4. **Réparer 9 fichiers…** contrôle de nouveau les fichiers cochés, jusqu’à 256 à la fois, montre toutes
+   les modifications et demande une seule confirmation. Tous les autres tags, l’audio, le nom et le
+   dossier restent tels quels. Un fichier impossible à écrire sans risque, ou qui changerait
+   maintenant autrement que ne l’indique la liste, est exclu. Si un chemin est trop long, le réglage
+   [**Paths too long to write (Chemins trop longs pour l’écriture)**](#long-names-and-taken-names) décide.
+5. **Terminé** indique combien de fichiers ont été réparés et, s’il en reste, combien et pourquoi.
+   **Annuler la modification…** restaure les fichiers à partir de leurs sauvegardes. Si tous ne peuvent
+   pas être restaurés, l’outil indique pourquoi et **Annuler la modification…** reste disponible pour
+   les autres.
 
-La réparation des crédits rétablit aussi les genres qu’un ancien enregistrement a regroupés en
-une seule valeur (« Art Pop/Art Rock/Soft Rock » redevient trois genres distincts, dont le premier
-reste le genre du fichier, comme à la lecture initiale), les longs commentaires regroupés
-(jusqu’à 32 768 caractères par valeur) et le commentaire ID3v1 vidé lors d’un ancien enregistrement.
-Ce commentaire retrouve sa place dans le bloc ID3v1 en fin de fichier. BeatNeat n’ajoute pas de
-bloc aux fichiers qui en sont dépourvus. Pour désactiver le rétablissement des genres ou celui
-des commentaires ID3v1, utilisez respectivement **Paramètres > Sauvegarde et récupération > Writes (Écritures) > Restore joined genres (Rétablir les genres regroupés)**
-ou **Restore ID3v1 comments (Rétablir les commentaires ID3v1)**.
+Le titre n’indique que tout va bien que si tous les fichiers ont été lus et comparés. Sinon, il
+énumère ce qui reste en suspens :
 
-**Bibliothèque > Plus > Trames de commentaire…** (ou **Outils > Tags et noms > Trames de commentaire**,
-selon les [cinq étapes des outils](tools.md)) supprime la trame de commentaire supplémentaire
-*COMM:ID3v1 Comment:eng* qu’une écriture antérieure a copiée depuis le bloc ID3v1 en fin de
-fichier (« Ripped by EAC », « Made with RealJukebox »). Comme d’autres éditeurs de tags ajoutent
-cette trame de la même manière, de nombreux fichiers en avaient déjà une avant la première
-écriture de BeatNeat. L’outil fait la distinction et ne supprime que les copies créées par BeatNeat.
+- **illisibles** : un lecteur est absent ou un autre programme garde le fichier ouvert ;
+- **absents lors de la dernière analyse** (leur lecteur ou leur dossier n’a pas répondu) ou **en échec lors de la dernière
+  analyse** : connectez le lecteur et relancez l’analyse du dossier ;
+- **modifiés depuis la dernière analyse** : un autre programme les a enregistrés. Analysez le dossier ;
+- plus rien à quoi les comparer ;
+- des fichiers incorrects qui ne peuvent pas être réparés ici. Sélectionnez-en un pour savoir pourquoi.
 
-1. Choisissez les éléments à afficher (**Copié lors de l’écriture** par défaut, mais aussi
-   *À vérifier*, *Non prouvé*, *Déjà dans le fichier*, *Modifiés depuis l’écriture*, *Illisibles*
-   et *Tous les fichiers avec cette trame*), puis cliquez sur **Analyser** (lecture seule).
-   **Charger plus de résultats** lit un autre lot. **Mettre en pause**, **Reprendre** et
-   **Annuler…** fonctionnent comme dans Crédits. Le champ de dossier restreint immédiatement
-   la liste affichée. Pour chaque fichier contenant la trame, l’outil indique sa valeur, le
-   commentaire ID3v1 et les preuves de l’état du fichier avant l’écriture de BeatNeat (tags
-   enregistrés lors de l’écriture, sauvegarde conservée ou copie identique octet pour octet
-   ailleurs dans la bibliothèque). Le volet à côté du tableau affiche toutes ces
-   informations.
+Un fichier que vous avez supprimé ou déplacé vous-même n’entre dans aucun de ces cas. Après l’analyse
+suivante, une petite ligne indique **3 fichiers ne sont plus présents** et vous n’avez rien à faire.
 
-   | Verdict | Signification |
-   |---|---|
-   | **Copié lors d’une écriture** | Les éléments de preuve ne contiennent aucune trame de ce type et le contenu de la trame est exactement celui du commentaire en fin de fichier. Seules ces trames peuvent être supprimées. |
-   | **Déjà dans le fichier** | Les éléments de preuve montrent que la trame était déjà présente. |
-   | **Non prouvé** | Les éléments de preuve ne permettent pas de trancher. Le motif indiqué explique pourquoi. |
+**L’annulation nécessite les sauvegardes.** Si **Stratégie de sauvegarde** est réglée sur *Historique de la base uniquement (les modifications du fichier ne peuvent plus être annulées après validation)*, il n’y en a pas.
+Le contrôle et la confirmation le signalent tous deux, et la confirmation comporte une case à cocher
+avant toute écriture.
+'''
 
-2. **Aperçu** relit les fichiers cochés, jusqu’à 256 à la fois, et **Appliquer…** demande une
-   confirmation. Seule cette trame est supprimée. Le commentaire reste dans le bloc ID3v1 en fin
-   de fichier. Si un ancien enregistrement a aussi vidé le commentaire de ce bloc, la trame
-   en contient la seule copie. La même écriture rétablit donc d’abord le commentaire dans le bloc
-   (**Paramètres > Sauvegarde et récupération > Writes (Écritures) > Restore the comment with a copied frame (Rétablir le commentaire à partir de la trame copiée)**,
-   activé par défaut). Si vous désactivez ce réglage, ces fichiers conservent la trame.
-3. **Annuler la modification…** restaure les fichiers à partir des sauvegardes (avec la stratégie
-   *Sauvegarde complète du fichier · Recommandé*).
+[sections."review.credits"]
+source_sha256 = "4ae4db53a0c428e74abd1020f5a6f199639c3a31b4070e3dbfb301b351d0d844"
+approved = false
+text = '''
+### Crédits
 
-Le terminal, l’API HTTP et MCP proposent les mêmes opérations, `library.credits.audit`,
+L’outil Crédits rétablit ce qu’un ancien enregistrement a omis ou regroupé en une seule valeur :
+
+- les crédits d’ingénieur du son, de mixage et d’arrangement à côté d’un producteur ;
+- plusieurs producteurs ou labels réduits à une seule valeur ;
+- plusieurs valeurs d’un tag (codes ISRC, numéros de catalogue, commentaires) réunies par « / »,
+  jusqu’à 32 768 caractères par valeur ;
+- les genres réunis en un seul : « Art Pop/Art Rock/Soft Rock » redevient trois genres, dont le
+  premier reste le genre du fichier ;
+- le commentaire à l’ancien format (ID3v1) qu’un enregistrement a vidé. Un fichier sans tag ID3v1
+  n’en reçoit pas.
+
+| Bouton | Contenu |
+|---|---|
+| **Crédits perdus** | Les fichiers que l’outil peut réparer. La ligne indique ce qui est rétabli. |
+| **Impossible à rétablir** | Tous les crédits sont là, mais autre chose a été perdu et ne peut pas être réécrit à l’identique. Le volet indique quoi, et si un réglage le permettrait. |
+| **Comparaison impossible** | On ne sait rien du fichier avant l’écriture. Une perte ne peut donc pas être prouvée. |
+| **Modifié depuis l’écriture** | Un autre programme a enregistré le fichier depuis. Il est donc laissé intact. |
+| **Illisible** | Le fichier n’a pas pu être lu, ou la dernière analyse n’a pas pu y accéder ou le lire. |
+| **Déjà correct** | Il ne manque rien. |
+
+**Paramètres > Sauvegarde et récupération > Écritures** propose **Restaurer les genres joints** et
+**Restaurer les commentaires ID3v1**. Les deux sont activés. Désactivez-en un pour laisser cette
+partie telle quelle.
+'''
+
+[sections."review.copied-comments"]
+source_sha256 = "0a40056259d158f54c86941118c5fc562bd89f649b8a34b16050069fbaa3bd4c"
+approved = false
+text = '''
+### Commentaires copiés
+
+Une ancienne version copiait le commentaire à l’ancien format (ID3v1) d’un fichier, comme « Ripped by
+EAC » ou « Made with RealJukebox », dans un deuxième commentaire. D’autres programmes font de même.
+L’outil fait donc la distinction et ne supprime que les copies créées par BeatNeat.
+
+| Bouton | Contenu |
+|---|---|
+| **Copié lors de l’écriture** | Le fichier n’avait pas ce commentaire avant l’écriture de BeatNeat, et il dit exactement la même chose que celui à l’ancien format. Seuls ces commentaires peuvent être supprimés. |
+| **Non prouvé** | Rien n’indique si BeatNeat l’a ajouté. |
+| **Les vôtres, conservés** | Le commentaire existait déjà, dit autre chose ou est le seul qui reste. |
+| **Modifié depuis l’écriture**, **Illisible** | Comme pour Crédits. |
+
+- Le commentaire à l’ancien format est toujours conservé.
+- Si un ancien enregistrement l’a aussi vidé, la copie est la seule qui reste. La réparation rétablit
+  alors d’abord le commentaire à l’ancien format (**Restaurer le commentaire avec une trame copiée**,
+  activé). Si ce réglage est désactivé, un tel fichier garde sa copie.
+
+Le terminal, l’API HTTP et MCP proposent les mêmes opérations : `library.credits.audit`,
 `library.credits.repair.*`, `library.comment_frames.audit` et `library.comment_frames.repair.*`
 (voir [Automatisation](../automation.md)).
 '''
 
 [sections."review.musicbrainz-release-ids-in-written-files"]
-source_sha256 = "c75ac43b2205bbd00a1e8e282b6b137b0f4c692fe697a685e2e2221ff53efbfe"
+source_sha256 = "7923e7158d2c76b7f7300fa989e749e86382512f201165c6f823744904830d82"
 approved = false
 text = '''
 ## Identifiants de parution MusicBrainz dans les fichiers écrits
@@ -2388,34 +2621,40 @@ commande Appliquer répertorie les identifiants que BeatNeat va définir ou supp
 
 **Bibliothèque > Plus > Identifiants de parution…** (ou **Outils > Tags et noms > Identifiants de parution**)
 repère les fichiers dont les identifiants désignent encore la parution à laquelle ils
-appartenaient auparavant, par exemple une compilation de divers artistes. Il peut s’agir de
-fichiers modifiés par une ancienne écriture. L’outil suit les [cinq étapes des outils](tools.md).
-Si vous l’ouvrez depuis la Bibliothèque, le champ de dossier contient déjà le dossier du morceau
-sélectionné.
+appartenaient auparavant (par exemple une compilation Various Artists), comme des fichiers modifiés
+par une ancienne écriture. L’outil s’ouvre sur la [nouvelle page d’outil](tools.md#the-new-tool-page).
+Depuis Bibliothèque, **Chercher dans** contient déjà le dossier du morceau sélectionné.
 
-1. Si vous le souhaitez, indiquez un dossier (laissez le champ vide pour tous les fichiers écrits
-   par BeatNeat). Choisissez les éléments à afficher (*Fichiers à réparer* par défaut), puis
-   cliquez sur **Analyser**. L’analyse se fait en lecture seule. Vous pouvez aussi la lancer
-   en appuyant sur Entrée dans le champ de dossier. BeatNeat lit une page de 200 fichiers écrits.
-   **Charger plus de résultats** lit un autre lot. Chaque fichier
-   porte la mention *Write the chosen release (Écrire l’édition choisie)*,
-   *Remove the former release (Supprimer l’ancienne édition)* ou *Unverified former release (Ancienne parution non vérifiée)*.
-   Dans ce dernier cas, rien ne permet de déterminer à quel album correspond la parution indiquée dans le fichier.
-   La mention *another album uses this release (un autre album utilise cette parution)* signale
-   que le groupe de parutions du fichier diffère de celui choisi lors de l’écriture. Le
-   volet à côté du tableau présente les identifiants actuels du fichier sélectionné,
-   ceux qu’il aura après réparation et les éléments de preuve.
-2. Cochez les fichiers à réparer et choisissez **Aperçu**. La réparation ne modifie que
-   les identifiants MusicBrainz, avec des sauvegardes vérifiées. L’audio et les autres tags
-   restent intacts. Si le chemin est trop long, BeatNeat peut renommer le fichier ou l’ignorer
-   (voir [Noms trop longs et noms déjà pris](#long-names-and-taken-names)). Pour supprimer aussi les identifiants non vérifiés, cochez **Inclure les fichiers
-   non vérifiés** et les lignes correspondantes. Confirmez jusqu’à 256 fichiers à la fois.
-   Si la réparation d’un fichier échoue, BeatNeat l’écarte et écrit les autres.
-3. **Appliquer…** demande une seule confirmation, puis écrit les modifications. **Résultats**
-   indique le nombre de groupes d’albums en double dans Plex et combien peuvent désormais
-   être fusionnés. Fusionnez-les dans **Albums en double** (voir [Plex](plex.md)).
-4. **Annuler la modification…** restaure les fichiers réparés à partir de leurs sauvegardes
-   (avec la stratégie *Sauvegarde complète du fichier · Recommandé*).
+1. **Chercher dans** : un dossier, ou rien pour tous les fichiers écrits par BeatNeat. **Contrôler** les lit tous et
+   n’écrit rien. Vous pouvez mettre le contrôle en pause et le reprendre plus tard.
+2. Les boutons au-dessus du tableau trient les résultats :
+
+   | Bouton | Les fichiers |
+   |---|---|
+   | **À réparer** | BeatNeat connaît le bon album. Ces fichiers sont cochés pour vous. |
+   | **Sans explication** | Rien de ce que BeatNeat a enregistré n’indique à quel album appartiennent les identifiants. Ces fichiers sont seulement affichés, tant que vous ne cochez pas **Supprimer aussi les identifiants sans explication**. Cochez ensuite les fichiers voulus. |
+   | **Modifié depuis l’écriture** | Un autre programme a donné au fichier un autre album ou artiste de l’album. Exclu. |
+   | **Illisible** | Le fichier n’a pas pu être lu, ou la dernière analyse n’a pas pu y accéder ou le lire. Exclu. |
+   | **Déjà correct** | Rien à faire. Tous sont comptés et les 1 000 premiers sont affichés. |
+
+   **Ce qui change** indique le nom de l’album, pas son identifiant. Sélectionnez un fichier pour voir quand BeatNeat l’a écrit, ce
+   qu’il a gardé et pourquoi c’est important. **Afficher les détails** donne la liste des identifiants eux-mêmes.
+
+   **Tous les identifiants d’album sont corrects** n’apparaît que si tous les fichiers ont été lus et comparés. Sinon, le
+   titre signale les fichiers illisibles, ceux modifiés depuis la dernière analyse et ceux dont les
+   identifiants sont sans explication.
+
+   L’album est lu dans le fichier lui-même, pour le contrôle et une nouvelle fois juste avant l’écriture d’une réparation.
+   Un fichier que vous avez déplacé vers un autre album dans un autre programme garde les identifiants écrits par ce programme.
+3. **Réparer … fichiers…** prépare la réparation des fichiers cochés, montre toutes les modifications et demande une seule confirmation. Seuls les identifiants
+   d’album et leurs détails (comme le type d’album) changent, avec des sauvegardes vérifiées. L’audio et les autres
+   tags restent tels quels. Si un chemin est trop long, le fichier peut être renommé ou ignoré selon
+   [Noms trop longs et noms déjà pris](#long-names-and-taken-names). Jusqu’à 256 fichiers changent
+   à la fois. Un fichier en échec est exclu et les autres sont écrits.
+4. Le résultat compte les albums en double que Plex peut maintenant fusionner. **Ouvrir Albums en double** y mène
+   (voir [Plex](plex.md)).
+5. **Annuler la modification…** restaure les fichiers réparés à partir de leurs sauvegardes (avec la stratégie
+   *Sauvegarde complète du fichier · Recommandé*).
 
 Voir aussi [Fonctionnement de BeatNeat](../business-logic.md) et [Automatisation](../automation.md).
 '''
@@ -2565,14 +2804,14 @@ commandes suivantes.
 '''
 
 [sections."review.apply-approved-tracks-from-the-browser"]
-source_sha256 = "c6d986d7fc17f9c76adf8531c15792ed35d30019fb6a83111d85571f3ae68b17"
+source_sha256 = "6e9871a01274eebb509a2810c704059331aa3dec79c1627ba947927be4609ca7"
 approved = false
 text = '''
 ### Appliquer les modifications aux morceaux approuvés depuis le navigateur
 
 Dans les paramètres, activez **Apply files from browser Review (Appliquer les modifications aux fichiers depuis Vérification dans le navigateur)**
 avec **Allow Review decisions (Autoriser les décisions de vérification)**. Ouvrez une nouvelle
-session depuis l’application de bureau BeatNeat lorsque le serveur d’automatisation local détient
+session depuis l’application de bureau BeatNeat lorsque le serveur local en arrière-plan détient
 l’accès en écriture. Vous pouvez appliquer les modifications depuis le navigateur si BeatNeat
 conserve une sauvegarde de chaque fichier sélectionné. C’est le cas avec l’option par défaut
 **Sauvegarde complète du fichier · Recommandé**. Avec **Historique de la base uniquement (les modifications du fichier ne peuvent plus être annulées après validation)**, le navigateur
@@ -2592,7 +2831,7 @@ vous renvoie généralement à la fenêtre de BeatNeat.
    l’application de bureau. Si vous avez choisi **No check (Aucune vérification)** et accepté
    le risque dans les paramètres, choisissez **Prepare to confirm (Préparer la confirmation)**.
 4. Revenez à l’onglet et choisissez **Confirm and apply (Confirmer et appliquer)**. La rubrique
-   Jobs on the automation server (Tâches du serveur d’automatisation) suit l’opération enregistrée.
+   Jobs on the background server (Tâches du serveur en arrière-plan) suit l’opération enregistrée.
    Ouvrez **Activité dans l’application de bureau** pour consulter le résultat et accéder à
    l’annulation. Rouvrir la page peut afficher la progression d’une tâche déjà acceptée, mais ne
    lance jamais d’écriture. Si une interruption a eu lieu avant le début de l’écriture et que
@@ -2619,7 +2858,7 @@ est activé.
 
 Les outils de paroles et de pochettes s’utilisent dans l’application de bureau.
 
-La page présente aussi les tâches du serveur d’automatisation et leur progression, par exemple
+La page présente aussi les tâches du serveur en arrière-plan et leur progression, par exemple
 « 375 of 1,000 tracks done · 37% » (375 morceaux sur 1 000 traités · 37 %), avec le temps restant.
 Lorsque **Allow Review decisions (Autoriser les décisions de vérification)** et
 **Control jobs from browser Review (Contrôler les tâches depuis Vérification dans le navigateur)**
@@ -2636,7 +2875,7 @@ aussi à l’expiration du délai **Browser session length (Durée de la session
 **Control jobs from browser Review (Contrôler les tâches depuis Vérification dans le navigateur)**
 ou renouveler le jeton d’API met fin en quelques secondes à toutes les sessions du navigateur,
 même celles restées ouvertes sans activité. Rouvrez Vérification depuis BeatNeat. Après un
-renouvellement du jeton d’API, redémarrez d’abord le serveur d’automatisation. D’ici là,
+renouvellement du jeton d’API, redémarrez d’abord le serveur en arrière-plan. D’ici là,
 Vérification ne s’ouvre pas dans le navigateur et un message vous l’explique. La page ne répond
 qu’aux demandes de cet ordinateur. Elle affiche les noms à partir du dossier de la Bibliothèque,
 sauf si **Show full paths (Afficher les chemins complets)** est activé, et présente les pochettes
@@ -2645,7 +2884,7 @@ est activé.
 '''
 
 [sections."review.format-conversion"]
-source_sha256 = "4fd42c349d7f78a3704cef857be094433fe9626e6227be6de001c884716bdd5b"
+source_sha256 = "55d0199396ab1aa8c913253ec950c7d2666039b3a5da97ae6c7e70dfbe618b3f"
 approved = false
 text = '''
 ## Conversion de format
@@ -2673,11 +2912,13 @@ Dans Outils, ouvrez **Conversion de format**. Dans la Bibliothèque, la commande
 4. Choisissez **Aperçu**. Le volet de détails à côté du tableau affiche les chemins prévus pour
    le fichier sélectionné, les contrôles audio, les avertissements et les tags éventuellement
    écartés par la conversion. Convertir une source avec perte en format sans perte conserve le
-   même son dans un fichier plus volumineux. Réencoder une source avec perte dans un format
+   même son dans un fichier plus volumineux. BeatNeat garde sa source en mémoire et
+   [Doublons](duplicates.md#files-made-from-a-lossy-file) traite le nouveau fichier comme cette
+   source, et non comme une copie sans perte. Réencoder une source avec perte dans un format
    avec perte dégrade encore la qualité.
-   La conversion copie le crédit de la balise Artiste. L’aperçu vous avertit si le
+   La conversion copie le crédit du tag Artiste. L’aperçu vous avertit si le
    nouveau fichier omettra la liste séparée des artistes (`ARTISTS`), qu’elle ait été
-   enregistrée par BeatNeat ou par un autre éditeur de balises.
+   enregistrée par BeatNeat ou par un autre éditeur de tags.
 5. Avant de choisir **Convertir les fichiers**, vérifiez dans la fenêtre de confirmation si
    l’original reste en place ou rejoint le dossier de récupération. Avec **Remplacer l’original**,
    la commande **Annuler la conversion sélectionnée…** rétablit l’original.
@@ -2685,8 +2926,8 @@ Dans Outils, ouvrez **Conversion de format**. Dans la Bibliothèque, la commande
    Les commandes Suspendre et Annuler… attendent la fin des étapes déjà en cours. Reprendre
    poursuit la conversion des fichiers restants.
    Pour annuler la conversion d’un fichier, sélectionnez-le dans les résultats ou dans Activité.
-   Lorsqu’une exportation copie des fichiers communs à l’album, les reçus des transactions
-   correspondantes indiquent quels morceaux convertis les utilisent.
+   Lorsqu’une exportation copie des fichiers communs à l’album, les justificatifs des
+   transactions correspondantes indiquent quels morceaux convertis les utilisent.
 
 **Essai avant une conversion de grande ampleur.** Avec **À côté de l’original** et
 **Remplacer l’original**, si le lot contient plus de 1 000 fichiers candidats, vous pouvez
@@ -2909,7 +3150,7 @@ Vous pouvez calculer une empreinte sans la transmettre. Lors d’une recherche, 
 Le programme pilote d’AudD, désactivé par défaut, nécessite que le réglage « Confidentialité du réseau » autorise les recherches en ligne. Il envoie uniquement l’extrait que
 vous avez écouté, sous la forme d’un fichier WAV sans métadonnées de 10 secondes au maximum,
 et la clé prépayée dans l’en-tête Authorization de la requête HTTPS. La requête externe utilise le nom
-générique `excerpt.wav`. L’application conserve dans son reçu local le chemin d’origine, les
+générique `excerpt.wav`. L’application conserve dans son justificatif local le chemin d’origine, les
 empreintes du fichier et de l’extrait, le prix approuvé et le résultat de la facturation.
 AudD peut réutiliser des contenus agrégés et désidentifiés. La durée de conservation pour ce
 point de terminaison reste à confirmer.
@@ -3150,7 +3391,7 @@ conserve les originaux pour vous permettre d’annuler les modifications.
 **Ce qui n’est jamais enregistré**
 
 - Les valeurs des clés et des jetons. BeatNeat ne conserve que la référence à l’entrée du gestionnaire des identifiants.
-- Votre contenu audio. Une empreinte est un court résumé acoustique impossible à écouter. Il existe une petite exception. Lors de la réparation de trames tronquées, le reçu conserve les octets retirés (8 Ko au maximum) pour permettre leur rétablissement en cas d’annulation.
+- Votre contenu audio. Une empreinte est un court résumé acoustique impossible à écouter. Il existe une petite exception. Lors de la réparation de trames tronquées, le justificatif conserve les octets retirés (8 Ko au maximum) pour permettre leur rétablissement en cas d’annulation.
 - Votre conversation avec l’Assistant. Elle s’achève à la fermeture de la fenêtre.
 
 <blockquote class="info"><strong>La base de données contient les chemins de vos fichiers</strong><p>Les chemins et les valeurs des tags restent définitivement dans l’historique. Traitez donc le dossier des données de l’application et ses sauvegardes comme des données privées.</p></blockquote>
@@ -3768,12 +4009,12 @@ de son aperçu. Voir [Automatisation](automation.md).
 '''
 
 [sections."glossary.operation-run"]
-source_sha256 = "cbf5897b126f1d08d2ed14e0611735a2fc0a7b9b235386580991fd5253cb820b"
+source_sha256 = "18d437b0330e552658760055e7fcecefe845492d77b2ad67e719593001aa6115"
 approved = false
 text = '''
 ### Exécution d’une opération
 
-Une opération longue exécutée sur le serveur d’automatisation sous forme de tâche que vous pouvez
+Une opération longue exécutée sur le serveur en arrière-plan sous forme de tâche que vous pouvez
 reprendre. Vous pouvez suivre sa progression, la suspendre, la reprendre et l’arrêter. Quand le
 serveur cesse d’accepter de nouvelles tâches pour terminer celles en cours, l’exécution se met en
 pause à un point sûr.
@@ -3920,12 +4161,12 @@ Une proposition approuvée reste prévue pour la prochaine application. **Annule
 '''
 
 [sections."glossary.tranche-job"]
-source_sha256 = "753bc373cc9900086e4399f0ccce4f2d79bec5d8f289c6e45ba24a749cc71fec"
+source_sha256 = "d8c7057bfbf0b603e4822b4d2b47870c34a1a142361595fe8b11b58297ab5371"
 approved = false
 text = '''
 ### Tâche par tranche
 
-Le serveur d’automatisation exécute les écritures prévues par tout un document de décisions
+Le serveur en arrière-plan exécute les écritures prévues par tout un document de décisions
 vérifié, contrôle les empreintes de hachage et conserve l’état dans la base de données.
 Cette tâche va de pair avec le plan de simulation du mode automatique. Voir
 [Planifier une tranche puis l’exécuter](user-guide/full-auto.md#plan-a-tranche-then-run-it).
@@ -3963,13 +4204,13 @@ sa pochette ou son nom. Seules les commandes de couleur ambre lancent une écrit
 '''
 
 [sections."glossary.writer-lease"]
-source_sha256 = "5b8500a25ae3764b2c1155a95fbccee696bf11ee6266d47918d30e49630b0d9c"
+source_sha256 = "d362ff7821ab579aa772824381d1a3965bbdfc1afe7756867b562a1d0316b08c"
 approved = false
 text = '''
 ### Droit exclusif d’écriture
 
 Un seul processus BeatNeat à la fois peut écrire dans la base de données, l’application de
-bureau ou le serveur d’automatisation. L’autre reste en lecture seule jusqu’à ce qu’il prenne
+bureau ou le serveur en arrière-plan. L’autre reste en lecture seule jusqu’à ce qu’il prenne
 la main sur l’écriture. Voir [Un seul processus en écriture à la fois](user-guide/automation-server.md#one-writer-at-a-time).
 '''
 
@@ -4135,13 +4376,12 @@ et restent désactivés dans cet exemple.
 '''
 
 [sections."app.tour.tools-list"]
-source_sha256 = "83bdf15770f6c02ed0a70caee84bcc062482f60a2dbd7651a5c8e4a148adeacf"
+source_sha256 = "00eea35e23515242d2d13db01a5e8e0d09423572296162cadff291c409f0fa72"
 approved = false
 text = '''
 # Bilan de la bibliothèque
 
-Consultez les résultats des contrôles enregistrés et choisissez « Examiner les N › » pour
-relancer l’outil. Parcourez « Tous les outils (N) » ci-dessous ou utilisez Ctrl+K pour en trouver un.
+Consultez les résultats des contrôles enregistrés et choisissez « Examiner » suivi du nombre pour les parcourir. Tous les outils figurent dans la liste ci-dessous. Ctrl+K permet d’en trouver un.
 '''
 
 [sections."app.tour.tools-steps"]
@@ -4503,7 +4743,7 @@ Consultez les [limites connues](project-status/known-limitations.md) pour en sav
 '''
 
 [sections."app.first-run.summary"]
-source_sha256 = "b1c2e2f3c64777a8ea1dfedf58fccc31d98a9ec140738dc4f506453213b54017"
+source_sha256 = "8c93093d51c701a559e21a9d13f4a01c0b2ee0f97c673a3336e9d1eb1becf3ea"
 approved = false
 text = '''
 # Prêt à terminer
@@ -4538,9 +4778,9 @@ Lecture seule : la récupération au démarrage a échoué. Fermez BeatNeat et 
 
 Cette fenêtre cède l’accès en écriture au serveur. Réessayez de connecter votre compte AcoustID dans un instant.
 
-Cette fenêtre est en lecture seule pendant que le serveur d’automatisation écrit. Choisissez « Prendre la main sur l’écriture… » pour connecter votre compte AcoustID.
+Cette fenêtre est en lecture seule pendant que le serveur en arrière-plan écrit. Choisissez « Prendre la main sur l’écriture… » pour connecter votre compte AcoustID.
 
-Le serveur d’automatisation écrit en ce moment. Vous pouvez continuer à consulter les données ici. Connectez votre compte AcoustID dès que cette fenêtre pourra de nouveau écrire.
+Le serveur en arrière-plan écrit en ce moment. Vous pouvez continuer à consulter les données ici. Connectez votre compte AcoustID dès que cette fenêtre pourra de nouveau écrire.
 
 Cette fenêtre est en lecture seule pendant que l’assistant d’automatisation écrit. Fermez l’assistant dans l’application qui l’a lancé ou continuez à consulter les données ici. Connectez votre compte AcoustID dès que cette fenêtre pourra de nouveau écrire.
 
@@ -4634,7 +4874,7 @@ Ajoutez d’abord un dossier de musique.
 '''
 
 [sections."start.contents"]
-source_sha256 = "d8bb5212ec75f6e44e685c305f5886ec647c2e20eb8972fdee0c4cd2e5e80039"
+source_sha256 = "50abe5e98772fd583b202ba3575b588ffda919713b6b84ab9145892e234b2516"
 approved = false
 parts = 2
 continued_list = true
@@ -4972,7 +5212,7 @@ rejoignent le dossier de l’album.
 '''
 
 [sections."review.long-names-and-taken-names"]
-source_sha256 = "f2e29c1db12878d5957d051007392a039b0f0aa0cce933ae67180bc32b8c5901"
+source_sha256 = "c130e832d64ac70ebf691ab6fcb4b35e48942378466fc73d3e3f08d3a982d52e"
 approved = false
 parts = 4
 continued_list = false

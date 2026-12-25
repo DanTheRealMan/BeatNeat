@@ -42,7 +42,7 @@ def test_a_read_only_server_does_not_recover(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class BusyLease:
-        other_holder = "automation API server (process 1, host:1:x)"
+        other_holder = "background server (process 1, host:1:x)"
         waiting_for_owner = None
 
         def __init__(self, *_args: object, **_kwargs: object) -> None:

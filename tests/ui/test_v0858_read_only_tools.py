@@ -17,6 +17,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QFrame
 
 from beatneat.automation.service import capability_effects
+from beatneat.ui.media_servers_page import OVERVIEW, SERVERS, _make
 from beatneat.ui.tool_catalog import ADAPTERS, TOOLS_BY_KEY, tool_steps
 from beatneat.ui.tool_run import (
     READ_ONLY_FOOTNOTE,
@@ -37,7 +38,7 @@ from beatneat.ui.tool_run import (
     step_names,
     tool_writes,
 )
-from beatneat.ui.tools_workspace import ToolListRow
+from beatneat.ui.tools_list import ToolListRow
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
 # The automation operations each read-only tool runs: none of them may change a media file.
@@ -246,14 +247,20 @@ def test_the_declaration_chooses_the_steps_and_the_operations_match(qtbot: Any) 
     for key, entry in TOOLS_BY_KEY.items():
         if entry.writes:
             assert tool_steps(key) == STEP_NAMES
+    # 0.9.9: Media servers opens at its Overview, which only reads. Its other tasks write.
     for key, adapter in ADAPTERS.items():
-        assert tool_writes(adapter) == TOOLS_BY_KEY[key].writes, key
+        if key != "media_servers":
+            assert tool_writes(adapter) == TOOLS_BY_KEY[key].writes, key
+    assert TOOLS_BY_KEY["media_servers"].writes
+    tasks = [task.key for server in SERVERS for task in server.tasks]
+    assert [task for task in tasks if not tool_writes(_make(task))] == [OVERVIEW]
     assert step_names(writes=True) == STEP_NAMES
     assert step_names(writes=False) == READ_ONLY_STEP_NAMES
 
     research = ToolListRow(TOOLS_BY_KEY["research"], lambda _key: None)
     qtbot.addWidget(research)
-    assert research.open_button.toolTip() == "Open the tool's three read-only steps."
+    assert [chip.text() for chip in research.chips] == ["Reads only"]
     artist_names = ToolListRow(TOOLS_BY_KEY["artist_names"], lambda _key: None)
     qtbot.addWidget(artist_names)
-    assert artist_names.open_button.toolTip() == "Open the tool's five steps."
+    # 0.9.9: it also merges the artists in Plex that the person confirms.
+    assert [chip.text() for chip in artist_names.chips] == ["Changes files", "Changes Plex"]

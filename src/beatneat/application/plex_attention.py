@@ -34,6 +34,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Final, cast
 
+from beatneat.application.home_overview import plural
 from beatneat.db.plex_followup_repository import (
     FOLLOW_UP_STEPS,
     MAX_KEPT_ARTISTS,
@@ -269,7 +270,8 @@ def first_reason(items: Sequence[Mapping[str, Any]]) -> str:
     if not messages:
         return ""
     more = len(messages) - 1
-    return f" {messages[0]}" + (f" {more:,} more file(s) need you too." if more else "")
+    need = "needs" if more == 1 else "need"
+    return f" {messages[0]}" + (f" {plural(more, 'more file')} {need} you too." if more else "")
 
 
 def note_kind(item: Mapping[str, Any]) -> str:

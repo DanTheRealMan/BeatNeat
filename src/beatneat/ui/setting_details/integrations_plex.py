@@ -1113,16 +1113,20 @@ DETAILS: dict[str, SettingDetails] = {
     ),
     "plex_merge_sync_album_splits": SettingDetails(
         decides=(
-            "When on, Sync to Plex, Full Auto and the batch writers journal, send and verify every "
-            "join of their own splits; when off, each split is only reported, for the "
-            "duplicate-album consolidation or Plex Web. Plex makes a new album for every track "
-            "whose Album Artist or Album a sync edits; after its edits the sync merges the albums "
-            "of an exact cohort of its tracks and the albums it created that share a folder and an "
-            "album title under one Plex artist with an existing album, into that album. Every "
-            "interface reads it."
+            "Plex makes a new album for every track whose Album Artist or Album a sync edits. When "
+            "on, the sync puts those tracks into one album again after its edits: the one the "
+            "folder already had, if there is one. It can also merge an album that Plex had split "
+            "before the sync. When off, each split is only reported, for the duplicate-album "
+            "consolidation or Plex Web. Every interface reads it."
         ),
         options=(
-            on("The sync merges its own splits: each merge is journaled, sent and verified."),
+            on(
+                "The sync merges its own splits. An album that Plex had split before is merged "
+                "too: Sync to Plex lists it and asks first. A sync that does not ask (the "
+                "automatic update, Full Auto, Bulk Apply, a schedule) merges it only inside one "
+                "folder. It holds an album whose files are in different folders, also when each "
+                "disc has its own."
+            ),
             off(
                 "Nothing is merged; every split is reported (`merge_disabled`, skipped "
                 "cohorts) for Plex album duplicates consolidate preview and confirmation or "
@@ -1144,9 +1148,12 @@ DETAILS: dict[str, SettingDetails] = {
             "split first."
         ),
         safety=(
-            "Only albums provably the sync's own (created after it started, holding only its "
-            "tracks, not an online agent match) are ever merged; every merge is journaled and "
-            "verified, and Plex merges have no automatic Undo (Split Apart in Plex Web)."
+            "A sync that does not ask never merges two albums across folders: it holds them, and "
+            "Activity names each one with the way to merge it (Tools > Plex > Duplicate albums). "
+            "A sync that you confirm merges no album that its comparison did not list: one that "
+            "Plex splits after the comparison is reported. Every merge is journaled and "
+            "verified, and Activity names each merged album. Plex merges have no automatic Undo "
+            "(Split Apart in Plex Web)."
         ),
         example=(
             "A sync leaves two Plex containers for the same album it just changed. With this "

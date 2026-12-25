@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from beatneat.application.activity_feed import (
     read_activity,
     read_activity_detail,
 )
+from beatneat.db import plex_repair_journal
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.media_repair_journal import AUDIO_REPAIR_SPEC
 from beatneat.db.plex_repair_journal import NewJournalEvent, RepairJournal
@@ -87,8 +89,21 @@ class _Journal:
             yield event("UNDO_FAILED", "The Undo stopped. Its tags changed.", {"problem": "Tags."})
 
 
+class _Clock(datetime):
+    """Every write is a second after the one before: two in one step of the PC's clock would have
+    no order."""
+
+    _writes = 0
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> datetime:
+        cls._writes += 1
+        return datetime(2026, 1, 1, tzinfo=tz or UTC) + timedelta(seconds=cls._writes)
+
+
 @pytest.fixture
-def journal(tmp_path: Path) -> Iterator[_Journal]:
+def journal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_Journal]:
+    monkeypatch.setattr(plex_repair_journal, "datetime", _Clock)
     engine = create_database(tmp_path / "library.sqlite3")
     yield _Journal(create_session_factory(engine))
     engine.dispose()

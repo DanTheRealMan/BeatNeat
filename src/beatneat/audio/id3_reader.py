@@ -177,6 +177,12 @@ def read_id3_metadata(path: str | PathLike[str]) -> ID3Metadata:
     return _metadata_from_tags(id3_factory(path))
 
 
+def metadata_from_id3_tags(tags: Any) -> ID3Metadata:
+    """The metadata the reader reports for loaded ID3 tags."""
+
+    return _metadata_from_tags(tags)
+
+
 def _metadata_from_tags(tags: Any) -> ID3Metadata:
     """The core frames of loaded ID3 tags."""
 

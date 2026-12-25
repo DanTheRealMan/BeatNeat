@@ -62,6 +62,10 @@
   playlist shown; Plex playlists show the proposed order, preview again after Save, keep a
   history per recipe and refuse more than 500 selected tracks. With artist names in your
   alphabet on, an artist under Plex's spelling in another alphabet is the same artist.
+- **The Plex tools' new pages** (0.9.9). Sync to Plex shows the value in the file, in Plex now and
+  after the sync, sends only the ticked tracks and compares again before it asks. A split album is
+  merged only when the confirmation named it, or inside one folder. Plex artist items also merges
+  artists that Plex lists twice. A random playlist keeps its order when songs come or go.
 - **Former folders.** After a write moved files to other folders, Plex is asked to scan the folders
   they left (`plex_rescan_former_folders`, on; 0.8.37): the desktop's automatic sync,
   `review.apply.execute` and Full Auto (`plex_former_folder_rescan`) request the scans, not

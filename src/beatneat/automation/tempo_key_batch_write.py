@@ -191,6 +191,10 @@ class TempoKeyBatchWrite:
                     outcome = self.tags._execute_claimed_track(path, item["payload"])
                 except (OSError, ValueError, MetadataMutationError) as error:
                     outcome = _blocked(path, str(error))
+                    # 0.9.9: a write that broke off may have changed the file.
+                    last = journal.latest_blocking_apply_for_decision(item["decision_id"])
+                    if last is not None and last.event_type == "RECOVERY_REQUIRED":
+                        outcome["recovery_required"] = True
             written += outcome["status"] == "written"
             results.append(outcome)
             controls.position_progress(len(results), len(items), str(path))

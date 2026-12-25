@@ -359,6 +359,14 @@ def _layout_of(path: Path) -> ApeLayout:
         return read_ape_layout(stream, path.stat().st_size)
 
 
+def _inside_ape_header(stream: BinaryIO, end: int) -> bool:
+    """0.9.9: whether the "TAG" 128 bytes before ``end`` is the one in "APETAGEX": an APEv2 tag of
+    exactly 131 bytes puts it where an ID3v1 trailer has its own."""
+
+    stream.seek(max(0, end - 131))
+    return stream.read(8) == b"APETAGEX"
+
+
 def read_ape_layout(stream: BinaryIO, file_size: int) -> ApeLayout:
     """Locate the audio between an optional ID3v2 prefix and the APEv2 tag / ID3v1 trailer."""
 
@@ -375,7 +383,7 @@ def read_ape_layout(stream: BinaryIO, file_size: int) -> ApeLayout:
     if end - start >= 128:
         stream.seek(end - 128)
         trailer = stream.read(128)
-        if trailer.startswith(b"TAG"):
+        if trailer.startswith(b"TAG") and not _inside_ape_header(stream, end):
             id3v1 = trailer
             end -= 128
     if end - start >= 32:
@@ -508,6 +516,12 @@ def _first_of(tags: Any, keys: tuple[str, ...]) -> str | None:
         if text is not None:
             return text
     return None
+
+
+def metadata_from_ape_tags(tags: Any) -> ID3Metadata:
+    """The metadata the reader reports for loaded tags."""
+
+    return _metadata(tags)
 
 
 def _metadata(tags: Any) -> ID3Metadata:

@@ -733,7 +733,8 @@ The only differences accepted are those that change no stored value:
 | Normalization | Why |
 |---|---|
 | ID3 text encoding | Values are compared as text. An ID3v2.3 tag has no UTF-8, so a UTF-8 frame of a v2.4 source is written as UTF-16; any Latin-1 frame whose values an ID3v2.3 save cannot store so that they read back (an empty last value, as iTunes' sound-check comment holds in ID3v2.4) is written as UTF-16, in every write and in a credits repair's exact frames. |
-| ID3v2.4 source written as ID3v2.3 | The output version. Every frame keeps its frame ID: the frames are rewritten as stored, without Mutagen's translation. |
+| ID3v2.4 source written as ID3v2.3 | The output version. Every frame keeps its frame ID: the frames are rewritten as stored, without Mutagen's translation. A tag with a list of several separate artists (of the song or the album), a mood (`TMOO`) or musician credits (`TMCL`) keeps ID3v2.4. |
+| ID3v2.3 source written as ID3v2.4 | Only for a new list of separate artists, by the [choice to change older tags](user-guide/review-and-apply.md#change-older-mp3-tags-for-the-list). TYER, TDAT and TIME become TDRC, TORY becomes TDOR, IPLS becomes TIPL, and joined MusicBrainz IDs become separate values. An empty field loses only its zero padding, which ID3v2.4 would read as more values. Every other frame stays as stored, and the original is kept. |
 | APIC MIME "PNG"/"JPG" | Read as "image/png"/"image/jpeg" (Mutagen). |
 | ID3v1 mirrored fields | The title, artist, album, year, track and genre of an ID3v1 trailer mirror the ID3v2 frames and are regenerated from them; the comment is kept. |
 | Layout | Padding, ID3 header flags, FLAC PADDING blocks and block positions, MP4 `free` atoms and chunk offsets, APEv2 item order and read-only flag, and the ASF header object an attribute is stored in. |

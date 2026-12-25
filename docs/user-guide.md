@@ -136,7 +136,7 @@ for the CLI, HTTP API and MCP server.
   - [What Apply writes](user-guide/review-and-apply.md#what-apply-writes)
   - [Applying many files at once](user-guide/review-and-apply.md#applying-many-files-at-once)
   - [Embedding artwork](user-guide/review-and-apply.md#embedding-artwork)
-  - [Write a cover only](user-guide/review-and-apply.md#write-a-cover-only)
+  - [Write a cover](user-guide/review-and-apply.md#write-a-cover-only)
   - [Renaming files and the naming patterns](user-guide/review-and-apply.md#renaming-files-and-the-naming-patterns)
   - [Long file names and unreadable tag frames](user-guide/review-and-apply.md#long-file-names-and-unreadable-tag-frames)
   - [Tag history and writes that would lose data](user-guide/review-and-apply.md#tag-history-and-writes-that-would-lose-data)
@@ -444,7 +444,7 @@ The plain prompts cover the same choices:
    | Desktop (Qt platform plugin) | The window can open |
    | Chromaprint fpcalc, ffmpeg | Each runs from its recorded real path |
    | Speech add-on | It loads (and its model is cached when you fetched it) |
-   | Automation server | One starts on a free port, answers `/health` and stops |
+   | Background server | One starts on a free port, answers `/health` and stops |
    | Shortcuts and sign-in start | They start the launcher, which exists |
    | Command line on PATH | The `bin` folder is on your PATH |
 
@@ -453,7 +453,7 @@ The plain prompts cover the same choices:
    says so, and each of these checks waits up to 10 minutes.
 
    A failed check undoes the installation and says what to fix. When everything passes the
-   installer offers to start the desktop app or the automation server.
+   installer offers to start the desktop app or the background server.
 
 **Programs route.** Automatic prefers a supported version from the package manager. If the manager
 only offers an older version, interactive setup recommends a verified archive when available. Review
@@ -485,7 +485,7 @@ archive. The answers file equivalents are `program_route` and `"tools": {"ffmpeg
 Check the distributor and size in Programs before selecting an archive in a script.
 
 **Switching from the Windows packaged app.** In **Settings > Updates and diagnostics > Diagnostics and maintenance**, choose **Add or remove add-ons…** to open this guide. Close that copy of BeatNeat and stop its
-automation server, then run the guided installer above as the same Windows user. Setup uses
+background server, then run the guided installer above as the same Windows user. Setup uses
 the existing per-user settings, library folders and database, backs up the database before
 opening it with the new version, and installs the guided app in its own program folder.
 Accept **Keep the existing setting** to retain your configured external programs. Start the

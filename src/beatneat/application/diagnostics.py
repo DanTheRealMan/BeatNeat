@@ -229,6 +229,7 @@ _SUPPORTED_SCHEMA_REVISIONS = frozenset(
         "0197_decode_generation",
         "0198_research_summary_kind",
         "0199_cover_facts_matroska_reread",
+        "0201_conversion_settled_later",
     }
 )
 

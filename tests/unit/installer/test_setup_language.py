@@ -77,7 +77,7 @@ def test_download_buttons_and_terminal_keys_follow_the_same_state(
         qtbot.addWidget(window)
         try:
             for state, title in (
-                ("running", "Suspendre le téléchargement"),
+                ("running", "Mettre le téléchargement en pause"),
                 ("pause-requested", "Reprendre le téléchargement"),
             ):
                 progress = control.snapshot()

@@ -234,10 +234,10 @@ def test_cancel_of_the_restored_job_cancels_its_run_on_the_server(
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
-        ("completed", "it finished on the automation server meanwhile"),
-        ("cancelled", "it was cancelled on the automation server"),
+        ("completed", "it finished on the background server meanwhile"),
+        ("cancelled", "it was cancelled on the background server"),
         ("continued", "it was already continued elsewhere"),
-        ("not_writer", "the automation server no longer holds the database writer"),
+        ("not_writer", "the background server no longer holds the database writer"),
     ],
 )
 def test_a_run_no_longer_paused_on_the_server_is_forgotten_with_a_plain_reason(

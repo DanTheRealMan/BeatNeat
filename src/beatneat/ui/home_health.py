@@ -86,6 +86,7 @@ from beatneat.ui.table_widgets import (
     fit_table_contents,
     remember_table_layout,
 )
+from beatneat.ui.tool_words import open_words
 
 if TYPE_CHECKING:
     from beatneat.application.unreadable_files import HealthFingerprints
@@ -425,16 +426,23 @@ class HomeHealthPanel(QFrame):
         retry_checked: bool = False,
         unreadable_checked: bool = False,
         unreadable_detail: str = "",
+        unreadable_left: str = "",
     ) -> None:
         """0.8.x (unreleased; part Y): the older-failures line ("210 files failed to
         fingerprint on an older version of BeatNeat") and the unreadable line ("61 files
         BeatNeat can't read"); ``None`` for nothing to say. ``*_checked``: the files were
-        counted (and retries are on), so no line shows the check under All good."""
+        counted (and retries are on), so no line shows the check under All good.
+        ``unreadable_left`` (0.9.9): how many files nobody could read yet, in words."""
 
         self.quality.set_item("retry", retry_item(retry, checked=retry_checked))
         self.quality.set_item(
             "unreadable",
-            unreadable_item(unreadable, checked=unreadable_checked, detail=unreadable_detail),
+            unreadable_item(
+                unreadable,
+                checked=unreadable_checked,
+                detail=unreadable_detail,
+                left=unreadable_left,
+            ),
         )
 
     def set_fingerprint_facts(self, facts: HealthFingerprints | None) -> None:
@@ -450,6 +458,7 @@ class HomeHealthPanel(QFrame):
             retry_checked=facts.retry_offered or not facts.outdated,
             unreadable_checked=True,
             unreadable_detail=facts.unreadable_detail,
+            unreadable_left=open_words(facts.unread, 0, facts.never),
         )
 
     def set_decode_line(
@@ -488,10 +497,11 @@ class HomeHealthPanel(QFrame):
             self._header.addWidget(self.table_button, 0, 1)
             self._header.addWidget(self.analytics_button, 0, 2)
 
-    def set_checkup_line(self, text: str | None) -> None:
-        """The saved check-up ("38 findings · 2 days ago · Genres, 14"); ``None`` before any."""
+    def set_checkup_line(self, text: str | None, *, clear: bool = True) -> None:
+        """The saved check-up ("38 findings · 2 days ago · Genres, 14"); ``None`` before any.
+        ``clear`` (0.9.9): without findings, whether every check covered everything."""
 
-        self.quality.set_item("checkup", checkup_item(text))
+        self.quality.set_item("checkup", checkup_item(text, clear=clear))
 
     def set_splits_line(self, text: str | None, *, checked: bool = False) -> None:
         """0.8.x (unreleased; part Y9): the albums Plex split after writes ("3 albums are split

@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from beatneat.audio import tempo_signal
-from beatneat.audio.lossless_codec import CompletedRun, StreamingRunner
+from beatneat.audio.lossless_codec import MOST_SURPLUS_SAMPLES, CompletedRun, StreamingRunner
 from beatneat.audio.mood_signal import MoodNoAudioStream, decode_window
 from beatneat.audio.tempo_signal import MAX_DECODE_SECONDS, SAMPLE_RATE, analyse_file
 
@@ -173,7 +173,7 @@ def test_weak_or_ambiguous_signal_stays_unmeasured(tmp_path: Path, fixture: str)
         pytest.param(bytes(2), CompletedRun(0, "", timed_out=True), "decode_failed", id="timeout"),
         pytest.param(bytes(2), CompletedRun(1, "", cancelled=True), "cancelled", id="cancelled"),
         pytest.param(
-            bytes(2 * SAMPLE_RATE * MAX_DECODE_SECONDS + 2),
+            bytes(2 * (SAMPLE_RATE * MAX_DECODE_SECONDS + MOST_SURPLUS_SAMPLES + 1)),
             _CLEAN_DECODE,
             "decode_failed",
             id="exceeds_limit",

@@ -282,5 +282,9 @@ def require_delayed_undo(
                     "Nothing was undone. Check the saved cover backup in Activity."
                 ) from exc
             restored[path] = (cover.before.size_bytes, cover.before.sha256)
-        MetadataMutationExecutor.check_undo_preview(apply, restored)
+        MetadataMutationExecutor.check_undo_preview(
+            apply,
+            restored,
+            shared_lines=FileTransactionEventStore(factory).shared_playlist_lines,
+        )
     return has_cover

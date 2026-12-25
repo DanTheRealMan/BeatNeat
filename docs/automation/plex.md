@@ -111,7 +111,11 @@ changes offer only ordinary Undo.
 Call `plex.playlists.recipes.save` with a name and either a rule or an ordered `track_ids` list.
 The optional `playlist_key` targets one exact static audio playlist. Existing playlists made in
 Plex require `plex_playlist_refresh_existing`. List recipes, eligible targets and change receipts
-with `plex.playlists.recipes.list`.
+with `plex.playlists.recipes.list`. It holds the newest 50 receipts of all recipes; pass
+`recipe_id` for the newest 50 of one recipe.
+
+A preview asks Plex about each folder of the matching tracks. As an operation run it reports how
+many tracks are found, and Cancel ends it before the next question.
 
 For a playlist file, set `file_path` to an absolute `.m3u` path inside a mapped Navidrome
 library and omit `playlist_key`. With `include_targets`, listing reports whether a file
@@ -147,6 +151,11 @@ The optional top-level `sort` selects a metadata `field` and `descending` direct
 `{"field":"decade","descending":true}`. A random order uses the field `"random"` and a fixed
 integer `seed`. Keep the seed constant through preview and execution. Changing it makes a new
 ordering and requires a new preview. Use either this sort or the rule's key-and-energy order.
+
+One seed gives each song a lasting place: when songs come or go, all others keep their order, in
+Plex playlists and playlist files alike. For an existing playlist, `new_random_order` tells whether
+the songs that stay change their order. That is so after a new seed, after changes made in Plex,
+and once for a playlist written before 0.9.9.
 
 A rule's optional `metadata` list combines field comparisons. An example is
 `{"field":"album_artist","operator":"contains","value":"The Asters"}`. Numeric fields
@@ -191,6 +200,10 @@ files at a time, waits while other work runs, pauses as `source_unreachable` whi
 folder does not answer, and skips the songs it tried lately. A drain pauses it; nobody waits for
 it to be idle. A read you start reads every waiting song; calling `plex.playlists.tags.read` while
 the background read runs makes that read go on at full speed over every waiting song.
+Its result counts the songs whose tags could not be read (`unavailable`, `tried_before`) and, when
+there are any, the files it never opens because the last scan could not read them (`scan_errors`) or
+could not reach their folder (`not_found`). The tags of every file were read only when all four are 0
+or absent. `gone` counts the files that are no longer there; nobody has to read them.
 **Undo** uses the resulting `change_id`
 with `plex.playlists.recipes.undo`. Commands change Plex playlist entries through its API and
 keep an append-only record of prior order and each command intent.
@@ -214,6 +227,7 @@ supported fields, folder layout and Plex version.
 
 | Operation | Arguments and result |
 |---|---|
+| `plex.nfo.audit` | `path`, `kind` (`album` or `artist`). Read-only. Returns the exact XML, the destination, the existing file's evidence and its text (`existing_xml`, null when it is not UTF-8 text). |
 | `plex.nfo.preview` | `path`, `kind` (`album` or `artist`), `replace_existing` (default false). Returns exact XML, destination, existing file evidence and a 20-minute confirmation ID. |
 | `plex.nfo.execute` | `confirmation_id`. Rechecks the current files and consumes the newest exact preview for the destination. Returns the durable operation ID. |
 | `plex.nfo.undo` | `operation_id`. Verifies and saves the written sidecar in managed recovery. For a replacement, restores and verifies the original bytes. |
@@ -399,13 +413,53 @@ The folder form pages up to 100,000 current inventory records and is not limited
 table page. The operation never edits media bytes or changes Plex library-wide preferences.
 
 **What else a sync does (0.9.8).** Besides the comparison, a `plex.sync.preview` that is not an
-automatic follow-up returns `album_split_merges` (each album that Plex shows as several containers
-and that the sync merges: `album_artist`, `album`, `date`, `plex_album_count`, `paths`; empty while
-`merge_album_splits` is false) and `artist_container_checks` (each Plex artist that does not name
-the tracks' album artist, read once by rating key: `artist_rating_key`, `plex_artist`,
-`expected_album_artist`, `paths`; see the
-[album-artist container check](#plex-artist-container-check)). Neither is part of the confirmed
-scope; the sync reads both again. Sync to Plex lists them and keeps **Synchronize Plex…** on.
+automatic follow-up returns two lists. Sync to Plex shows both.
+
+- `album_split_merges`: each album that Plex shows as several containers and that the sync merges
+  (`album_artist`, `album`, `date`, `plex_album_count`, `paths`). It is empty while
+  `merge_album_splits` is false. Since 0.9.9 it also has the albums that are apart only while Plex
+  has another date for some of their tracks: the sync sends those dates first.
+- `artist_container_checks`: each Plex artist that does not name the tracks' album artist, read
+  once by rating key (`artist_rating_key`, `plex_artist`, `expected_album_artist`, `paths`); see
+  the [album-artist container check](#plex-artist-container-check). The sync reads it again.
+
+**What was not compared (0.9.9).** `not_compared` lists what a comparison has no answer about. An
+empty `differences` means a match only for a track that is not in it.
+
+- `plex.sync.preview` and `plex.folder_sync.preview` return it. Each item of the comparison also has
+  its own `not_compared` (`{check: reason}`).
+- `plex.sync.execute` returns it for the tracks that it read back after the update.
+  `plex.folder_sync.execute` adds what its folders leave out, as its preview does: `not_found` and
+  `folder`.
+- One entry for each check and reason: `check`, `reason`, `count`, `paths` and `message`.
+
+| `check` | `reason` | What happened |
+| --- | --- | --- |
+| `tags` | `unreadable`, `not_scanned`, `not_found` | The last scan could not read the file, or has not read it yet, or did not find it. |
+| `artwork` | `no_answer` | The cover in the file or the one in Plex could not be read. |
+| `artist` | `no_answer` | Plex gave no answer about the artist that it lists the track under. |
+| `folder` | `not_scanned` | No scan has read the whole folder by the current scan rules (folder sync only). |
+| `track` | `not_read_back` | The update ended before the track was read back. |
+
+- A file whose tags were never read clears nothing in Plex, also with `clear_plex`.
+- `left_in_plex` on an item is a value that differs but stays, because nobody confirmed the
+  **Various Artists** tag yet: `{"album_artist": [file, plex]}`.
+
+A merge has no Undo, so a confirmed sync merges no split album that its comparison did not list
+(0.9.9). One that Plex split since is in `album_consolidation_skipped_items` with the `reason`
+`unconfirmed`: preview again to merge it. The containers that Plex makes for the sync's own edits
+always join their album.
+
+Every other sync has no confirmed list: an automatic follow-up, or the sync of a job after its writes
+(Apply, Full Auto, `plex.check.resync`, artist names, removed duplicates, the Various Artists repair).
+It merges a split inside one folder and holds one across folders:
+
+- `held_split_albums` in its result: `album_artist`, `album`, `date`, `plex_album_count`, `folders`,
+  `message` and `next_step` (`plex.album_duplicates.audit`). A job of several batches has it in each
+  batch. The `reason` in `album_consolidation_skipped_items` is `other_folders`.
+- Activity has a row that names each held album.
+- `CD1` and `CD2` are different folders. An album that was one container before the sync's edits is
+  put together again, whatever its folders.
 
 **Tokens and preflight.** Plex tokens remain OS-keyring references and raw tokens are rejected by
 `settings.update`. Compare and Sync preflight the stored token and make a live server status request
@@ -858,6 +912,9 @@ last snapshot up to ten minutes old), `compilation_reads` (0-100,000, default 5,
 | `albums` | per album title: `track_count`, `plex_album_count`, `folder_count`, `plex_artist_count`, `folders` |
 | `paths`, `unit_count`, `truncated`, `report` | the listed items' paths, all folder albums, paging, the JSON Lines report |
 
+`compilation_flags_unread` counts the files left out by the limit and those that could not be read,
+here and in `plex.check`.
+
 **The repair.** `plex.various_artists_splits.repair.preview` (`folders`, `limit`: a pilot of whole
 folder albums up to that many tracks, smallest first; `refresh`; refused under
 `allow_track_artist`) returns `paths`, `folders`, `batches` (whole folders,
@@ -1243,9 +1300,23 @@ key, title, year, guid, `agent_matched`, `track_count`, `folders`, `formats`, `e
 (`consolidate` or `keep_separate`), `cause` and `causes`, `agent_identity` (`one_agent_match`,
 `agent_match_with_unmatched`, `all_unmatched`, `different_agent_matches`), `proof`,
 `primary_rating_key`, `duplicate_rating_keys`, `keep_separate_reasons` with
-`keep_separate_messages`, `folders_disjoint`, `tag_disagreements` and `tag_sources`. The response
+`keep_separate_messages`, `folders_disjoint`, `tag_disagreements`, `tag_sources` and, with
+`details`, `same_folder_parts` (below). The response
 also has `catalog` (groups, extra containers and counts by status, cause, agent identity and reason
 for the whole library), `page_summary`, `tag_reads`, `performance`, `durability` and `undo`.
+
+What was not compared: `artists_not_found` (the names in `artists` that no album's artist has) and
+`albums_without_artist` (albums that Plex lists without an artist, in the whole library).
+
+**`same_folder_parts`.** With `plex_album_consolidation_mixed_groups` on `same_folder_parts`, a group
+can have copies inside one folder and others elsewhere. The field then says what a consolidation
+would do:
+
+- `merged`: one entry for each folder, with `primary_rating_key`, `duplicate_rating_keys` and
+  `folders`;
+- `staying_rating_keys`: the copies that stay as they are.
+
+It is null when the group merges as one or stays separate.
 
 | Cause (first that applies) | Meaning |
 |---|---|
@@ -1284,7 +1355,8 @@ re-reads each artist's albums (the section listing filtered by the artist,
 `/library/sections/{key}/all?type=9&artist.id={artist}`) and the groups' containers,
 refuses groups that are no longer duplicates, whose artist cannot be read or that must stay
 separate (`refused`), and binds the rest into `confirmation_id`: server, library, and per group the
-primary, the duplicates and every container's title, artist, guid, year and exact track rating keys.
+primary, the duplicates and every container's title, artist, guid, year, folders and exact track
+rating keys.
 Each group in `groups` shows the primary, the duplicates with their track keys and
 `album_level_user_data_not_carried_over` (duplicates with an album play count or rating). The
 preview also returns `plex_effects`, `durability`, `undo` (`available: false`) and
@@ -1292,8 +1364,14 @@ preview also returns `plex_effects`, `durability`, `undo` (`available: false`) a
 
 `plex.album_duplicates.consolidate.execute` with the same `group_ids` and the `confirmation_id`
 recomputes the preview and refuses the whole batch on any difference (a track added or moved, a
-container gone, a different primary, a new keep-separate reason). For each group it appends
-`STARTED` to `plex_album_merge_events` (migration `0061_plex_album_merge_events`; the event carries
+container gone, a different primary, a new keep-separate reason).
+
+A merge has no Undo and a batch can take long, so each group is read once more just before its own
+merge: the artist's album list and the tracks of the group's containers, never the library. A group
+that is no longer what was confirmed gets the `outcome` `changed`: nothing is sent or journaled for
+it, and the other groups go on. A group Plex cannot list then is `failed`, also without a merge.
+
+For each group that is merged it appends `STARTED` to `plex_album_merge_events` (migration `0061_plex_album_merge_events`; the event carries
 the primary, every container's title, year, guid, added date, album play count and rating, folders
 and track rating keys), sends `PUT /library/metadata/{primary}/merge?ids=...` through the shared
 Plex write coordinator, appends `MERGED`, then verifies with bounded polls (0, 0.5, 1, 2, 4, 8 s):
@@ -1305,8 +1383,9 @@ merged).
 
 One group's failure never stops the others. The batch is recorded in History (Plex synchronization
 events); the result has `batch_id`, `status` (`completed` when every group is verified, else
-`attention`), per-group `outcome` and the counts. Library-wide Plex preferences are never read or
-changed.
+`attention`), per-group `outcome`, the counts and `changed_count`. Library-wide Plex preferences are never read or
+changed. A batch can take longer than one request may: submit it as an operation run
+(`operations.runs.submit`), which reports each group and runs to its end once it started.
 
 **Effects in Plex.** Plex documents that merged items become the first-selected item (the primary).
 From Plex's item model (not documented by Plex): each track keeps its own item (rating key) and so
@@ -1420,6 +1499,10 @@ The result also has `summary` (`class_counts`, `track_counts`, `agent_matched_co
 `relation_counts`), `sources` (artists, agent matches, tracks, inventory files, identities,
 settings, timings), `classes_explained`, `plex_effects` and `undo`.
 
+`partly_known_count` says how many of the selected items (`total`) hold tracks that could not be
+compared (`unknown_track_count` above 0). An `ok` item with such tracks agrees only as far as its
+other tracks go; those come first among the `ok` items.
+
 **`plex.artists.repair.preview` / `.execute`** take `rating_keys` (1-256 distinct) and, for
 execute, the preview's `confirmation_id`. The preview reads each item again
 (`GET /library/metadata/{ids}` with `title`, `titleSort`, `guid` and the `Field` locks; its
@@ -1452,8 +1535,12 @@ repair of the batch). Per item: refused when the title changed since the repair;
 previous title with its lock (and sort title with its lock when the repair changed it) is set
 again, a removed agent match is put back (`PUT /library/metadata/{id}/match?guid=…&name=…`, Plex
 Web's Fix Match with the guid Plex reported before), and Plex is read again (`UNDONE` or
-`UNDO_FAILED`, which can be retried). Re-filed tracks are not moved back
+`UNDO_FAILED`, which can be retried). `can_retry: true` marks an item that Plex did not answer
+for, refused or does not show yet: send the same Undo again. Re-filed tracks are not moved back
 (`refiled_tracks_left` lists them with their previous album and artist rating keys).
+
+The execute and its Undo wait for Plex after each item. Submit a large execute as an operation run
+(`operations.runs.submit`): it reports each item and runs to its end once it started.
 
 **`plex.artists.journal`** (`limit`, `rating_key`, `batch_id`) lists the operations of migration
 `0065_plex_artist_repair_events` (`STARTED` with the before-state and plan, one `STEP` per Plex
@@ -1504,8 +1591,9 @@ membership from `allLeaves`; the files' tags). It returns `groups` (`identity_id
 `primary` and `duplicates` (each with `title`, `title_sort`, `guid`, `agent_matched`, the locks,
 `track_count`, `track_rating_keys`, `album_rating_keys`), `primary_reason`, `refused_items`,
 `retitle`, `notes`, `track_count`, `requested_rating_keys`), `group_count`, `duplicate_count`,
-`retitle_count`, `track_count`, `refused` (`not_a_duplicate`, `membership_unreadable`,
-`not_mergeable` with `blockers` and `refused_items`), `settings`, `plex_effects`, `undo`
+`retitle_count`, `track_count`, `refused` (`not_a_duplicate`, `membership_unreadable`, `new_item`
+with `requested_rating_keys` and `new_rating_keys`: Plex added another item for the artist since the
+audit; `not_mergeable` with `blockers` and `refused_items`), `settings`, `plex_effects`, `undo`
 (`available: false`). Blocker codes: `identity_needs_decision`, `canonical_has_lookalike`,
 `various_artists_container`, `titles_name_other_artists`, `no_duplicate`, `nothing_to_merge`;
 an item's refusal codes: `distinct_agent_match`, `holds_other_artists`, `unknown_tracks_present`,
@@ -1513,10 +1601,16 @@ an item's refusal codes: `distinct_agent_match`, `holds_other_artists`, `unknown
 
 The execute result: `batch_id`, `status`, `groups` (`identity_id`, `canonical`,
 `primary_rating_key`, `merged_rating_keys`, `operation_id`, `outcome`
-`verified`/`unverified`/`failed`, `steps_done`, `verification` with `merge`
+`verified`/`unverified`/`changed`/`failed`, `steps_done`, `verification` with `merge`
 (`primary_present`, `primary_guid_unchanged`, `duplicates_remaining`, `track_count`,
 `expected_track_count`, `missing_track_rating_keys`, `tracks_kept_rating_keys`) and, after a
-retitle, `title`), `merged_count`, `outcome_counts`, `undo`, `plex_effects`.
+retitle, `title`), `merged_count`, `changed_count`, `outcome_counts`, `undo`, `plex_effects`.
+
+- `changed`: each artist is read once more just before its own merge (its items, their tracks and
+  the items Plex added since the audit). One that is no longer what was confirmed is left out:
+  nothing is sent or journaled for it, and the others go on.
+- `failed` with `merge` in `steps_done`: the items are one now, and Plex refused the title. It
+  counts in `merged_count`.
 
 | Step | Plex request | Verified by |
 |---|---|---|

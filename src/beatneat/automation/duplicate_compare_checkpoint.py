@@ -116,7 +116,7 @@ TORN_NAME: Final = JOURNAL_NAME + ".torn"
 # 0.8.64 (T1017g): the checkpoint while its removal waits for the partial file to go.
 DISCARDING_NAME: Final = JOURNAL_NAME + ".discarding"
 _STILL_IN_USE: Final = (
-    "The paused comparison is still in use (the comparison is running in the automation server "
+    "The paused comparison is still in use (the comparison is running in the background server "
     "or another window)."
 )
 _PARTLY_REMOVED: Final = (
@@ -209,11 +209,11 @@ CONTROL_MESSAGES: Final[Mapping[str, str]] = {
     # 0.8.64 (T1017e): the request named a pause (its receipt) or a segment, and the comparison
     # went on since in a newer segment.
     "pause_continued": (
-        "The comparison you asked to pause went on since (in the automation server or another "
+        "The comparison you asked to pause went on since (in the background server or another "
         "window), so nothing was paused."
     ),
     "cancel_continued": (
-        "The comparison you asked to cancel went on since (in the automation server or another "
+        "The comparison you asked to cancel went on since (in the background server or another "
         "window), so nothing was cancelled."
     ),
     # 0.8.64 (T1017f): the window that asked took its Cancel back (it was not confirmed in time).

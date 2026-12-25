@@ -41,6 +41,8 @@ class GenreHierarchyAudit:
     unread: int
     findings: tuple[GenreOrderFinding, ...]
     stopped: bool
+    # 0.9.9: tracks whose genres go the other way round, but can't be written as they are.
+    unwritable: int = 0
 
 
 def complete_stored_genres(document: str | None) -> tuple[str, ...] | None:
@@ -112,7 +114,7 @@ def audit_genre_hierarchy(
         .order_by(model.id)
         .execution_options(yield_per=_BATCH)
     )
-    total = examined = unread = 0
+    total = examined = unread = unwritable = 0
     findings: list[GenreOrderFinding] = []
     stopped = False
     with session_factory() as session:
@@ -126,10 +128,12 @@ def audit_genre_hierarchy(
                 if current is None:
                     unread += 1
                     continue
-                if len(current) < 2 or writable_genres_refusal(current) is not None:
+                if len(current) < 2:
                     continue
                 proposed = taxonomy.hierarchy.specific_first(current)
-                if current != proposed:
+                if current != proposed and writable_genres_refusal(current) is not None:
+                    unwritable += 1
+                elif current != proposed:
                     findings.append(
                         GenreOrderFinding(
                             record_id,
@@ -145,5 +149,12 @@ def audit_genre_hierarchy(
             if progress is not None:
                 progress(examined, total, "checking genre order")
     return GenreHierarchyAudit(
-        taxonomy.snapshot, taxonomy.sha256, total, examined, unread, tuple(findings), stopped
+        taxonomy.snapshot,
+        taxonomy.sha256,
+        total,
+        examined,
+        unread,
+        tuple(findings),
+        stopped,
+        unwritable,
     )

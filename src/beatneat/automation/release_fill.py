@@ -42,6 +42,7 @@ from beatneat.application.metadata_mutation import (
     song_access_issue,
 )
 from beatneat.application.mutation_plan import (
+    MutationManifest,
     SourceIdentity,
     build_mutation_manifest,
     deserialize_mutation_manifest,
@@ -236,6 +237,21 @@ def preview_room(batch: batches.TagEditorBatches, settings: UserSettings) -> Pre
     )
 
 
+def _version_change(manifest: MutationManifest) -> list[dict[str, Any]]:
+    """The tag version is its own line and its own total, apart from the added list."""
+    plan = manifest.managed_values.song_artists
+    change = plan.changes().get("tag_version") if plan else None
+    if change is None:
+        return []
+    return [
+        {
+            "field": "tag_version",
+            "before": change["current"] or [],
+            "after": change["planned"] or [],
+        }
+    ]
+
+
 def plan_chunk(
     sessions: SessionFactory,
     tracks: Sequence[TagTrackReference],
@@ -384,7 +400,8 @@ def plan_chunk(
                         "changes": [
                             {"field": name, "before": [], "after": list(entries)}
                             for name, entries in patch.fields
-                        ],
+                        ]
+                        + _version_change(manifest),
                         "manifest": serialize_mutation_manifest(manifest),
                     }
                 )
@@ -717,12 +734,15 @@ def write_song(
     only_manual = header.get("conductor_only_manual", False)
     manifest = deserialize_mutation_manifest(str(item["manifest"]))
     patch = manifest.managed_values.tag_patch
+    confirmed = manifest.managed_values.song_artists
+    switch = confirmed is not None and confirmed.switch_from is not None
     if (
         patch is None
         or not patch.release_fill
         or str(manifest.source.path) != item["path"]
         or manifest.target_path != manifest.source.path
-        or requires_review_backup(manifest)
+        or requires_review_backup(manifest) is not switch
+        or (switch and not header["release_fill"]["retained"])
     ):
         raise ValueError(batches._STALE)
     run = str(header["claimed_by"])

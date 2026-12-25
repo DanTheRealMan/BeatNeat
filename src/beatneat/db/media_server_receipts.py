@@ -858,7 +858,8 @@ def _format_changes(
             }:
                 return ()
             outcome = {k: v for k, v in outcome.items() if k != "leveling_album_compensation"}
-    staged = _event_details(session, spec, operation_id, "STAGED")
+    # 0.9.9: a conversion that a later start finished was staged twice, with the same proof.
+    staged = _event_details(session, spec, operation_id, "STAGED", again=True)
     committed = _event_details(session, spec, operation_id, "COMMITTED")
     if (
         not isinstance(original, dict)
@@ -1163,7 +1164,12 @@ def _recovery_path_changed(
 
 
 def _event_details(
-    session: Session, spec: JournalSpec, operation_id: str, event_type: str
+    session: Session,
+    spec: JournalSpec,
+    operation_id: str,
+    event_type: str,
+    *,
+    again: bool = False,
 ) -> dict[str, object]:
     rows = (
         session.execute(
@@ -1176,11 +1182,12 @@ def _event_details(
         .scalars()
         .all()
     )
-    if len(rows) != 1:
+    if len(rows) != 1 and not (again and rows):
         return {}
-    document = json.loads(rows[0])
-    details = document.get("details") if isinstance(document, dict) else None
-    if not isinstance(details, dict):
+    documents = [json.loads(row) for row in rows]
+    found = [row.get("details") if isinstance(row, dict) else None for row in documents]
+    details = found[0]
+    if not isinstance(details, dict) or any(other != details for other in found):
         return {}
     return details
 

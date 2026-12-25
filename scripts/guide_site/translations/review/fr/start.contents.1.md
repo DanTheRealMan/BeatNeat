@@ -117,7 +117,7 @@
   - [Ce que la commande Appliquer écrit](user-guide/review-and-apply.md#what-apply-writes)
   - [Appliquer les modifications à plusieurs fichiers à la fois](user-guide/review-and-apply.md#applying-many-files-at-once)
   - [Intégrer une pochette](user-guide/review-and-apply.md#embedding-artwork)
-  - [Écrire uniquement une pochette](user-guide/review-and-apply.md#write-a-cover-only)
+  - [Écrire une pochette](user-guide/review-and-apply.md#write-a-cover-only)
   - [Renommer des fichiers et choisir un modèle de nommage](user-guide/review-and-apply.md#renaming-files-and-the-naming-patterns)
   - [Noms de fichiers longs et trames de tags illisibles](user-guide/review-and-apply.md#long-file-names-and-unreadable-tag-frames)
   - [Historique des tags et écritures qui entraîneraient une perte de données](user-guide/review-and-apply.md#tag-history-and-writes-that-would-lose-data)

@@ -26,7 +26,7 @@ la liste complète des pistes MusicBrainz enregistrée pour l’édition approuv
 renommez l’album pour créer votre propre compilation, le titre du disque reste vide. Le nouveau titre
 s’affiche avant l’écriture. Si vous appliquez les modifications immédiatement, un titre de
 disque ignoré ne déclenche aucune question supplémentaire. Activité montre le titre ajouté
-si les valeurs d’origine des balises ont été enregistrées.
+si les valeurs d’origine des tags ont été enregistrées.
 
 Si la liste est incomplète, le champ reste vide. Relancez la recherche sur le morceau. Si la
 page enregistrée pour le premier choix date d’avant la prise en charge des titres de disque,
@@ -34,17 +34,17 @@ BeatNeat peut redemander cette seule page quand vous lancez la recherche sur un 
 morceaux. Si la réponse ne contient plus cette édition, BeatNeat conserve la liste des
 pistes enregistrée. La recherche automatique et Full Auto ignorent cette étape.
 Appliquer utilise les données enregistrées.
-Full Auto peut ajouter ce titre lors de l’écriture d’autres balises. Si seul le titre de
+Full Auto peut ajouter ce titre lors de l’écriture d’autres tags. Si seul le titre de
 disque manque, Full Auto n’écrit rien et ne déplace pas le fichier.
 
 Avec cette option, changer d’album ou de disque peut effacer le titre du disque précédent,
 même si vous l’avez saisi. La vérification affiche le nouveau titre ou **Supprimé** si aucun
 titre n’est confirmé. Conservez l’album et le disque pour garder le titre. Il est aussi
 conservé si seule l’orthographe change ou pour le même disque de la même édition. Les titres
-contradictoires et les anciennes balises, dont les balises APEv2 des MP3, restent intacts.
+contradictoires et les anciens tags, dont les tags APEv2 des MP3, restent intacts.
 
 Cette option fonctionne avec MP3 et MP2 (ID3v2.3 ou
-ID3v2.4), FLAC, Ogg Vorbis, Opus, Monkey's Audio, M4A et MP4. Si le MP3 n’a pas de balise
+ID3v2.4), FLAC, Ogg Vorbis, Opus, Monkey's Audio, M4A et MP4. Si le MP3 n’a pas de tag
 ID3v2, Appliquer peut en créer une comme d’habitude. L’aperçu indique si votre réglage de
 sauvegarde permet d’annuler les changements.
 
@@ -140,7 +140,7 @@ confirmé. Conservez l’artiste pour garder ce nom de tri. Il est aussi conserv
 l’orthographe change, si l’identifiant reste le même ou si le nom de tri contient déjà
 les mots du nouveau nom. Si seul un invité est ajouté ou retiré, le nom de tri reste le
 même. Si le champ de l’artiste était vide, seul un nom de tri confirmé peut remplacer
-l’ancien. Les anciennes balises et les noms contradictoires restent intacts.
+l’ancien. Les anciens tags et les noms contradictoires restent intacts.
 Le nettoyage de l’album peut effacer l’ancien nom de tri « Various Artists ». Le traitement
 automatique complet ne modifie ces noms qu’en écrivant d’autres tags. La
 [commande de remplissage](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)

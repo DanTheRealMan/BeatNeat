@@ -371,7 +371,7 @@ def welcome(session: Session, prepared: PreparedSource) -> None:
         "What will be installed",
         [
             f"BeatNeat {prepared.version}: the desktop app, the command line and the "
-            f"automation server ({APP_SIZE}).",
+            f"background server ({APP_SIZE}).",
             "Optional: add-ons, fpcalc and FFmpeg, shortcuts, the server at sign-in, Claude Code.",
         ],
     )
@@ -1096,7 +1096,7 @@ def _after_install(session: Session, ctx: Context, options: InstallOptions) -> N
     if options.desktop:
         choices.insert(0, ("desktop", "Start the desktop app", "the first-run guide opens"))
     if options.cli:
-        choices.append(("server", "Start the automation server", f"on port {options.server_port}"))
+        choices.append(("server", "Start the background server", f"on port {options.server_port}"))
     if session.control is not None and console.caps.vt:
         # Keep the completion checklist visible while asking how to start.
         choice = Console.choose(console, "Start BeatNeat now?", choices, choices[0][0])
@@ -1121,9 +1121,9 @@ def start_choice(session: Session, choice: str, port: int = 8765) -> None:
         )
         try:
             start_server(ctx, port)
-            session.console.status("pass", f"The automation server answers on port {port}")
+            session.console.status("pass", f"The background server answers on port {port}")
         except Exception as exc:
-            session.console.status("fail", "The automation server did not start", str(exc))
+            session.console.status("fail", "The background server did not start", str(exc))
 
 
 # Update -----------------------------------------------------------------------------------------
@@ -1244,7 +1244,7 @@ def run_update(
         console.box(
             f"Update to {prepared.version}",
             [
-                "1. BeatNeat's windows are asked to close; the automation server's runs "
+                "1. BeatNeat's windows are asked to close; the background server's runs "
                 "pause and resume afterwards.",
                 "2. Your database is backed up and checked.",
                 "3. The new version is installed beside the current one, with its own "

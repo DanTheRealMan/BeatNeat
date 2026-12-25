@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Final, Literal, cast
 
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, sessionmaker
@@ -39,6 +40,10 @@ from beatneat.db.recovery_resolution_fields import (
 )
 from beatneat.db.written_twin_repository import ByteEvent, WrittenTwinRepository
 
+if TYPE_CHECKING:
+    from beatneat.application.playlist_file_updates import PlaylistEdit
+    from beatneat.domain.playlist_files import PlaylistEntryChange
+
 FileTransactionKind = Literal["file_apply", "file_undo"]
 # 0.7.51: the payload field recording the staged copy recovery set aside for an Apply
 # interrupted at its intent (``application.interrupted_stage``).
@@ -61,6 +66,8 @@ _DECISION_EVENTS_SQL = (
     f"SELECT sequence FROM file_transaction_events INDEXED BY {APPLY_DECISION_INDEX} "  # nosec B608 # fixed module literals
     f"WHERE transaction_kind = 'file_apply' AND {APPLY_DECISION_COLUMN} = :decision_id"
 )
+# The most files one transaction of a run writes (``isolated_writes.CHUNK_SIZE``).
+_ONE_TRANSACTION: Final = 64
 FileEventType = Literal[
     "INTENT_RECORDED",
     "PREPARED",
@@ -145,15 +152,137 @@ class FileTransactionEvent:
     occurred_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class _RunPlaylistEdits:
+    """0.9.9: the shared playlist edits of a run's transactions (``chunks``), each with its file
+    write, and of the files written next after them."""
+
+    chunks: tuple[str, ...]
+    by_chunk: dict[str, tuple[tuple[str, PlaylistEdit], ...]]
+    following: tuple[tuple[str, PlaylistEdit], ...]
+
+
 class FileTransactionEventStore:
     """Record legal file transaction transitions as immutable rows."""
 
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
         self._session_factory = session_factory
+        # 0.9.9: the shared playlist edits of the last run asked for (``shared_playlist_lines``).
+        # A committed file's plan never changes.
+        self._run_playlists = _RunPlaylistEdits((), {}, ())
 
     @property
     def session_factory(self) -> sessionmaker[Session]:
         return self._session_factory
+
+    def shared_playlist_lines(
+        self, operation_id: str, edit: PlaylistEdit
+    ) -> tuple[PlaylistEntryChange, ...]:
+        """0.9.9: the lines the other transactions of the same run (``bulk_write_runs``) have in
+        a playlist the file write ``operation_id`` shares with them: the entries of each edit
+        that names the same playlist as the same preview read it (``edit.shared_base``).
+
+        A transaction that committed just before the program ended isn't in that record. When
+        one changed this playlist after the run's others, its lines can't be told apart from
+        another program's, so this raises and says which change to undo first."""
+
+        from beatneat.application.companion_files import CompanionFileError
+        from beatneat.db.bulk_write_runs import BulkWriteRuns
+        from beatneat.db.inventory_scope import normalize_path
+
+        if edit.shared_base is None:
+            return ()
+        committed = self.load_transaction(operation_id)
+        if not committed:
+            return ()
+        runs = BulkWriteRuns(self._session_factory)
+        own = runs.chunk_with_member(operation_id, committed[-1].occurred_at)
+        run_id = None if own is None else runs.run_of(own)
+        if run_id is None:
+            return ()
+        chunks = tuple(chunk.chunk_operation_id for chunk in runs.chunks(run_id))
+        if self._run_playlists.chunks != chunks:
+            self._run_playlists = _RunPlaylistEdits(
+                chunks,
+                {
+                    chunk: self._shared_playlist_edits(runs.member_operations([chunk]))
+                    for chunk in chunks
+                },
+                self._shared_playlist_edits(self._written_after(runs.member_operations([*chunks]))),
+            )
+        key = normalize_path(edit.path)
+
+        def same(other: PlaylistEdit) -> bool:
+            return other.shared_base == edit.shared_base and normalize_path(other.path) == key
+
+        newer = [item for item, other in self._run_playlists.following if same(other)]
+        if newer and not runs.undone_operations(newer).issuperset(newer):
+            raise CompanionFileError(
+                "Undo the newer change of these songs first. It also changed the playlist "
+                f'"{edit.path.name}".'
+            )
+        return tuple(
+            entry
+            for chunk, edits in self._run_playlists.by_chunk.items()
+            if chunk != own
+            for _operation, other in edits
+            if same(other)
+            for entry in other.entries
+        )
+
+    def _written_after(self, operation_ids: list[str]) -> list[str]:
+        """The files written next after a run's recorded ones: the transaction that the program
+        didn't get to record is among them, if there is one."""
+
+        event = FileTransactionEventModel
+        committed = event.event_type.in_(("COMMITTED", "RECOVERED_COMMITTED"))
+        with self._session_factory() as session:
+            last = max(
+                (
+                    int(value or 0)
+                    for group in batched(operation_ids, 500)
+                    for value in session.scalars(
+                        select(func.max(event.sequence)).where(
+                            event.operation_id.in_(group),
+                            event.transaction_kind == "file_apply",
+                            committed,
+                        )
+                    )
+                ),
+                default=0,
+            )
+            following = session.scalars(
+                select(event.operation_id)
+                .where(event.sequence > last, event.transaction_kind == "file_apply", committed)
+                .order_by(event.sequence)
+                .limit(_ONE_TRANSACTION)
+            )
+            return [str(operation) for operation in following]
+
+    def _shared_playlist_edits(
+        self, operation_ids: list[str]
+    ) -> tuple[tuple[str, PlaylistEdit], ...]:
+        """The shared playlist edits of the committed file writes among ``operation_ids``."""
+
+        edits: list[tuple[str, PlaylistEdit]] = []
+        with self._session_factory() as session:
+            for operation_id in operation_ids:
+                document = session.scalar(
+                    select(FileTransactionEventModel.payload_document).where(
+                        FileTransactionEventModel.operation_id == operation_id,
+                        FileTransactionEventModel.transaction_kind == "file_apply",
+                        FileTransactionEventModel.event_type.in_(
+                            ("COMMITTED", "RECOVERED_COMMITTED")
+                        ),
+                    )
+                )
+                if document is None:
+                    continue
+                manifest = deserialize_mutation_manifest(json.loads(document)["manifest_document"])
+                edits.extend(
+                    (operation_id, item) for item in manifest.playlist_edits if item.shared
+                )
+        return tuple(edits)
 
     def load_settings(self) -> UserSettings:
         """The saved user settings (0.7.54: ``journal_tag_before_state``)."""

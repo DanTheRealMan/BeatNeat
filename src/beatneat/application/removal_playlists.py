@@ -26,9 +26,9 @@ from beatneat.application.playlist_file_transactions import (
     PlaylistSwap,
     PlaylistUpdateBatch,
     discard_prepared_playlist_swaps,
+    discard_unrecorded_stages,
     playlist_backup,
     playlist_before_is_intact,
-    playlist_stage,
     playlist_swaps_document,
     playlist_swaps_from_evidence,
     prepare_playlist_swaps,
@@ -37,6 +37,7 @@ from beatneat.application.playlist_file_transactions import (
     require_playlist_publication,
     require_written_playlist,
     settle_review_playlist_swaps,
+    unrecorded_playlist_stages,
 )
 from beatneat.application.playlist_file_updates import (
     PlaylistEdit,
@@ -426,6 +427,10 @@ class _RemovalProof:
     def edits(self) -> tuple[PlaylistEdit, ...]:
         return _playlists_from_document(self.details["playlist_edits"])
 
+    @property
+    def changes(self) -> dict[Path, Path | None]:
+        return {self.source: None if self.successor is None else self.successor.path}
+
     @classmethod
     def from_event(cls, event: DuplicateRecoveryEvent) -> _RemovalProof:
         details = event.payload.get("details")
@@ -535,7 +540,7 @@ def prepare_removal_playlists(
     proof.require_successor(factory)
     swaps = prepare_playlist_swaps(
         edits,
-        {proof.source: None if proof.successor is None else proof.successor.path},
+        proof.changes,
         proof.recovery_path.parent,
         event.operation_id,
         undo=proof.restore,
@@ -653,12 +658,7 @@ def _recover_pending_removal(
         if not completed:
             proof.require_before_audio()
             if evidence is None:
-                if any(
-                    path_present(playlist_stage(edit, event.operation_id, marker))
-                    for edit in edits
-                    for marker in ("next", "prior")
-                ):
-                    raise CompanionFileError("An unverified removal stage needs attention.")
+                _discard_unrecorded_copies(proof, edits, event.operation_id)
                 swaps = ()
             else:
                 swaps = playlist_swaps_from_evidence(
@@ -694,6 +694,28 @@ def _recover_pending_removal(
     except (CompanionFileError, MetadataMutationError, KeyError, OSError, TypeError, ValueError):
         # Retain the pending exact journal and both verified sides for another recovery pass.
         return
+
+
+def _discard_unrecorded_copies(
+    proof: _RemovalProof, edits: tuple[PlaylistEdit, ...], operation_id: str
+) -> None:
+    """0.9.9: a removal or restore that ended before it recorded its playlist copies moved no
+    audio and changed no playlist. Remove its own copies, all proven before the first one goes;
+    any other file at such a name raises and stays."""
+
+    copies = tuple(
+        copy
+        for edit in edits
+        for copy in unrecorded_playlist_stages(
+            edit,
+            operation_id,
+            playlist_backup(proof.recovery_path.parent, edit),
+            proof.changes,
+            undo=proof.restore,
+        )
+    )
+    if not discard_unrecorded_stages(copies, operation_id):
+        raise CompanionFileError("An unverified removal stage needs attention.")
 
 
 def _project_recovered_removal(proof: _RemovalProof, factory: SessionFactory) -> None:

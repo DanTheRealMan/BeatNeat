@@ -39,6 +39,12 @@ where ``closeEvent`` waits for a running sync.
   file's former path too, and after the sync Plex is asked to scan the folders the files left
   (``AutomationService.rescan_former_plex_folders``, setting ``plex_rescan_former_folders``), so
   the old item and its playlist entry go now instead of at another scan of that folder.
+
+0.9.9: **the page in Tools** (``PlexSyncForm``) lists a comparison (``plex_sync_rows``) and holds
+it (``_tool_preview``). Its Update Plex confirms that comparison when every track is ticked. For
+some of the tracks it first compares those alone on the same job (``_tool_plan``) and confirms
+that. Either way one confirmation lists exactly what is sent, and the setup, the writer and the
+comparison are checked again before the execute. Library's own menu keeps its dialog.
 """
 
 from __future__ import annotations
@@ -50,24 +56,13 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 from PySide6.QtCore import Qt, QThread, QTimer, Slot
-from PySide6.QtGui import QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QDialog,
-    QHBoxLayout,
-    QHeaderView,
-    QLabel,
-    QMessageBox,
-    QPushButton,
-    QTableView,
-    QVBoxLayout,
-)
 
+from beatneat.application.home_overview import plural
 from beatneat.application.plex_attention import (
     NOT_IN_PLEX,
     AttentionNote,
@@ -98,6 +93,7 @@ from beatneat.application.plex_integration import (
 )
 from beatneat.automation.desktop_server import (
     DesktopServer,
+    DesktopServerDisconnected,
     DesktopServerUnavailable,
 )
 from beatneat.automation.plex_followup_nightly import probe_nightly_plex
@@ -126,16 +122,26 @@ from beatneat.logging import diagnostic_event
 from beatneat.messages import current_catalog, using_catalog, viewing_draft
 from beatneat.providers.credentials import CredentialResolutionError, SecureCredentialResolver
 from beatneat.ui import review_messages as msg
-from beatneat.ui import table_widgets, thread_lifetime
+from beatneat.ui import thread_lifetime
 from beatneat.ui.background_workers import MaintenanceWorker, ScanCancellationToken
-from beatneat.ui.job_choices import guard_start
 from beatneat.ui.navigation_map import Workspace
+from beatneat.ui.plex_sync_confirm import sync_confirmation
+from beatneat.ui.plex_sync_rows import (
+    NEW,
+    Recheck,
+    SyncReview,
+    folder_gaps_text,
+    found_text,
+    left_out_text,
+    not_read_back,
+    sync_review,
+)
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.shell_banners import BannerAction
-from beatneat.ui.table_fit import TableFit
 from beatneat.ui.window_jobs import NOTE_ONE_ITEM, JobController, JobControls, WindowJob
 from beatneat.ui.window_text import folder_art_attention_notice, safe_status_error
 from beatneat.ui.write_access_question import SameClick
+from beatneat.ui.write_confirmation import confirm_write
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -273,16 +279,43 @@ _RETRY_STEPS: Final = frozenset({"synchronize", "check_now"})
 ATTENTION_ACTIVITY_ROWS: Final = 20
 
 
+def counts_line(
+    updates: int, scans: int, refreshes: int, fallbacks: int, *, still: int = 0, failed: int = 0
+) -> str:
+    """The status line of a finished sync, with every count. Only one that left nothing open and
+    had no failed request reads as verified, and it doesn't name those two."""
+
+    head = (
+        msg.PLEX_SYNC_LINE_NEEDS(n=still)
+        if still
+        else msg.PLEX_SYNC_LINE_FINISHED()
+        if failed
+        else msg.PLEX_SYNC_LINE_VERIFIED()
+    )
+    return " · ".join(
+        (
+            head,
+            msg.PLEX_SYNC_COUNT_UPDATES(n=updates),
+            msg.PLEX_SYNC_COUNT_SCANS(n=scans),
+            msg.PLEX_SYNC_COUNT_ARTWORK(n=refreshes),
+            msg.PLEX_SYNC_COUNT_FALLBACK(n=fallbacks),
+            *((msg.PLEX_SYNC_COUNT_FAILED(n=failed),) if still or failed else ()),
+        )
+    )
+
+
 def _unfound_sentence(settings: UserSettings, catalog_pending: int, needs_you: bool) -> str:
     """What looks for the files Plex has not found: the overnight check or Check now."""
 
     if not catalog_pending:
         return ""
     if settings.plex_nightly_followup and not needs_you:
-        return f" The overnight check will look for {catalog_pending:,} unfound file(s)."
-    return f" Use Check now to look for {catalog_pending:,} unfound file(s)."
+        return f" The overnight check will look for {plural(catalog_pending, 'unfound file')}."
+    return f" Use Check now to look for {plural(catalog_pending, 'unfound file')}."
 
 
+# An update that failed on the server: nothing was sent, or nobody knows (it may have gone on).
+type StoppedRun = Literal["", "unsent", "lost"]
 type _FollowUpRead = tuple[
     PlexFollowUpCheckpoint | None, PlexAttentionDocument | None, dict[Path, str]
 ]
@@ -347,7 +380,11 @@ def plex_failure_reason(phase: str | None, error: str) -> str:
         return "the check before the update changed, so nothing was sent to Plex."
     if phase == "preview":
         return "the comparison with Plex stopped before anything was sent to Plex."
-    return "the update stopped before it finished; Activity shows what Plex received."
+    # Activity may know less than Plex received, so only a new comparison can say it.
+    return (
+        "the update stopped before it finished. Plex may have received a part of it. "
+        "Compare again to see what is left."
+    )
 
 
 def automatic_setup_gap(settings: object) -> str | None:
@@ -417,6 +454,8 @@ class _SyncService:
         self._route_checked = False
         self.use_server = False
         self.paused_run_id: str | None = None
+        self.paused_folders = False  # whether that run is of folders, not of tracks
+        self.ended: StoppedRun = ""  # what is known of an update that failed on the server
         self.automatic_targets: AutomaticTargets | None = None
         self.history_generation: int | None = None
         self._lock = Lock()
@@ -433,6 +472,17 @@ class _SyncService:
                 self._server = self._server_factory()
                 self._route_checked = True
             return self._server
+
+
+def _drop_kept_plex_lists() -> None:
+    """Forget the albums and artists of Plex that this window keeps for other tools (0.9.9). The
+    background server may have made the update, so its own lists are not the ones here."""
+
+    from beatneat.automation import plex_album_duplicate_operations as albums
+    from beatneat.automation import plex_artist_repair_operations as artists
+
+    albums.invalidate_album_catalog_cache()
+    artists.invalidate_plex_artist_cache()
 
 
 def _with_former_folder_rescan(
@@ -457,31 +507,6 @@ def _with_former_folder_rescan(
         origin="desktop.automatic_sync",
     )
     return result if former is None else {**result, "former_folder_rescan": former}
-
-
-_SYNC_FIELDS = {
-    "title": msg.FIELD_TITLE,
-    "artist": msg.FIELD_ARTIST,
-    "album_artist": msg.SYNC_DIALOG_ALBUM_ARTIST,
-    "album": msg.FIELD_ALBUM,
-    "date": msg.SYNC_DIALOG_DATE,
-    "artwork": msg.SYNC_DIALOG_ARTWORK,
-}
-_ARTWORK_STATES = {
-    item.text: item
-    for item in (
-        msg.SYNC_DIALOG_ART_PRESENT,
-        msg.SYNC_DIALOG_ART_MISSING,
-        msg.SYNC_DIALOG_ART_MEDIA,
-        msg.SYNC_DIALOG_ART_UNAVAILABLE,
-        msg.SYNC_DIALOG_ART_DIFFERENT,
-    )
-}
-
-
-def _artwork_state(value: str) -> str:
-    message = _ARTWORK_STATES.get(value)
-    return message() if message else value
 
 
 def _setup_notice(original: str) -> str:
@@ -522,99 +547,29 @@ def _folder_art_notice(attention: object) -> str | None:
     )
 
 
-def _plex_difference_rows(
-    preview_scope: dict[str, object],
-) -> tuple[tuple[str, str, str, str], ...]:
-    """Flatten exact Plex comparison differences for the confirmation table."""
+def _stopped_run(error: Exception, seen: str) -> StoppedRun:
+    """0.9.9: what is known of an update that ended with ``error`` on the server, whose run was
+    last ``seen`` in this state ("": the server never answered with one)."""
 
-    comparisons = preview_scope.get("comparisons", [])
-    if not isinstance(comparisons, list):
-        return ()
-    rows: list[tuple[str, str, str, str]] = []
-    for comparison in comparisons:
-        if not isinstance(comparison, dict):
-            continue
-        source = str(comparison.get("source_path") or msg.SYNC_DIALOG_UNKNOWN())
-        filename = PureWindowsPath(source).name or source
-        if comparison.get("status") == "not_in_plex":
-            rows.append(
-                (
-                    filename,
-                    msg.SYNC_DIALOG_MATCH(),
-                    msg.SYNC_DIALOG_PRESENT(),
-                    msg.SYNC_DIALOG_PENDING(),
-                )
-            )
-            continue
-        differences = comparison.get("differences", {})
-        if not isinstance(differences, dict):
-            continue
-        for field, values in differences.items():
-            if not isinstance(values, (list, tuple)) or len(values) != 2:
-                continue
-            mp3_value = (str(values[0]).strip() if values[0] is not None else "") or "—"
-            plex_value = (str(values[1]).strip() if values[1] is not None else "") or "—"
-            label = _SYNC_FIELDS.get(field)
-            if field == "artwork":
-                mp3_value = _artwork_state(mp3_value)
-                plex_value = _artwork_state(plex_value)
-            rows.append(
-                (
-                    filename,
-                    label() if label else str(field).replace("_", " ").title(),
-                    mp3_value,
-                    plex_value,
-                )
-            )
-    return tuple(rows)
+    if isinstance(error, ValueError):  # refused before any work
+        return "unsent"
+    if seen:
+        return "lost" if seen in {"queued", "running"} else ""
+    return "lost" if isinstance(error, DesktopServerDisconnected) else "unsent"
 
 
-def _plex_plan_rows(result: dict[str, object]) -> tuple[tuple[str, str, str, str], ...]:
-    """0.9.8: what the sync also changes besides the tag differences, as comparison rows: each
-    album Plex splits that it merges and each track listed under another Plex artist."""
+def _page_failure(phase: str, reason: str, error: str, part_sent: bool, ended: StoppedRun) -> str:
+    """0.9.9: what a sync that stopped on the page may have sent to Plex. Activity has the
+    update, but not which of its changes Plex received, so nothing points there for that."""
 
-    rows: list[tuple[str, str, str, str]] = []
-    merges = result.get("album_split_merges")
-    for merge in merges if isinstance(merges, list) else ():
-        if not isinstance(merge, dict):
-            continue
-        paths = merge.get("paths")
-        albums = merge.get("plex_album_count")
-        rows.append(
-            (
-                msg.TOOL_SYNC_SPLIT_TRACKS(
-                    album=str(merge.get("album") or "—"),
-                    n=len(paths) if isinstance(paths, list) else 0,
-                ),
-                msg.TOOL_SYNC_SPLIT_FIELD(),
-                msg.TOOL_SYNC_SPLIT_ONE(),
-                msg.TOOL_SYNC_SPLIT_PLEX(n=albums if isinstance(albums, int) else 0),
-            )
-        )
-    checks = result.get("artist_container_checks")
-    for check in checks if isinstance(checks, list) else ():
-        if not isinstance(check, dict) or not isinstance(check.get("paths"), list):
-            continue
-        for path in check["paths"]:
-            source = str(path)
-            rows.append(
-                (
-                    PureWindowsPath(source).name or source,
-                    msg.TOOL_SYNC_PLEX_ARTIST(),
-                    str(check.get("expected_album_artist") or "—"),
-                    str(check.get("plex_artist") or "—"),
-                )
-            )
-    return tuple(rows)
-
-
-def _plex_sync_rows(result: dict[str, object]) -> tuple[tuple[str, str, str, str], ...]:
-    """Every row of a Sync to Plex comparison: the tag differences, then what else it changes."""
-
-    scope = result.get("preview")
-    return (_plex_difference_rows(scope) if isinstance(scope, dict) else ()) + _plex_plan_rows(
-        result
-    )
+    if phase == "execute" and ended == "lost":
+        return msg.PLEX_SYNC_SERVER_LOST()
+    refused = ended == "unsent" or _CHECK_CHANGED_MARKER in error
+    if part_sent or (phase == "execute" and not refused):
+        return msg.PLEX_SYNC_STOPPED_PART()
+    if phase == "execute" and _CHECK_CHANGED_MARKER not in error:
+        return msg.PLEX_SYNC_LEFT_NOTHING()
+    return _failure_notice(reason)
 
 
 @dataclass(frozen=True, slots=True)
@@ -625,15 +580,52 @@ class _ToolSyncPreview:
     roots: tuple[Path, ...]
     scan_required: bool
     confirmation: str
-    preview: dict[str, object]
-    differences: tuple[tuple[str, str, str, str], ...]
+    review: SyncReview
     settings_signature: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _ToolPlan:
+    """The ticked tracks of the comparison that a page shows, compared once more before the
+    question.
+
+    ``whole``: every change is ticked, so the same scope is compared again; its folders are
+    scanned. ``left_out``: the ticked tracks that had changed since, and those that could not be
+    compared again (``unread``); ``unlisted``: how many other files would change too.
+    ``with_joined``: the albums that the tracks join are compared too."""
+
+    shown: _ToolSyncPreview
+    chosen: frozenset[int]
+    whole: bool = False
+    left_out: frozenset[int] = frozenset()
+    unread: frozenset[int] = frozenset()
+    unlisted: int = 0
+    with_joined: bool = True
+
+    def notes(self, planned: SyncReview) -> tuple[str, ...]:
+        """What the question about ``planned`` says first."""
+
+        review = self.shown.review
+        texts = [left_out_text(review, self.left_out, self.unread)]
+        if self.unlisted:
+            texts.append(msg.PLEX_SYNC_LEFT_UNLISTED(n=self.unlisted))
+        if apart := review.parted(self.chosen):
+            texts.append(msg.PLEX_SYNC_PARTED(n=apart))
+        if self.shown.roots and not self.whole:
+            # The folder of a track that is not in Plex yet is scanned all the same.
+            if planned.folders:
+                texts.append(msg.PLEX_SYNC_FOLDERS_PART(n=planned.folders))
+            elif not planned.chips.get(NEW):
+                texts.append(msg.PLEX_SYNC_FOLDERS_NOT_SCANNED())
+        return tuple(text for text in texts if text)
 
 
 @dataclass(frozen=True, slots=True)
 class _ToolSyncComparison:
     result: dict[str, object]
-    rows: tuple[tuple[str, str, str, str], ...]
+    review: SyncReview
+    # A plan: what its comparison says about the tracks the page shows.
+    again: Recheck | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -688,8 +680,14 @@ class PlexSyncController(JobController):
         self._local_sync_controls = self.sync_job.controls
         self._stopped_sync: _PausedPlexSync | None = None
         self._tool_sync_form: PlexSyncForm | None = None
+        # 0.9.9: the tracks of the albums that Library chose for the page (none: its selection).
+        self.chosen_tracks: tuple[Path, ...] = ()
         self._tool_preview: _ToolSyncPreview | None = None
         self._tool_comparison: _ToolSyncComparison | None = None
+        # 0.9.9: the comparison whose ticked tracks are compared alone before the confirmation,
+        # and whether the person left the page meanwhile.
+        self._tool_plan: _ToolPlan | None = None
+        self._tool_plan_left = False
         self._tool_settings_signature: tuple[str, ...] | None = None
         self._plex_sync_phase: Literal["preview", "execute"] | None = None
         self._plex_sync_paths: tuple[Path, ...] = ()
@@ -1101,7 +1099,9 @@ class PlexSyncController(JobController):
         if self._automatic_sync_paused and self._plex_sync_phase == "preview":
             # Cancel applies to the comparison currently using the worker.
             return
-        self._stopped_sync = None
+        stopped, self._stopped_sync = self._stopped_sync, None
+        if stopped is not None and stopped.form is not None:
+            stopped.form.show_cancelled()
         self._save_automatic_checkpoint()
         if self._pending_automatic_plex_paths:
             self._automatic_timer.start(0)
@@ -1158,34 +1158,24 @@ class PlexSyncController(JobController):
     def jobs(self) -> tuple[WindowJob[Any], ...]:
         return (self.sync_job, self.removal_rescan_job)
 
-    def _confirm_manual_plex_comparison(self) -> bool:
-        """Ask before using the sync worker while an automatic update stays paused."""
+    def _saved_update_loaded(self) -> bool:
+        """Whether a paused automatic update of an earlier session is known already."""
+
         if self._checkpoint_reader is not None:
-            if self._checkpoint_reader.done():
-                self._poll_automatic_checkpoint()
-            else:
+            if not self._checkpoint_reader.done():
                 self._window.status_label.setText(msg.TOOL_SYNC_LOADING())
                 return False
-        if not self._automatic_sync_paused:
-            return True
-        paused = self._stopped_sync
-        question = QMessageBox(self._window)
-        question.setObjectName("pausedPlexComparisonDialog")
-        question.setIcon(QMessageBox.Icon.Question)
-        question.setWindowTitle(msg.TOOL_SYNC_PAUSED())
-        question.setText(msg.TOOL_SYNC_PAUSED_ASK())
-        resume = question.addButton(msg.TOOL_RUN_CONTINUE(), QMessageBox.ButtonRole.AcceptRole)
-        compare = question.addButton(
-            msg.TOOL_SYNC_PAUSED_COMPARE(), QMessageBox.ButtonRole.ActionRole
-        )
-        question.addButton(QMessageBox.StandardButton.Cancel)
-        question.setDefaultButton(compare)
-        question.exec()
-        if self._stopped_sync is not paused or self.sync_job.active():
-            return False
-        if question.clickedButton() is resume:
-            self.sync_job.continue_()
-        return question.clickedButton() is compare
+            self._poll_automatic_checkpoint()
+        return True
+
+    def open_sync_page(self, scope: str, paths: tuple[Path, ...] = ()) -> None:
+        """0.9.9: Library opens Sync to Plex with its scope, and compares it at once (it had a
+        list and a question of its own, which named no merge). ``paths``: the tracks of the
+        albums chosen there."""
+
+        from beatneat.ui.tools_open_plex import open_plex_sync_scope  # on first use
+
+        open_plex_sync_scope(self._window.tools_wiring, scope, paths)
 
     @Slot()
     def start_manual_plex_sync(self) -> None:
@@ -1196,15 +1186,10 @@ class PlexSyncController(JobController):
             )
             self._window.navigation_controller.setup_open_settings("plex_enabled")
             return
-        paths = self._window.library_actions_controller.selected_inventory_paths()
-        if not paths:
+        if not self._window.library_actions_controller.inventory_selection_count():
             self._window.status_label.setText(msg.SYNC_DIALOG_SELECT())
             return
-        if not self._confirm_manual_plex_comparison():
-            return
-        if not self._automatic_sync_paused and not guard_start(self._window, self.sync_job):
-            return
-        self.start_plex_sync_worker("preview", paths)
+        self.open_sync_page("tracks")
 
     @Slot()
     def start_manual_plex_folder_sync(self) -> None:
@@ -1215,12 +1200,10 @@ class PlexSyncController(JobController):
             )
             self._window.navigation_controller.setup_open_settings("plex_enabled")
             return
-        roots = self.selected_sync_roots()
-        if not roots:
+        if not self.selected_sync_roots():
             self._window.status_label.setText(msg.SYNC_DIALOG_SELECT_FOLDER())
             return
-        if self._confirm_manual_plex_comparison():
-            self.start_plex_sync_worker("preview", (), roots=roots, folder_mode=True)
+        self.open_sync_page("folders")
 
     def selected_sync_roots(self) -> tuple[Path, ...]:
         """Use the selected Library roots, or all saved roots when none are selected."""
@@ -1244,6 +1227,38 @@ class PlexSyncController(JobController):
             self._stopped_sync is not None and self._stopped_sync.form is form
         )
 
+    def setup_reason(self) -> str:
+        """What Sync to Plex still needs before it can compare, in plain words ("": nothing)."""
+
+        if self._window._safe_mode:
+            return msg.TOOL_SYNC_SAFE()
+        blocker = self.plex_setup_blocker()
+        return "" if blocker is None else _setup_notice(blocker)
+
+    def selected_track_count(self) -> int:
+        """How many tracks Library chose for the page: its selection, or its chosen albums'."""
+
+        return (
+            len(self.chosen_tracks)
+            or self._window.library_actions_controller.inventory_selection_count()
+        )
+
+    def continue_paused_update(self, form: PlexSyncForm) -> None:
+        """The page's Continue the update: go on with the paused automatic update."""
+
+        if self._automatic_sync_paused and not self.sync_job.active():
+            self.sync_job.continue_()
+        self.clear_tool_preview(form)
+        form.show_result(msg.PLEX_SYNC_CONTINUED())
+
+    def leave_tool_plan(self, form: PlexSyncForm) -> None:
+        """The person left the page while the ticked tracks were compared once more: end that
+        without asking. Its confirmation would open over another page."""
+
+        if self._tool_plan is not None and self._tool_plan.shown.form is form:
+            self._tool_plan_left = True
+            self.sync_job.cancel()
+
     def clear_tool_preview(self, form: PlexSyncForm) -> None:
         if self._tool_preview is not None and self._tool_preview.form is form:
             self._tool_preview = None
@@ -1255,12 +1270,15 @@ class PlexSyncController(JobController):
         roots: tuple[Path, ...],
         *,
         tracks: int | None = None,
+        look_only: bool = False,
     ) -> None:
         """Compare exact Library paths or saved folder roots on the existing sync job.
 
         0.9.8: ``tracks`` is the selection count the page shows; when Library's selection
         changed since, the page shows the new count and nothing is compared until Compare is
-        clicked again (it compared the new selection under the old count)."""
+        clicked again (it compared the new selection under the old count). 0.9.9: while an
+        automatic update is paused the page asks in place; ``look_only`` is its answer to
+        compare without sending anything."""
 
         self.clear_tool_preview(form)
         if self._window._safe_mode:
@@ -1279,17 +1297,24 @@ class PlexSyncController(JobController):
                 return
         else:
             roots = ()
-            selection = self._window.library_actions_controller
-            count = selection.inventory_selection_count()
+            count = self.selected_track_count()
             if tracks is not None and count != tracks:
                 form.selection_changed(count)
                 return
             if 1 <= count <= 100_000:
-                paths = selection.selected_inventory_paths()
+                paths = (
+                    self.chosen_tracks
+                    or self._window.library_actions_controller.selected_inventory_paths()
+                )
             if not paths:
                 form.show_result(msg.TOOL_SYNC_TRACKS_NEEDED())
                 return
-        if not self._confirm_manual_plex_comparison():
+        if not self._saved_update_loaded():
+            form.show_result(msg.TOOL_SYNC_LOADING())
+            return
+        paused = self._stopped_sync
+        if paused is not None and paused.automatic and not look_only:
+            form.show_paused_update(len(paused.paths))
             return
         self.start_plex_sync_worker(
             "preview", paths, roots=roots, folder_mode=folders, tool_form=form
@@ -1298,11 +1323,19 @@ class PlexSyncController(JobController):
             form.show_result(self._window.status_label.text())
 
     def apply_tool_preview(self, form: PlexSyncForm) -> None:
-        """Ask for confirmation, then consume only the comparison the page is showing."""
+        """Update Plex with the comparison the page shows, after its one confirmation.
+
+        0.9.9: what is ticked is compared once more before the question, because Plex may have
+        split an album since and a merge has no Undo. What changed since is left out, with the
+        reason; the confirmation lists what that comparison found. Only with merges off, and
+        every change ticked, the shown comparison is confirmed as it is."""
 
         preview = self._tool_preview
         if preview is None or preview.form is not form or self.sync_job.active():
             form.show_result(msg.TOOL_SYNC_AGAIN())
+            return
+        if self._automatic_sync_paused:
+            form.keep_comparison(msg.PLEX_SYNC_LOOK_ONLY())
             return
         # 0.9.8 (owner ruling of 0.9.7): a comparison made in this read-only window only read;
         # its Apply needs writing: say why and ask whether to switch, keeping the comparison.
@@ -1311,12 +1344,12 @@ class PlexSyncController(JobController):
             not preview.service.use_server
             and self._window.database_writer_state != "ready"
             and self._window.writer_lease_controller.change_refused(
-                form.status.setText,
+                lambda text: form.tell(text, "danger"),
                 action="synchronize Plex",
                 retry=SameClick(
                     lambda: self.apply_tool_preview(form),
-                    lambda: self._tool_preview,
-                    "Synchronize Plex",
+                    lambda: (self._tool_preview, frozenset(form.table.rows.chosen)),
+                    "Update Plex",
                 ),
             )
         ):
@@ -1325,17 +1358,56 @@ class PlexSyncController(JobController):
             self.clear_tool_preview(form)
             form.show_result(msg.TOOL_SYNC_WRITER_CHANGED())
             return
-        sources = preview.preview.get("sources", [])
-        tracks = len(sources) if isinstance(sources, list) else 0
-        if not self._confirm_plex_sync_preview(
-            preview.preview, track_count=tracks, difference_rows=preview.differences
-        ):
-            form.status.setText(msg.TOOL_SYNC_CANCELLED())
+        form.leave_out(frozenset())
+        plan = _ToolPlan(preview, frozenset(form.table.rows.chosen), whole=form.everything_chosen())
+        if plan.whole and preview.review.as_compared and not preview.review.merges:
+            self._confirm_and_sync(plan, preview)
+        elif plan.whole or plan.chosen:
+            self._compare_ticked(plan)
+        else:
+            form.keep_comparison(msg.PLEX_SYNC_CHOOSE_TRACKS())
+
+    def _compare_ticked(self, plan: _ToolPlan) -> None:
+        """Compare what a plan sends (``_finish_tool_plan`` goes on from there): the whole scope
+        again, or the ticked tracks with the albums that they join."""
+
+        shown = plan.shown
+        paths, roots = shown.paths, shown.roots
+        if not plan.whole:
+            review, roots = shown.review, ()
+            joined = review.joined(plan.chosen) if plan.with_joined else frozenset()
+            paths = tuple(Path(review.tracks[one].path) for one in sorted(plan.chosen | joined))
+        self._tool_plan, self._tool_plan_left = plan, False
+        self.start_plex_sync_worker(
+            "preview",
+            paths,
+            roots=roots,
+            folder_mode=bool(roots),
+            service=shown.service,
+            tool_form=shown.form,
+        )
+        if not self.sync_job.active():
+            self._tool_plan = None
+            shown.form.keep_comparison(self._window.status_label.text(), "danger")
+
+    def _confirm_tool_sync(self, preview: _ToolSyncPreview, notes: tuple[str, ...]) -> bool:
+        """The page's one confirmation: every change of ``preview``."""
+
+        return confirm_write(preview.form.window(), sync_confirmation(preview.review, notes))
+
+    def _confirm_and_sync(self, plan: _ToolPlan, planned: _ToolSyncPreview) -> None:
+        """Confirm ``planned`` (the comparison the page shows, or the plan's own) and send it, if
+        nothing it rests on changed while the question was open."""
+
+        shown, form = plan.shown, plan.shown.form
+        if not self._confirm_tool_sync(planned, plan.notes(planned.review)):
+            form.keep_comparison(msg.TOOL_PAGE_PLAN_CANCELLED())
             return
         if (
-            self._tool_preview is not preview
+            self._tool_preview is not shown
             or self.sync_job.active()
-            or not self._tool_writer_current(preview)
+            or not self._tool_writer_current(shown)
+            or not self._tool_writer_current(planned)
         ):
             self.clear_tool_preview(form)
             form.show_result(msg.TOOL_SYNC_PREVIEW_CHANGED())
@@ -1343,14 +1415,16 @@ class PlexSyncController(JobController):
         self._tool_preview = None
         self.start_plex_sync_worker(
             "execute",
-            preview.paths,
-            preview.confirmation,
-            roots=preview.roots,
-            folder_mode=bool(preview.roots),
-            scan_required=preview.scan_required,
-            service=preview.service,
+            planned.paths,
+            planned.confirmation,
+            roots=planned.roots,
+            folder_mode=bool(planned.roots),
+            scan_required=planned.scan_required,
+            service=planned.service,
             tool_form=form,
         )
+        if not self.sync_job.active():
+            form.show_result(self._window.status_label.text())
 
     def _tool_writer_current(self, preview: _ToolSyncPreview) -> bool:
         window = self._window
@@ -1447,6 +1521,7 @@ class PlexSyncController(JobController):
                 )
             return
         holder.use_server = via_server
+        holder.ended = ""
         if phase == "preview" and automatic:
             holder.history_generation = self.history_capture_fence.generation()
         cancellation = ScanCancellationToken()
@@ -1478,6 +1553,7 @@ class PlexSyncController(JobController):
         if via_server:
 
             def server_action(progress_callback: Callable[[int, int, str], None]) -> object:
+                holder.ended = "unsent"
                 server = holder.server()
                 if server is None:
                     raise DesktopServerUnavailable("The database writer changed. Preview again.")
@@ -1500,13 +1576,30 @@ class PlexSyncController(JobController):
                     return "pause" if cancellation.is_pause_requested() else None
 
                 scope = "folder_sync" if folder_mode else "sync"
-                return server.run_operation(
-                    f"plex.{scope}.{phase}",
-                    arguments,
-                    progress=progress_callback,
-                    control=control,
-                    resume_id=holder.paused_run_id if phase == "execute" else None,
-                )
+                held = holder.paused_run_id if phase == "execute" else None
+                if held is not None and holder.paused_folders != folder_mode:
+                    # 0.9.9: a paused update of folders can't go on as one of the tracks ticked
+                    # since: end it (it holds nothing to keep), this update takes its place.
+                    server.control(held, "cancel")
+                    held = holder.paused_run_id = None
+                seen = ""
+
+                def saw(run: Mapping[str, Any]) -> None:
+                    nonlocal seen
+                    seen = str(run.get("status") or "")
+
+                try:
+                    return server.run_operation(
+                        f"plex.{scope}.{phase}",
+                        arguments,
+                        progress=progress_callback,
+                        control=control,
+                        resume_id=held,
+                        on_document=saw,
+                    )
+                except (DesktopServerUnavailable, ValueError) as failure:
+                    holder.ended = _stopped_run(failure, seen)
+                    raise
 
             action: Callable[..., object] = server_action
         elif phase == "preview":
@@ -1567,6 +1660,7 @@ class PlexSyncController(JobController):
                     if generation is None
                     else lambda: fence.can_carry(generation),
                     confirmation_id=confirmed,
+                    merges_confirmed=not automatic,
                     is_cancelled=cancellation.is_cancelled,
                     progress=progress_callback,
                     new_items_after=None if extras is None else extras.new_items_after(),
@@ -1588,6 +1682,7 @@ class PlexSyncController(JobController):
         if tool_form is not None and phase == "preview":
             compare = action
             catalog = current_catalog()
+            plan = self._tool_plan
 
             def add_comparison(progress_callback: Callable[[int, int, str], None]) -> object:
                 result = compare(progress_callback)
@@ -1595,7 +1690,11 @@ class PlexSyncController(JobController):
                 if isinstance(result, dict) and isinstance(comparison, dict):
                     # The comparison is service evidence. Render only the table in this scope.
                     with using_catalog(catalog):
-                        return _ToolSyncComparison(result, _plex_sync_rows(result))
+                        review = sync_review(result)
+                    if plan is None:
+                        return _ToolSyncComparison(result, review)
+                    again = plan.shown.review.recheck(plan.chosen, review)
+                    return _ToolSyncComparison(result, again.review, again)
                 return result
 
             action = add_comparison
@@ -1635,7 +1734,9 @@ class PlexSyncController(JobController):
                 if via_server and phase == "execute"
                 else self._local_sync_controls
             )
-            self._stopped_sync = None
+            dropped, self._stopped_sync = self._stopped_sync, None
+            if dropped is not None and dropped.form not in {None, tool_form}:
+                dropped.form.refresh()  # another sync took the place of the paused one
         self.sync_job.begin(None)
         self.sync_job.thread = QThread(self._window)
         self.sync_job.worker = MaintenanceWorker(action, accepts_progress=True)
@@ -1665,7 +1766,7 @@ class PlexSyncController(JobController):
         self._window.library_actions_controller.update_library_actions()
         self._window.cancel_button.setEnabled(True)
         if tool_form is not None:
-            tool_form.begin(phase)
+            tool_form.begin("plan" if self._tool_plan is not None else phase)
         thread_lifetime.start_worker(self.sync_job.thread, self.sync_job.worker)
 
     @Slot(int, int, str)
@@ -1679,7 +1780,7 @@ class PlexSyncController(JobController):
         self._window.status_label.setText(message)
         self._window.status_label.setToolTip(message)
         if self._tool_sync_form is not None:
-            self._tool_sync_form.progress(message)
+            self._tool_sync_form.progress(message, completed, total)
 
     @Slot(object)
     def _on_plex_sync_result(self, result: object) -> None:
@@ -1695,162 +1796,6 @@ class PlexSyncController(JobController):
     def _on_plex_sync_failed(self, error_kind: str) -> None:
         self._plex_sync_error = error_kind
 
-    def _confirm_plex_sync_preview(
-        self,
-        preview_scope: dict[str, object],
-        *,
-        track_count: int,
-        difference_rows: tuple[tuple[str, str, str, str], ...] | None = None,
-    ) -> bool:
-        """Show exact MP3-versus-Plex differences before a targeted synchronization."""
-
-        comparisons = preview_scope.get("comparisons", [])
-        comparison_items = comparisons if isinstance(comparisons, list) else []
-        different = sum(
-            isinstance(item, dict) and item.get("status") == "different"
-            for item in comparison_items
-        )
-        field_differences = sum(
-            len(item.get("differences", {}))
-            for item in comparison_items
-            if isinstance(item, dict) and isinstance(item.get("differences"), dict)
-        )
-        missing = sum(
-            isinstance(item, dict) and item.get("status") == "not_in_plex"
-            for item in comparison_items
-        )
-        directories = preview_scope.get("target_directories", [])
-        directory_count = len(directories) if isinstance(directories, list) else 0
-        all_rows = (
-            _plex_difference_rows(preview_scope) if difference_rows is None else difference_rows
-        )
-        rows = all_rows[:2000]
-
-        dialog = QDialog(self._window)
-        dialog.setObjectName("plexComparisonDialog")
-        dialog.setWindowTitle(msg.TOOL_SYNC_CONFIRM())
-        dialog.setModal(True)
-        dialog.resize(980, 560)
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(12)
-
-        title = QLabel(msg.TOOL_SYNC_TITLE())
-        title.setObjectName("plexComparisonTitle")
-        layout.addWidget(title)
-        summary = QLabel(
-            " · ".join(
-                (
-                    msg.TOOL_SYNC_COMPARED(n=track_count),
-                    msg.TOOL_SYNC_DIFFERENT(n=different),
-                    msg.TOOL_SYNC_FIELD_COUNT(n=field_differences),
-                    msg.TOOL_SYNC_MISSING(count=missing),
-                    msg.TOOL_SYNC_SCAN_COUNT(n=directory_count),
-                )
-            )
-        )
-        summary.setObjectName("plexComparisonSummary")
-        summary.setWordWrap(True)
-        layout.addWidget(summary)
-
-        reconciliation_enabled = preview_scope.get("refresh_metadata") is not False
-        if directory_count:
-            action = (
-                msg.TOOL_SYNC_SCAN_CHANGES()
-                if reconciliation_enabled
-                else msg.TOOL_SYNC_SCAN_ONLY()
-            )
-            action += " " + msg.TOOL_SYNC_RETRY()
-        else:
-            action = (
-                msg.TOOL_SYNC_MATCHED_CHANGES()
-                if reconciliation_enabled
-                else msg.TOOL_SYNC_MATCHED_ONLY()
-            )
-        # An omitted flag is the sync service's default. An explicit False forbids merges.
-        if preview_scope.get("merge_album_splits") is not False:
-            action += " " + msg.SCOPE_MERGES()
-        # The action must be separated from the next sentence.
-        action += " "
-        explanation = QLabel(msg.TOOL_SYNC_EXPLANATION(action=action))
-        explanation.setObjectName("plexComparisonExplanation")
-        explanation.setWordWrap(True)
-        layout.addWidget(explanation)
-        if len(all_rows) > len(rows):
-            overflow = QLabel(msg.TOOL_SYNC_OVERFLOW(shown=len(rows), total=len(all_rows)))
-            overflow.setObjectName("plexComparisonOverflow")
-            overflow.setWordWrap(True)
-            layout.addWidget(overflow)
-
-        table = QTableView()
-        table.setObjectName("plexComparisonTable")
-        table.setAccessibleName(msg.TOOL_SYNC_TABLE())
-        model = QStandardItemModel(0, 4, table)
-        columns = (
-            msg.TOOL_SERVER_FILE,
-            msg.TOOL_SYNC_FIELD,
-            msg.TOOL_SYNC_MP3,
-            msg.TOOL_SYNC_DATABASE,
-        )
-        model.setHorizontalHeaderLabels(tuple(column() for column in columns))
-        column_ids = tuple(column.text for column in columns)
-        for filename, field, mp3_value, plex_value in rows:
-            model.appendRow(
-                [
-                    QStandardItem(filename),
-                    QStandardItem(field),
-                    QStandardItem(mp3_value),
-                    QStandardItem(plex_value),
-                ]
-            )
-        # 0.9.8: no made-up "No Differences" row: without a tag difference the table is left
-        # out (the summary above says "0 differences" and what the sync still does).
-        table.setVisible(bool(rows))
-        table.setModel(model)
-        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        table.setSortingEnabled(True)
-        table.verticalHeader().setVisible(False)
-        header = table.horizontalHeader()
-        header.setSectionsMovable(True)
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        bind_layout = getattr(table_widgets, "remember_table_layout", None)
-        if bind_layout is not None:
-            bind_layout(
-                table, self._window._session_factory, "plex-check-results", column_ids=column_ids
-            )
-        else:
-            # The released branch already remembers widths and sorting. The shared list
-            # binding adds column order when the desktop list changes are integrated.
-            table_widgets.PersistentTableBehavior(
-                table,
-                self._window._session_factory,
-                table_id="plex-check-results",
-                column_ids=column_ids,
-                default_widths=(180, 95, 280, 280),
-                fit=TableFit(elastic={2: 12, 3: 12}),
-            )
-        layout.addWidget(table, 1)
-
-        actions = QHBoxLayout()
-        actions.addStretch(1)
-        cancel = QPushButton(msg.TOOL_SYNC_CANCEL())
-        cancel.setObjectName("cancelPlexComparisonButton")
-        cancel.clicked.connect(dialog.reject)
-        synchronize = QPushButton(
-            msg.TOOL_SYNC_SCAN_SYNC() if directory_count else msg.TOOL_SYNC_SYNC()
-        )
-        synchronize.setObjectName("confirmPlexSyncButton")
-        synchronize.setProperty("variant", "primary")
-        synchronize.clicked.connect(dialog.accept)
-        actions.addWidget(cancel)
-        actions.addWidget(synchronize)
-        layout.addLayout(actions)
-        return dialog.exec() == QDialog.DialogCode.Accepted
-
     @Slot()
     def _on_plex_sync_thread_finished(self) -> None:
         if self._checkpoint_closed:
@@ -1858,6 +1803,8 @@ class PlexSyncController(JobController):
             return
         close_after = self._window._close_after_scan
         phase = self._plex_sync_phase
+        if phase == "execute":
+            _drop_kept_plex_lists()
         automatic = self._plex_sync_automatic
         paths = self._plex_sync_paths
         roots = self._plex_sync_roots
@@ -1871,6 +1818,7 @@ class PlexSyncController(JobController):
         settings_signature = self._tool_settings_signature
         self._tool_settings_signature = None
         tool_ready = False
+        plan, self._tool_plan = self._tool_plan, None
         self._plex_sync_service = None
         extras = self._plex_sync_extras
         self._plex_sync_extras = None
@@ -1898,8 +1846,12 @@ class PlexSyncController(JobController):
             )
         )
         if isinstance(paused_id, str) and service is not None:
-            service.paused_run_id = paused_id
+            service.paused_run_id, service.paused_folders = paused_id, folder_mode
             self.sync_job.state = "paused"
+        # 0.9.9: a plan that ended early keeps nothing for Continue: the page still has the
+        # comparison and its ticks.
+        plan_ended = plan is not None and (stopped or cancelled or self._tool_plan_left)
+        stopped = stopped and plan is None
 
         if stopped:
             self._stopped_sync = _PausedPlexSync(
@@ -1985,7 +1937,14 @@ class PlexSyncController(JobController):
                     projections=selected.waiting_for_projection,
                 ),
             )
-        if paused:
+        if plan is not None and plan_ended:
+            left = self._tool_plan_left
+            self._window.status_label.setText(
+                msg.TOOL_PAGE_PLAN_LEFT() if left else msg.TOOL_PAGE_PLAN_CANCELLED()
+            )
+            plan.shown.form.keep_comparison(self._window.status_label.text())
+            tool_ready = True
+        elif paused:
             self._window.status_label.setText(
                 f"{msg.HOME_RUNNING_SERVER()} · {msg.SYNC_DIALOG_PAUSED_SERVER()}"
             )
@@ -2028,7 +1987,24 @@ class PlexSyncController(JobController):
                     extras=extras,
                 )
             elif tool_form is not None:
-                self._window.status_label.setText(_failure_notice(reason))
+                self._window.status_label.setText(
+                    _failure_notice(reason)
+                    if plan is not None
+                    else _page_failure(
+                        phase or "",
+                        reason,
+                        error or "",
+                        tool_form.part_sent,
+                        service.ended if service is not None else "",
+                    )
+                )
+                if plan is not None:
+                    plan.shown.form.keep_comparison(
+                        msg.TOOL_PAGE_PLAN_FAILED(detail=_failure_notice(reason)),
+                        "danger",
+                        safe_status_error(error) if error else "",
+                    )
+                    tool_ready = True
             elif _CHECK_CHANGED_MARKER in (error or ""):
                 # 0.8.20: refused before any request reached Plex; say so.
                 self._window._show_operation_warning(
@@ -2063,11 +2039,19 @@ class PlexSyncController(JobController):
                 )
             else:
                 self._window.status_label.setText(
-                    msg.SYNC_DIALOG_SENT(scans=scans, refreshes=refreshes)
+                    msg.PLEX_SYNC_LINE_SENT(
+                        counts=", ".join(
+                            (
+                                msg.PLEX_SYNC_COUNT_SCANS(n=scans),
+                                msg.PLEX_SYNC_COUNT_ARTWORK(n=refreshes),
+                            )
+                        )
+                    )
                 )
                 detail = (
                     "No further requests were sent. Plex may still process "
-                    f"{scans:,} scan(s) and {refreshes:,} refresh(es) accepted before cancellation."
+                    f"{plural(scans, 'scan')} and {plural(refreshes, 'refresh', 'refreshes')} "
+                    "accepted before cancellation."
                 )
                 self._window.history_controller.reload_all_history()
             if automatic:
@@ -2103,63 +2087,38 @@ class PlexSyncController(JobController):
                 and comparison is not None
                 and settings_signature is not None
             ):
-                self._tool_preview = _ToolSyncPreview(
+                found = _ToolSyncPreview(
                     tool_form,
                     service,
                     paths,
                     roots,
                     scan_required,
                     confirmation,
-                    cast(dict[str, object], preview_scope),
-                    comparison.rows,
+                    comparison.review,
                     settings_signature,
                 )
-                sources = preview_scope.get("sources", [])
-                directories = preview_scope.get("target_directories", [])
-                tool_form.show_comparison(
-                    comparison.rows,
-                    len(sources) if isinstance(sources, list) else 0,
-                    len(directories) if isinstance(directories, list) else 0,
-                )
-                if compare_only:
-                    self._tool_preview = None
-                    tool_form.show_result(msg.TOOL_SYNC_COMPARISON_READY())
+                tool_ready = True
+                if plan is not None and comparison.again is not None:
+                    self._finish_tool_plan(
+                        plan, found, comparison.again, compare_only or close_after
+                    )
+                elif compare_only:
+                    tool_form.show_comparison(comparison.review, look_only=True)
                     self._window.status_label.setText(msg.TOOL_SYNC_COMPARISON_READY())
                 else:
+                    self._tool_preview = found
+                    tool_form.show_comparison(comparison.review)
                     self._window.status_label.setText(msg.TOOL_SYNC_REVIEW_READY())
-                tool_ready = True
-            elif compare_only:
-                sources = preview_scope.get("sources", [])
-                count = len(sources) if isinstance(sources, list) else 0
-                self._window.status_label.setText(msg.SYNC_DIALOG_COMPARE_ONLY(count=count))
-            elif tool_form is None:
-                answer = (
-                    QMessageBox.StandardButton.Yes
-                    if automatic
-                    else (
-                        QMessageBox.StandardButton.Yes
-                        if self._confirm_plex_sync_preview(
-                            cast(dict[str, object], preview_scope),
-                            track_count=len(cast(list[object], preview_scope.get("sources", []))),
-                            difference_rows=_plex_sync_rows(result),
-                        )
-                        else QMessageBox.StandardButton.No
-                    )
+            elif automatic:
+                self.start_plex_sync_worker(
+                    "execute",
+                    paths,
+                    confirmation,
+                    automatic=True,
+                    scan_required=scan_required,
+                    service=service,
+                    extras=extras,
                 )
-                if answer == QMessageBox.StandardButton.Yes:
-                    self.start_plex_sync_worker(
-                        "execute",
-                        paths,
-                        confirmation,
-                        automatic=automatic,
-                        roots=roots,
-                        folder_mode=folder_mode,
-                        scan_required=scan_required,
-                        service=service,
-                        extras=extras,
-                    )
-                else:
-                    self._window.status_label.setText(msg.SYNC_DIALOG_CANCELLED())
             else:
                 self._window.status_label.setText(msg.SYNC_DIALOG_NO_PREVIEW())
         else:
@@ -2231,24 +2190,17 @@ class PlexSyncController(JobController):
                 )
                 + (
                     # 0.9.7: never "verified" while a file still needs you.
-                    msg.SYNC_DIALOG_NEEDS_YOU(
-                        still=still,
-                        updates=updates,
-                        scans=scans,
-                        refreshes=refreshes,
-                        fallbacks=fallbacks,
-                        failed=failed,
-                    )
+                    counts_line(updates, scans, refreshes, fallbacks, still=still, failed=failed)
                     if still or failed
+                    # 0.9.9: nor while a track could not be read back.
+                    else msg.PLEX_SYNC_FINISHED_PART(n=len(unread))
+                    if (unread := not_read_back(result))
                     # 0.9.8: only while nothing needs you and nothing failed, so it no longer
-                    # says "0 track(s) need attention · 0 request failure(s)".
-                    else msg.SYNC_DIALOG_VERIFIED(
-                        scans=scans,
-                        updates=updates,
-                        refreshes=refreshes,
-                        fallbacks=fallbacks,
-                    )
+                    # says that 0 tracks need attention and 0 requests failed.
+                    else counts_line(updates, scans, refreshes, fallbacks)
                 )
+                # 0.9.9: what the update's folders left out.
+                + (f" · {beside}" if (beside := folder_gaps_text(result)) else "")
             )
             if automatic and selected is not None:
                 self._show_automatic_skips(selected)
@@ -2272,7 +2224,7 @@ class PlexSyncController(JobController):
                 if former_scans:
                     self._window.status_label.setText(
                         f"{self._window.status_label.text()} · "
-                        + msg.SYNC_DIALOG_FORMER(count=former_scans)
+                        + msg.PLEX_SYNC_COUNT_FORMER(n=former_scans)
                     )
             if automatic and notes:
                 retry = tuple(path for path in compared if path in notes)
@@ -2318,10 +2270,16 @@ class PlexSyncController(JobController):
                 failure_details = (
                     "\n\n" + "\n".join(f"• {message}" for message in messages) if messages else ""
                 )
+                differs = still if automatic else attention
                 self._window.show_startup_notice(
                     msg.SYNC_DIALOG_ATTENTION(),
-                    msg.SYNC_DIALOG_ATTENTION_DETAIL(
-                        updates=updates, attention=still if automatic else attention, failed=failed
+                    " ".join(
+                        (
+                            msg.PLEX_SYNC_SENT_UPDATES(n=updates),
+                            *((msg.PLEX_SYNC_STILL_DIFFERS(n=differs),) if differs else ()),
+                            *((msg.PLEX_SYNC_DONE_FAILED(n=failed),) if failed else ()),
+                            msg.PLEX_SYNC_KEEPS_STEPS(),
+                        )
                     )
                     + failure_details,
                     warning=True,
@@ -2330,15 +2288,36 @@ class PlexSyncController(JobController):
             if not (failed or (still if automatic else attention) or close_after):
                 self._window.shell.offer_duplicate_plex_refresh("Plex Sync verified")
         if tool_form is not None and not tool_ready:
+            unfinished = not stopped and (error is not None or result is None)
+            ended_early = result is None or result.get("cancelled") is True
+            if cancelled and not stopped and (error is not None or ended_early):
+                # The person ended it: that is no failure. 0.9.9: an update that a Pause left
+                # part-way has sent something, also when only its new comparison is cancelled.
+                if phase != "execute" and not tool_form.part_sent:
+                    self._window.status_label.setText(msg.PLEX_SYNC_CANCELLED())
+                elif not (
+                    phase == "execute"
+                    and result is not None
+                    and (result.get("targeted_scan_count") or result.get("item_refresh_count"))
+                ):
+                    # The scans and refreshes that Plex took are counted; its tags are not, so
+                    # without any "0 already sent" would not be true.
+                    self._window.status_label.setText(msg.PLEX_SYNC_CANCELLED_SENT())
+            failed_run = unfinished and not cancelled
+            done = (
+                phase == "execute"
+                and not (stopped or unfinished)
+                and result is not None
+                and result.get("cancelled") is not True
+            )
             tool_form.show_result(
                 self._window.status_label.text(),
-                verified=(
-                    phase == "execute"
-                    and error is None
-                    and result is not None
-                    and not stopped
-                    and result.get("cancelled") is not True
+                verified=done,
+                ending=(
+                    "paused" if stopped else "failed" if failed_run else "done" if done else ""
                 ),
+                result=result if done else None,
+                detail=safe_status_error(error) if failed_run and error else "",
             )
         if automatic:
             self._save_automatic_checkpoint()
@@ -2356,6 +2335,60 @@ class PlexSyncController(JobController):
             )
         elif self._pending_automatic_plex_paths:
             self._automatic_timer.start(0)
+
+    def _finish_tool_plan(
+        self, plan: _ToolPlan, planned: _ToolSyncPreview, again: Recheck, unavailable: bool
+    ) -> None:
+        """What is ticked was compared once more: confirm and send what that found.
+
+        Nothing is sent that the page did not show: tracks that changed since are left out, and
+        the rest is compared once more, because a confirmation is bound to its exact tracks."""
+
+        form = plan.shown.form
+        unlisted = again.unlisted
+        if unavailable:  # an automatic update was paused meanwhile, or the window closes
+            form.keep_comparison(msg.TOOL_PAGE_PLAN_CANCELLED())
+            return
+        silent = again.unread
+        plan = replace(
+            plan,
+            chosen=plan.chosen - again.changed - silent,
+            left_out=plan.left_out | again.changed | silent,
+            unread=plan.unread | silent,
+            # A joined album is only compared along: what changes in it was not asked for.
+            unlisted=plan.unlisted + (unlisted if plan.whole else 0),
+        )
+        form.leave_out(plan.left_out, plan.unread)
+        differs = bool(again.changed or silent or unlisted)
+        if not plan.chosen - again.matched and (plan.chosen or differs):
+            self._nothing_to_send(plan, planned, again)
+        elif differs:
+            self._compare_ticked(replace(plan, whole=False, with_joined=plan.whole or not unlisted))
+        else:
+            form.keep_comparison("")
+            self._window.status_label.setText(msg.TOOL_SYNC_REVIEW_READY())
+            self._confirm_and_sync(plan, planned)
+
+    def _nothing_to_send(self, plan: _ToolPlan, planned: _ToolSyncPreview, again: Recheck) -> None:
+        """The ticked tracks match by now, or all of them changed: say so, and keep the rest."""
+
+        shown, form = plan.shown, plan.shown.form
+        if plan.whole:  # the new comparison covers all that the page shows
+            self._tool_preview = planned
+            if again.changed or again.unlisted or (again.unread and planned.review.changing):
+                form.show_new_list(planned.review)
+            else:
+                form.show_comparison(planned.review)
+        elif plan.left_out:
+            reasons = left_out_text(shown.review, plan.left_out, plan.unread)
+            form.keep_comparison(f"{msg.PLEX_SYNC_LEFT_NOTHING()} {reasons}")
+        elif (rest := shown.review.without(again.matched)).changing:
+            self._tool_preview = replace(shown, review=rest)
+            form.keep_rest(rest, msg.PLEX_SYNC_ALREADY(n=len(again.matched)))
+        else:
+            self.clear_tool_preview(form)
+            form.show_result(found_text(rest))
+        self._window.status_label.setText(msg.TOOL_SYNC_COMPARISON_READY())
 
     def _settle_overnight_plex(
         self,
@@ -2621,7 +2654,7 @@ class PlexSyncController(JobController):
                 kinds=",".join(sorted({note.kind for note in notes.values()})),
             )
             return
-        message = f"Automatic Plex update needs attention for {count:,} file(s). {reason}"
+        message = f"Automatic Plex update needs attention for {plural(count, 'file')}. {reason}"
         if diagnostic:
             message += f" {safe_status_error(diagnostic)}"
         self._window._record_workflow_activity(
@@ -2665,7 +2698,8 @@ class PlexSyncController(JobController):
                 event_type="FAILED",
                 source_path=f"{len(rest):,} Plex library tracks",
                 message=(
-                    f"{len(rest):,} more file(s) still need you in Plex, such as "
+                    f"{plural(len(rest), 'more file')} still "
+                    f"{'needs' if len(rest) == 1 else 'need'} you in Plex, such as "
                     f"{rest[0].path.name}: {rest[0].message}"
                 ),
             )
@@ -2982,7 +3016,8 @@ class PlexSyncController(JobController):
         if needs_you:
             first = self._attention_notes.get(needs_you[0].path)
             text += (
-                f" {len(needs_you):,} file(s) need you after three overnight checks. "
+                f" {plural(len(needs_you), 'file')} "
+                f"{'needs' if len(needs_you) == 1 else 'need'} you after three overnight checks. "
                 f"{needs_you[0].reason if first is None else first.message}"
             )
         text += _unfound_sentence(self._window._user_settings, catalog_pending, bool(needs_you))

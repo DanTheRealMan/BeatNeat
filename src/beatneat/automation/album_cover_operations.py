@@ -95,8 +95,12 @@ def _receipt(plan: AlbumCoverPlan, event: PlexNfoEvent) -> dict[str, Any]:
     }
 
 
+def _unverified(error: BaseException | None) -> bool:
+    return isinstance(error, (OSError, MetadataMutationError))
+
+
 def _reason(error: Exception) -> str:
-    if isinstance(error, (OSError, MetadataMutationError)):
+    if _unverified(error):
         return "The album or recovery files could not be verified. Check Activity."
     return str(error).replace("NFO", "album cover")
 
@@ -117,8 +121,9 @@ class AlbumCoverOperations:
         settings = self._service._settings()
         store = reviewed_cover_store_for(self._service.paths.data_dir)
         items: list[dict[str, Any]] = []
+        outside: set[str] = set()
         tracks = album_cover_tracks(
-            factory, settings, device, is_cancelled=is_cancelled, progress=progress
+            factory, settings, device, is_cancelled=is_cancelled, progress=progress, outside=outside
         )
         if tracks is None:
             return {"device": device, "items": [], "count": 0, "total": 0, "cancelled": True}
@@ -141,6 +146,8 @@ class AlbumCoverOperations:
                         "existing_size_bytes": None,
                         "state": "held",
                         "reason": _reason(error),
+                        # 0.9.9: whether nobody could look, as when the folder's drive is off.
+                        "unread": _unverified(error) or _unverified(error.__cause__),
                     }
                 )
             if progress is not None:
@@ -151,6 +158,8 @@ class AlbumCoverOperations:
             "count": len(items),
             "total": len(tracks),
             "cancelled": len(items) < len(tracks),
+            # 0.9.9: album folders with a saved picture that no mapping of the device reaches.
+            "not_mapped": len(outside),
         }
 
     def preview(self, device: str, path: Path, *, replace_existing: bool) -> dict[str, Any]:

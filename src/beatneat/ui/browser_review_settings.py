@@ -59,7 +59,7 @@ class BrowserReviewSettingsGroup:
             "Off by default. View only: a browser on this computer can read Review, its "
             "proposals, their evidence and the jobs. Allow Review decisions: it can also "
             "Approve, Keep as is, Skip and Undo decision. Apply is a separate choice. A change "
-            "signs out every browser and takes effect when the automation server restarts."
+            "signs out every browser and takes effect when the background server restarts."
         )
         self.port = QSpinBox()
         self.port.setObjectName("browserReviewPortSpinBox")
@@ -67,7 +67,7 @@ class BrowserReviewSettingsGroup:
         self.port.setRange(1024, 65535)
         self.port.setToolTip(
             "8767 by default: the local port Review listens on, on this computer only. Restart "
-            "the automation server after changing it."
+            "the background server after changing it."
         )
         self.session_hours = QSpinBox()
         self.session_hours.setObjectName("browserReviewSessionHoursSpinBox")

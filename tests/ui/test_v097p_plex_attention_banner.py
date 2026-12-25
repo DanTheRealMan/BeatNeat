@@ -127,7 +127,7 @@ def test_an_artist_plex_keeps_is_one_banner_with_its_reason_and_no_synchronize_n
         assert _names(window) == ["plexOpenInReviewButton", "plexKeepArtistButton"]
         assert banner.findChild(QPushButton, "plexSynchronizeNowButton") is None
         status = window.status_label.text()
-        assert "still need you" in status and "verified" not in status.casefold()
+        assert "still needs you" in status and "verified" not in status.casefold()
         rows = WorkflowActivityEventStore(session_factory).list_recent(limit=20)
         failed = [row for row in rows if row.event_type == "FAILED"]
         assert [row.message for row in failed] == [message]

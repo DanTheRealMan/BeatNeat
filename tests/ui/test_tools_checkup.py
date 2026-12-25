@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import QObject, Qt
-from PySide6.QtWidgets import QGridLayout, QLineEdit, QPushButton, QWidget
+from PySide6.QtWidgets import QLineEdit, QPushButton, QWidget
 
 from beatneat.application.library_checkup import CHECKUP_TOOLS
 from beatneat.application.tool_states import read_tool_states
@@ -18,7 +18,6 @@ from beatneat.db.models import InventoryRecordModel
 from beatneat.db.ui_state_repository import ToolAuditRecord, ToolAuditRepository
 from beatneat.ui import tools_workspace
 from beatneat.ui.checkup_job import CheckupJob
-from beatneat.ui.design_system import StateBadge
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.tools_workspace import ToolsCallbacks, ToolsWorkspace
@@ -71,44 +70,51 @@ def test_the_checkup_ranks_completed_audits_and_finds_tools(
     workspace.resize(1040, 690)
     workspace.show()
     try:
+        # The check-up's page is made when it opens.
+        assert workspace.findChild(QPushButton, "toolsRefreshResults") is None
+        workspace.show_checkup()
         refresh = workspace.findChild(QPushButton, "toolsRefreshResults")
         assert refresh is not None
         assert refresh.text() == "Refresh results"
-        assert workspace.findChild(QGridLayout, "toolsFindingGrid").count() == 0
+        checkup = workspace._checkup
+        assert checkup.needs == 0 and not checkup._list.isVisibleTo(checkup)
         refresh.click()
         qtbot.waitUntil(lambda: workspace.state("release_ids") is not None)
+        workspace.show_list()
         assert reads and all(thread != get_ident() for thread in reads)
         assert not workspace.run_page_built and not started
 
-        grid = workspace.findChild(QGridLayout, "toolsFindingGrid")
-        assert grid is not None
-        first = grid.itemAtPosition(0, 0).widget()
-        second = grid.itemAtPosition(0, 1).widget()
+        assert workspace.list_page.checkup_panel.review_button.text() == "Review 2 findings"
+        workspace.list_page.checkup_panel.review_button.click()
+        assert workspace.pages.currentWidget() is checkup
+        first, second = checkup._visible_rows()
         assert first.objectName() == "toolsFinding_release_ids"
         assert second.objectName() == "toolsFinding_artist_names"
-        assert "11" in first.accessibleName() and "Checked" in first.toolTip()
+        assert "11" in first.accessibleName() and first.toolTip() == (
+            "Eleven files have older release IDs."
+        )
 
         outside = workspace.findChild(QWidget, "toolsOutside")
         assert outside is not None and outside.isVisibleTo(workspace)
-        assert "Audio leveling · measures audio" in {
-            badge.text() for badge in outside.findChildren(StateBadge)
-        }
+        assert "Audio leveling, BPM and key" in checkup._outside_row.words.text()
+        assert "they measure audio" in checkup._outside_row.words.text()
         clear = workspace.findChild(QWidget, "toolsClear")
         assert clear is not None and clear.isVisibleTo(workspace)
-        assert [badge.text() for badge in clear.findChildren(StateBadge)] == ["Credits"]
+        assert checkup._clear_row.words.text() == "Credits"
         assert not started and not workspace.run_page_built
 
         opened: list[tuple[str, bool]] = []
         monkeypatch.setattr(
             workspace,
             "open_tool",
-            lambda key, *, audit_on_open=False: opened.append((key, audit_on_open)),
+            lambda key, *, audit_on_open=False, origin=None: opened.append((key, audit_on_open)),
         )
         button = first.findChild(QPushButton)
-        assert button is not None and button.text() == "Review 11 \u203a"
+        assert button is not None and button.text() == "Review 11"
         button.click()
         assert opened == [("release_ids", True)]
 
+        workspace.show_list()
         finder = workspace.findChild(QLineEdit, "toolsFinder")
         assert finder is not None
         workspace.activateWindow()
@@ -116,10 +122,11 @@ def test_the_checkup_ranks_completed_audits_and_finds_tools(
         qtbot.keyClick(workspace, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier)
         qtbot.waitUntil(finder.hasFocus)
         finder.setText("audio format")
-        assert workspace.rows["lossless"].isVisibleTo(workspace)
+        assert workspace.list_page.results.matches[0].key == "lossless"
         assert not workspace.rows["release_ids"].isVisibleTo(workspace)
         finder.clear()
-        assert not workspace.rows["release_ids"].isVisibleTo(workspace)
+        # Tags and names has something to do, so it is the open group.
+        assert workspace.rows["release_ids"].isVisibleTo(workspace)
         assert not workspace.rows["plex_artists"].isVisibleTo(workspace)
     finally:
         workspace.shutdown()
@@ -150,11 +157,15 @@ def test_check_again_updates_cards_and_counts_in_activity(qtbot: Any, tmp_path: 
     )
     qtbot.addWidget(workspace)
     try:
+        workspace.show_checkup()
         start = workspace.findChild(QPushButton, "toolsRefreshResults")
         assert start is not None and start.text() == "Check again"
         start.click()
         qtbot.waitUntil(lambda: job.run.get("status") == "completed", timeout=10_000)
-        qtbot.waitUntil(lambda: service.library_checkup_summary()["checks"] == 4)
+        # The library is empty: the check-up ran, and nothing says that all is well.
+        ended = service.library_checkup_summary()
+        assert ended["checks"] == 0 and not ended["clear"]
+        assert ended["last_run"]["finished_at"] is not None
         assert job.job.progress.total == len(CHECKUP_TOOLS)
         assert job.job.progress.done == len(CHECKUP_TOOLS)
     finally:
@@ -176,11 +187,14 @@ def test_empty_duplicates_rail_waits_until_you_leave(qtbot: Any, tmp_path: Path)
         window.navigation.setCurrentRow(Workspace.LIBRARY)
         assert item.isHidden()
         window.navigation.setCurrentRow(Workspace.TOOLS)
-        window.tools_workspace.duplicates_button.click()
+        duplicates = window.tools_workspace.list_page.duplicates_row
+        assert duplicates is not None and duplicates.badge is None
+        duplicates.click()
         assert window.current_workspace() == Workspace.DUPLICATES
         window.navigation.setCurrentRow(Workspace.LIBRARY)
         window.tools_wiring._on_duplicate_menu_read("", (0, 3))
         assert not item.isHidden()
-        assert window.tools_workspace.duplicates_button.text() == "Review 3 past removals"
+        assert duplicates.badge is not None
+        assert duplicates.badge.text().endswith("3 past removals to review")
     finally:
         window.close()

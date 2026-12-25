@@ -1,65 +1,67 @@
 """The Tools workspace (0.8.9, Activity and Tools): every maintenance tool in one place.
 
-The list (``toolsList``) shows the tools in groups (**Plex**, shown when Plex is set up;
-**Tags and names**; **Audio files**), each with its name, one line of what it does, its state as
-a badge from the state vocabulary ("Never run", "4 to fix", "OK · 1 week ago", "1 damaged") and
-**Open**. A converted tool opens the five-step page (``ui/tool_run.py``) in this workspace; the
-others open today's window or action from their group, so every capability stays reachable.
+The list (``ui/tools_list_page.py``) shows the tools in groups, each row with its name, what it
+does, what it touches and its state as a badge. The Library check-up has its own page
+(``ui/tools_checkup.py``). A converted tool opens the five-step page (``ui/tool_run.py``) in this
+workspace; the others open today's window or action, so every capability stays reachable.
 
 The badges are read off the GUI thread in the desktop application
 (``application/tool_states.py``); a tool's audit from Tools is remembered as interface state
-(``ui-tool-audits-v1``) so its badge says when it last ran and what it found.
+(``ui-tool-audits-v1``) so its badge says when it last ran and what it found, and the tools opened
+last are too (``ui-tools-recent-v1``).
 
 0.8.37 (part RD2, 6A stage 2): the duplicate-copies tool lives in Duplicates (its More menu)
 and opens the five-step page here with Back returning to Duplicates (``open_tool``'s
 ``origin``); the Plex tools open their pages from this list (shown once Plex is set up).
 
-0.8.34 (part SB): in the desktop application the page opens with its title and notes, and its
-groups follow one per event-loop turn (``widgets_built`` hands each to the window, which gives it
-what every page's widgets get); the five-step page is built when the first tool opens. Building
-everything at the first open blocked the window for 0.3-1.2 s on a production-size library (8.8 s
-beside the background reads of 0.8.33). ``rows``, ``groups`` and ``run_page`` build what is still
-missing when they are asked for, so callers see the complete page.
+0.8.34 (part SB): in the desktop application the page opens before its groups, which follow the
+first frame (``widgets_built`` hands each to the window, which gives it what every page's widgets
+get); a group's rows are built when it unfolds, the check-up's page when it opens and the five-step
+page when the first tool opens. Building everything at the
+first open blocked the window for 0.3-1.2 s on a production-size library. ``rows``, ``groups`` and
+``run_page`` build what is still missing when they are asked for.
+
+0.9.9: the list is the page; the groups fold and the search opens tools. A tool opened from the
+list while another one runs waits on the list, which says so.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QPaintEvent, QShortcut
-from PySide6.QtWidgets import (
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QPushButton,
-    QScrollArea,
-    QSizePolicy,
-    QStackedWidget,
-    QToolButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import QLabel, QStackedWidget, QVBoxLayout, QWidget
 
+from beatneat.application.deep_check_facts import DeepCheckFacts, read_deep_check_facts
 from beatneat.application.library_checkup import CheckupRunOverview, read_checkup_run_overview
 from beatneat.application.tool_states import ToolState, read_tool_states
 from beatneat.config import UserSettings
 from beatneat.db.engine import SessionFactory, database_path_of
-from beatneat.db.ui_state_repository import ToolAuditRecord, ToolAuditRepository
+from beatneat.db.library_checkup_repository import CheckupRepository
+from beatneat.db.ui_state_repository import (
+    RecentToolsRepository,
+    ToolAuditRecord,
+    ToolAuditRepository,
+    kept_recent_tools,
+)
 from beatneat.ui import review_messages as m
-from beatneat.ui.design_system import StateBadge
+from beatneat.ui.media_servers_page import OVERVIEW, TASK
+from beatneat.ui.navigation_history import Place
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.tool_adapters_folder_art import FolderArtworkTool
-from beatneat.ui.tool_catalog import ADAPTERS, TOOL_GROUPS, TOOLS_BY_KEY, ToolEntry
+from beatneat.ui.tool_catalog import ADAPTERS, TOOL_GROUPS, TOOLS_BY_KEY, resolve_tool
 from beatneat.ui.tool_form_page import ToolFormPage
-from beatneat.ui.tool_run import ToolAdapter, ToolRunPage
-from beatneat.ui.tool_words import badge_words, tool_description, tool_name
+from beatneat.ui.tool_run import ToolAdapter, ToolRunPage, audit_key
+from beatneat.ui.tool_shell import ToolShell
+from beatneat.ui.tool_words import tool_name
 from beatneat.ui.tools_checkup import LibraryCheckup
+from beatneat.ui.tools_list import ToolGroupPanel, ToolListRow
+from beatneat.ui.tools_list_page import ListActions, RunningTool, ToolsListPage
 from beatneat.ui.write_confirmation import WriteConfirmationSpec, confirm_write
 
 if TYPE_CHECKING:
@@ -98,6 +100,14 @@ class ToolsCallbacks:
     play_part: Callable[[Path, float, float], None] | None = None
     stop_playback: Callable[[], None] | None = None
     show_in_library: Callable[[Sequence[Path], str], None] | None = None
+    # 0.9.9: search Help, add a music folder, open the deep check's setting, and whether the
+    # background server writes (it then runs the check-up). A button without its action hides.
+    search_help: Callable[[str], None] | None = None
+    add_music_folder: Callable[[], None] | None = None
+    open_deep_check_setting: Callable[[], None] | None = None
+    server_writes: Callable[[], bool] = lambda: False
+    # 0.9.9: a finished tool leads on to a view of the window (Review's Approved).
+    open_place: Callable[[Place], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,27 +117,11 @@ class _PendingTool:
     filters: Mapping[str, Any] | None
     origin: tuple[str, Callable[[], None]] | None
     audit_on_open: bool
+    # 0.9.9: asked for from the list, which stays open and says what waits.
+    from_list: bool = False
 
 
-def tool_badge(state: ToolState) -> StateBadge:
-    """A state badge with a tool's own words (the vocabulary's tone, emphasis and glyph).
-
-    0.8.36 (V-04): the badge takes the width its words need, so it never shows only its glyph
-    and an ellipsis beside a long description."""
-
-    badge = StateBadge(state.state if state.state else "not_started")
-    badge.setObjectName("toolStateBadge")
-    text, tip = badge_words(state)
-    badge.setText(text)
-    badge.setAccessibleName(text)
-    badge.setToolTip(tip)
-    badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-    return badge
-
-
-# Before the badges are read, and for a tool that keeps no history of its runs (Genres plans
-# when it opens): words, never a lone "…" (0.8.36, V-04).
-READING_STATE = ToolState("not_started", "Reading…", "Reading the tool's state…")
+# A tool that keeps no history of its runs (0.8.36, V-04).
 NO_HISTORY_STATE = ToolState(
     "not_started",
     "No saved result",
@@ -150,63 +144,8 @@ _TEMPO_KEY_RUN_STATE = ToolState(
 )
 
 
-class ToolListRow(QFrame):
-    """One tool: name, what it does, its badge, Open."""
-
-    def __init__(self, entry: ToolEntry, open_tool: Callable[[str], None]) -> None:
-        super().__init__()
-        self.entry = entry
-        self.setObjectName(f"toolRow_{entry.key}")
-        self.setProperty("toolRow", True)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(16, 8, 16, 8)
-        layout.setSpacing(12)
-        words = QVBoxLayout()
-        words.setSpacing(4)
-        self._name = tool_name(entry.key, entry.name)
-        self._what = tool_description(entry.key, entry.what)
-        name = QLabel(self._name)
-        name.setObjectName("toolRowName")
-        name.setProperty("typeStyle", "bodyStrong")
-        words.addWidget(name)
-        what = QLabel(self._what)
-        what.setObjectName("toolRowWhat")
-        what.setProperty("typeStyle", "caption")
-        what.setWordWrap(True)
-        words.addWidget(what)
-        layout.addLayout(words, 1)
-        self.badge_box = QHBoxLayout()
-        self.badge_box.setContentsMargins(0, 0, 0, 0)
-        layout.addLayout(self.badge_box)
-        self.badge: StateBadge | None = None
-        self.open_button = QPushButton(m.TOOLS_HUB_OPEN())
-        self.open_button.setObjectName(f"toolOpen_{entry.key}")
-        self.open_button.setProperty("actionIcon", "none")
-        self.open_button.setAccessibleName(m.TOOLS_HUB_OPEN_TOOL(name=self._name))
-        # 0.8.58: a tool that writes nothing opens in three steps (``ToolEntry.writes``).
-        steps = m.TOOLS_HUB_STEPS if entry.writes else m.TOOLS_HUB_STEPS_READ
-        tip = {
-            "run": steps,
-            "page": steps,
-            "settings": m.TOOLS_HUB_OPEN_CONNECTIONS,
-        }.get(entry.opens, m.TOOLS_HUB_OPEN_WINDOW)
-        self.open_button.setToolTip(tip())
-        self.open_button.clicked.connect(lambda: open_tool(entry.key))
-        layout.addWidget(self.open_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.set_state(READING_STATE)
-
-    def set_state(self, state: ToolState) -> None:
-        if self.badge is not None:
-            self.badge_box.removeWidget(self.badge)
-            self.badge.hide()
-            self.badge.deleteLater()
-        self.badge = tool_badge(state)
-        self.badge_box.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.setAccessibleName(f"{self._name}: {self._what}. {self.badge.text()}")
-
-
 class ToolsWorkspace(QWidget):
-    """The tool list, and the five-step page of the tool that is open."""
+    """The tool list, the check-up, and the page of the tool that is open."""
 
     # 0.8.34 (part SB): widgets added after the page was built (a group, the five-step page).
     widgets_built = Signal(QObject)
@@ -249,12 +188,24 @@ class ToolsWorkspace(QWidget):
         self._desktop_deep_settings = desktop_deep_settings
         self._closed = False
         self._duplicate_counts = (0, 0)
+        # The tools used last (None until they are read; ``_early`` were opened before that).
+        self._recent: tuple[str, ...] | None = None
+        self._early: tuple[str, ...] = ()
+        self._recent_saved: tuple[str, ...] = ()
+        self._recent_runner = TaskRunner(self)
+        self._recent_runner.busy_changed.connect(self._save_recent)
+        self._opening_from_list = False
         self._states: dict[str, ToolState] = {}
         self._checkup_overview: CheckupRunOverview | None = None
         self._states_runner = TaskRunner(self)
         self._states_runner.succeeded.connect(self._on_states)
         self._states_runner.failed.connect(self._on_states_failed)
         self._states_wanted = False
+        # How many approvals a failed Apply left behind: the list shows that tool only for them.
+        self._approvals_runner = TaskRunner(self)
+        self._approvals_runner.succeeded.connect(self._on_approvals)
+        self._approvals_runner.busy_changed.connect(self._start_approvals_count)
+        self._approvals_wanted = True
         self._service_factory = service_factory
         self._tool_service_factory = tool_service_factory or service_factory
         self._read_tool_service_factory = read_tool_service_factory or service_factory
@@ -268,11 +219,9 @@ class ToolsWorkspace(QWidget):
         self._genre_order_on = genre_order_on
         self._audit_writes_allowed = audit_writes_allowed
         self._confirm = confirm
-        # 0.8.34 (part SB): built progressively in the desktop application (``defer_reads``).
-        self._progressive = bool(defer_reads())
         self._constructed = False
         self._run_page: ToolRunPage | None = None
-        self._tool_forms: list[ToolFormPage] = []
+        self._tool_forms: list[ToolFormPage | ToolShell] = []
         self._conversion_page: FormatConversionPage | None = None
         self._audio_leveling_page: AudioLevelingPage | None = None
         self._audio_trim_page: AudioTrimPage | None = None
@@ -280,11 +229,15 @@ class ToolsWorkspace(QWidget):
         self._mood_page: TempoKeyPage | None = None
         self._genres_page: GenresPage | None = None
         self._folder_art: ToolAdapter | None = None
+        # The tool whose saved result held when its last write began ("": none).
+        self._held_before_write = ""
         self._pending: _PendingTool | None = None
         # 0.8.37 (6A stage 2): a tool opened from another workspace (Duplicates > More) goes
         # back there: the workspace's name and how to open it.
         self._origin: tuple[str, Callable[[], None]] | None = None
         self._job_origins: dict[QWidget, tuple[str, Callable[[], None]] | None] = {}
+        # Where the tool that the window opens now was asked for (``_open_own_page``).
+        self._opened_from: tuple[str, Callable[[], None]] | None = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 16, 24, 12)
         layout.setSpacing(0)
@@ -292,207 +245,60 @@ class ToolsWorkspace(QWidget):
         self.pages.setObjectName("toolsPages")
         layout.addWidget(self.pages)
 
-        list_page = QWidget()
-        list_page.setObjectName("toolsListPage")
-        list_layout = QVBoxLayout(list_page)
-        list_layout.setContentsMargins(0, 0, 0, 0)
-        list_layout.setSpacing(12)
-        title_row = QHBoxLayout()
-        title_row.setSpacing(16)
-        title = QLabel(m.NAV_TOOLS())
-        title.setObjectName("toolsTitle")
-        title.setAccessibleName(m.TOOLS_HUB_WORKSPACE())
-        title_row.addWidget(title)
-        title_row.addStretch(1)
-        self._finder = QLineEdit()
-        self._finder.setObjectName("toolsFinder")
-        self._finder.setAccessibleName(m.TOOLS_HUB_FIND())
-        self._finder.setPlaceholderText(m.TOOLS_HUB_PLACEHOLDER())
-        self._finder.setClearButtonEnabled(True)
-        self._finder.setMinimumWidth(200)
-        self._finder.setMaximumWidth(360)
-        title_row.addWidget(self._finder, 1)
-        list_layout.addLayout(title_row)
-        find_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
-        find_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        find_shortcut.activated.connect(self._focus_finder)
-        scroll = QScrollArea()
-        scroll.setObjectName("toolsScroll")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        content = QWidget()
-        content.setObjectName("toolsHubContent")
-        content_layout = QVBoxLayout(content)
-        self._content_layout = content_layout
-        content_layout.setContentsMargins(0, 0, 0, 0)
-        content_layout.setSpacing(16)
+        self._checkup_job = checkup_job
         self._checkup = LibraryCheckup(
             self._request_checkup,
             self._review_checkup,
+            checks_on_opening=self.checks_on_opening,
             job=checkup_job,
             automatic=automatic_checkup,
             tool_enabled=checkup_tool_enabled,
             open_refit=callbacks.open_refit_preview,
             open_missing_covers=callbacks.open_missing_covers,
+            open_deep_settings=callbacks.open_deep_check_setting,
+            write_blocker=tool_write_blocker,
+            server_writes=callbacks.server_writes,
+            later=bool(defer_reads()),
         )
+        self._checkup.back_requested.connect(self.show_list)
         if checkup_job is not None:
             checkup_job.results_changed.connect(self.refresh_states)
         self._states_runner.busy_changed.connect(self._checkup.set_reading)
-        content_layout.addWidget(self._checkup)
-        # The Duplicates link and the Plex setup note go here, under the check-up and above
-        # the folded catalog, so they show while the catalog is closed.
-        notes_position = content_layout.count()
-        self._all_tools = QToolButton()
-        self._all_tools.setObjectName("toolsCatalogToggle")
-        self._all_tools.setCheckable(True)
-        self._all_tools.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self._all_tools.setArrowType(Qt.ArrowType.RightArrow)
-        self._all_tools.setMinimumHeight(28)
-        self._all_tools.toggled.connect(self._toggle_catalog)
-        content_layout.addWidget(self._all_tools, 0, Qt.AlignmentFlag.AlignLeft)
-        self._no_matches: QLabel | None = None
-        self.list_widget = QWidget()
-        self.list_widget.setObjectName("toolsList")
-        self.list_widget.setAccessibleName(m.TOOLS_HUB_LIST())
-        groups_layout = QVBoxLayout(self.list_widget)
-        groups_layout.setContentsMargins(0, 0, 0, 0)
-        groups_layout.setSpacing(16)
-        self._groups_layout = groups_layout
-        self._rows: dict[str, ToolListRow] = {}
-        self._search_actions: dict[str, str] = {}
-        self._groups: dict[str, QFrame] = {}
-        self._group_notes: dict[str, QLabel] = {}
-        # The groups still to build, in order (0.8.34).
-        self._groups_to_build = list(TOOL_GROUPS)
-        self._group_timer = QTimer(self)
-        self._group_timer.setSingleShot(True)
-        self._group_timer.setInterval(0)
-        self._group_timer.timeout.connect(self._build_next_group)
-        self._notes_built = False
-        self.plex_note = QFrame()
-        self.plex_note.setObjectName("toolsPlexSetupNote")
-        note_layout = QHBoxLayout(self.plex_note)
-        self._plex_note_layout = note_layout
-        note_layout.setContentsMargins(16, 12, 16, 12)
-        setup = QPushButton(m.TOOLS_HUB_SET_UP())
-        setup.setObjectName("toolsPlexSetupButton")
-        setup.setProperty("actionIcon", "none")
-        setup.clicked.connect(callbacks.open_plex_setup)
-        note_layout.addWidget(setup, alignment=Qt.AlignmentFlag.AlignRight)
-        # The copy comparison still has its own workspace. While Duplicates is hidden from the
-        # menu, this link (Review N groups) is how Tools leads there.
-        self.duplicates_note = QFrame()
-        self.duplicates_note.setObjectName("toolsDuplicatesNote")
-        duplicates_layout = QHBoxLayout(self.duplicates_note)
-        self._duplicates_note_layout = duplicates_layout
-        duplicates_layout.setContentsMargins(16, 12, 16, 12)
-        self.duplicates_button = QPushButton(m.TOOLS_HUB_DUPLICATES())
-        self.duplicates_button.setObjectName("toolsDuplicatesButton")
-        self.duplicates_button.setProperty("actionIcon", "none")
-        self.duplicates_button.setToolTip(m.TOOLS_HUB_DUPLICATES_TIP())
-        open_duplicates = callbacks.open_duplicates
-        if open_duplicates is not None:
-            self.duplicates_button.clicked.connect(self._open_duplicate_checkup)
-        else:
-            self.duplicates_note.hide()
-        duplicates_layout.addWidget(self.duplicates_button, alignment=Qt.AlignmentFlag.AlignRight)
-        content_layout.insertWidget(notes_position, self.duplicates_note)
-        content_layout.insertWidget(notes_position + 1, self.plex_note)
-        groups_layout.addStretch(1)
-        content_layout.addWidget(self.list_widget)
-        content_layout.addStretch(1)
-        scroll.setWidget(content)
-        self._scroll = scroll
-        self._finder.textChanged.connect(self._filter_tools)
-        list_layout.addWidget(scroll, 1)
-        self.pages.addWidget(list_page)
+        self.list_page = ToolsListPage(
+            self._checkup,
+            ListActions(
+                open_tool=lambda key: self._open_from_list(key),
+                open_action=callbacks.open_dialog,
+                open_plex_setup=callbacks.open_plex_setup,
+                show_running=self._show_running,
+                dont_wait=lambda: self._set_pending(None),
+                show_checkup=self.show_checkup,
+                open_duplicates=(
+                    None if callbacks.open_duplicates is None else self._open_duplicate_checkup
+                ),
+                search_help=callbacks.search_help,
+                add_folder=callbacks.add_music_folder,
+                write_blocker=tool_write_blocker,
+            ),
+            plex_enabled=plex_enabled,
+            running=self._running_tool,
+            # 0.8.34 (part SB): built progressively in the desktop application.
+            progressive=bool(defer_reads()),
+        )
+        self.list_page.built.connect(self._list_part_built)
+        self._finder = self.list_page.finder
+        self.pages.addWidget(self.list_page)
+        self.pages.addWidget(self._checkup)
+        find_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
+        find_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        find_shortcut.activated.connect(self.list_page.focus_finder)
         self.pages.currentChanged.connect(lambda index: find_shortcut.setEnabled(index == 0))
         self.pages.currentChanged.connect(lambda _index: self.place_changed.emit())
-        if not self._progressive:
-            self._build_hub_notes()
-            self._finish_groups()
-        self.update_plex_visibility()
         self._constructed = True
 
-    def _focus_finder(self) -> None:
-        self._finder.setFocus(Qt.FocusReason.ShortcutFocusReason)
-        self._finder.selectAll()
-
-    def _toggle_catalog(self, opened: bool) -> None:
-        if opened and self._progressive and not self._group_timer.isActive():
-            self._group_timer.start()
-        self._update_tool_visibility()
-
-    def _filter_tools(self) -> None:
-        if self._finder.text().strip():
-            self._finish_groups()
-        self._scroll.verticalScrollBar().setValue(0)
-        self._update_tool_visibility()
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        super().paintEvent(event)
-        # Build the hub notes after the first frame, then the catalog's groups once it is open,
-        # one section per event turn.
-        if (
-            not self._closed
-            and not self._group_timer.isActive()
-            and (not self._notes_built or (self._all_tools.isChecked() and self._groups_to_build))
-        ):
-            self._group_timer.start()
-
-    def _update_tool_visibility(self) -> None:
-        query = self._finder.text().strip().casefold()
-        terms = query.split()
-        enabled = bool(self._plex_enabled())
-        matches: set[str] = set()
-        self._search_actions.clear()
-        for key, entry in TOOLS_BY_KEY.items():
-            if entry.requires_plex and not enabled:
-                continue
-            aliases = entry.search_aliases
-            if shortcut := entry.shortcut:
-                phrases = (shortcut.phrase.text, shortcut.phrase())
-                aliases = (*aliases, *phrases)
-                if query in (phrase.casefold() for phrase in phrases):
-                    self._search_actions[key] = shortcut.action
-            index = " ".join(
-                (
-                    entry.name,
-                    entry.what,
-                    tool_name(key, entry.name),
-                    tool_description(key, entry.what),
-                    *aliases,
-                )
-            ).casefold()
-            if all(term in index for term in terms):
-                matches.add(key)
-        self._checkup.setVisible(not terms)
-        catalog_open = self._all_tools.isChecked()
-        self._all_tools.setVisible(not terms)
-        self._all_tools.setText(m.TOOLS_HUB_ALL(count=len(matches)))
-        self._all_tools.setArrowType(
-            Qt.ArrowType.DownArrow if catalog_open else Qt.ArrowType.RightArrow
-        )
-        self._all_tools.setAccessibleDescription(
-            m.TOOLS_HUB_HIDE() if catalog_open else m.TOOLS_HUB_SHOW()
-        )
-        self.list_widget.setVisible(catalog_open or bool(terms))
-        no_matches = bool(terms) and not matches
-        if no_matches and self._no_matches is None:
-            self._no_matches = QLabel(m.TOOLS_HUB_NO_MATCH())
-            self._no_matches.setObjectName("toolsCheckupDetail")
-            position = self._content_layout.indexOf(self.list_widget)
-            self._content_layout.insertWidget(position, self._no_matches)
-        if self._no_matches is not None:
-            self._no_matches.setVisible(no_matches)
-        for key, row in self._rows.items():
-            row.setVisible(key in matches)
-        for group in TOOL_GROUPS:
-            if (frame := self._groups.get(group.key)) is not None:
-                frame.setVisible(bool(matches.intersection(tool.key for tool in group.tools)))
-        self.plex_note.setVisible(not terms and not enabled)
-        self.duplicates_note.setVisible(not terms and self._callbacks.open_duplicates is not None)
+    def _list_part_built(self, part: QObject) -> None:
+        if self._constructed:
+            self.widgets_built.emit(part)
 
     def _request_checkup(self) -> None:
         if not self._closed:
@@ -500,18 +306,40 @@ class ToolsWorkspace(QWidget):
             self._start_states_read()
 
     def _review_checkup(self, key: str) -> None:
-        self.open_tool(key, audit_on_open=True)
+        # Back from the tool returns to the check-up it was opened from.
+        origin = None
+        if self.pages.currentWidget() is self._checkup:
+            origin = (m.TOOLS_CHECK_TITLE(), self.show_checkup)
+        self.open_tool(key, audit_on_open=self.checks_on_opening(key), origin=origin)
+
+    def checks_on_opening(self, key: str) -> bool:
+        """0.9.9: whether opening a tool can start its check: the shared page has its adapter,
+        and the person has no scope to choose first. A tool with a page or a window of its own
+        opens there and checks when it is asked to."""
+
+        key, _filters = resolve_tool(key)
+        adapter = self._folder_art_tool() if key == "folder_art" else ADAPTERS.get(key)
+        return callable(getattr(adapter, "audit", None)) and not any(
+            choice.kind == "cards" for choice in getattr(adapter, "filters", ())
+        )
+
+    def show_checkup(self) -> None:
+        """The Library check-up's page."""
+
+        if self._closed:
+            return
+        self._build_checkup()
+        self._set_pending(None)
+        self._set_origin(None)
+        self.pages.setCurrentWidget(self._checkup)
 
     def show_duplicate_checkup_counts(self, groups: int, past_removals: int) -> None:
         self._duplicate_counts = groups, past_removals
-        if groups:
-            text = m.TOOLS_HUB_GROUPS(n=groups)
-        elif past_removals:
-            text = m.TOOLS_HUB_REMOVALS(n=past_removals)
-        else:
-            text = m.TOOLS_HUB_DUPLICATES()
-        self.duplicates_button.setText(text)
-        self.duplicates_button.setAccessibleName(m.TOOLS_HUB_IN_DUPLICATES(action=text))
+        self.list_page.show_duplicates(groups, past_removals)
+
+    def _build_checkup(self) -> None:
+        if self._checkup.build():
+            self._list_part_built(self._checkup)
 
     def _open_duplicate_checkup(self) -> None:
         groups, past_removals = self._duplicate_counts
@@ -525,18 +353,15 @@ class ToolsWorkspace(QWidget):
 
     @property
     def rows(self) -> dict[str, ToolListRow]:
-        self._finish_groups()
-        return self._rows
+        return self.list_page.rows
 
     @property
-    def groups(self) -> dict[str, QFrame]:
-        self._finish_groups()
-        return self._groups
+    def groups(self) -> dict[str, ToolGroupPanel]:
+        return self.list_page.groups
 
-    @property
-    def group_notes(self) -> dict[str, QLabel]:
-        self._finish_groups()
-        return self._group_notes
+    def undone_elsewhere(self, operations: Collection[str]) -> None:
+        if self._run_page is not None:
+            self._run_page.undone_elsewhere(operations)
 
     @property
     def run_page(self) -> ToolRunPage:
@@ -555,8 +380,13 @@ class ToolsWorkspace(QWidget):
             page.help_requested.connect(self._callbacks.show_help)
             page.full_tool_requested.connect(self._callbacks.open_dialog)
             page.audited.connect(self._remember_audit)
+            page.recounted.connect(self._recount_audit)
             page.wrote.connect(self._wrote)
             page.busy_changed.connect(self._on_run_busy_changed)
+            page.confirmation_closed.connect(lambda: self._on_run_busy_changed(False))
+            page.open_requested.connect(lambda key: self.open_tool(key))
+            if self._callbacks.open_place is not None:
+                page.place_requested.connect(self._callbacks.open_place)
             self.pages.addWidget(page)
             if self._closed:
                 page.shutdown()  # asked for after the window closed: closed as well
@@ -564,15 +394,35 @@ class ToolsWorkspace(QWidget):
                 self.widgets_built.emit(page)
         return page
 
+    def refresh_write_access(self) -> None:
+        """0.9.9: whether this window writes changed: the redesigned pages say so."""
+
+        if self._closed:
+            return
+        if self._run_page is not None:
+            self._run_page.refresh_write_access()
+        self.list_page.refresh_write_access()
+        self._checkup.refresh_write_access()
+        for page in self._tool_forms:
+            if isinstance(page, ToolShell):
+                page.refresh_write_access()
+
     def show_tool_form(
         self,
-        page: ToolFormPage,
+        page: ToolFormPage | ToolShell,
         origin: tuple[str, Callable[[], None]] | None,
     ) -> None:
         """Show a form that keeps its own job, choices and results."""
 
         if self._closed:
             return
+        if (
+            isinstance(page, ToolShell)
+            and page.write_blocker is None
+            and (page.changes_something or page.check_writes)
+        ):
+            page.write_blocker = self._tool_write_blocker
+            page.refresh_write_access()
         if self.pages.indexOf(page) < 0:
             page.back_requested.connect(self._back)
             page.help_requested.connect(self._callbacks.show_help)
@@ -581,7 +431,8 @@ class ToolsWorkspace(QWidget):
             self.widgets_built.emit(page)
         self._set_pending(None)
         self._activate_job_page(page, origin)
-        page.form.show()
+        if isinstance(page, ToolFormPage):
+            page.form.show()
 
     def show_format_conversion(
         self,
@@ -619,7 +470,7 @@ class ToolsWorkspace(QWidget):
         if self.pages.indexOf(page) < 0:
             self.pages.addWidget(page)
             self.widgets_built.emit(page)
-        self.pages.setCurrentWidget(page)
+        self._activate_job_page(page, None)
 
     def show_audio_leveling(
         self,
@@ -769,7 +620,7 @@ class ToolsWorkspace(QWidget):
             self.widgets_built.emit(page)
         self._set_pending(None)
         self._set_origin(None)
-        self.pages.setCurrentWidget(self._genres_page)
+        self._activate_job_page(self._genres_page, None)
         return self._genres_page
 
     def show_research(
@@ -780,92 +631,24 @@ class ToolsWorkspace(QWidget):
             self.pages.addWidget(page)
             self.widgets_built.emit(page)
         self._set_pending(None)
+        origin = origin or self._opened_from
         page.set_origin(None if origin is None else origin[0])
         self._activate_job_page(page, origin)
         page.refresh_job()
 
     def complete(self) -> None:
-        """Build every group and the five-step page now (the tour's stops, tests)."""
+        """Build every group, the check-up and the five-step page now (the tour's stops, tests)."""
 
-        self._finish_groups()
+        _ = self.rows
+        self._build_checkup()
         _ = self.run_page
-
-    def _finish_groups(self) -> None:
-        self._group_timer.stop()
-        while self._groups_to_build:
-            self._build_group()
-
-    def _build_next_group(self) -> None:
-        if self._closed:
-            return
-        if not self._notes_built:
-            self._build_hub_notes()
-        if not self._all_tools.isChecked():
-            return  # the groups wait until the catalog is opened
-        if self._groups_to_build:
-            self._build_group()
-        if self._groups_to_build:
-            self._group_timer.start()
-
-    def _build_hub_notes(self) -> None:
-        plex_text = QLabel(m.TOOLS_HUB_PLEX_NOTE())
-        plex_text.setWordWrap(True)
-        self._plex_note_layout.insertWidget(0, plex_text, 1)
-        if self._callbacks.open_duplicates is not None:
-            duplicates_text = QLabel(m.TOOLS_HUB_DUPLICATES_NOTE())
-            duplicates_text.setObjectName("toolsDuplicatesText")
-            duplicates_text.setWordWrap(True)
-            self._duplicates_note_layout.insertWidget(0, duplicates_text, 1)
-        self._notes_built = True
-
-    def _build_group(self) -> None:
-        group = self._groups_to_build.pop(0)
-        frame = QFrame()
-        frame.setObjectName(f"toolsGroup_{group.key}")
-        frame.setProperty("toolsGroup", True)
-        name = tool_name(group.key, group.name)
-        frame.setAccessibleName(m.TOOLS_HUB_GROUP(group=name))
-        group_layout = QVBoxLayout(frame)
-        group_layout.setContentsMargins(0, 0, 0, 0)
-        group_layout.setSpacing(0)
-        heading = QLabel(name)
-        heading.setObjectName("toolsGroupHeading")
-        heading_row = QHBoxLayout()
-        heading_row.setContentsMargins(16, 12, 16, 8)
-        heading_row.setSpacing(12)
-        heading_row.addWidget(heading)
-        note = QLabel(self._group_note_text(group.key))
-        note.setObjectName("toolsGroupNote")
-        note.setProperty("typeStyle", "caption")
-        heading_row.addWidget(note, 1)
-        self._group_notes[group.key] = note
-        group_layout.addLayout(heading_row)
-        plex_enabled = bool(self._plex_enabled()) if group.key == "plex" else False
-        for entry in group.tools:
-            row = ToolListRow(entry, self._open_catalog_tool)
-            state = self._states.get(entry.key)
-            if state is not None:
-                row.set_state(state)
-            group_layout.addWidget(row)
-            if entry.requires_plex:
-                row.setVisible(plex_enabled)
-            self._rows[entry.key] = row
-        self._groups[group.key] = frame
-        # Keep the catalog order, ahead of the closing stretch.
-        self._groups_layout.insertWidget(len(self._groups) - 1, frame)
-        if self._constructed:
-            self.widgets_built.emit(frame)
-
-    def _group_note_text(self, key: str) -> str:
-        group = next(group for group in TOOL_GROUPS if group.key == key)
-        sync = self._states.get("plex_sync") if key == "plex" else None
-        note = tool_description(group.key, group.note)
-        return note if sync is None else m.TOOLS_HUB_SYNC(note=note, status=badge_words(sync)[0])
 
     # The list --------------------------------------------------------------------------------
 
     def show_list(self) -> None:
-        self._set_pending(None)
+        # A tool that was asked for on the list still waits there.
+        if self._pending is None or not self._pending.from_list:
+            self._set_pending(None)
         self._set_origin(None)
         self.pages.setCurrentIndex(0)
         self.refresh_states()
@@ -873,6 +656,9 @@ class ToolsWorkspace(QWidget):
     def show_job(self, job: WindowJob[QObject]) -> bool:
         """Show the existing page that owns a job without reopening its scope."""
 
+        if self._checkup_job is not None and self._checkup_job.job is job:
+            self.show_checkup()
+            return True
         bar = job.bar
         for index in range(self.pages.count()):
             page = self.pages.widget(index)
@@ -887,9 +673,10 @@ class ToolsWorkspace(QWidget):
     def _activate_job_page(
         self, page: QWidget, origin: tuple[str, Callable[[], None]] | None
     ) -> None:
+        origin = origin or self._opened_from
         self._job_origins[page] = origin
         self._origin = origin
-        if isinstance(page, (ToolRunPage, ToolFormPage)):
+        if isinstance(page, (ToolRunPage, ToolFormPage, ToolShell)):
             page.set_origin(None if origin is None else origin[0])
         self.pages.setCurrentWidget(page)
         # The five-step page may show another tool without changing page.
@@ -913,7 +700,7 @@ class ToolsWorkspace(QWidget):
     def place(self) -> tuple[str, str]:
         """The page shown, as Back and Forward record it: its key ("list", "tool:<tool>" for
         the five-step page, "page:<index>" for a page with its own form) and its title ("" for
-        the list)."""
+        the list). 0.9.9: a tool with tasks names the one that shows ("tool:<tool>/<task>")."""
 
         page = self.pages.currentWidget()
         if page is None or self.pages.currentIndex() <= 0:
@@ -922,26 +709,35 @@ class ToolsWorkspace(QWidget):
             adapter = self._run_page.adapter
             if adapter is None:
                 return "list", ""
-            return f"tool:{adapter.key}", adapter.name
+            return f"tool:{_tool_place(adapter)}", _tool_title(adapter)
         return f"page:{self.pages.indexOf(page)}", _page_title(page)
 
     def restore_place(self, key: str) -> None:
         """Show the page ``key`` names (``place``) again, as it is now: Back and Forward never
-        start an audit, write, reopen a page's files or open a tool's window. The five-step
+        start an audit, write, reopen a page's files or open a tool's window. The key of a tool
+        that became part of another shows that one. The five-step
         page shows its tool again (step 1 when another tool is on it and nothing runs); a page
         that cannot be shown leaves the list shown."""
 
         if self._closed:
             return
         if key.startswith("tool:"):
-            tool = key.removeprefix("tool:")
+            asked, _, task = key.removeprefix("tool:").partition("/")
+            tool, start = resolve_tool(asked)
+            task = task or str(start.get(TASK) or "")
             page = self._run_page
-            if page is not None and page.adapter is not None and page.adapter.key == tool:
+            now = "" if page is None or page.adapter is None else _tool_place(page.adapter)
+            if page is not None and now.partition("/")[0] == tool:
+                # What its check found stays. Another task of the tool opens on the same page.
                 self._set_pending(None)
+                if task and now != f"{tool}/{task}" and not page.busy:
+                    page.set_filter_values({TASK: task})
                 self._activate_job_page(page, self._job_origins.get(page))
                 return
             if (page is None or not page.busy) and (tool in ADAPTERS or tool == "folder_art"):
-                self.open_tool(tool)
+                self._open(
+                    tool, filters=(start or None) if task in {"", OVERVIEW} else {TASK: task}
+                )
                 return
         elif key.startswith("page:"):
             index = int(key.removeprefix("page:")) if key[5:].isdecimal() else -1
@@ -953,7 +749,7 @@ class ToolsWorkspace(QWidget):
         self.show_list()
 
     def update_plex_visibility(self) -> None:
-        self._update_tool_visibility()
+        self.list_page.refresh()
         if self._states:
             self._checkup.show_results(
                 self._states,
@@ -961,11 +757,15 @@ class ToolsWorkspace(QWidget):
                 overview=self._checkup_overview,
             )
 
-    def _open_catalog_tool(self, key: str) -> None:
-        if action := self._search_actions.get(key):
-            self._callbacks.open_dialog(action)
-        else:
+    def _open_from_list(self, key: str) -> None:
+        """A row or a search result: while another tool runs, the list stays open and says what
+        waits (also when the tool opens through the window)."""
+
+        self._opening_from_list = True
+        try:
             self.open_tool(key)
+        finally:
+            self._opening_from_list = False
 
     def open_tool(
         self,
@@ -979,10 +779,33 @@ class ToolsWorkspace(QWidget):
         """Open a tool: its five-step page, or its window. ``filters`` fill the page's filters
         (0.8.36: a tool opened from Library's selection, its artist or its folder); ``origin``
         (0.8.37) is the workspace the page's Back returns to (its name, how to open it).
-        A scoped tool can supply its own adapter and start the audit once the page opens."""
+        A scoped tool can supply its own adapter and start the audit once the page opens.
+        0.9.9: the key of a tool that became part of another opens that one, at its scope."""
 
+        self._note_recent(resolve_tool(key)[0])
+        self._open(
+            key, filters=filters, origin=origin, adapter=adapter, audit_on_open=audit_on_open
+        )
+
+    def _open(
+        self,
+        key: str,
+        *,
+        filters: Mapping[str, Any] | None = None,
+        origin: tuple[str, Callable[[], None]] | None = None,
+        adapter: ToolAdapter | None = None,
+        audit_on_open: bool = False,
+    ) -> None:
+        """``open_tool`` without remembering the tool as used (Back and Forward, a wait that
+        ended)."""
+
+        origin = origin or self._opened_from
+        asked = key
+        key, start = resolve_tool(asked)
+        if start:
+            filters = {**start, **(filters or {})}
         if key == "genres":
-            self.show_genres()
+            self._open_own_page(self.show_genres, origin)
             return
         # 0.9.8: a tool opened on a selection or with filters is about other tracks than the
         # last audit was: that audit's note is not shown.
@@ -990,9 +813,9 @@ class ToolsWorkspace(QWidget):
         if adapter is None:
             adapter = self._folder_art_tool() if key == "folder_art" else ADAPTERS.get(key)
         if adapter is None:
-            self._callbacks.open_dialog(key)
+            self._open_own_page(lambda: self._callbacks.open_dialog(asked), origin)
             return
-        if self.run_page.busy and (
+        if (self.run_page.busy or self.run_page.confirming) and (
             self.run_page.adapter is not adapter or filters is not None or audit_on_open
         ):
             # 0.8.34 (part SB): one tool runs at a time. The busy tool stays on the page with a
@@ -1000,13 +823,21 @@ class ToolsWorkspace(QWidget):
             # sooner); it then opens by itself. Before, Tools showed the busy tool silently.
             self._set_pending(
                 _PendingTool(
-                    key, adapter, dict(filters) if filters else None, origin, audit_on_open
+                    key,
+                    adapter,
+                    dict(filters) if filters else None,
+                    origin,
+                    audit_on_open,
+                    self._opening_from_list,
                 )
             )
+            if self._opening_from_list:
+                self.list_page.refresh_running()
+                return
             self._activate_job_page(self.run_page, self._job_origins.get(self.run_page))
             return
         self._set_pending(None)
-        last = None if audit_on_open or scoped else self._last_audit(key)
+        last = None if audit_on_open or scoped else self._last_audit(audit_key(adapter))
         if self.run_page.adapter is not adapter:
             self.run_page.open_tool(adapter, last_audit=last)
         if filters and not self.run_page.busy:
@@ -1014,6 +845,18 @@ class ToolsWorkspace(QWidget):
         self._activate_job_page(self.run_page, origin)
         if audit_on_open:
             self.run_page.audit()
+
+    def _open_own_page(
+        self, show: Callable[[], object], origin: tuple[str, Callable[[], None]] | None
+    ) -> None:
+        """Open a tool that has a page or a window of its own. The window's openers don't know
+        where the person came from: a page they show here takes ``origin`` for its Back."""
+
+        before, self._opened_from = self._opened_from, origin
+        try:
+            show()
+        finally:
+            self._opened_from = before
 
     def _folder_art_tool(self) -> ToolAdapter:
         """0.9.8: one Folder artwork tool for the page: opened again, it keeps its folders and
@@ -1035,7 +878,52 @@ class ToolsWorkspace(QWidget):
             return
         self.run_page.show_waiting(None if pending is None else pending.adapter.name)
 
+    def _running_tool(self) -> RunningTool | None:
+        """0.9.9: what the list says while a tool runs on the shared page."""
+
+        page = self._run_page
+        if page is None or not page.busy or page.adapter is None:
+            return None
+        kind: Literal["check", "write", "other"] = "other"
+        if page.writing:
+            kind = "write"
+        elif page.audit_run.running:
+            kind = "check"
+        waiting = self._pending
+        return RunningTool(
+            tool_name(page.adapter.key, page.adapter.name),
+            kind,
+            page.job.line(),
+            "" if waiting is None else tool_name(waiting.key, waiting.adapter.name),
+        )
+
+    def _show_running(self) -> None:
+        if self._run_page is not None:
+            self._activate_job_page(self._run_page, self._job_origins.get(self._run_page))
+
+    def _note_before_write(self, page: ToolRunPage) -> None:
+        """0.9.9: whether the saved result still held when a write or an Undo began. Then the
+        files changed by BeatNeat itself, and the page's new count is the result as of now."""
+
+        self._held_before_write = ""
+        if page.adapter is None:
+            return
+        key = audit_key(page.adapter)
+        try:
+            with self._session_factory() as session:
+                last = ToolAuditRepository(session).load_all().get(key)
+                changed_at = CheckupRepository(session).file_clock().changed_at
+        except Exception:
+            return
+        if last is not None and last.whole and not last.older_than(changed_at):
+            self._held_before_write = key
+
     def _on_run_busy_changed(self, busy: bool) -> None:
+        page = self._run_page
+        if busy and page is not None and page._runner.phase in {"apply", "undo"}:
+            self._note_before_write(page)
+        if self.pages.currentIndex() == 0:
+            self.list_page.refresh_running()
         if not busy and self._pending is not None:
             # The runner reports idle before it delivers the step's result: open the tool
             # after that (an Apply's result starts its audit again, which keeps it waiting).
@@ -1043,12 +931,15 @@ class ToolsWorkspace(QWidget):
 
     def _open_pending(self) -> None:
         pending = self._pending
-        if pending is None or self._closed or self._run_page is None or self._run_page.busy:
+        if pending is None or self._closed or self._run_page is None:
             return
-        if self.pages.currentWidget() is not self._run_page:
+        if self._run_page.busy or self._run_page.confirming:
+            return
+        shown = self.pages.currentWidget()
+        if shown is not self._run_page and not (pending.from_list and shown is self.list_page):
             self._set_pending(None)
             return
-        self.open_tool(
+        self._open(
             pending.key,
             adapter=pending.adapter,
             filters=pending.filters,
@@ -1089,7 +980,10 @@ class ToolsWorkspace(QWidget):
     def refresh_states(self) -> None:
         if self._closed:
             return
+        self._approvals_wanted = True
         self.update_plex_visibility()
+        self.list_page.refresh_write_access()
+        self._checkup.refresh_write_access()
         if not self._defer_reads() and self._desktop_deep_settings() is None:
             self._apply_states(*_read_hub_state(self._session_factory))
             return
@@ -1114,6 +1008,8 @@ class ToolsWorkspace(QWidget):
     def _on_states_failed(self, _phase: str, _message: str) -> None:
         if not self._closed:
             self._checkup.read_failed()
+            self.list_page.states_failed()
+            self._start_approvals_count()
         self._start_states_read()
 
     def _apply_states(
@@ -1122,8 +1018,18 @@ class ToolsWorkspace(QWidget):
         overview: CheckupRunOverview,
         deep_due: datetime | None = None,
         refit: Mapping[str, Any] | None = None,
+        deep: DeepCheckFacts | None = None,
+        recent: tuple[str, ...] = (),
     ) -> None:
         self._checkup_overview = overview
+        if deep is not None:
+            self._checkup.set_deep_facts(deep)
+            if self._checkup_job is not None:
+                self._checkup_job.follow(deep.unfinished)
+        if self._recent is None:
+            self._recent = self._recent_saved = recent
+            for key in reversed(self._early):
+                self._note_recent(key)
         settings = self._desktop_deep_settings()
         self._checkup.set_deep_due(
             deep_due
@@ -1149,18 +1055,63 @@ class ToolsWorkspace(QWidget):
             overview=overview,
         )
         self._checkup.show_refit(refit)
-        # The rows still to be built take their state when they are (0.8.34).
-        for key, row in self._rows.items():
-            state = self._states.get(key)
-            if state is not None:
-                row.set_state(state)
-        # The Plex group's note carries the sync state (the wireframe's "in sync, 2 h ago").
-        note = self._group_notes.get("plex")
-        if note is not None:
-            note.setText(self._group_note_text("plex"))
+        self.list_page.show_states(self._states, self._recent)
+        self._start_approvals_count()
+
+    def _start_approvals_count(self, busy: bool = False) -> None:
+        """Count them each time the states are read, after them (also when that failed): a
+        failed Apply loses approvals at any time, and a library with many undone writes needs a
+        moment for the count."""
+
+        if busy or self._closed or not self._approvals_wanted:
+            return
+        factory = self._session_factory
+        if not self._defer_reads():
+            self._approvals_wanted = False
+            self.list_page.show_approvals(_waiting_approvals(factory))
+        elif self._approvals_runner.start(
+            "approvals", lambda _progress: _waiting_approvals(factory)
+        ):
+            self._approvals_wanted = False
+
+    def _on_approvals(self, _phase: str, waiting: object) -> None:
+        if not self._closed and (waiting is None or isinstance(waiting, int)):
+            self.list_page.show_approvals(waiting)
 
     def state(self, key: str) -> ToolState | None:
         return self._states.get(key)
+
+    def _note_recent(self, key: str) -> None:
+        """0.9.9: ``key`` is the tool used last. A window that does not write remembers it
+        until it closes."""
+
+        if key not in TOOLS_BY_KEY or self._closed:
+            return
+        if self._recent is None:
+            self._early = kept_recent_tools((key, *self._early))
+            return
+        self._recent = kept_recent_tools((key, *self._recent))
+        self.list_page.set_recent(self._recent)
+        self._save_recent()
+
+    def _save_recent(self, busy: bool = False) -> None:
+        recent = self._recent
+        if (
+            busy
+            or self._closed
+            or recent is None
+            or recent == self._recent_saved
+            or not self._audit_writes_allowed()
+        ):
+            return
+        factory = self._session_factory
+        if not self._defer_reads():
+            self._recent_saved = recent
+            _save_recent_tools(factory, recent)
+        elif self._recent_runner.start(
+            "recent", lambda _progress: _save_recent_tools(factory, recent)
+        ):
+            self._recent_saved = recent
 
     def _last_audit(self, key: str) -> tuple[datetime, str] | None:
         try:
@@ -1170,18 +1121,44 @@ class ToolsWorkspace(QWidget):
             return None
         return None if record is None else (record.at, record.summary)
 
-    def _remember_audit(self, key: str, found: int, summary: str) -> None:
+    def _recount_audit(self, key: str, found: int, summary: str) -> None:
+        """0.9.9: a write changed what the last check found. Its time stays: only the rows of
+        that write were read again."""
+
+        self._remember_audit(key, found, summary, checked=False)
+
+    def _remember_audit(self, key: str, found: int, summary: str, *, checked: bool = True) -> None:
         # The server check-up saves its own results. Standalone reads in a read-only
         # window keep their findings on the page without a local database write.
         if not self._audit_writes_allowed():
+            return
+        # 0.9.9: a folder, one artist, chosen tracks or a run that ended at its limit never stand
+        # for the tool. The last check of everything stays.
+        if not self.run_page.checked_whole:
             return
         try:
             with self._session_factory.begin() as session:
                 # Tools and deep check-ups share a document. Lock before reading its other keys.
                 session.connection().exec_driver_sql("BEGIN IMMEDIATE")
-                ToolAuditRepository(session).save(
-                    key, ToolAuditRecord(datetime.now(UTC), max(0, found), summary)
+                audits = ToolAuditRepository(session)
+                last = None if checked else audits.load_all().get(key)
+                if last is None and not checked:
+                    return  # no check of this tool was saved
+                now = datetime.now(UTC)
+                left = self.run_page.left_open
+                record = ToolAuditRecord(
+                    now if last is None else last.at,
+                    max(0, found),
+                    summary,
+                    unread=left.unread,
+                    unsolved=left.unsolved,
+                    holds=None
+                    if last is None
+                    else now
+                    if self._held_before_write == key
+                    else last.holds,
                 )
+                audits.save(key, record)
         except Exception:
             return
         self.refresh_states()
@@ -1193,9 +1170,12 @@ class ToolsWorkspace(QWidget):
     def shutdown(self) -> None:
         self._closed = True
         self._pending = None
-        self._group_timer.stop()
+        self.list_page.close_page()
         self._states_wanted = False
         self._states_runner.discard()
+        self._recent_runner.discard()
+        self._approvals_runner.discard()
+        self._checkup.shutdown()
         if self._run_page is not None:
             self._run_page.shutdown()
         if self._conversion_page is not None:
@@ -1212,6 +1192,18 @@ class ToolsWorkspace(QWidget):
             self._genres_page.shutdown()
 
 
+def _tool_place(adapter: ToolAdapter) -> str:
+    """The tool on the five-step page, and which of its tasks shows when it has some."""
+
+    tool, task = resolve_tool(adapter.key)[0], getattr(adapter, "place", None)
+    return f"{tool}/{task()[0]}" if callable(task) else tool
+
+
+def _tool_title(adapter: ToolAdapter) -> str:
+    task = getattr(adapter, "place", None)
+    return str(task()[1]) if callable(task) else adapter.name
+
+
 def _page_title(page: QWidget) -> str:
     """A tool page's title (its heading, else its accessible name)."""
 
@@ -1222,7 +1214,14 @@ def _page_title(page: QWidget) -> str:
 
 def _read_hub_state(
     factory: SessionFactory, deep_settings: UserSettings | None = None
-) -> tuple[dict[str, ToolState], CheckupRunOverview, datetime | None, dict[str, Any] | None]:
+) -> tuple[
+    dict[str, ToolState],
+    CheckupRunOverview,
+    datetime | None,
+    dict[str, Any] | None,
+    DeepCheckFacts | None,
+    tuple[str, ...],
+]:
     states = read_tool_states(factory)
     cover = states.get("cover_facts")
     overview = read_checkup_run_overview(
@@ -1234,7 +1233,42 @@ def _read_hub_state(
         from beatneat.automation.checkup_operations import desktop_deep_checkup_due
 
         due = desktop_deep_checkup_due(database.parent, deep_settings)
-    return states, overview, due, _read_refit(factory)
+    return (
+        states,
+        overview,
+        due,
+        _read_refit(factory),
+        read_deep_check_facts(factory),
+        _read_recent_tools(factory),
+    )
+
+
+def _waiting_approvals(factory: SessionFactory) -> int | None:
+    """How many approvals of a failed Apply wait to be given back, from the database alone (the
+    count of the window's notice); None when they can't be counted."""
+
+    from beatneat.automation.rolled_back_approval_operations import RolledBackApprovalOperations
+
+    try:
+        return int(RolledBackApprovalOperations(factory).notice()["count"])
+    except Exception:
+        return None
+
+
+def _read_recent_tools(factory: SessionFactory) -> tuple[str, ...]:
+    with factory() as session:
+        return RecentToolsRepository(session).load()
+
+
+def _save_recent_tools(factory: SessionFactory, keys: tuple[str, ...]) -> None:
+    """Remember the tools used last. It is a convenience: when it can't be saved, nothing else
+    stops."""
+
+    try:
+        with factory.begin() as session:
+            RecentToolsRepository(session).save(keys)
+    except Exception:
+        return
 
 
 def _read_refit(factory: SessionFactory) -> dict[str, Any] | None:
@@ -1249,4 +1283,4 @@ def _read_refit(factory: SessionFactory) -> dict[str, Any] | None:
         return None
 
 
-__all__ = ["ToolListRow", "ToolsCallbacks", "ToolsWorkspace", "tool_badge"]
+__all__ = ["ToolsCallbacks", "ToolsWorkspace"]

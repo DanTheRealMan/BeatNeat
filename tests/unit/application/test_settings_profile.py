@@ -1028,6 +1028,7 @@ def _as_exported_before_v83(document: dict[str, object], version: int) -> None:
         | settings_profile.V0950_PROFILE_FIELDS
         | settings_profile.V0960_PROFILE_FIELDS
         | settings_profile.V0980_PROFILE_FIELDS
+        | settings_profile.V0990_PROFILE_FIELDS
     ):
         settings.pop(field, None)
     if version >= 52:
@@ -1608,7 +1609,7 @@ def test_v16_profile_carries_conversion_settings_but_never_the_ffmpeg_path(
         target,
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v116"
     # Written as the v16 profile 0.7.42-0.7.44 exported.
     _as_exported_before_v0753(document)
     document["schema"] = "mp3-cleaner-settings-profile-v16"
@@ -1651,7 +1652,7 @@ def test_v18_profile_carries_the_artist_name_canonical_source_and_older_ones_kee
         target,
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v116"
     assert document["settings"]["artist_name_canonical_source"] == "musicbrainz"
 
     imported = SettingsProfileService().preview_import(target, UserSettings())
@@ -1695,7 +1696,7 @@ def test_v17_profile_carries_the_plex_playlist_carry_setting(tmp_path: Path) -> 
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(plex_playlist_carry=False), target)
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v116"
     assert document["settings"]["plex_playlist_carry"] is False
 
     preview = SettingsProfileService().preview_import(target, UserSettings())
@@ -1738,7 +1739,7 @@ def test_v19_profile_predates_the_v0755_settings_and_keeps_their_current_values(
         target,
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     for field in _V0755_PORTABLE:
         assert document["settings"][field] is False
     imported = SettingsProfileService().preview_import(target, UserSettings())
@@ -1845,7 +1846,7 @@ def test_v20_profile_predates_the_v0756_settings_and_keeps_their_current_values(
         UserSettings(credits_restore_genres=False, credits_restore_id3v1_comment=False), target
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     for field in _V0756_PORTABLE:
         assert document["settings"][field] is False
     imported = SettingsProfileService().preview_import(target, UserSettings())
@@ -1949,7 +1950,7 @@ def test_v21_profile_predates_the_v0757_setting_and_keeps_its_current_value(
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(comment_frames_restore_trailer=False), target)
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert document["settings"]["comment_frames_restore_trailer"] is False
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert imported.settings.comment_frames_restore_trailer is False
@@ -2051,7 +2052,7 @@ def test_v22_profile_predates_the_v0758_plex_read_retry_and_keeps_its_current_va
         UserSettings(plex_read_retry_attempts=2, plex_read_retry_seconds=30), target
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert document["settings"]["plex_read_retry_attempts"] == 2
     assert document["settings"]["plex_read_retry_seconds"] == 30
     imported = SettingsProfileService().preview_import(target, UserSettings())
@@ -2163,7 +2164,7 @@ def test_v23_profile_predates_the_v0759_settings_and_keeps_their_current_values(
         target,
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert document["settings"]["artist_unify_plex_sync_all_fields"] is False
     assert document["settings"]["plex_scan_progress_wait_seconds"] == 0
     assert document["settings"]["plex_scan_wait_max_seconds"] == 600
@@ -2279,7 +2280,7 @@ def test_v24_profile_predates_the_v0760_settings_and_keeps_their_current_values(
         target,
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert document["settings"]["filename_max_characters"] == 120
     assert document["settings"]["filename_max_utf8_bytes"] == 200
     assert document["settings"]["path_length_limit"] == "windows_max_path"
@@ -2397,7 +2398,7 @@ def test_v25_profile_predates_the_v0761_settings_and_the_location_priority_stays
         target,
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert "duplicate_copies_location_priority" not in document["settings"]
     assert "duplicate_copies_location_priority" in document["preserved_on_import"]
     assert "Best" not in target.read_text(encoding="utf-8")
@@ -2546,7 +2547,7 @@ def test_v26_profile_predates_the_v0762_plex_artist_repair_settings(tmp_path: Pa
         target,
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert document["settings"]["plex_artist_repair_joint_credits"] == "refile"
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert imported.settings.plex_artist_repair_lock_titles is False
@@ -2654,7 +2655,7 @@ def test_v27_profile_predates_the_v0763_settings(tmp_path: Path) -> None:
         target,
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert document["settings"]["plex_artist_merge_require_canonical_tags"] is False
     assert document["settings"]["duplicate_copies_prefer_fitting_folders"] is False
     imported = SettingsProfileService().preview_import(target, UserSettings())
@@ -2759,7 +2760,7 @@ def test_v28_profile_predates_the_v0765_settings(tmp_path: Path) -> None:
         target,
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert document["settings"]["artwork_include_linked_discogs"] is True
     assert document["settings"]["plex_artist_merge_agent_match_canonical"] is False
     assert document["settings"]["full_auto_reviewed_cover_on_held_tracks"] is False
@@ -2866,7 +2867,7 @@ def test_v29_profile_predates_the_v0766_settings(tmp_path: Path) -> None:
         target,
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert document["settings"]["duplicate_copies_keep_whole_albums"] is False
     assert document["settings"]["duplicate_copies_whole_album_min_tracks"] == 6
     assert document["settings"]["duplicate_copies_rank_sync_backups_last"] is False
@@ -2978,7 +2979,7 @@ def test_v30_profile_predates_the_v0768_settings(tmp_path: Path) -> None:
         target,
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert document["settings"]["plex_artist_merge_multi_match_spelling"] == "most_tracks"
     assert document["settings"]["duplicate_copies_carry_skip_compilations"] is False
     imported = SettingsProfileService().preview_import(target, UserSettings())
@@ -3091,7 +3092,7 @@ def test_v31_profile_predates_the_v0769_settings(tmp_path: Path) -> None:
         target,
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert document["settings"]["plex_scan_parent_max_subfolders"] == 80
     assert document["settings"]["musicbrainz_fixed_id_cache_days"] == 365
     imported = SettingsProfileService().preview_import(target, UserSettings())
@@ -3194,7 +3195,7 @@ def test_v32_profile_predates_the_v0769b_settings(tmp_path: Path, schema: str) -
         target,
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     for field in _V0769B_PORTABLE:
         assert document["settings"][field] is False
     imported = SettingsProfileService().preview_import(target, UserSettings())
@@ -3295,7 +3296,7 @@ def test_v33_profile_predates_the_v0770a_settings(tmp_path: Path, schema: str) -
         target,
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     for field in _V0770A_PORTABLE:
         assert document["settings"][field] is False
     imported = SettingsProfileService().preview_import(target, UserSettings())
@@ -3396,7 +3397,7 @@ def test_v34_profile_predates_the_v0770b_settings(tmp_path: Path, schema: str) -
         target,
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     for field in _V0770B_PORTABLE:
         assert document["settings"][field] is False
     imported = SettingsProfileService().preview_import(target, UserSettings())
@@ -3506,7 +3507,7 @@ def test_v35_profile_predates_the_v0771a_settings(tmp_path: Path, schema: str) -
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0771A_PORTABLE} == chosen
     assert RETIRED_STALE_HOLDS_FIELD not in document["settings"]
     imported = SettingsProfileService().preview_import(target, UserSettings())
@@ -3618,7 +3619,7 @@ def test_v40_profile_predates_the_research_lane_and_run_retention(tmp_path: Path
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0778A_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -3717,7 +3718,7 @@ def test_v39_profile_predates_the_release_rules(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0777_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -3818,7 +3819,7 @@ def test_the_take_over_times_stay_on_this_computer(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(theme="light", **local), target)
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert not set(local).intersection(document["settings"])
     assert set(local) <= set(document["preserved_on_import"])
 
@@ -3923,7 +3924,7 @@ def test_v59_profile_predates_the_v0796a_settings(tmp_path: Path) -> None:
     target = tmp_path / "profile.json"
     SettingsProfileService().export(UserSettings(**chosen), target)
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0796A_PORTABLE} == chosen
 
     document["schema"] = "mp3-cleaner-settings-profile-v59"
@@ -4016,7 +4017,7 @@ def test_v38_profile_predates_the_album_choice_settings(tmp_path: Path, schema: 
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0773_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -4130,7 +4131,7 @@ def test_v36_profile_predates_the_v0772a_settings(tmp_path: Path, schema: str) -
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0772A_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -4415,7 +4416,7 @@ def test_v37_profile_predates_the_v0772b_setting(tmp_path: Path, schema: str) ->
         target,
     )
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert document["settings"]["full_auto_store_graphic_album_change"] == "report"
     assert document["settings"]["full_auto_store_graphic_cover"] == "hold_cover"
     imported = SettingsProfileService().preview_import(target, UserSettings())
@@ -4595,7 +4596,7 @@ def test_v41_profile_predates_the_accuracy_engine(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0779A_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -4701,7 +4702,7 @@ def test_v43_profile_predates_the_accuracy_evidence(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0779B_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -4780,7 +4781,7 @@ def test_v44_profile_predates_the_tranche_settings(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0782A_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -4883,7 +4884,7 @@ def test_v45_profile_predates_the_plex_check_and_planned_batches(tmp_path: Path)
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0782B_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -4990,7 +4991,7 @@ def test_v46_profile_predates_the_reviewed_cover_minimum_and_the_rereview_holds(
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0783_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -5084,7 +5085,7 @@ def test_v47_profile_predates_the_curation_rules(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0784_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -5177,7 +5178,7 @@ def test_v48_profile_predates_the_v0785_settings(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0785_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -5263,7 +5264,7 @@ def test_v49_profile_predates_the_representative_covers(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0786_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -5353,7 +5354,7 @@ def test_v50_profile_predates_the_v0787_settings(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0787_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -5441,7 +5442,7 @@ def test_v51_profile_predates_the_v0788a_settings(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0788A_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -5551,7 +5552,7 @@ def test_v51_profile_predates_the_v0788b_settings(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     portable = {
         key: value for key, value in chosen.items() if key != "duplicate_copies_analysis_workers"
     }
@@ -5646,7 +5647,7 @@ def test_v52_profile_predates_the_v0789_settings(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0789_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -5727,7 +5728,7 @@ def test_v53_profile_predates_the_v0790b_settings(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0790B_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -5857,7 +5858,7 @@ def test_v53_profile_predates_the_v0790a_settings(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0790A_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -5971,7 +5972,7 @@ def test_v54_profile_predates_the_v0791_settings(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0791_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -6077,7 +6078,7 @@ def test_v55_profile_predates_the_v0792_settings(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0792_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -6157,7 +6158,7 @@ def test_v56_profile_predates_the_v0793_settings(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0793_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -6236,7 +6237,7 @@ def test_v57_profile_predates_the_v0794_part_a_settings(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0794A_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -6355,7 +6356,7 @@ def test_v57_profile_predates_the_v0794b_settings(tmp_path: Path) -> None:
     target = tmp_path / "portable-settings.json"
     SettingsProfileService().export(UserSettings(**chosen), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0794B_PORTABLE} == chosen
     imported = SettingsProfileService().preview_import(target, UserSettings())
     assert {field: getattr(imported.settings, field) for field in chosen} == chosen
@@ -6495,7 +6496,7 @@ def test_v58_profile_predates_the_v0795_settings(tmp_path: Path) -> None:
     target = tmp_path / "profile.json"
     SettingsProfileService().export(UserSettings(**chosen, sqlite_library="python"), target)
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0795_PORTABLE} == chosen
     assert "sqlite_library" not in document["settings"]
     assert "sqlite_library" in document["preserved_on_import"]
@@ -6585,7 +6586,7 @@ def test_v59_profile_predates_the_v0796c_settings(tmp_path: Path) -> None:
     target = tmp_path / "profile.json"
     SettingsProfileService().export(UserSettings(**chosen), target)
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0796C_PORTABLE} == chosen
 
     document["schema"] = "mp3-cleaner-settings-profile-v59"
@@ -6667,7 +6668,7 @@ def test_v59_profile_predates_the_v0796b_settings(tmp_path: Path) -> None:
     target = tmp_path / "profile.json"
     SettingsProfileService().export(UserSettings(**chosen), target)
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0796B_PORTABLE} == chosen
     # The speech settings are machine-local: never in the portable settings.
     assert not set(_V0796B_MACHINE_LOCAL) & set(document["settings"])
@@ -6721,7 +6722,7 @@ def test_one_v60_profile_schema_holds_every_v0796_setting(tmp_path: Path) -> Non
     """The 0.7.96 merge: parts A, B and C each bumped the profile schema to v60; the release has
     one v60 holding the three parts' settings, and v59 profiles predate all of them."""
 
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert settings_profile._V60_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v60"
     assert settings_profile._V59_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v59"
     parts = (V0796A_PROFILE_FIELDS, V0796B_PROFILE_FIELDS, V0796C_PROFILE_FIELDS)
@@ -6846,7 +6847,7 @@ def test_v60_profile_predates_the_v0797a_settings(tmp_path: Path) -> None:
     """0.7.97 part A: profiles v61 carry the write path's settings; a v60 profile (0.7.96) keeps
     the current values and may not name them."""
 
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert set(_V0797A_PORTABLE) == set(settings_profile.V0797A_PROFILE_FIELDS)
     # One v61 for both parts: a v60 profile's fields lack part B's settings too.
     assert set(settings_profile._V60_PORTABLE_FIELDS) == set(
@@ -6956,7 +6957,7 @@ def test_v60_profile_predates_the_v0797b_settings(tmp_path: Path) -> None:
     target = tmp_path / "profile.json"
     SettingsProfileService().export(UserSettings(**chosen, **local), target)
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0797B_PORTABLE} == chosen
     assert not set(local) & set(document["settings"])
     assert set(local) <= set(document["preserved_on_import"])
@@ -7026,7 +7027,7 @@ def test_one_v61_profile_schema_holds_every_v0797_setting(tmp_path: Path) -> Non
     v61 holding both parts' settings, v60 profiles predate all of them, and the speech add-on's
     settings stay machine-local."""
 
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert settings_profile._V60_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v60"
     parts = (settings_profile.V0797A_PROFILE_FIELDS, settings_profile.V0797B_PROFILE_FIELDS)
     # Disjoint sets, each its part's test tuple (15 + 8).
@@ -7128,7 +7129,7 @@ def test_v61_profile_predates_the_v0798a_settings(tmp_path: Path) -> None:
     """0.7.98 part A: profiles v62 carry the duplicate user-data carry's settings; a v61 profile
     (0.7.97) keeps the current values and may not name them."""
 
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert settings_profile._V61_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v61"
     assert set(_V0798A_PORTABLE) == set(settings_profile.V0798A_PROFILE_FIELDS)
     # One v62 for both parts of 0.7.98: a v61 profile names neither part's settings.
@@ -7162,7 +7163,7 @@ def test_v61_profile_predates_the_v0798a_settings(tmp_path: Path) -> None:
     target = tmp_path / "profile.json"
     SettingsProfileService().export(UserSettings(**chosen), target)
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v116"
     assert {field: document["settings"][field] for field in _V0798A_PORTABLE} == chosen
 
     # A v61 profile (0.7.97) has neither part's 0.7.98 settings.
@@ -7248,7 +7249,7 @@ def test_v61_profile_predates_the_v0798b_settings(tmp_path: Path) -> None:
         "plex_health_check_minutes": 0,
     }
     local = {"plex_database_folder": "P:/Plex Media Server/Plug-in Support/Databases"}
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert set(chosen) == set(_V0798B_PORTABLE) == set(settings_profile.V0798B_PROFILE_FIELDS)
     assert set(local) == set(_V0798B_MACHINE_LOCAL) == settings_profile.V0798B_MACHINE_LOCAL_FIELDS
     # One v62 for both parts of 0.7.98: a v61 profile names neither part's settings.
@@ -7337,7 +7338,7 @@ def test_one_v62_profile_schema_holds_every_v0798_setting(tmp_path: Path) -> Non
     v62 holding both parts' settings, v61 profiles predate all of them, and Plex's database
     folder stays machine-local."""
 
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert settings_profile._V61_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v61"
     parts = (settings_profile.V0798A_PROFILE_FIELDS, settings_profile.V0798B_PROFILE_FIELDS)
     # Disjoint sets, each its part's test tuple (6 + 15).
@@ -7451,7 +7452,7 @@ def test_v62_profile_predates_the_v0799_settings(tmp_path: Path) -> None:
         "duplicate_user_data_live_lookup": "paths",
         "duplicate_user_data_read_workers": 2,
     }
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert settings_profile._V62_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v62"
     assert set(chosen) == set(_V0799_PORTABLE) == set(settings_profile.V0799_PROFILE_FIELDS)
     assert len(_V0799_PORTABLE) == len(set(_V0799_PORTABLE)) == 13
@@ -7558,7 +7559,7 @@ def test_v63_profile_predates_the_v0800_settings(tmp_path: Path) -> None:
         "duplicates_report_stale_percent": 80,
         "plex_agent_match_split_offer": "off",
     }
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert settings_profile._V63_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v63"
     assert set(chosen) == set(_V0800_PORTABLE) == set(settings_profile.V0800_PROFILE_FIELDS)
     assert len(_V0800_PORTABLE) == len(set(_V0800_PORTABLE)) == 7
@@ -7670,7 +7671,7 @@ def test_v64_profile_predates_the_v0801_settings(tmp_path: Path) -> None:
         "joint_credit_non_act_tails": "split",
         "joint_credit_single_artist_check": "off",
     }
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert settings_profile._V64_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v64"
     assert set(chosen) == set(_V0801_PORTABLE) == set(settings_profile.V0801_PROFILE_FIELDS)
     assert len(_V0801_PORTABLE) == len(set(_V0801_PORTABLE)) == 13
@@ -7845,7 +7846,7 @@ def test_v65_profile_predates_the_v0804b_settings(tmp_path: Path) -> None:
     it."""
 
     chosen: dict[str, Any] = {"windows_notifications": "off"}
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert settings_profile._V65_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v65"
     assert set(chosen) == set(_V0804B_PORTABLE) == set(settings_profile.V0804B_PROFILE_FIELDS)
     assert set(settings_profile._V65_PORTABLE_FIELDS) == set(
@@ -7928,7 +7929,7 @@ def test_v65_profile_predates_the_v0804c_setting(tmp_path: Path) -> None:
     and may not name it."""
 
     chosen: dict[str, Any] = {"library_statistics_retention": "keep_all"}
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert settings_profile._V65_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v65"
     assert set(chosen) == set(_V0804C_PORTABLE) == set(settings_profile.V0804C_PROFILE_FIELDS)
     assert set(settings_profile._V65_PORTABLE_FIELDS) == set(
@@ -8031,7 +8032,7 @@ def test_v68_profile_predates_the_settings_workspace_settings(tmp_path: Path) ->
     advanced; a v68 profile (0.8.7 to 0.8.10, with the Assistant's settings) lacks them, keeps
     the current values on import and may not name them; v67 and v66 profiles still import."""
 
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert settings_profile._V69_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v69"
     assert settings_profile._V68_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v68"
     assert settings_profile._V67_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v67"
@@ -8149,7 +8150,7 @@ def test_v69_profile_predates_the_cover_facts_settings(tmp_path: Path) -> None:
     and whether a scan records cover facts; a v69 profile (0.8.11, 0.8.12) lacks them, keeps
     the current values on import and may not name them; v68 profiles still import."""
 
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert settings_profile._V69_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v69"
     assert set(_V08XAF_PORTABLE) == set(settings_profile.V08XAF_PROFILE_FIELDS)
     assert set(settings_profile._V69_PORTABLE_FIELDS) == set(
@@ -8242,7 +8243,7 @@ def test_v78_profile_predates_the_review_hover_setting(tmp_path: Path) -> None:
     row shows; a v78 profile (0.8.29) lacks it, keeps the current value on import and may not
     name it."""
 
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert settings_profile._V78_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v78"
     assert set(_V08XH_PORTABLE) == set(settings_profile.V08XH_PROFILE_FIELDS)
     assert set(settings_profile._V78_PORTABLE_FIELDS) == set(
@@ -8292,7 +8293,7 @@ def test_v79_profile_predates_the_database_compression_setting(tmp_path: Path) -
     its large documents; a v79 profile (0.8.30) lacks it, keeps the current value on import and
     may not name it."""
 
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert settings_profile._V79_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v79"
     assert set(_V08XZ_PORTABLE) == set(settings_profile.V08XZ_PROFILE_FIELDS)
     assert set(settings_profile._V79_PORTABLE_FIELDS) == set(
@@ -8341,7 +8342,7 @@ def test_v80_profile_predates_the_hard_track_settings(tmp_path: Path) -> None:
     settings; a v80 profile lacks them, keeps the current values on import and may not name
     them."""
 
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert settings_profile._V80_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v80"
     assert set(_V08XAC_PORTABLE) == set(settings_profile.V08XAC_PROFILE_FIELDS)
     # One v81 for parts AC, LM and DQ: a v80 profile names none of their settings.
@@ -8388,7 +8389,7 @@ def test_v80_profile_predates_the_duplicate_ranking_settings(tmp_path: Path) -> 
     approved; a v80 profile (0.8.31 to 0.8.35) lacks them, keeps the current values on import
     and may not name them."""
 
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert settings_profile._V80_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v80"
     assert set(_V0836DQ_PORTABLE) == set(settings_profile.V0836DQ_PROFILE_FIELDS)
     # One v81 for parts AC, LM and DQ: a v80 profile names none of their settings.
@@ -8446,7 +8447,7 @@ def test_v81_profile_predates_the_review_reread_setting(tmp_path: Path) -> None:
     again after changes; a v81 profile (0.8.36) lacks it, keeps the current value on import and
     may not name it."""
 
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert settings_profile._V81_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v81"
     assert set(_V0837LE_PORTABLE) == set(settings_profile.V0837LE_PROFILE_FIELDS)
     assert set(settings_profile._V81_PORTABLE_FIELDS) == set(
@@ -8539,7 +8540,7 @@ def test_v82_and_v83_imports_preserve_both_tracks_machine_settings(tmp_path: Pat
         "duplicate_copies_analysis_workers"
     }
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v116"
     assert both_tracks_local <= set(document["preserved_on_import"])
     assert both_tracks_local.isdisjoint(document["settings"])
     combined = service.preview_import(target, current)
@@ -8577,7 +8578,7 @@ def test_v81_profile_predates_the_limitation_settings(tmp_path: Path) -> None:
     moved files left; a v81 profile (0.8.36) lacks them, keeps the current values on import and
     may not name them."""
 
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert settings_profile._V81_PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v81"
     assert set(_V0837LA_PORTABLE) == set(settings_profile.V0837LA_PROFILE_FIELDS)
     assert set(settings_profile._V81_PORTABLE_FIELDS) == set(
@@ -8655,6 +8656,7 @@ def test_artist_image_permission_is_local_and_v98_imports() -> None:
         | settings_profile.V0950_PROFILE_FIELDS
         | settings_profile.V0960_PROFILE_FIELDS
         | settings_profile.V0980_PROFILE_FIELDS
+        | settings_profile.V0990_PROFILE_FIELDS
     ):
         document["settings"].pop(accuracy_field)
     document["preserved_on_import"] = sorted(
@@ -8705,6 +8707,7 @@ def test_name_overwrite_travels_with_v102_and_a_v101_profile_keeps_it() -> None:
         | settings_profile.V0950_PROFILE_FIELDS
         | settings_profile.V0960_PROFILE_FIELDS
         | settings_profile.V0980_PROFILE_FIELDS
+        | settings_profile.V0990_PROFILE_FIELDS
     ):
         document["settings"].pop(name)
     current = UserSettings(tag_names_allow_overwrite=True)
@@ -8742,7 +8745,7 @@ def test_v101_keeps_mood_queue_choice_when_importing_a_v100_profile() -> None:
     key = "mood_review_low_confidence"
     current = UserSettings(mood_review_low_confidence=True)
     document = service.portable_document(UserSettings())
-    assert document["schema"] == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v116"
     assert key not in document["settings"]
     assert key in document["preserved_on_import"]
 
@@ -8764,6 +8767,7 @@ def test_v101_keeps_mood_queue_choice_when_importing_a_v100_profile() -> None:
         | settings_profile.V0950_PROFILE_FIELDS
         | settings_profile.V0960_PROFILE_FIELDS
         | settings_profile.V0980_PROFILE_FIELDS
+        | settings_profile.V0990_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     preview = service.preview_document(document, current)
@@ -8810,6 +8814,7 @@ def test_v101_ports_mood_range_policy_and_v100_keeps_receiving_value() -> None:
         | settings_profile.V0950_PROFILE_FIELDS
         | settings_profile.V0960_PROFILE_FIELDS
         | settings_profile.V0980_PROFILE_FIELDS
+        | settings_profile.V0990_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["preserved_on_import"].remove("mood_review_low_confidence")
@@ -8859,6 +8864,7 @@ def test_v0859_older_profiles_keep_the_backup_copies_choice_on_import() -> None:
         | settings_profile.V0950_PROFILE_FIELDS
         | settings_profile.V0960_PROFILE_FIELDS
         | settings_profile.V0980_PROFILE_FIELDS
+        | settings_profile.V0990_PROFILE_FIELDS
     ):
         v101["settings"].pop(name)
     v100 = service.portable_document(UserSettings())
@@ -8879,6 +8885,7 @@ def test_v0859_older_profiles_keep_the_backup_copies_choice_on_import() -> None:
         | settings_profile.V0950_PROFILE_FIELDS
         | settings_profile.V0960_PROFILE_FIELDS
         | settings_profile.V0980_PROFILE_FIELDS
+        | settings_profile.V0990_PROFILE_FIELDS
     ):
         v100["settings"].pop(name)
     for document in (v101, v100):
@@ -8927,6 +8934,7 @@ def test_a_profile_without_the_thresholds_keeps_the_receiving_settings(schema: s
         | settings_profile.V0950_PROFILE_FIELDS
         | settings_profile.V0960_PROFILE_FIELDS
         | settings_profile.V0980_PROFILE_FIELDS
+        | settings_profile.V0990_PROFILE_FIELDS
     ):
         legacy["settings"].pop(field)
     if schema == "v100":
@@ -8988,6 +8996,7 @@ def test_v102_exports_custom_tag_names_and_v101_does_not_reset_them(tmp_path: Pa
         | settings_profile.V0950_PROFILE_FIELDS
         | settings_profile.V0960_PROFILE_FIELDS
         | settings_profile.V0980_PROFILE_FIELDS
+        | settings_profile.V0990_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     destination.write_text(json.dumps(document), encoding="utf-8")
@@ -9037,6 +9046,7 @@ def test_v103_carries_the_library_window_and_keeps_its_view_local() -> None:
         | settings_profile.V0950_PROFILE_FIELDS
         | settings_profile.V0960_PROFILE_FIELDS
         | settings_profile.V0980_PROFILE_FIELDS
+        | settings_profile.V0990_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     older = service.preview_document(document, current).settings

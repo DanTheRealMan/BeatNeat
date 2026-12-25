@@ -173,21 +173,23 @@ or shorter cuts are `keep_separate` with the reason (such as `fingerprint_differ
 `numbered_title`); look-alikes without proof are `unproven` (`fingerprint_limit_reached` when the
 measuring limit left them unmeasured).
 
-**Ranking:** lossless, then the effective bit rate (the detailed quality model: each copy's
-`quality` with `summary`, `status`, `analysed`, codec, mode, encoder, `equivalent_kbps`,
-`transcode`, `drm` and the decoded measurements), then the integrity verdict, then
-`duplicate_copies_location_priority`, then the folder fit (a sync tool's version or backup folder
-last, `sync_backup_folder`), then reviewed tags, the standard name, the shorter path, then A to Z.
-Whole albums stay together under Retain full albums (`duplicate_copies_keep_whole_albums`): each
-copy names its `album_unit` (folder, album, discs, track count, whole) or is a loose copy; a copy in
-a whole album is never removed for a loose copy (a better loose copy is kept too: `kept_paths`); of
-two or more whole copies of one album the best (lossless share, mean bit rate, integrity, location,
-folder fit, reviewed tags, standard names, path) is kept whole, and another is removed whole only
-when every one of its tracks has a proven copy in the kept album, else both are kept
-(`album_overlap_kept`). Under `duplicate_copies_keep_per_format_class` = `per_format_class` (the
-default) the best lossless and the best lossy copy of a song are both kept (each member's
-`format_class` and `successor_path`, the kept copy of its own class), and of whole albums the best
-album of each class; `single_best` keeps one copy.
+**Ranking:** lossless (a file that BeatNeat made from a lossy one counts as that source:
+`made_from`), then the effective bit rate (the detailed quality model: each copy's `quality` with
+`summary`, `status`, `analysed`, codec, mode, encoder, `equivalent_kbps`, `transcode`, `drm` and the
+decoded measurements), then the integrity verdict, then `duplicate_copies_location_priority`, then
+the folder fit (a sync tool's version or backup folder last, `sync_backup_folder`), then reviewed
+tags, the standard name, the shorter path, then A to Z (the detailed model puts the lossless copy
+that reaches higher before the path, `reach`). Whole albums stay together under Retain full albums
+(`duplicate_copies_keep_whole_albums`): each copy names its `album_unit` (folder, album, discs,
+track count, whole) or is a loose copy; a copy in a whole album is never removed for a loose copy (a
+better loose copy is kept too: `kept_paths`); of two or more whole copies of one album the best
+(lossless share, mean bit rate, integrity, location, folder fit, reviewed tags, standard names,
+path) is kept whole, and another is removed whole only when every one of its tracks has a proven
+copy in the kept album, else both are kept (`album_overlap_kept`). Under
+`duplicate_copies_keep_per_format_class` = `per_format_class` (the default) the best lossless and
+the best lossy copy of a song are both kept (each member's `format_class` and `successor_path`, the
+kept copy of its own class), and of whole albums the best album of each class; `single_best` keeps
+one copy.
 
 Under `duplicates_audit_album_scope`, groups whose albums the scope keeps are `kept_by_album_scope`
 (in the default statuses; with `albums`, `album_scope_paths` and an empty `remove_paths`). The

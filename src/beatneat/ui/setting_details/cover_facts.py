@@ -43,7 +43,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         interactions=(
             "Each file is read in a worker process (at most Worker processes, Worker "
-            "processes), so the window and the automation server keep answering while the "
+            "processes), so the window and the background server keep answering while the "
             "pictures are decoded; 1 reads in the program's own process. While a media write "
             "runs in the same process the job waits between files, whatever the value. With "
             "Cover facts during scans on, a scan records the facts of the files it inspects, "

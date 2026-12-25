@@ -24,11 +24,37 @@ ou clôt l’écriture. Dans le cas contraire, elle reste à l’état **Récup�
   être ouvert, la suppression est en cours. BeatNeat enregistre l’écriture comme terminée et
   ajoute une note. Seul un fichier encore présent qu’il est possible d’ouvrir est considéré
   comme non supprimé.
+- **Conversions et normalisations dont le lecteur n’était plus accessible** (0.9.9). Reconnectez le
+  lecteur et redémarrez BeatNeat. Il termine le traitement du morceau ou remet l’original en place.
+  D’ici là, la ligne dans Activité indique l’original dans le dossier de récupération. Si un autre
+  fichier a pris la place du morceau, il y reste. Déplacez-le pour que l’annulation ou le prochain
+  démarrage puisse continuer. Si le dossier de récupération est introuvable, la ligne l’indique.
+- **Un morceau converti que vous avez modifié depuis** (0.9.9), par exemple ses tags, reste en place
+  quand vous demandez l’annulation. La ligne indique l’original dans le dossier de récupération.
+  - Si vous avez supprimé le morceau converti, l’annulation remet l’original en place.
+  - Si le morceau converti porte maintenant un autre nom, l’annulation ne change rien et indique où
+    il se trouve. La ligne indique aussi la copie de l’original.
+  - S’il porte maintenant un autre nom et que vous l’avez aussi modifié, BeatNeat ne peut pas le
+    distinguer d’un autre morceau. L’annulation remet l’original en place et les deux fichiers restent.
+  - Si la conversion avait conservé l’original et que vous l’avez supprimé depuis, l’annulation ne
+    change rien. Le morceau converti est le dernier qui vous reste. La ligne indique la copie dans
+    le dossier de récupération.
 - **Lots interrompus** (0.8.65). Un lot ne reste en attente que tant qu’au moins un de ses fichiers
   nécessite une récupération. Dès que le cas de chaque fichier est réglé, le prochain démarrage
   ou la commande **Rapprocher l’inventaire** clôt le lot. Sélectionnez le lot avec ses fichiers
   pour tout clore en une fois. Une fois le lot clos, vous voyez le nombre de fichiers écrits,
   de fichiers restaurés et de fichiers dont le traitement n’a pas commencé.
+- **Morceaux déplacés sans mise à jour de leur liste de lecture** (0.9.9). BeatNeat modifie les lignes
+  d’une liste de lecture avec le dernier morceau d’un lot. S’il s’est fermé avant, le prochain
+  démarrage rend aux morceaux leurs anciens noms et la liste de lecture fonctionne à nouveau.
+  - Si un morceau ne peut pas être remis à sa place ou si vous avez modifié les lignes de la liste
+    depuis, rien n’est déplacé. L’entrée reste dans **À traiter** et indique la liste de lecture.
+  - Si Plex ou Navidrome est connecté, l’entrée reste aussi et vous annulez le lot vous-même pendant
+    que ce serveur fonctionne. Les morceaux y gardent alors leurs écoutes, leurs notes et leurs
+    positions dans les listes de lecture.
+  - Choisissez **Annuler toutes les écritures de ce lot…** sur sa ligne dans Activité ou corrigez
+    vous-même la liste de lecture. L’entrée se clôt dès qu’aucune ligne n’indique plus un ancien
+    emplacement.
 - **Annuler toutes les écritures de ce lot** (0.8.65). Si une application par lot s’est arrêtée
   en conservant les fichiers écrits, sa ligne propose **Annuler toutes les écritures de ce lot…**.
   La ligne d’état indique le nombre de fichiers à mesure que BeatNeat les vérifie. Si certains

@@ -108,7 +108,7 @@ def test_read_only_desktop_uses_the_verified_server_for_plex_facts(
     assert reading(controller, "comparison-synthetic", progress, token, "pause-id")["read"] == 3
     assert server.run_operation.call_args.kwargs["resume_id"] == "pause-id"
     window.writer_lease_controller.tool_server_holder = lambda: None
-    with pytest.raises(ValueError, match="verified local automation server"):
+    with pytest.raises(ValueError, match="verified local background server"):
         reading(controller, "comparison-synthetic", progress, token, None)
     window._create_ui_automation_service.assert_not_called()
 

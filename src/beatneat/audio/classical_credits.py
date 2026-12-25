@@ -31,6 +31,7 @@ from mutagen.mp4._atom import AtomError, Atoms
 from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 
+from beatneat.audio.id3_version import is_v24
 from beatneat.domain.classical_credits import (
     ROLES,
     CreditPlan,
@@ -307,7 +308,7 @@ def _in_memory(role: str, tags: Any, kind: str) -> StoredCredit:
             return _unsafe(role)
         if tags.f_unsynch or tags.f_extended:
             return _unsafe(role)
-        version = 4 if tags.size and tags.version[1] == 4 else 3
+        version = 4 if is_v24(tags) else 3
         return _read(role, f"id3v2{version}", tags.items())
     if kind == "mp4" and getattr(tags, "_failed_atoms", None):
         return StoredCredit(role, kind, protected=True)

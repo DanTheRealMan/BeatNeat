@@ -64,6 +64,7 @@ ALLOWED = frozenset(
         "beatneat.ui.review_theme",
         "beatneat.ui.settings_styles",
         "beatneat.ui.shell_styles",
+        "beatneat.ui.tool_page_styles",
     }
 )
 HEAVY_LIBRARIES = (

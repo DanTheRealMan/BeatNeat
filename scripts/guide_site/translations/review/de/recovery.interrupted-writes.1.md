@@ -26,12 +26,41 @@ Andernfalls behält er den Status **Wiederherstellung nötig**.
   Löschvorgang bereits. BeatNeat vermerkt den Schreibvorgang als abgeschlossen und
   fügt einen Hinweis hinzu. Nur eine Datei, die noch vorhanden ist und sich öffnen
   lässt, gilt als nicht entfernt.
+- **Das Laufwerk war beim Konvertieren oder beim Anpassen der Lautstärke nicht mehr da** (0.9.9).
+  Schließen Sie das Laufwerk an und starten Sie BeatNeat neu. BeatNeat schließt den Titel ab oder stellt das
+  Original wieder her. Bis dahin nennt die Zeile unter „Aktivität“ das Original im
+  Wiederherstellungsordner. Liegt am Platz des Titels eine andere Datei, bleibt sie dort.
+  Verschieben Sie sie. Danach geht es beim Rückgängigmachen oder beim nächsten Start weiter. Fehlt
+  der Wiederherstellungsordner, nennt ihn die Zeile.
+- **Ein konvertierter Titel, den Sie seitdem geändert haben** (0.9.9), etwa seine Tags, bleibt beim
+  Rückgängigmachen erhalten. Die Zeile nennt das Original im Wiederherstellungsordner.
+  - Haben Sie den konvertierten Titel gelöscht, kommt beim Rückgängigmachen das Original zurück.
+  - Hat der konvertierte Titel jetzt einen anderen Namen, ändert das Rückgängigmachen nichts, und Sie
+    erfahren, wo er liegt. Die Zeile nennt auch die Kopie des Originals.
+  - Hat er jetzt einen anderen Namen und haben Sie ihn außerdem geändert, kann BeatNeat ihn nicht von
+    einem anderen Titel unterscheiden. Beim Rückgängigmachen kommt das Original zurück, und beide
+    Dateien bleiben.
+  - Blieb das Original bei der Konvertierung erhalten und haben Sie es seitdem gelöscht, ändert das
+    Rückgängigmachen nichts. Der konvertierte Titel ist der letzte, den Sie haben. Die Zeile nennt
+    die Kopie im Wiederherstellungsordner.
 - **Angehaltene Stapel** (0.8.65). Ein Stapel wartet nur, solange noch mindestens eine
   seiner Dateien wiederhergestellt werden muss. Ist der Zustand aller Dateien geklärt,
   schließt BeatNeat den Stapel beim nächsten Start oder mit **Bestand abgleichen** ab.
   Wählen Sie den Stapel zusammen mit seinen Dateien aus, um alle auf einmal abzuschließen.
   Am abgeschlossenen Stapel sehen Sie, wie viele Dateien geschrieben oder wiederhergestellt
   wurden und bei wie vielen die Verarbeitung noch nicht begonnen hatte.
+- **Titel verschoben, aber ihre Wiedergabeliste nicht aktualisiert** (0.9.9). BeatNeat ändert die
+  Zeilen einer Wiedergabeliste mit dem letzten Titel eines Stapels. Wurde BeatNeat vorher beendet,
+  erhalten die Titel beim nächsten Start ihre alten Namen zurück. Die Wiedergabeliste funktioniert
+  dann wieder.
+  - Kann ein Titel nicht zurück oder haben Sie die Zeilen der Wiedergabeliste seitdem geändert, wird
+    nichts verschoben. Der Eintrag bleibt unter **Zu prüfen** und nennt die Wiedergabeliste.
+  - Ist Plex oder Navidrome verbunden, bleibt der Eintrag ebenfalls. Machen Sie den Stapel dann selbst
+    rückgängig, während dieser Server läuft. Die Titel behalten dort so ihre Wiedergaben, Bewertungen
+    und Positionen in Wiedergabelisten.
+  - Wählen Sie in der Zeile des Stapels unter „Aktivität“ **Alle Änderungen dieses Stapels rückgängig
+    machen…** oder korrigieren Sie die Wiedergabeliste selbst. Der Eintrag verschwindet, sobald keine
+    Zeile mehr einen alten Ort nennt.
 - **Alle Änderungen dieses Stapels rückgängig machen** (0.8.65). Wurde ein Stapel beim
   Anwenden angehalten und blieben die bereits geschriebenen Dateien erhalten, bietet
   seine Zeile **Alle Änderungen dieses Stapels rückgängig machen…** an. Während der

@@ -9,8 +9,10 @@ of files that share one release but carry different albums.
 
 ``library.release_ids.repair.preview`` plans 1-256 such files: every managed value is the file's
 own, read again; only the MusicBrainz identifiers change (the audit's plan); the file keeps its
-path. It refuses a file its format writer would refuse (write readiness, 0.7.48) and binds every
-file's path, size, modification time, values and identifiers into a confirmation id.
+path. 0.9.9: the album and the album artist are read from the file for the audit, for the plan and
+once more right before the write; a file that names another album by then is left out. It refuses
+a file its format writer would refuse (write readiness, 0.7.48) and binds every file's path, size,
+modification time, values and identifiers into a confirmation id.
 ``.execute`` re-plans and refuses on any difference, then writes through the metadata
 transaction (one approved ``release-ids`` decision and execution snapshot per file, journal,
 verified backup, staged copy, verification of every managed value and identifier, promotion,
@@ -72,8 +74,9 @@ from beatneat.application.write_readiness import (
 )
 from beatneat.audio.id3_writer import ManagedID3Values
 from beatneat.audio.media import inspect_media
-from beatneat.audio.release_identity import TAG_SYSTEM_KEYS, read_musicbrainz_identifiers
+from beatneat.audio.release_identity import TAG_SYSTEM_KEYS, AlbumTags, read_album_tags
 from beatneat.automation.chunked_runs import chunk_fields, chunked_write, undo_run
+from beatneat.automation.credits_operations import place_in, read_page, scope_id, undo_kept
 from beatneat.automation.isolated_writes import (
     IsolatedMetadataWriter,
     WriteOutcome,
@@ -85,6 +88,7 @@ from beatneat.automation.isolated_writes import (
 from beatneat.config import UserSettings
 from beatneat.db.bulk_file_transaction_repository import BulkFileTransactionEventStore
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
+from beatneat.db.left_out_files import LeftOut
 from beatneat.db.release_identity_repository import (
     RELEASE_IDS_CANDIDATE_PREFIX,
     record_release_ids_decision,
@@ -106,6 +110,12 @@ DEFAULT_AUDIT_LIMIT: Final = 200
 MAX_REPAIR_FILES: Final = 256
 MAX_PLEX_ARTISTS: Final = 100
 REPORT_CHUNK: Final = 256
+# Files read between two chances to stop: a whole number of rounds of the eight parallel readers,
+# large enough that the chunks cost little (one short read per file) and a stop stays quick.
+CHECK_CHUNK: Final = 64
+# Files with nothing to repair: a check of a whole scope counts all and lists the first of them.
+# A file of another album since is right too: the person chose that album.
+_RIGHT: Final = frozenset({"ok", "not_album_write", "changed_since_write"})
 _PREVIEW_ACTION: Final = "library.release_ids.repair.preview"
 
 UNDO_NOTE: Final = (
@@ -134,6 +144,8 @@ class RepairPlan:
     status: str
     changes: tuple[dict[str, Any], ...]
     audit: dict[str, Any]
+    # What the file said of its album when it was planned.
+    album_tags: AlbumTags
 
     @property
     def target_path(self) -> Path:
@@ -214,8 +226,22 @@ class ReleaseIdOperations:
         report: bool = False,
         progress: Callable[[int, int | None, str], None] | None = None,
         is_cancelled: Callable[[], bool] | None = None,
+        whole: bool = False,
+        known_scope: str | None = None,
     ) -> dict[str, Any]:
-        """Read-only: one page of written files (or every one, streamed to a report)."""
+        """Read-only: one page of written files (or every one, streamed to a report).
+
+        With ``is_cancelled`` (internal: the desktop's Pause and Cancel) the files are read in
+        small chunks and the page stops between two of them. The result then holds what was read,
+        ``cancelled`` is true and ``next_offset`` is the first file not read.
+
+        ``whole`` (0.9.9, internal: the desktop's check) reads every file of the scope from
+        ``offset`` on in one call, so the write journal is loaded once and the counts are those
+        of the whole scope. Every file that needs attention is listed; ``limit`` bounds only the
+        files that are already right. ``undo``, ``scope_id`` and ``known_scope`` are as in the
+        credits audit, and ``progress`` counts from the first file of the scope. ``left_out``
+        counts the files the last scan did not find or could not read, as in the credits audit.
+        """
 
         if not 1 <= limit <= MAX_AUDIT_LIMIT or offset < 0:
             raise ValueError(f"A release-id audit page holds 1-{MAX_AUDIT_LIMIT} files.")
@@ -225,40 +251,74 @@ class ReleaseIdOperations:
         started = time.monotonic()
         factory = self._service.session_factory
         index = load_write_index(factory)
+        with factory() as session:
+            left_out = LeftOut.of(session)
         files = written_files(
             factory,
             index,
             paths=None if paths is None else [_absolute(path) for path in paths],
             folder=None if folder is None else _absolute(folder),
+            left_out=left_out,
         )
         index_seconds = time.monotonic() - started
         report_document: dict[str, Any] | None = None
+        cancelled = False
+        if whole:
+            offset = place_in(files, offset, known_scope)
+
+        def page_progress(read: int, total: int | None, said: str) -> None:
+            if progress is None:
+                return
+            left = left_out.unread
+            if whole:
+                progress(left + offset + read, left + len(files), said)
+            else:
+                progress(read, total, said)
+
         if report:
             items, report_document = self._write_report(
                 index, files, wanted, progress=progress, is_cancelled=is_cancelled
             )
             page_files = files
         else:
-            page_files = files[offset : offset + limit]
-            items = audit_files(factory, index, page_files, is_cancelled=is_cancelled)
-            if progress is not None:
-                progress(len(page_files), len(page_files), "Release identifiers read.")
+            page_files, items, cancelled = read_page(
+                files[offset:] if whole else files[offset : offset + limit],
+                lambda chunk: audit_files(factory, index, chunk),
+                progress=page_progress,
+                is_cancelled=is_cancelled,
+                text="Release identifiers read.",
+                size=CHECK_CHUNK,
+            )
         groups = mark_conflict_groups(items)
         selected = [item for item in items if item.status in wanted]
-        documents = [item.document() for item in selected[:limit]]
+        if whole:
+            right = [item for item in selected if item.status in _RIGHT][:limit]
+            listed = [item for item in selected if item.status not in _RIGHT] + right
+        else:
+            listed = selected[:limit]
+        documents = [item.document() for item in listed]
         next_offset = offset + len(page_files)
         return {
             "items": documents,
             "count": len(documents),
             "matching": len(selected),
             "written_files_total": len(files),
+            "left_out": left_out.document(named=whole),
             "scanned": len(page_files),
             "offset": 0 if report else offset,
             "limit": limit,
             "next_offset": None if report or next_offset >= len(files) else next_offset,
             "statuses": list(wanted),
             "summary": summarize(items, groups),
-            "summary_scope": "library" if report else "paths" if paths is not None else "page",
+            "summary_scope": (
+                "library"
+                if report
+                else "paths"
+                if paths is not None
+                else "scope"
+                if whole
+                else "page"
+            ),
             "conflict_groups": groups[:200],
             "conflict_group_count": len(groups),
             "status_messages": STATUS_MESSAGES,
@@ -275,6 +335,9 @@ class ReleaseIdOperations:
             },
             "read_only": True,
             "next_action": _PREVIEW_ACTION if any(item.repairable for item in selected) else None,
+            **({"undo": {"available": undo_kept(self._settings())}} if whole else {}),
+            **({"scope_id": scope_id(files)} if whole and cancelled else {}),
+            **({"cancelled": True} if cancelled else {}),
         }
 
     def _write_report(
@@ -440,18 +503,21 @@ class ReleaseIdOperations:
         inspection = inspect_media(path)
         if inspection.status == "error":
             return refuse("unreadable", inspection.error_message or "The tags could not be read.")
-        identifiers = read_musicbrainz_identifiers(path)
+        album_tags = read_album_tags(path)
         try:
             now = path.stat()
         except OSError:
             return refuse("unavailable", "The file is not available.")
+        metadata = inspection.metadata
         if (
             now.st_mtime_ns != stat.st_mtime_ns
             or now.st_size != stat.st_size
-            or identifiers != item.current
+            or album_tags is None
+            or album_tags != item.now
+            or (metadata.album, metadata.album_artist)
+            != (album_tags.album, album_tags.album_artist)
         ):
             return refuse("changing", "The file changed while it was read; try again.")
-        metadata = inspection.metadata
         artist = "; ".join(metadata.artists) or None
         if not metadata.title or not artist:
             return refuse(
@@ -547,6 +613,7 @@ class ReleaseIdOperations:
             status=item.status,
             changes=changes,
             audit=item.document(),
+            album_tags=album_tags,
         )
 
     # -- repair: preview, execute ---------------------------------------------------------------
@@ -602,7 +669,10 @@ class ReleaseIdOperations:
             "recovery_capacity": jsonable(capacity),
             "fields_written": ["musicbrainz"],
             "format_keys": TAG_SYSTEM_KEYS,
-            "undo": {"available": True, "note": UNDO_NOTE},
+            "undo": {
+                "available": undo_kept(cast(UserSettings, planned["settings"])),
+                "note": UNDO_NOTE,
+            },
             "plex_note": PLEX_NOTE,
         }
 
@@ -682,9 +752,9 @@ class ReleaseIdOperations:
             "skipped_count": len(planned["skipped"]),
             "plex_album_groups": plex_albums,
             "plex_note": PLEX_NOTE,
-            "backup_retained": settings.backup_strategy == "full_file",
+            "backup_retained": undo_kept(settings),
             "undo": {
-                "available": bool(written["files"]) and settings.backup_strategy == "full_file",
+                "available": bool(written["files"]) and undo_kept(settings),
                 "operation_id": undo_id,
                 "kind": "bulk" if bulk_id else "single" if file_ids else None,
                 "note": UNDO_NOTE,
@@ -709,6 +779,8 @@ class ReleaseIdOperations:
             candidate_prefix=RELEASE_IDS_CANDIDATE_PREFIX,
             record_decision=record,
             move_scope=no_move_scope,
+            # The size and the time of a file don't tell: a program can keep both.
+            still_as_planned=lambda plan: read_album_tags(plan.path) == plan.album_tags,
         )
 
     # -- Plex ------------------------------------------------------------------------------------

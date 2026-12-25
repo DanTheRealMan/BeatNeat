@@ -842,8 +842,8 @@ DETAILS: dict[str, SettingDetails] = {
         decides=(
             "Whether tracks a Plex scan files under the wrong album are found and repaired, "
             "whoever started the scan. Plex gives a track it adds, or adds again after a failed "
-            "hash match, a new rating key; every 5 minutes the API server checks the tracks above "
-            "the newest one it checked before (`plex.post_scan_sweep`)."
+            "hash match, a new rating key; every 5 minutes the background server checks the tracks "
+            "above the newest one it checked before (`plex.post_scan_sweep`)."
         ),
         options=(
             choice(

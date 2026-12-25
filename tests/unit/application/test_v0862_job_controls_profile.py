@@ -26,6 +26,7 @@ from beatneat.application.settings_profile import (
     V0950_PROFILE_FIELDS,
     V0960_PROFILE_FIELDS,
     V0980_PROFILE_FIELDS,
+    V0990_PROFILE_FIELDS,
     SettingsProfileError,
     SettingsProfileService,
 )
@@ -70,6 +71,7 @@ def _v104_document(settings: UserSettings) -> dict[str, object]:
         | V0950_PROFILE_FIELDS
         | V0960_PROFILE_FIELDS
         | V0980_PROFILE_FIELDS
+        | V0990_PROFILE_FIELDS
     ):
         values.pop(field)
     return document

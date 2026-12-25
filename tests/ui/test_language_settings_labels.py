@@ -151,7 +151,12 @@ def test_the_writer_explanation_matches_review_tools_and_status(qtbot, tmp_path,
 def test_stale_decisions_uses_the_visible_names_in_each_draft(language):
     from beatneat.ui import review_messages as words
     from beatneat.ui.logic_settings import STALE_ROUTE_ROW
-    from beatneat.ui.settings_captions import field_caption, group_caption, section_caption
+    from beatneat.ui.settings_captions import (
+        advanced_caption,
+        field_caption,
+        group_caption,
+        section_caption,
+    )
     from beatneat.ui.settings_layout import GROUPS_BY_KEY, placement
 
     key = "reviewer_decision_stale_route"
@@ -160,7 +165,7 @@ def test_stale_decisions_uses_the_visible_names_in_each_draft(language):
     with using_catalog(load_catalog(language)):
         parts = [group_caption(group), section_caption(group.key, group.section(item.section))]
         if not item.essential:
-            parts.append(group.advanced_title(1).split(" · ")[0])
+            parts.append(advanced_caption(group))
         parts.append(field_caption(key, STALE_ROUTE_ROW))
         location = " > ".join(parts)
         assert location in words.STANDING_STALE_ROUTE()

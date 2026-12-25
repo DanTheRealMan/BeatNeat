@@ -280,10 +280,17 @@ def sniff_container(path: str | PathLike[str]) -> str | None:
     they name nothing known or the file cannot be read. Bounded: at most two 4 KiB reads."""
 
     try:
-        with Path(path).open("rb") as stream:
-            return sniff_stream(stream)[0]
+        return read_container(path)
     except OSError:
         return None
+
+
+def read_container(path: str | PathLike[str]) -> str | None:
+    """As ``sniff_container``, but a file that is not there, or that cannot be read (its drive is
+    away, another program holds it), raises ``OSError`` (0.9.9): nothing is known of it."""
+
+    with Path(path).open("rb") as stream:
+        return sniff_stream(stream)[0]
 
 
 @dataclass(frozen=True, slots=True)

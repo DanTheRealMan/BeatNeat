@@ -300,7 +300,7 @@ def detect(
             CheckRow(
                 "The Windows installer copy is running",
                 "fail",
-                "Close that copy of BeatNeat and stop its automation server before continuing.",
+                "Close that copy of BeatNeat and stop its background server before continuing.",
                 blocking=True,
             )
         )
@@ -434,7 +434,7 @@ def shortcut_specs(
     description = (
         f"Shows {name} status when you sign in."
         if options.show_icon_at_sign_in
-        else f"Starts {name}'s automation server when you sign in."
+        else f"Starts {name}'s background server when you sign in."
     )
     mode: tuple[str, ...] = ("server",)
     if options.show_icon_at_sign_in:
@@ -993,7 +993,7 @@ def plan_update(
     steps: list[Step] = [
         *pause,
         DesktopClose("Close BeatNeat's windows", {"wait": 60}),
-        ServerDrain("Drain the automation server", {"version_id": current, "operation": operation}),
+        ServerDrain("Drain the background server", {"version_id": current, "operation": operation}),
     ]
     if modifying:
         steps.reverse()
@@ -1455,7 +1455,7 @@ def plan_rollback(
         )
     steps: list[Step] = [
         DesktopClose("Close BeatNeat's windows", {"wait": 60}),
-        ServerDrain("Drain the automation server", {"version_id": active, "operation": "rollback"}),
+        ServerDrain("Drain the background server", {"version_id": active, "operation": "rollback"}),
     ]
     backup = next(
         (
@@ -1566,7 +1566,7 @@ def plan_uninstall(
     if manifest.active:
         steps.append(
             ServerDrain(
-                "Stop the automation server",
+                "Stop the background server",
                 {"version_id": manifest.active, "operation": "uninstall"},
             )
         )

@@ -16,6 +16,8 @@ from beatneat.application.format_conversion_transactions import (
     StageAudioProof,
     StagePreparation,
     StageVerifier,
+    taken_back,
+    what_it_says,
 )
 from beatneat.application.mutation_plan import keep_artist_list_version
 from beatneat.audio.aac_global_gain import (
@@ -165,11 +167,14 @@ def undo_leveling(operations: AudioLevelingOperations, operation_id: str) -> dic
                 operations, root, count, size
             ),
         )
-        if outcome.state == "UNDONE":
+        if outcome.state in {"UNDONE", "FAILED"}:
             FormatConversionOperations(service)._project(outcome, undo=True)
-            if source != target:
+            if outcome.state == "UNDONE" and source != target:
                 plex.moved(target, source)
-    return _receipt(outcome)
+    found = _receipt(outcome)
+    if outcome.state == "FAILED":  # 0.9.9: it never got into place, and is taken back now
+        found["message"] = taken_back(outcome)
+    return found
 
 
 class _LevelingWriter:
@@ -626,7 +631,7 @@ def _receipt(entry: JournalEntry) -> dict[str, Any]:
     return {
         **entry.document(),
         "operation_id": entry.entry_id,
-        "message": messages.get(entry.state, entry.message),
+        "message": messages.get(entry.state) or what_it_says(entry),
     }
 
 

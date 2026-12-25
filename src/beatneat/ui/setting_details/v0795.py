@@ -272,7 +272,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         when_to_change=(
             "Choose Python's own SQLite only when the bundled library misbehaves on this "
-            "computer; restart BeatNeat and the API server afterwards."
+            "computer; restart BeatNeat and the background server afterwards."
         ),
         safety=(
             "One library per process, chosen before the first connection, so two copies of "
@@ -311,7 +311,7 @@ DETAILS: dict[str, SettingDetails] = {
         example=(
             "When pysqlite3 0.6.2 (a newer SQLite) appears, the next daily check stages it while "
             "no write runs, the notice says SQLite update ready, and the next start of the "
-            "desktop or the API server runs it; an installer build only announces it."
+            "desktop or the background server runs it; an installer build only announces it."
         ),
         interactions=(
             "Paced by Update checks (Only when I check runs it only from Check SQLite Now, "

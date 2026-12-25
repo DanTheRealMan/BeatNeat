@@ -139,7 +139,7 @@ details = [
     "No file is written by the operations that fill it.",
 ]
 written_by = ["review", "undo"]
-read_by = ["review", "undo"]
+read_by = ["history", "review", "undo"]
 retention = "Kept for good: the journal is append-only. While a database holds an entry, it cannot be downgraded below migration 0161."
 
 [tables.approval_restore_events.columns]

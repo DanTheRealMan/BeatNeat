@@ -46,7 +46,7 @@ def test_check_again_uses_the_server_run_on_a_read_only_desktop(qtbot: Any, tmp_
     assert job.run["status"] == "completed"
     assert calls == [("library.checkup.run", {"checks": ["genres"]}), ("get", "test-run")]
     assert job.job.progress.done == 4
-    assert "automation server" in job.job.label
+    assert "background server" in job.job.label
     job.shutdown()
 
 

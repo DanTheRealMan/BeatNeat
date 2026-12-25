@@ -188,8 +188,8 @@ def left_out_tracks(message: str) -> tuple[tuple[str, str, str | None], ...]:
                 tracks.append((entry.strip(), "", None))
             continue
         clean = path.strip()
-        if "/" not in clean and "\\" not in clean:
-            # 0.8.58: a summary's entry (a spreadsheet row) is not a file.
+        if not clean.startswith("/") and not PureWindowsPath(clean).is_absolute():
+            # 0.8.58: a summary's entry (a spreadsheet row, an album by AC/DC) is not a file.
             tracks.append((clean, reason.strip(), None))
             continue
         tracks.append((PureWindowsPath(clean).name or clean, reason.strip(), clean))

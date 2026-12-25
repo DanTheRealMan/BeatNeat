@@ -72,10 +72,19 @@ from dataclasses import dataclass, field
 from html import escape
 from typing import Final, Literal
 
-from PySide6.QtCore import QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QModelIndex,
+    QPersistentModelIndex,
+    QRect,
+    QSize,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import QKeySequence, QPixmap, QResizeEvent, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QButtonGroup,
     QCheckBox,
     QDialog,
@@ -90,6 +99,9 @@ from PySide6.QtWidgets import (
     QRadioButton,
     QScrollArea,
     QSizePolicy,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableWidget,
     QToolButton,
     QVBoxLayout,
@@ -114,11 +126,13 @@ from beatneat.ui.apply_summary_view import (
     fill_change_table,
     fit_table_height,
 )
+from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.filename_path_table import fill_paths
 from beatneat.ui.help_panel import KeyHint
 from beatneat.ui.help_topics import KeyHintSpec
 from beatneat.ui.image_decode import decode_image
 from beatneat.ui.service_task import TaskRunner
+from beatneat.ui.table_fit import explain_cut_titles
 from beatneat.ui.thread_lifetime import DestructionGuard, release_threads_before_destruction
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 from beatneat.ui.write_dialog import _ORIGINAL_QUESTION, WriteDialogSpec
@@ -276,9 +290,12 @@ class WriteConfirmationSpec:
     problems: tuple[str, ...] = ()
     unchanged: tuple[str, ...] = ()
     reversibility: str = ""
-    # 0.9.8: the change has no automatic Undo (a Plex merge): ``reversibility`` is said in
-    # view, above How this is done, instead of only inside it.
+    # 0.9.8: the change, or a part of it, has no automatic Undo (a Plex merge): ``reversibility``
+    # is said in view, above How this is done, instead of only inside it.
     no_undo: bool = False
+    # 0.9.9: all of it can be undone: a badge beside the chip says so, with ``reversibility`` as
+    # its explanation.
+    can_undo: bool = False
     eyebrow: str = field(default_factory=words.CHIP)
     # "write" changes files (amber), "remove" removes them (red), "change" changes no file
     # (the normal accent).
@@ -309,6 +326,8 @@ class WriteConfirmationSpec:
     filename_notes: tuple[str, ...] | None = None
     # List every omission in an open, scrollable panel for a creation with no before/after rows.
     show_details: bool = False
+    # 0.9.9: the heading over what each row names, when that is no track ("Artist").
+    item_heading: str = ""
 
     @property
     def button_label(self) -> str:
@@ -334,7 +353,7 @@ class WriteConfirmationSpec:
             return f"{title}:\n" + "\n".join(f"- {value}" for value in values)
 
         listed = self.rows if exact_rows is None else self.rows[:exact_rows]
-        changes = tuple(_row_text(row) for row in listed) or ("No tag or path changes are listed.",)
+        changes = tuple(_row_text(row) for row in listed)
         if len(listed) < len(self.rows):
             more = len(self.rows) - len(listed)
             changes += (
@@ -387,7 +406,7 @@ class WriteConfirmationSpec:
                 for choice in cover.ordered()
             )
             parts.append(section(f"{cover.title}: {cover.cover.caption}", lines))
-        if self.rows or not (self.cover_sections or self.show_details):
+        if changes:
             parts.append(section(words.EXACT(), changes))
         if self.filename_notes:
             parts.extend(self.filename_notes)
@@ -594,6 +613,24 @@ def _show_filename_notes(parent: QWidget, notes: tuple[str, ...]) -> None:
     view.open()
 
 
+class _WholeTextDelegate(QStyledItemDelegate):
+    """Rows tall enough for their wrapped text. Qt counts the style sheet's padding as room for
+    it: a value a few pixels too wide for its cell got no second line and lost its last word."""
+
+    def sizeHint(
+        self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
+    ) -> QSize:
+        shown = QStyleOptionViewItem(option)
+        self.initStyleOption(shown, index)
+        widget = shown.widget
+        style = widget.style() if widget is not None else QApplication.style()
+        text = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, shown, widget)
+        inner = QStyleOptionViewItem(option)
+        if 0 < text.width() < option.rect.width():
+            inner.rect.setWidth(text.width())
+        return super().sizeHint(inner, index)
+
+
 class _ChangeTable(QTableWidget):
     """The change table: its columns share the width until the user drags one. 0.8.65: the
     shown page's rows follow a change of width (a narrower After wraps onto more lines), as when
@@ -607,6 +644,7 @@ class _ChangeTable(QTableWidget):
 
     def __init__(self, rows: int, columns: int) -> None:
         super().__init__(rows, columns)
+        self.setItemDelegate(_WholeTextDelegate(self))
         self._fitting = False
         self._user_sized = False
         # Once per change of width (fitting sets several columns, a drag many times).
@@ -614,6 +652,7 @@ class _ChangeTable(QTableWidget):
         self._refit_timer.setSingleShot(True)
         self._refit_timer.setInterval(0)
         self._refit_timer.timeout.connect(self.refit_rows)
+        explain_cut_titles(self.horizontalHeader())
         self.horizontalHeader().sectionResized.connect(self._section_resized)
 
     def _section_resized(self, column: int, *_sizes: object) -> None:
@@ -770,6 +809,14 @@ class WriteConfirmationPanel(QFrame):
         self.chip.setProperty("confirmKind", spec.kind)
         self.chip.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         header.addWidget(self.chip, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.undo_chip: QLabel | None = None
+        if spec.can_undo and not spec.no_undo:
+            self.undo_chip = _label(words.TOOL_PAGE_CAN_UNDO(), "writeConfirmationUndo")
+            self.undo_chip.setWordWrap(False)
+            self.undo_chip.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            self.undo_chip.setToolTip(spec.reversibility)
+            self.undo_chip.setAccessibleDescription(spec.reversibility)
+            header.addWidget(self.undo_chip, 0, Qt.AlignmentFlag.AlignVCenter)
         self.estimate_box = QWidget()
         self.estimate_box.setObjectName("writeConfirmationEstimate")
         estimate = QVBoxLayout(self.estimate_box)
@@ -957,12 +1004,18 @@ class WriteConfirmationPanel(QFrame):
         self._tie_keys: dict[str, set[str]] = {}
         self._tie_sections: dict[str, CoverSection] = {}
         self.tie_pending_label = _label("", "coverTiePending", "body")
+        self.tie_pending_label.setParent(self)  # 0.9.9: shown or not, it goes with its panel
         self.tie_pending_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.tie_pending_label.hide()
         if spec.cover_sections:
             if spec.rows:
                 self._list_box.addWidget(self.table)
-                fill_change_table(self.table, _details_of(spec.rows), show_track=_has_track(spec))
+                fill_change_table(
+                    self.table,
+                    _details_of(spec.rows),
+                    show_track=_has_track(spec),
+                    heading=spec.item_heading,
+                )
             else:
                 self.table.setParent(self)
                 self.table.hide()
@@ -994,7 +1047,8 @@ class WriteConfirmationPanel(QFrame):
                     show_notes.setAutoDefault(False)
                     show_notes.clicked.connect(lambda: _show_filename_notes(self, lines))
                     self._list_box.addWidget(show_notes, 0, Qt.AlignmentFlag.AlignLeft)
-        elif spec.show_details and not spec.rows:
+        elif not spec.rows:
+            # 0.9.9: nothing to list, so no empty list either ("No change matches.").
             self.table.setParent(self)
             self.table.hide()
         else:
@@ -1544,7 +1598,9 @@ class WriteConfirmationPanel(QFrame):
         if self.show_all_button is not None:
             self.show_all_button.hide()
         rows = details if details is not None else _details_of(self.spec.rows)
-        self.change_list = ChangeList(self.table, rows, (), searchable=False)
+        self.change_list = ChangeList(
+            self.table, rows, (), searchable=False, heading=self.spec.item_heading
+        )
         self._list_box.addWidget(self.change_list)
         self._counted()
 
@@ -1579,6 +1635,7 @@ class WriteConfirmationPanel(QFrame):
             searchable=self.mode == "summary" or len(summary.details) > PAGE_SIZE,
             # One file: its track is the title's, not a column (the design).
             show_track=self.mode != "single",
+            heading=self.spec.item_heading,
         )
         self._list_box.addWidget(self.change_list)
         if self.mode == "summary" and self.summary_view is not None:
@@ -1734,7 +1791,10 @@ class StructuredWriteDialog(QDialog):
         # running QThread deleted with its window).
         self._guard = DestructionGuard(self, self._release_threads)
         self._parent = parent
-        self.panel.summary_shown.connect(self._grow_to_content)
+        # 0.9.9: once the list is laid out; measured at once, the window of a list of more than
+        # 400 changes stayed as low as before its rows came, and none could be read.
+        self._grow = deferred_layout_timer(self, self._grow_to_content)
+        self.panel.summary_shown.connect(self._grow.start)
         factory = getattr(window, "_session_factory", None)
         if spec.kind == "write" and factory is not None:
             self._read_pace(factory)
@@ -1761,11 +1821,17 @@ class StructuredWriteDialog(QDialog):
         return width, height
 
     def _grow_to_content(self) -> None:
-        """A summary counted after the window opened: grow to its height (within the screen)."""
+        """A summary counted after the window opened: grow to its height (within the screen),
+        around the middle, so the buttons stay on the screen."""
 
         _width, height = self._wanted_size(self._parent)
-        if height > self.height():
-            self.resize(self.width(), height)
+        grown = height - self.height()
+        if grown <= 0:
+            return
+        self.resize(self.width(), height)
+        available = screen_geometry(self, self._parent)
+        top = self.y() - grown // 2
+        self.move(self.x(), top if available is None else max(available.top(), top))
 
     def _read_pace(self, factory: Callable[[], object]) -> None:
         database = _database_key(factory)

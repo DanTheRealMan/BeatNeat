@@ -68,6 +68,7 @@ from beatneat.db.settings_repository import (
 from beatneat.db.writer_lease import WriterLeaseUnavailableError
 from beatneat.domain.naming import NamingError, validate_naming_template
 from beatneat.logging import configure_logging, diagnostic_event
+from beatneat.ui import review_messages as msg
 from beatneat.ui.action_availability import waits_for
 from beatneat.ui.appearance import apply_window_appearance
 from beatneat.ui.charts import TABLE_ROW_HEIGHT_PROPERTY
@@ -88,6 +89,7 @@ from beatneat.ui.settings_workspace import clear_invalid, mark_invalid, read_onl
 from beatneat.ui.theme import table_row_height
 from beatneat.ui.update_checks import schedule_text
 from beatneat.ui.window_controller import WindowController
+from beatneat.ui.window_text import safe_status_error
 
 if TYPE_CHECKING:
     pass
@@ -560,20 +562,42 @@ class SettingsForm(WindowController):
     def enable_tag_editor(self) -> bool:
         """Save only this choice from Library, keeping unsaved edits in Settings."""
 
+        return (
+            self.save_choice("tag_editor_enabled", True) is None
+            and self._window._user_settings.tag_editor_enabled
+        )
+
+    def save_choice(self, field: str, value: object) -> str | None:
+        """Save one setting chosen outside Settings (Library, a tool's page), keeping unsaved
+        edits in Settings. None once it is saved, else why it is not (0.9.9)."""
+
         window = self._window
-        if window._safe_mode:
-            return False
         previous = window._user_settings
+        if window._safe_mode:
+            return msg.MATCHES_SAFE_MODE()
         try:
-            merge = self.save_setting_changes({"tag_editor_enabled": True})
-        except (WriterLeaseUnavailableError, SQLAlchemyError, ValueError):
-            return False
-        if merge is None or not merge.settings.tag_editor_enabled:
-            return False
+            merge = self.save_setting_changes({field: value})
+        except (WriterLeaseUnavailableError, SQLAlchemyError, ValueError) as error:
+            return safe_status_error(str(error))
+        if merge is None:
+            return msg.MATCHES_SAFE_MODE()
         self._show_in_controls(previous, merge.settings)
         if hasattr(window, "settings_change_tracker"):
             window.settings_change_tracker.refresh()
-        return True
+        return None
+
+    def show_saved_choice(self, field: str, value: object) -> None:
+        """The background server saved one setting this window asked for: the window's copy and
+        Settings show it (0.9.9). Edits not saved yet stay."""
+
+        window, change = self._window, {field: value}
+        previous = window._user_settings
+        window._user_settings = previous.model_copy(update=change)
+        if window._settings_base is not None:
+            window._settings_base = window._settings_base.model_copy(update=change)
+        self._show_in_controls(previous, window._user_settings)
+        if hasattr(window, "settings_change_tracker"):
+            window.settings_change_tracker.refresh()
 
     def refresh_from_database(self) -> list[str]:
         """After this window took over writing: use the settings committed meanwhile.
@@ -992,6 +1016,11 @@ class SettingsForm(WindowController):
                 settings_starting_profile=self._window.settings_workspace.profile_combo.currentData(),
                 settings_show_advanced=self._window.settings_workspace.show_advanced,
             )
+            # 0.9.9: a setting that no control reports keeps its saved value.
+            saved = self._window._user_settings
+            for field in UserSettings.model_fields:
+                if field not in values:
+                    values[field] = getattr(saved, field)
             values.update(substitute)
             return UserSettings(**values)
         except ValueError as exc:

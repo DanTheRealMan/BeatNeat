@@ -13,11 +13,11 @@ from beatneat.ui import integrity_recheck_dialog as integrity
 
 
 @pytest.mark.parametrize(
-    ("language", "title", "start", "file", "damaged"),
+    ("language", "title", "file", "damaged"),
     [
-        ("de", "Vollständig dekodieren", "Prüfen", "Datei", "Beschädigt"),
-        ("fr", "Décodage complet", "Vérifier", "Fichier", "Endommagé"),
-        ("es", "Decodificación completa", "Verificar", "Archivo", "Dañado"),
+        ("de", "Vollständig dekodieren", "Datei", "Beschädigt"),
+        ("fr", "Décodage complet", "Fichier", "Endommagé"),
+        ("es", "Decodificación completa", "Archivo", "Dañado"),
     ],
 )
 def test_decode_choices_and_selected_records_keep_their_keys(
@@ -25,7 +25,6 @@ def test_decode_choices_and_selected_records_keep_their_keys(
     monkeypatch: pytest.MonkeyPatch,
     language: str,
     title: str,
-    start: str,
     file: str,
     damaged: str,
 ) -> None:
@@ -38,17 +37,15 @@ def test_decode_choices_and_selected_records_keep_their_keys(
     with using_catalog(load_catalog(language)):
         owner = QWidget()
         qtbot.addWidget(owner)
-        dialog = decode.DecodeVerifyDialog(owner)
+        dialog = decode.DecodeVerifyPage(owner)
         qtbot.addWidget(dialog)
-        assert dialog.windowTitle() == dialog.accessibleName() == title
-        assert dialog.start_button.text() == dialog.start_button.accessibleName() == start
-        assert dialog.findChild(QLabel, "decodeVerifyIntro").text() != decode.INTRO
+        assert dialog.header.title_label.text() == dialog.accessibleName() == title
         assert layouts["decode-verification-findings"] == decode.HEADERS
         assert dialog.table.horizontalHeaderItem(0).text() == file
-        for index, (english, mode) in enumerate(decode.MODES):
-            dialog.mode.setCurrentIndex(index)
-            assert dialog.mode.currentText() != english
-            assert dialog.mode.currentData() == mode
+        assert dialog.mode.cards["all"].button.text() != "Every file again"
+        for mode in ("missing", "not_verified_since", "all", "stream_only"):
+            dialog.mode.set_value(mode)
+            assert dialog.mode.value() == mode
             assert dialog.since.isHidden() == (mode != "not_verified_since")
             assert dialog.workers.isHidden() == (mode != "stream_only")
         path = "Bär & Élise {n}.flac"
@@ -84,7 +81,7 @@ def test_decode_choices_and_selected_records_keep_their_keys(
     ("language", "title", "start", "end"),
     [
         ("de", "Dateien erneut prüfen", "Erneut prüfen", "Keine Datei wurde geändert."),
-        ("fr", "Revérifier les fichiers", "Revérifier", "Aucun fichier modifié."),
+        ("fr", "Recontrôler les fichiers", "Recontrôler", "Aucun fichier modifié."),
         (
             "es",
             "Volver a comprobar archivos",
@@ -182,7 +179,7 @@ def test_translating_backup_failure_does_not_change_the_preview_phase(
     with using_catalog(load_catalog("de")):
         owner = QWidget()
         qtbot.addWidget(owner)
-        dialog = decode.DecodeVerifyDialog(owner)
+        dialog = decode.DecodeVerifyPage(owner)
         qtbot.addWidget(dialog)
         dialog.show_items([{"path": "example.mp3", "status": "damaged"}])
         dialog.table.selectRow(0)
@@ -193,10 +190,7 @@ def test_translating_backup_failure_does_not_change_the_preview_phase(
         dialog.replace_from_backup()
         assert phases == ["replace_preview"]
         dialog._on_failed(phases[0], "A {failure} & B")
-        assert (
-            dialog.status_label.text()
-            == "Vergleich sicher beendet · nichts geändert: A {failure} & B"
-        )
+        assert dialog.status_text == "Vergleich sicher beendet · nichts geändert: A {failure} & B"
         dialog.shutdown()
 
 

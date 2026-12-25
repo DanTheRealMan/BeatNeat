@@ -99,6 +99,7 @@ from beatneat.application.batch_planning import (
 )
 from beatneat.application.duplicate_albums import AlbumIndex, album_track
 from beatneat.application.duplicate_copies import AuditSettings, candidate_clusters, load_rows
+from beatneat.application.home_overview import plural
 from beatneat.application.plex_check import fold_name
 from beatneat.application.recovery_capacity import RecoveryCapacityAssessment
 from beatneat.application.removal_playlists import (
@@ -932,7 +933,7 @@ class BatchedOperations:
                 continue
             done += len(batch.items)
             if progress is not None:
-                progress(done, total, f"Previewed {len(batches) + 1} batch(es)")
+                progress(done, total, f"Previewed {plural(len(batches) + 1, 'batch', 'batches')}")
             if allowed_group_ids is not None and any(
                 str(group.get("group_id")) not in allowed_group_ids
                 or group.get("pattern") != pattern

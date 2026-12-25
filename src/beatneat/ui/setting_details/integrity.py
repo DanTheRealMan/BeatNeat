@@ -109,9 +109,9 @@ DETAILS: dict[str, SettingDetails] = {
             "copies it."
         ),
         interactions=(
-            "Runs in the API server (`beatneat automation api`) as an operation run with Pause, "
-            "Continue and Cancel; a draining server defers it. Its findings join Compare with "
-            "backup copies. The manifest follows Library manifest: files and Library "
+            "Runs in the background server (`beatneat automation api`) as an operation run with "
+            "Pause, Continue and Cancel; a draining server defers it. Its findings join Compare "
+            "with backup copies. The manifest follows Library manifest: files and Library "
             "manifest: decoded audio."
         ),
         when_to_change="Choose Daily for a library that changes every day, Off on a laptop.",

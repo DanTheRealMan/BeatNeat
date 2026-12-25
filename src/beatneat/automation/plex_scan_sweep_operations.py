@@ -258,6 +258,11 @@ class PlexScanSweepOperations:
                 result["resync"] = {
                     "status": resync.get("status"),
                     "verification": resync.get("verification"),
+                    "held_split_albums": [
+                        album
+                        for batch in resync["batches"]
+                        for album in batch.get("held_split_albums") or ()
+                    ],
                 }
             except (PlexIntegrationError, ValueError, RuntimeError) as error:
                 result["resync_error"] = f"{type(error).__name__}: {error}"[:500]

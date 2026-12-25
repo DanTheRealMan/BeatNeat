@@ -35,3 +35,24 @@ def test_song_artist_setting_is_separate_and_keyboard_operable(qtbot, language):
         assert editors.values()["fill_missing_sort_names"] is True
         editors.set_values(UserSettings())
         assert not box.isChecked()
+
+
+def test_the_older_tag_choice_follows_the_list_and_warns_about_old_players(qtbot):
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    form = QFormLayout(parent)
+    editors = ArtistNamingSettingsGroup(UserSettings(fill_missing_song_artists=True))
+    editors.add_rows(form)
+    box = editors.controls["song_artists_id3v24"]
+    assert isinstance(box, QCheckBox) and not box.isChecked()
+    rows = [
+        form.itemAt(row, QFormLayout.ItemRole.FieldRole).widget() for row in range(form.rowCount())
+    ]
+    assert rows.index(box) == rows.index(editors.controls["fill_missing_song_artists"]) + 1
+    assert form.labelForField(box).text() == "Change older MP3 tags for the list"
+    assert "Change older MP3 tags for the list" in box.accessibleName()
+    assert "old car stereos and older Windows versions" in box.text()
+    qtbot.keyClick(box, Qt.Key.Key_Space)
+    assert editors.values()["song_artists_id3v24"] is True
+    editors.set_values(UserSettings())
+    assert not box.isChecked()

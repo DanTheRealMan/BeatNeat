@@ -168,3 +168,25 @@ class PlaylistRecipeInput(BaseModel):
         if any(not character.isprintable() for character in self.name):
             raise ValueError("The playlist name must contain printable characters.")
         return self
+
+
+class PlexTrackKeys:
+    """0.9.9: which Plex tracks were found for a file, kept by a page that previews at every edit.
+
+    Only the preview of unsaved rules takes it. A plan that can be confirmed always asks Plex
+    itself."""
+
+    def __init__(self) -> None:
+        self._found: dict[tuple[str, ...], frozenset[str]] = {}
+
+    def get(self, key: tuple[str, ...]) -> frozenset[str] | None:
+        return self._found.get(key)
+
+    def keep(self, key: tuple[str, ...], found: frozenset[str]) -> None:
+        self._found[key] = found
+
+    def forget_missing(self) -> None:
+        """Ask again about the files without exactly one track: Plex may have them by now."""
+
+        # A preview may be adding answers on its worker: look at a copy.
+        self._found = {key: found for key, found in list(self._found.items()) if len(found) == 1}

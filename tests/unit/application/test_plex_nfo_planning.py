@@ -107,10 +107,19 @@ def test_multidisc_sidecar_goes_at_album_parent_and_covers_both_discs(library: L
 
 
 def test_artist_requires_all_scanned_albums_to_agree(library: Library) -> None:
-    plan = plan_plex_nfo(library.factory, library.track, library.root, library.recovery, "artist")
+    read: list[tuple[int, int, str]] = []
+    plan = plan_plex_nfo(
+        library.factory,
+        library.track,
+        library.root,
+        library.recovery,
+        "artist",
+        progress=lambda done, total, message: read.append((done, total, message)),
+    )
 
     assert plan.target == library.artist / "artist.nfo"
     assert plan.owner_count == 3
+    assert read == [(0, 3, ""), (1, 3, ""), (2, 3, "")]
     assert plan.payload == ArtistNfo("The Waves", "Waves, The", _ARTIST_ID)
 
     _set_album(library.other_album, "Evening Light", artist="Another Artist")

@@ -297,14 +297,14 @@ DIAGRAMS: tuple[Diagram, ...] = (
     Diagram(
         name="writer-lease",
         title="One writer at a time",
-        subtitle="The desktop and the automation server share one database; one of them writes.",
+        subtitle="The desktop and the background server share one database; one of them writes.",
         description=(
             "At start the window can write when nothing else holds the writer lease, and opens "
             "read-only when a server or another window holds it. From read-only, Take over "
             "writing drains the server; Stop, or a server that cannot be drained, returns to "
             "read-only. Once the server has exited, or the holder stopped and you make your next "
             "change, startup recovery runs and the window can write. A window that writes beside "
-            "a read-only automation server can hand writing to it and becomes read-only (when the "
+            "a read-only background server can hand writing to it and becomes read-only (when the "
             "server does not take writing in time, the window keeps it). When the window closes, "
             "a server takes over about 20 seconds later."
         ),

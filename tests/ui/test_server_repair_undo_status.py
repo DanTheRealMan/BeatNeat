@@ -26,6 +26,7 @@ def _activity() -> Mock:
         detail="",
         description=None,
         undo_operation=None,
+        undo_operation_id=None,
     )
     return activity
 
@@ -73,7 +74,7 @@ def test_cancelled_repair_undo_never_announces_a_restore(operation: str, paused:
 @pytest.mark.parametrize("operation", ["review.undo", "review.bulk_undo"])
 def test_unknown_repair_undo_result_never_claims_nothing_changed(operation: str) -> None:
     activity = _activity()
-    reason = "The automation server could not be reached to confirm this Review request."
+    reason = "The background server could not be reached to confirm this Review request."
     ActivityController._on_tool_undo_failed(cast(ActivityController, activity), operation, reason)
     activity._window._show_operation_warning.assert_called_once_with(
         "Undo result unavailable", reason

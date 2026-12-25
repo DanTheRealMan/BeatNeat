@@ -55,7 +55,9 @@ def test_another_writer_blocks_a_command_before_dispatch_but_keeps_reads(
         assert active.start()
         assert main(["automation", "call", "review.apply.execute"]) == 2
         message = capsys.readouterr().err
-        assert active.kind in message and "automation runs submit" in message
+        # The person reads the program's name, not the stored kind.
+        assert "background server (process" in message and active.kind not in message
+        assert "automation runs submit" in message
         assert not calls
         assert main(["automation", "call", "library.inventory.list"]) == 0
         assert calls == ["library.inventory.list"]

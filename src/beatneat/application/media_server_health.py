@@ -1,16 +1,21 @@
-"""Small advisory records of the last completed media-server follow-up."""
+"""Small advisory records of the last completed media-server follow-up.
+
+0.9.9: Kodi's devices share one record, with the last answer of each. Together they are only as
+well as the worst one, and a device that nobody asked is not known: the answer of one never
+speaks for another.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 from uuid import uuid4
 
 from beatneat.config import UserSettings
@@ -61,7 +66,11 @@ _STATES: Final = frozenset(
     }
 )
 _FOLDER: Final = "media-server-health"
-_MAX_RECORD_BYTES: Final = 2048
+_MAX_RECORD_BYTES: Final = 16_384
+# The answers of a device that leave nothing to look at.
+_WELL: Final = frozenset(
+    {"accepted", "checked", "clear", "deferred", "ok", "shared_library", "waiting"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +81,31 @@ class MediaServerHealth:
     # 0.8.63: how many changes wait to be sent, and a short plain detail (a version number).
     waiting: int = 0
     detail: str = ""
+    # 0.9.9: which device it is; of Kodi's devices together: the ones whose state this is.
+    device: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class EnabledServer:
+    """0.9.9: a server that is on; each Kodi device is one. ``key`` stands for its address."""
+
+    key: str
+    kind: str
+    name: str
+    url: str
+
+
+def enabled_servers(settings: UserSettings) -> tuple[EnabledServer, ...]:
+    found = []
+    for kind, (field, label) in _SERVER_FIELDS.items():
+        value = getattr(settings, field)
+        several = isinstance(value, list | tuple)
+        for server in value if several else (value,):
+            if server.enabled:
+                name = str(server.label) if several else label
+                key = _identity(f"{kind}|{server.url}")[:16]
+                found.append(EnabledServer(key, kind, name, str(server.url)))
+    return tuple(found)
 
 
 def _identity(url: str) -> str:
@@ -132,6 +166,11 @@ def save_media_server_health(
             detail = result.get("detail")
             if isinstance(detail, str) and detail.isprintable():
                 document["detail"] = detail[:64]
+            if key == "kodi":
+                answers = result.get("answers")
+                document["devices"] = _device_answers(
+                    path, settings, answers if isinstance(answers, Mapping) else {}, stamp
+                )
             with temp.open("x", encoding="utf-8", newline="\n") as stream:
                 json.dump(document, stream)
             os.replace(temp, path)
@@ -142,45 +181,129 @@ def save_media_server_health(
                 temp.unlink(missing_ok=True)
 
 
-def _load_media_server_health(path: Path, url: str, label: str) -> MediaServerHealth:
+def _read_record(path: Path) -> dict[str, Any]:
+    """A saved record; empty when there is none that can be read."""
+
     try:
-        if path.is_symlink() or not path.is_file():
-            return MediaServerHealth(label, "unknown")
+        if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+            return {}
         with path.open("rb") as stream:
             raw = stream.read(_MAX_RECORD_BYTES + 1)
-        if len(raw) > _MAX_RECORD_BYTES:
-            return MediaServerHealth(label, "unknown")
-        document = json.loads(raw)
-        if isinstance(document, dict) and document.get("identity") == _identity(url):
-            state = document.get("state")
-            checked = document.get("checked_at")
-            if isinstance(state, str) and state in _STATES and isinstance(checked, str):
-                moment = datetime.fromisoformat(checked)
-                waiting = document.get("waiting")
-                detail = document.get("detail")
-                if moment.tzinfo is not None:
-                    return MediaServerHealth(
-                        label,
-                        state,
-                        moment,
-                        waiting if type(waiting) is int and waiting >= 0 else 0,
-                        detail[:64] if isinstance(detail, str) and detail.isprintable() else "",
-                    )
+        document = json.loads(raw) if len(raw) <= _MAX_RECORD_BYTES else None
     except (OSError, ValueError):
-        pass
-    return MediaServerHealth(label, "unknown")
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
+def _saved_answers(document: Mapping[str, Any]) -> dict[str, Any]:
+    devices = document.get("devices")
+    return dict(devices) if isinstance(devices, dict) else {}
+
+
+def _device_answers(
+    path: Path, settings: UserSettings, answers: Mapping[object, object], stamp: str
+) -> dict[str, Any]:
+    """The last answer of each Kodi that is on: ``answers`` has (state, detail) by address, for
+    the devices that were asked now. The others keep theirs."""
+
+    saved = _saved_answers(_read_record(path))
+    found: dict[str, Any] = {}
+    for server in enabled_servers(settings):
+        answer = answers.get(server.url)
+        if server.kind != "kodi":
+            continue
+        if isinstance(answer, tuple):
+            state, detail = answer
+            found[server.key] = {"state": state, "checked_at": stamp, "detail": str(detail)[:64]}
+        elif server.key in saved:
+            found[server.key] = saved[server.key]
+    return found
+
+
+def _health(document: object, label: str, device: str = "") -> MediaServerHealth:
+    """One saved answer in the form that everybody reads; "unknown" when it is none."""
+
+    if isinstance(document, Mapping):
+        state, checked = document.get("state"), document.get("checked_at")
+        if isinstance(state, str) and state in _STATES and isinstance(checked, str):
+            try:
+                moment = datetime.fromisoformat(checked)
+            except ValueError:
+                moment = datetime.min
+            waiting, detail = document.get("waiting"), document.get("detail")
+            if moment.tzinfo is not None:
+                return MediaServerHealth(
+                    label,
+                    state,
+                    moment,
+                    waiting if type(waiting) is int and waiting >= 0 else 0,
+                    detail[:64] if isinstance(detail, str) and detail.isprintable() else "",
+                    device,
+                )
+    return MediaServerHealth(label, "unknown", device=device)
+
+
+def _after_last_job(
+    last: MediaServerHealth, devices: list[MediaServerHealth]
+) -> list[MediaServerHealth]:
+    """A job can fail after its devices answered. Its problem is then one of every device that it
+    asked, or of all when nobody knows which."""
+
+    asked = [device for device in devices if device.checked_at == last.checked_at]
+    if (
+        last.checked_at is None
+        or last.state in _WELL
+        or any(device.state not in _WELL for device in asked)
+    ):
+        return devices
+    return [
+        replace(device, state=last.state, checked_at=last.checked_at, detail=last.detail)
+        if device in (asked or devices)
+        else device
+        for device in devices
+    ]
+
+
+def _together(last: MediaServerHealth, devices: Sequence[MediaServerHealth]) -> MediaServerHealth:
+    """Kodi's devices in one line: the ones with a problem, else the ones nobody asked, else what
+    the last job said, as old as the oldest answer."""
+
+    asked = [device for device in devices if device.checked_at is not None]
+    trouble = [device for device in asked if device.state not in _WELL]
+    unasked = [device for device in devices if device.checked_at is None]
+    if worst := trouble or unasked:
+        names = ", ".join(item.device for item in worst if item.state == worst[0].state)
+        return replace(worst[0], waiting=last.waiting, device=names)
+    oldest = min(asked, key=lambda device: device.checked_at or datetime.max.replace(tzinfo=UTC))
+    if last.checked_at is None:  # another device was switched on or off since
+        return replace(oldest, state="clear", device="")
+    return replace(last, checked_at=oldest.checked_at)
 
 
 def read_media_server_health(
-    settings: UserSettings, data_dir: Path
+    settings: UserSettings, data_dir: Path, *, each_device: bool = False
 ) -> tuple[MediaServerHealth, ...]:
-    """Read matching saved health for enabled servers without any provider traffic."""
+    """Read matching saved health for enabled servers without any provider traffic. One line for
+    each program; with ``each_device`` (0.9.9) one for each Kodi."""
 
     folder = data_dir / _FOLDER
-    return tuple(
-        MediaServerHealth(label, "unknown")
-        if folder.is_symlink()
-        else _load_media_server_health(folder / f"{key}.json", connection.url, label)
-        for key, (field, label) in _SERVER_FIELDS.items()
-        if (connection := _connection(settings, field)).enabled
-    )
+    found: list[MediaServerHealth] = []
+    for key, (field, label) in _SERVER_FIELDS.items():
+        connection = _connection(settings, field)
+        if not connection.enabled:
+            continue
+        document = _read_record(folder / f"{key}.json")
+        same = document.get("identity") == _identity(connection.url)
+        last = _health(document if same else None, label)
+        kodis = [server for server in enabled_servers(settings) if server.kind == key == "kodi"]
+        if len(kodis) < 2:
+            if last.checked_at is None and kodis:  # another device was switched on or off
+                last = _health(_saved_answers(document).get(kodis[0].key), label)
+            found.append(last)
+            continue
+        saved = _saved_answers(document)
+        devices = _after_last_job(
+            last, [_health(saved.get(server.key), label, server.name) for server in kodis]
+        )
+        found.extend(devices if each_device else (_together(last, devices),))
+    return tuple(found)

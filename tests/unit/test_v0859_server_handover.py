@@ -548,7 +548,7 @@ def test_the_lease_observe_reads_who_writes_without_writing(pair: _Pair) -> None
 def test_writer_names_are_plain() -> None:
     host = socket.gethostname()
     assert writer_name(LeaseHolder(API_SERVER_KIND, 1, f"{host}:1:a")) == (
-        "the automation server on this computer"
+        "the background server on this computer"
     )
     assert writer_name(LeaseHolder(MCP_SERVER_KIND, 1, "elsewhere:1:a")) == (
         "the MCP server on another computer"

@@ -372,6 +372,42 @@ def test_the_comparison_classifies_a_synthetic_mirror_and_restores_through_recov
         assert planned["restorable_count"] == 1
 
 
+@pytest.mark.parametrize("depth", ["sizes", "hashes"])
+def test_a_song_the_app_wrote_is_checked_against_the_write_itself(
+    flac_library: tuple[UatSeedResult, AutomationService], tmp_path: Path, depth: str
+) -> None:
+    seeded, service = flac_library
+    song = _lost_flac(seeded, service, "Written")
+    _set_genres(service, song, ["Rock", "BadMusic", "Blues"])
+    mirror = tmp_path / "mirror"
+    _mirror_of(seeded, mirror, song)
+    plan = service.plan_genre_repair(paths=[song])
+    preview = service.preview_genre_repair(plan_id=plan["plan_id"])
+    service.execute_genre_repair(confirmation_id=preview["confirmation_id"], synchronize_plex=False)
+    service.update_settings(
+        {
+            "backup_compare_mirror_roots": [f"{seeded.media_directory}={mirror}"],
+            "backup_compare_depth": depth,
+        }
+    )
+    written = song.read_bytes()
+
+    def audit() -> tuple[int, list[tuple[str, str]]]:
+        result = service.invoke("library.backup_compare.audit", {"fresh": True})
+        counted = sum(result["counts"].get(key, 0) for key in ("unchanged", "written_by_app"))
+        return counted, [(row["class"], row["note"]) for row in result["rows"]]
+
+    assert audit() == (1, [])
+    song.write_bytes(written[:500])
+    assert audit() == (0, [("unexpected", "Changed since the write")])
+    # A scan that saw the short file does not make it whole.
+    service.scan(selected_files=[song])
+    assert audit() == (0, [("unexpected", "Changed since the write")])
+    song.write_bytes(written)
+    service.scan(selected_files=[song])
+    assert audit() == (1, [])
+
+
 def test_a_stopped_comparison_goes_on_where_it_stopped(
     mp3_library: tuple[UatSeedResult, AutomationService, Path],
 ) -> None:
@@ -577,7 +613,7 @@ def test_a_v81_profile_predates_the_integrity_settings(tmp_path: Path) -> None:
     from beatneat.config import UserSettings
 
     fields = settings_profile.V0837QX_PROFILE_FIELDS
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     # One v82 for the 0.8.37 parts: a v81 profile names none of their settings.
     assert fields <= settings_profile.V0837_PROFILE_FIELDS
     assert set(settings_profile._V81_PORTABLE_FIELDS) == set(
@@ -634,6 +670,7 @@ def test_a_v81_profile_predates_the_integrity_settings(tmp_path: Path) -> None:
         | settings_profile.V0950_PROFILE_FIELDS
         | settings_profile.V0960_PROFILE_FIELDS
         | settings_profile.V0980_PROFILE_FIELDS
+        | settings_profile.V0990_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["settings"]["duplicate_copies_analysis_workers"] = 3

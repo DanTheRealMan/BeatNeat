@@ -201,6 +201,47 @@ documented service boundaries, persists a normal Review dossier, and records exa
 never records approval or execution authority. `launch-uat` validates the completed marker before
 it passes the isolated paths to the normal desktop bootstrap.
 
+### Trial copy
+
+A developer-only kit to try the desktop by hand before a release, on Windows. One command builds
+it, and builds it anew with another version:
+
+```powershell
+uv run --offline python scripts/trial/setup.py --to C:\Temp\BeatNeat-trial --worktree <checkout>
+```
+
+- **Contents.** `Start trial.cmd`, `Reset trial.cmd`, `Checklist.html` and a `data` folder: an
+  invented library with generated sounds and drawn covers, its database, and made-up Plex, Kodi,
+  Jellyfin and JRiver servers on 127.0.0.1. MusicBrainz, AcoustID and covers are answered inside
+  the program.
+- **Walls.** Every trial process puts them up before it loads anything else
+  (`scripts/trial/isolation.py`, through `scripts/trial/child/sitecustomize.py`). It writes only
+  in `data`, connects only to the made-up servers and starts only the audio tools. On Windows it
+  also runs with low integrity, so Windows refuses other writes too.
+- **Proof.** Each start checks the walls first (`scripts/trial/prove.py`) and stops if one line
+  fails. `python scripts/trial/start.py --check <folder>` does only that, without a window.
+- **Workshop.** The songs in `workshop.py` have the faults that the audio tools look for: damage,
+  loudness, silence, copies and backups. Mood needs an add-on that the trial doesn't have, so
+  `mood_stand_in.py` makes its values up from tempo and key.
+- **A walk without a screen.** `python scripts/trial/walk.py --to <folder> --worktree <checkout>`
+  builds a throwaway trial and opens every tool in it: check, question, Apply, Activity and Undo.
+  `index.html` in that folder shows a picture of each step with the page's own sentences, and
+  first what looks wrong: an error, a check that doesn't end, a button that is off without a
+  reason, words that are cut off. `--tools credits,mood` walks only those. Each tab of Media
+  servers is a stop of its own: `media_servers.kodi_clean`, or `media_servers` for all of them.
+  It also asks for the Undo of a leveling and a conversion after another program changed the file,
+  and opens every tool once after every other one. `--keep` undoes nothing and opens every page
+  and tool again after each change: none may become unreadable. All tools take about 25 minutes.
+  A tool that needs a selection, a field or a choice first gets it in `ERRANDS` of
+  `walk_window.py`.
+- **New tools.** Give a tool something to find in `demo_music.py`, `workshop.py`,
+  `demo_database.py` or the made-up servers, and a section in `checklist.py`.
+  `tests/unit/test_trial_kit.py` fails for a tool that the checklist doesn't name.
+  `tests/integration/test_trial_copy.py` builds a whole trial, counts what each tool finds, and
+  runs the audio tools' changes and Undos.
+- **A new copy.** `NEW` in `checklist.py` says what the copy has that the one before had not. The
+  checklist begins with it, so write it anew for each copy.
+
 ## Persistence
 
 ### Database and startup
@@ -216,8 +257,8 @@ it passes the isolated paths to the normal desktop bootstrap.
   plans. They verify the source and backup, stage the image and publish only to a vacant path.
   Undo retires the verified created file into managed recovery. If interrupted publication
   leaves ambiguous paths, recovery preserves the files for inspection.
-- Startup runs the packaged Alembic migrations to `0199_cover_facts_matroska_reread`
-  (167 revisions). A process that holds the writer lease then marks stale scan jobs and research runs
+- Startup runs the packaged Alembic migrations to `0201_conversion_settled_later`
+  (168 revisions). A process that holds the writer lease then marks stale scan jobs and research runs
   interrupted and recovers incomplete artwork, file, batch and lossless-conversion transactions
   and their projections before the writable main window is built. A desktop that starts read-only
   leaves recovery to the lease holder.
@@ -1323,7 +1364,7 @@ rail order.
 | Library | `Ctrl+2` | `ui/library_workspace.py`: the header line (the folder chooser `LibraryFolderButton`, the pipeline counts `PipelineCountsLine`, Scan now), the filter row, the selection bar (`SelectionActionBar`: a few buttons and More, whose groups list every other action as real buttons kept in a hidden holder), the track table's own columns (logical 11-18 after the hidden detail columns 0-10; `arrange_track_columns`, `column_menu`) and the track details (`TrackDetailsPanel`). `PipelineRibbon` stays for Review. Styles in `ui/library_theme.py`. The header's Tracks | Albums switch (`libraryViewSwitch`) shows the Albums view (`ui/albums_view.py`, `ui/albums_controller.py`; data `application/album_index.py`). |
 | Review | `Ctrl+3` | Review queue, Damaged sources, evidence, artwork and decisions. |
 | Duplicates | `Ctrl+4` | `ui/duplicates_workspace.py` builds the group list and side-by-side `DuplicateComparison`. More opens the five-step `LookAlikesView` in Tools. `ui/duplicates_controller.py` runs the copy audit, preview, byte verification, confirmed removal and restore off the GUI thread. `ui/look_alikes_controller.py` owns the fingerprint view, its removal preview and the existing recovery jobs. |
-| Tools | `Ctrl+5` | `ui/tools_workspace.py`: the maintenance tools in groups (`ui/tool_catalog.py`, every existing tool mapped to Plex, Tags and names or Audio files) with a state badge each (`application/tool_states.py`, read off the GUI thread; a tool's last audit from Tools is interface state, `ui-tool-audits-v1`). Converted tools fill the one reusable five-step page (`ui/tool_run.py`: Audit, Review results, Preview, Apply through the structured confirmation, Undo) through a `ToolAdapter` that calls the shared automation service; the others open their existing window or Library action. |
+| Tools | `Ctrl+5` | `ui/tools_workspace.py`: the maintenance tools in groups (`ui/tool_catalog.py`, every existing tool mapped to Plex, Tags and names or Audio files; `ui/tools_open_*.py`, what each group's tools open) with a state badge each (`application/tool_states.py`, read off the GUI thread; a tool's last audit from Tools is interface state, `ui-tool-audits-v1`). Converted tools fill the one reusable five-step page (`ui/tool_run.py`: Audit, Review results, Preview, Apply through the structured confirmation, Undo) through a `ToolAdapter` that calls the shared automation service; the others open their existing window or Library action. |
 | Activity | `Ctrl+6` | `ui/activity_workspace.py` and `ui/activity_wiring.py`: one row per thing done, grouped by `application/activity_feed.py` over `db/activity_repository.py` and the journals (by transaction, batch, run and decision group), read off the GUI thread; Undo through the window's existing Undo paths (or a tool's Undo operation) and the structured confirmation, Revoke (`review.unapprove`), Resume scan, the interrupted-changes banner on the recovery report, and the former History workspace (`ui/history_workspace.py`) as its **All journal entries** page with the former drawer's table as **Recent jobs**. `history.activity` and `history.activity.detail` return the same rows. |
 | Analytics | `Ctrl+7` | `ui/analytics_workspace.py`: the filter row, eleven tabs and their figures as stat tiles and chart cards (`ui/charts.py`: QPainter charts from the `chart_*` tokens with table views, tooltips, keyboard focus and CSV/PNG export). The figures come from `application/library_analytics.py`, read off the GUI thread per tab; a bar's drill-down opens Library with `InventoryFilter.analytics` (`domain/analytics.py`), whose SQL is the chart's own (`db/analytics_expressions.py`). Automation clients read them with `analytics.metrics`, `analytics.catalog` and `analytics.tracks`. |
 | Settings | `Ctrl+8` | `ui/settings_workspace.py`: the profile card and category rail of 14 categories (Library and scanning, Identification and research, Albums and releases, Tags and names, Covers and art, Duplicates, Audio and formats, Plex and media servers, AI providers, Automation, Plugins, Backups and recovery, Appearance, and Updates and diagnostics), each group's essentials first and the rest under Advanced, search, and the save bar of unsaved changes (old → new, Discard, Save). `ui/settings_layout.py` is the one table that places every setting; `ui/settings_rehome.py` moves the rows the former tab forms build into their groups; `ui/settings_tracking.py` keeps the save bar and the "Changed from profile" marks current; `ui/settings_columns.py` gives each group's forms one names column (half of the width until the user drags its `ColumnDivider`, remembered as `ui-settings-columns-v1`) and caps every control's width; `application/settings_presets.py` holds the starting profiles. Environment readiness and the setup guide (`ui/first_run.py`) head Library and scanning. |

@@ -442,6 +442,7 @@ def build_scenario(root: Path, folders: Sequence[int]) -> Scenario:
                 date="1971",
                 year=1971,
                 artwork_count=0,
+                status="ok",
                 size_bytes=5_000_000 + number,
                 modified_time_ns=1_700_000_000_000_000_000 + number,
             )

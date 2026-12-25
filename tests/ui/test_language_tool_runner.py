@@ -11,13 +11,11 @@ from tests.ui.test_v08x_tools_workspace import FakeTool, _wait_idle
 
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.messages import load_catalog, using_catalog
-from beatneat.ui.tool_catalog import (
-    ArtistNamesTool,
-    CommentFramesTool,
-    ContentMismatchTool,
-    CreditsTool,
-    ReleaseIdsTool,
-)
+from beatneat.ui import review_messages as words
+from beatneat.ui.backup_compare_tool import BackupCompareTool
+from beatneat.ui.earlier_writes_tools import CreditsTool
+from beatneat.ui.tool_adapters_folder_art import FolderArtworkTool
+from beatneat.ui.tool_chips import CountChips
 from beatneat.ui.tool_form_page import ToolFormPage
 from beatneat.ui.tool_run import (
     READ_ONLY_STEP_NAMES,
@@ -104,16 +102,10 @@ def test_adapter_controls_and_column_ids_are_independent_of_display(
     with using_catalog(load_catalog("es")):
         page = ToolRunPage(object, session_factory=factory)
         qtbot.addWidget(page)
-        for tool in (
-            ArtistNamesTool(),
-            CreditsTool(),
-            CommentFramesTool(),
-            ReleaseIdsTool(),
-            ContentMismatchTool(),
-        ):
+        for tool in (FolderArtworkTool(), BackupCompareTool()):
             page.open_tool(tool, last_audit=None)
             assert page.description_label.text() != tool.description
-            original = (*tool.columns, tool.why_column)
+            original = tuple(name for name in (*tool.columns, tool.why_column) if name)
             headings = tuple(
                 page.table.horizontalHeaderItem(i).text() for i in range(1, len(original) + 1)
             )
@@ -122,6 +114,15 @@ def test_adapter_controls_and_column_ids_are_independent_of_display(
             for spec in tool.filters:
                 widget = page._filter_widgets[spec.key]
                 assert widget.accessibleName() != spec.label
+                if isinstance(widget, CountChips):
+                    # Each chip has its own hint; the row of chips has none.
+                    for (label, value), note in zip(spec.choices, spec.notes, strict=True):
+                        chip = widget.buttons[value]
+                        assert chip.text() != label
+                        assert chip.toolTip() != note
+                        chip.click()
+                        assert page.filter_value(spec.key) == value
+                    continue
                 assert widget.toolTip() != spec.tooltip
                 if isinstance(widget, QComboBox):
                     for index, (label, value) in enumerate(spec.choices):
@@ -156,25 +157,25 @@ def test_relative_time_uses_the_viewers_language() -> None:
 
 def test_tool_checkpoints_and_errors_preserve_the_support_record(qtbot: QtBot) -> None:
     service = SimpleNamespace(
-        audit_release_ids=lambda **kwargs: {
+        audit_credits=lambda **kwargs: {
             "items": [],
-            "scanned": 15,
+            "scanned": 20,
             "written_files_total": 20,
-            "next_offset": 15,
+            "next_offset": None,
         }
     )
     with using_catalog(load_catalog("fr")):
         page = ToolRunPage(lambda: service)
         qtbot.addWidget(page)
-        tool = ReleaseIdsTool()
+        tool = CreditsTool()
         page.open_tool(tool, last_audit=None)
         reported = []
         page.audited.connect(lambda *args: reported.append(args))
         page.audit()
         _wait_idle(qtbot, page)
-        assert reported == [("release_ids", 0, "Nothing to repair")]
-        assert page.headline_label.text() == "Rien à réparer"
-        assert "15 sur 20" in page.note_label.text()
+        assert reported == [("credits", 0, "Nothing to repair")]
+        assert page.headline_label.text() == words.CREDITS_NONE()
+        assert words.RELEASE_IDS_READ(n=20) in page.note_label.text()
         assert "Read more results" not in page.note_label.text()
         page.show_waiting("Original {name}")
         assert "Original {name}" in page.waiting_label.text()

@@ -18,6 +18,7 @@ def test_local_lyrics_are_off_and_existing_profiles_keep_the_local_choice():
         | settings_profile.V0950_PROFILE_FIELDS
         | settings_profile.V0960_PROFILE_FIELDS
         | settings_profile.V0980_PROFILE_FIELDS
+        | settings_profile.V0990_PROFILE_FIELDS
     ):
         del plan["settings"][field]
     assert service.preview_document(plan, enabled).settings.local_lyrics_enabled

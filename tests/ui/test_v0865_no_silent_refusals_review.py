@@ -24,7 +24,7 @@ from beatneat.ui.server_review_apply import SERVER_JOB_WAITS
 _RESEARCH_READS = "Available when research finishes reading this track."
 _RECORDING = "Available when the approval being recorded finishes."
 
-READ_ONLY_SENTENCE = "This window is read-only while the automation server writes."
+READ_ONLY_SENTENCE = "This window is read-only while the background server writes."
 
 
 def _research_reads(monkeypatch: pytest.MonkeyPatch, window: Any, song: Path) -> None:

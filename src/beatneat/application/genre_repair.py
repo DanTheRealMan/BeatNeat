@@ -263,14 +263,29 @@ def settings_snapshot(settings: Any, policy: GenrePolicy) -> dict[str, Any]:
     }
 
 
+def unread_files(session: Session, paths: Sequence[str] | None = None) -> int:
+    """0.9.9: how many files the last scan could not read: a check of their genres says nothing
+    about them. A file that is gone from the library is no part of it."""
+
+    statement = "SELECT count(*) FROM inventory_records WHERE status IN ('error', 'pending')"
+    if paths is None:
+        return int(session.execute(text(statement)).scalar_one())
+    statement += " AND normalized_path IN (SELECT value FROM json_each(:keys))"
+    keys = sorted({os.path.normcase(os.path.abspath(path)) for path in paths})
+    return int(session.execute(text(statement), {"keys": json.dumps(keys)}).scalar_one())
+
+
 def select_targets(
     session: Session,
     policy: GenrePolicy,
     settings: Any,
     *,
     paths: Sequence[str] | None = None,
+    stats: Counter[str] | None = None,
 ) -> list[RepairTarget]:
-    """The current files the rules change (``GenrePolicy.classify``), by record id."""
+    """The current files the rules change (``GenrePolicy.classify``), by record id. ``stats``
+    counts what was looked at and what was not (0.9.9), so a page says "nothing to repair" only
+    when that is known."""
 
     include_missing = settings.genre_repair_scope == "junk_and_missing"
     rows: list[Any] = []
@@ -289,7 +304,12 @@ def select_targets(
                 )
             )
     targets: list[RepairTarget] = []
+    seen: Counter[str] = Counter() if stats is None else stats
+    seen["examined"] = len(rows)
+    seen["files_unread"] = unread_files(session, paths)
+    seen["read_required"] = seen["missing_left_out"] = 0
     for record_id, path, size, mtime, genre, album, title, artist, document in rows:
+        seen["read_required"] += document is None  # only its first genre is known
         value = None if genre is None else str(genre)
         genres = genres_from_document(document, value)
         album_text = None if album is None else str(album)
@@ -301,7 +321,10 @@ def select_targets(
             if len(genres) > 1
             else policy.classify(value, album=album_text, title=title_text)
         )
-        if not found.changes or (found.category == "missing" and not include_missing):
+        if found.changes and found.category == "missing" and not include_missing:
+            seen["missing_left_out"] += 1
+            continue
+        if not found.changes:
             continue
         targets.append(
             RepairTarget(
@@ -880,7 +903,7 @@ def plan_genre_repair(
     with session_factory() as session:
         policy = genre_policy(session, settings)
         snapshot = settings_snapshot(settings, policy)
-        targets = select_targets(session, policy, settings, paths=paths)
+        targets = select_targets(session, policy, settings, paths=paths, stats=stats)
         timings["targets"] = round(time.perf_counter() - started, 3)
         restoring = [
             target for target in targets if target.reason in {"junk", "missing", "descriptor"}
@@ -1181,6 +1204,7 @@ def plan_genre_repair(
             if progress is not None:
                 progress(min(start + chunk, total), total, "planning")
     timings["sources"] = round(time.perf_counter() - mark, 3)
+    stats["not_reached"] = total - len(rows)
     if losing and not stopped and not journal.stopped:
         mark = time.perf_counter()
         stopped = _plan_lost_genres(
@@ -1343,23 +1367,89 @@ def page(
     *,
     reasons: Sequence[str] | None = None,
     sources: Sequence[str] | None = None,
+    group: str | None = None,
     limit: int = 200,
     offset: int = 0,
 ) -> tuple[int, list[dict[str, Any]]]:
-    """One page of a plan's rows (documents), filtered by reason and source."""
+    """One page of a plan's rows (documents), filtered by reason and source, or the rows of one
+    ``group`` (``group_of``)."""
 
     documents = [row.document() if isinstance(row, PlanRow) else dict(row) for row in rows]
     selected = [
         item
         for item in documents
-        if (not reasons or item["reason"] in reasons) and (not sources or item["source"] in sources)
+        if (not reasons or item["reason"] in reasons)
+        and (not sources or item["source"] in sources)
+        and (group is None or group_of(item) == group)
     ]
     return len(selected), selected[offset : offset + limit]
 
 
+# 0.9.9: the group of the listed rows that no preview takes (no source, or held).
+LEFT_ALONE: Final = "left_alone"
+GROUP_EXAMPLES: Final = 3
+
+
+def group_of(row: Mapping[str, Any]) -> str:
+    """The group a person decides on: the row's reason, or ``LEFT_ALONE`` for a row that a
+    preview leaves out (the same test as the preview's)."""
+
+    writable = row.get("proposed") and not row.get("held")
+    return str(row["reason"]) if writable else LEFT_ALONE
+
+
+def groups(rows: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """What each group holds (0.9.9, the desktop's group cards): its files, their bytes (what
+    their backups need), its commonest changes and where the genres come from, also for each
+    source alone (``by_source``). Rows left alone say why instead (``held``, or ``no_source``)."""
+
+    found: dict[str, dict[str, Any]] = {}
+    changes: dict[tuple[str, str], Counter[tuple[tuple[str, ...], tuple[str, ...]]]] = {}
+    for row in rows:
+        key = group_of(row)
+        entry = found.setdefault(
+            key, {"files": 0, "bytes": 0, "sources": {}, "by_source": {}, "held": {}}
+        )
+        size = int(row.get("size_bytes") or 0)
+        entry["files"] += 1
+        entry["bytes"] += size
+        if key == LEFT_ALONE:
+            why, where = str(row.get("held") or "no_source"), entry["held"]
+        else:
+            why, where = str(row["source"]), entry["sources"]
+            current = tuple(map(str, row.get("current_genres") or ())) or (
+                (str(row["current"]),) if row.get("current") else ()
+            )
+            changes.setdefault((key, why), Counter())[
+                (current, tuple(map(str, row["values"])))
+            ] += 1
+            part = entry["by_source"].setdefault(why, {"files": 0, "bytes": 0})
+            part["files"] += 1
+            part["bytes"] += size
+        where[why] = where.get(why, 0) + 1
+    for key, entry in found.items():
+        every: Counter[tuple[tuple[str, ...], tuple[str, ...]]] = Counter()
+        for source, part in entry["by_source"].items():
+            every.update(changes[key, source])
+            part["examples"] = _examples(changes[key, source])
+        entry["examples"] = _examples(every)
+    return found
+
+
+def _examples(
+    changes: Counter[tuple[tuple[str, ...], tuple[str, ...]]],
+) -> list[dict[str, Any]]:
+    return [
+        {"current": list(current), "values": list(values), "files": files}
+        for (current, values), files in changes.most_common(GROUP_EXAMPLES)
+    ]
+
+
 __all__ = [
     "DEFAULT_WORKERS",
+    "GROUP_EXAMPLES",
     "JUNK_REMOVED",
+    "LEFT_ALONE",
     "EarliestWrite",
     "GenreRepairPlan",
     "JournalIndex",
@@ -1369,6 +1459,8 @@ __all__ = [
     "default_genre_reader",
     "disagreements",
     "former_paths",
+    "group_of",
+    "groups",
     "mirror_roots_of",
     "musicbrainz_provider",
     "page",

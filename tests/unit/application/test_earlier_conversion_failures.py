@@ -134,6 +134,37 @@ def test_an_undo_that_finished_later_is_skipped_before_drive_access(tmp_path, mo
         factory.kw["bind"].dispose()
 
 
+def test_an_original_that_was_copied_back_by_hand_is_found(tmp_path, monkeypatch):
+    """0.9.9: the failed Undo noted that neither file was there. That does not stop the check."""
+    codec = formats.FakeCodec()
+    factory, root, item, transaction = formats._setup(tmp_path, "Track.wav", codec)
+    original = item.source.read_bytes()
+    try:
+        entry = transaction.execute(
+            item,
+            options=formats._OPTIONS,
+            recovery_root=root,
+            run_id="d" * 32,
+            codec=codec,
+            apply_tags=lambda *_: None,
+        )
+
+        def refuse(*_args, **_kwargs):
+            raise ValueError("Synthetic refusal")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(format_conversion_transactions, "_publish_without_replace", refuse)
+            held = transaction.undo(entry.entry_id)
+        assert (
+            held.state == "UNDO_FAILED" and held.outcome[format_conversion_transactions.SONG_AWAY]
+        )
+        assert not item.source.exists() and not item.target.exists()
+        item.source.write_bytes(original)
+        assert _report(factory).items[0].finding == "original"
+    finally:
+        factory.kw["bind"].dispose()
+
+
 def test_transient_read_error_keeps_the_count_for_another_check(tmp_path, monkeypatch):
     factory, item, transaction, entry = _failed_conversion(tmp_path, monkeypatch)
     try:

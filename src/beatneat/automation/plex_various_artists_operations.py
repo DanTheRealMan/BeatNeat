@@ -41,6 +41,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, ClassVar, Final, cast
 from uuid import uuid4
 
+from beatneat.application.home_overview import plural
 from beatneat.application.plex_integration import (
     PlexArtist,
     PlexArtistDetails,
@@ -325,7 +326,7 @@ class PlexVariousArtistsOperations(PlexArtistMergeOperations):
         batch_id = uuid4().hex
         operation_id = uuid4().hex
         scope = (
-            f"Various Artists: {len(duplicate_keys)} item(s) into {key}"
+            f"Various Artists: {plural(len(duplicate_keys), 'item')} into {key}"
             if merging
             else f"Various Artists: the title of {key}"
         )
@@ -363,7 +364,7 @@ class PlexVariousArtistsOperations(PlexArtistMergeOperations):
                     event_type="STARTED",
                     artist_rating_key=key,
                     message=(
-                        f"Merging {len(duplicate_keys)} Various Artists item(s) into {key} "
+                        f"Merging {plural(len(duplicate_keys), 'Various Artists item')} into {key} "
                         f"({origin})."
                         if merging
                         else f"Setting the Various Artists title of {key} ({origin})."
@@ -533,8 +534,9 @@ class PlexVariousArtistsOperations(PlexArtistMergeOperations):
                 artist_rating_key=key,
                 message=(
                     (
-                        f"One Various Artists item ({key}) holds the {len(moved)} track(s) of "
-                        "the merged items with unchanged rating keys."
+                        f"One Various Artists item ({key}) holds the "
+                        f"{plural(len(moved), 'track')} of the merged items with "
+                        "unchanged rating keys."
                         if merging
                         else f"Plex's Various Artists item {key} is titled and sorted "
                         f"{VARIOUS_ARTISTS_TITLE!r}."
@@ -557,8 +559,8 @@ class PlexVariousArtistsOperations(PlexArtistMergeOperations):
             source_path=scope,
             message=(
                 (
-                    f"Plex Various Artists consolidation: {len(duplicate_keys)} item(s) merged "
-                    f"into {key}"
+                    "Plex Various Artists consolidation: "
+                    f"{plural(len(duplicate_keys), 'item')} merged into {key}"
                     if merging
                     else f"Plex Various Artists consolidation: the title of {key} fixed"
                 )

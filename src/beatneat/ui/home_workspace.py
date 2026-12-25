@@ -926,8 +926,15 @@ class HomeWorkspace(QWidget):
             self._set_decision_queue("past_removals", past_removals)
 
     def set_checkup_summary(
-        self, *, checked_at: datetime | None, findings: int, largest: str = ""
+        self,
+        *,
+        checked_at: datetime | None,
+        findings: int,
+        largest: str = "",
+        clear: bool = True,
     ) -> None:
+        """``clear`` (0.9.9): without findings, whether every check covered everything."""
+
         if checked_at is None:
             self._checkup = None
             if (decisions := self.decisions_panel) is not None:
@@ -941,7 +948,7 @@ class HomeWorkspace(QWidget):
         self._checkup = (findings, checked_at, largest)
         if (decisions := self.decisions_panel) is not None:
             decisions.set_checkup(findings, checked_at, largest)
-        self.health_panel.set_checkup_line(detail.removeprefix("Open the check-up · "))
+        self.health_panel.set_checkup_line(detail.removeprefix("Open the check-up · "), clear=clear)
 
     # The next step -------------------------------------------------------------------------
 

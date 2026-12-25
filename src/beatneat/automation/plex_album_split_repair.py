@@ -43,12 +43,15 @@ still holds tracks, carries an agent match or another title is left and reported
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import PurePosixPath
-from typing import Any, ClassVar, Final, cast
+from pathlib import PurePath, PurePosixPath
+from typing import Any, ClassVar, Final, Literal, cast
 from uuid import uuid4
 
+from sqlalchemy.orm import Session, sessionmaker
+
+from beatneat.application.home_overview import plural
 from beatneat.application.plex_album_duplicates import (
     CandidateGroup,
     GroupAnalysis,
@@ -63,6 +66,7 @@ from beatneat.application.plex_integration import (
     PlexTrack,
     normalize_plex_path,
 )
+from beatneat.application.tool_run_activity import record_summary
 from beatneat.db.plex_album_merge_repository import PlexAlbumMergeEventStore
 from beatneat.domain.plex_album_duplicates import (
     ContainerFacts,
@@ -76,6 +80,7 @@ from beatneat.domain.plex_album_duplicates import (
 # One sync checks at most this many cohorts and merges at most this many groups.
 MAX_SPLIT_COHORTS: Final = 256
 TAG_READ_BUDGET: Final = 2_000
+_HELD_PER_ROW: Final = 20
 EXACT_RELEASE_COHORT: Final = "exact_release_cohort"
 SAME_FOLDER_SPLIT: Final = "same_folder_split"
 # 0.7.89: an album container a Various Artists album's track left, merged once empty.
@@ -212,6 +217,138 @@ def rating_keys_in(items: Iterable[Mapping[str, Any]]) -> tuple[set[str], set[st
         if isinstance(parent, str) and parent:
             parents.add(parent)
     return tracks, parents
+
+
+@dataclass(frozen=True, slots=True)
+class MergeableSplits:
+    """0.9.9: the split albums a sync may merge. A merge has no Undo in Plex.
+
+    ``confirmed`` holds the album containers of every split album that the confirmed comparison
+    listed; one that Plex made since is not in it. It is ``None`` for every sync without that
+    confirmation: an automatic update, or the sync of a job after its writes. Such a sync follows
+    the owner's rule: it merges a split inside one folder and holds one across folders. Only an
+    album that was one in Plex before the sync, and that its own edits took apart, comes together
+    again whatever its folders. A disc folder ("CD1") is a folder of its own.
+    """
+
+    confirmed: tuple[frozenset[str], ...] | None
+    # The tracks and the album containers of the comparison.
+    before_tracks: frozenset[str]
+    before_albums: frozenset[str]
+    # Each track's album before the sync's edits, also of a track that its scan added.
+    together: Mapping[str, str]
+    watermark: str | None
+
+    def _own(self, album: str, tracks: set[str], reparented: Collection[str]) -> bool:
+        """Whether the sync's own edits or scan made this container: it is newer than the start,
+        and each of its tracks was moved by the sync or was not in Plex before."""
+
+        if album in self.before_albums:
+            return False
+        if self.watermark is None:  # the start is not known: only an edit proves it
+            return tracks.issubset(reparented)
+        return (
+            album.isdigit()
+            and int(album) > int(self.watermark)
+            and not any(key in self.before_tracks and key not in reparented for key in tracks)
+        )
+
+    def decide(
+        self, items: Sequence[dict[str, Any]], reparented: Collection[str]
+    ) -> tuple[list[list[dict[str, Any]]], Literal["", "unconfirmed", "other_folders"]]:
+        """The parts of one split album (its comparison ``items``) to merge, each into one
+        container, and why anything stays apart ("": nothing does)."""
+
+        if self.confirmed is None:
+            parts = self._linked(items)
+            several = [
+                part for part in parts if len({item["artwork_rating_key"] for item in part}) > 1
+            ]
+            return several, "other_folders" if len(parts) > 1 else ""
+        tracks: dict[str, set[str]] = {}
+        for item in items:
+            tracks.setdefault(str(item["artwork_rating_key"]), set()).add(str(item["rating_key"]))
+        there = {album for album, keys in tracks.items() if not self._own(album, keys, reparented)}
+        if len(there) < 2 or any(there <= listed for listed in self.confirmed):
+            return [list(items)], ""
+        return [], "unconfirmed"
+
+    def _linked(self, items: Sequence[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+        """The items in parts: containers that share a folder, or that were one album before the
+        sync, are in one part."""
+
+        parts: dict[int, list[dict[str, Any]]] = {}
+        part_of: dict[tuple[str, str], int] = {}
+        for number, item in enumerate(items):
+            marks = {
+                ("now", str(item["artwork_rating_key"])),
+                ("folder", folder_key(str(item["plex_path"]))),
+                ("before", self.together.get(str(item["rating_key"]), f"none: {number}")),
+            }
+            found = {part_of[mark] for mark in marks if mark in part_of}
+            home = min(found, default=number)
+            members = parts.setdefault(home, [])
+            for other in found - {home}:
+                members += parts.pop(other)
+                marks |= {mark for mark, part in part_of.items() if part == other}
+            members.append(item)
+            part_of.update(dict.fromkeys(marks, home))
+        return list(parts.values())
+
+
+HELD_IN_FOLDERS: Final = (
+    "Held: the files are in different folders. To merge, open Tools > Plex > Duplicate albums."
+)
+
+
+def held_splits(
+    skipped: Iterable[Mapping[str, Any]], now: Iterable[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """The split albums a sync held because their files are in different folders, for its result
+    (``held_split_albums``), with the tool that merges them. ``now``: the comparison after the
+    sync, which has merged the splits inside each folder since."""
+
+    albums = {str(item.get("source_path")): item.get("artwork_rating_key") for item in now}
+    held: list[dict[str, Any]] = []
+    for item in skipped:
+        if item.get("reason") != "other_folders":
+            continue
+        paths = item["source_paths"]
+        count = len({album for path in paths if (album := albums.get(path))})
+        if count > 1:
+            held.append(
+                {
+                    **{key: item["release"][key] for key in ("album_artist", "album", "date")},
+                    "plex_album_count": count,
+                    "folders": sorted({str(PurePath(path).parent) for path in paths}),
+                    "message": item["message"],
+                    "next_step": {"operation": "plex.album_duplicates.audit"},
+                }
+            )
+    return held
+
+
+def record_held_splits(
+    session_factory: sessionmaker[Session], held: Sequence[Mapping[str, Any]]
+) -> None:
+    """Activity names every split album a sync held (a row for each 20)."""
+
+    for start in range(0, len(held), _HELD_PER_ROW):
+        albums = held[start : start + _HELD_PER_ROW]
+        noun = "album" if len(albums) == 1 else "albums"
+        record_summary(
+            session_factory,
+            tool="Plex sync",
+            title=f"Plex sync held {len(albums)} split {noun}",
+            summary=HELD_IN_FOLDERS.rstrip("."),
+            entries=[
+                (
+                    f"{album['album_artist']} · {album['album']}"[:120],
+                    f"{album['plex_album_count']} albums in Plex",
+                )
+                for album in albums
+            ],
+        )
 
 
 @dataclass(slots=True)
@@ -394,7 +531,7 @@ class PlexAlbumSplitRepair:
                 event_type="STARTED",
                 group_id=group_id,
                 message=(
-                    f"Merging {len(duplicate_keys)} album container(s) of {label} that "
+                    f"Merging {plural(len(duplicate_keys), 'album container')} of {label} that "
                     f"{self._origin} split into {primary.album.rating_key}."
                 ),
                 details={
@@ -459,7 +596,7 @@ class PlexAlbumSplitRepair:
             event_type="VERIFIED" if verified else "UNVERIFIED",
             group_id=group_id,
             message=(
-                f"{label}: one album holds all {len(expected)} track(s)."
+                f"{label}: one album holds all {plural(len(expected), 'track')}."
                 if verified
                 else f"{label}: Plex accepted the merge but the result was not verified."
             ),
@@ -1062,16 +1199,20 @@ def summarize(
 
 __all__ = [
     "EXACT_RELEASE_COHORT",
+    "HELD_IN_FOLDERS",
     "LEFTOVER_REASONS",
     "MAX_SPLIT_COHORTS",
     "REMAINING_REASONS",
     "SAME_FOLDER_SPLIT",
     "VARIOUS_ARTISTS_LEFTOVER",
+    "MergeableSplits",
     "PlexAlbumSplitRepair",
     "SplitTrack",
     "album_watermark",
     "cross_artist_splits",
     "folder_key",
+    "held_splits",
     "rating_keys_in",
+    "record_held_splits",
     "summarize",
 ]

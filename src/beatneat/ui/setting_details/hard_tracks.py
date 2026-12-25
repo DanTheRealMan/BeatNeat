@@ -114,7 +114,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         default="Monthly. The report only reads decisions, so it is cheap and safe to run.",
         interactions=(
-            "The automation server runs it as an operation run with Pause, Continue and Cancel. "
+            "The background server runs it as an operation run with Pause, Continue and Cancel. "
             "Analytics > Accuracy shows each report; Run report now makes one at any time."
         ),
         when_to_change="Turn it off when you only want reports on request.",
@@ -154,7 +154,7 @@ DETAILS: dict[str, SettingDetails] = {
             "Used with Accuracy report day. A time the server was not running for is caught up "
             "soon after it starts."
         ),
-        when_to_change="Pick a time the automation server is usually running.",
+        when_to_change="Pick a time the background server is usually running.",
         safety="Changing it writes nothing; the report itself only reads the database.",
         example="21:30 on day 1: the report runs on the evening of the first.",
     ),

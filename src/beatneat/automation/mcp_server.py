@@ -2075,18 +2075,27 @@ def create_mcp_server(
         return service.repair_kodi_playlist_files(device, confirmation_id)
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=False))
-    def media_servers_kodi_clean_preview(device: str | None = None) -> dict[str, Any]:
+    def media_servers_kodi_clean_preview(
+        device: str | None = None, every_song: bool = False
+    ) -> dict[str, Any]:
         """Preview Kodi's Clean: the exact songs it would remove, or why it is refused."""
-        return service.preview_kodi_clean(device=device)
+        return service.preview_kodi_clean(device=device, every_song=every_song)
 
     @server.tool(
         annotations=ToolAnnotations(
             read_only_hint=False, destructive_hint=True, idempotent_hint=False
         )
     )
-    def media_servers_kodi_clean(confirmation_id: str) -> dict[str, Any]:
-        """Run a previewed Kodi Clean after checking everything again (best as a run)."""
-        return service.invoke("media_servers.kodi.clean", {"confirmation_id": confirmation_id})
+    def media_servers_kodi_clean(
+        confirmation_id: str, deleted_folders: list[str] | None = None
+    ) -> dict[str, Any]:
+        """Run a previewed Kodi Clean after checking everything again (best as a run). When the
+        preview has gone_folders, ask the person whether they were really deleted, and pass
+        exactly these names as deleted_folders."""
+        return service.invoke(
+            "media_servers.kodi.clean",
+            {"confirmation_id": confirmation_id, "deleted_folders": deleted_folders},
+        )
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=False))
     def media_servers_kodi_covers_preview(folder: str, device: str | None = None) -> dict[str, Any]:
@@ -3114,7 +3123,8 @@ def create_mcp_server(
     ) -> dict[str, Any]:
         """Read-only: compare the Library with its backup copies; each missing, changed or
         emptied audio file is unexpected, removed by the app, a poorer duplicate or gone before
-        the first scan. Restorable findings name restore_operation_id for
+        the first scan. What could not be read is not_compared: nothing is known about it.
+        Restorable findings name restore_operation_id for
         library.recovery.restore.preview. Long: submit as an operation run."""
 
         return service.invoke(
@@ -4164,11 +4174,12 @@ def create_mcp_server(
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def plex_playlists_recipes_list(
-        limit: int = 100, include_targets: bool = False
+        limit: int = 100, include_targets: bool = False, recipe_id: str | None = None
     ) -> dict[str, Any]:
-        """List saved playlist recipes and recent change receipts."""
+        """List saved playlist recipes and recent change receipts, or one recipe's receipts."""
         return service.invoke(
-            "plex.playlists.recipes.list", _present(limit=limit, include_targets=include_targets)
+            "plex.playlists.recipes.list",
+            _present(limit=limit, include_targets=include_targets, recipe_id=recipe_id),
         )
 
     @server.tool(
@@ -4842,6 +4853,7 @@ def create_mcp_server(
                 "set_release",
                 "remove_stale",
                 "unverified",
+                "changed_since_scan",
                 "changed_since_write",
                 "unreadable",
                 "not_album_write",
@@ -8238,9 +8250,11 @@ def create_mcp_server(
         )
     )
     def artwork_cover_only_batch_execute(
-        albums: list[dict[str, str]], synchronize_plex: bool = True
+        albums: list[dict[str, str]], synchronize_plex: bool | None = None
     ) -> dict[str, Any]:
-        """Start a run of separately reviewed album covers from path and confirmation_id pairs."""
+        """Start a run of separately reviewed album covers from path and confirmation_id pairs.
+        synchronize_plex: omitted, Settings decide; true also updates Plex when Settings leave it
+        alone."""
 
         return service.execute_cover_only_batch(
             albums, synchronize_plex=synchronize_plex, transport="mcp"

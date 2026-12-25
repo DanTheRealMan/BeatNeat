@@ -717,6 +717,10 @@ Tests: `tests/unit/automation/test_v0794_*.py`.
   - `plex.various_artists_splits.audit`, `.repair.preview`, `.repair.execute`,
     `plex.playlists.duplicate_removals.audit`, `.repair.preview`, `.repair.execute`;
   - `plex.artists.various.consolidate.execute` (hooks `progress`, `items=None`);
+  - `library.folder_art.quarantine.preview` / `.execute`, `library.folder_art.restore`,
+    `plex.folder_art.repair.preview` / `.execute`, `artwork.cover_only.preview` (0.9.9; hooks
+    `progress`, `items=None`, no stop part-way). Folder artwork and Write a cover start them as runs
+    when a server writes; a cover plan only above 20 tracks (`cover_only_run.ONE_REQUEST_TRACKS`);
   - `maintenance.database.prune` (hooks `progress`, `items=None`, stops only before it starts).
 - Setting `operation_run_retention_days` (1-3650, default 30); desktop
   `ui/operation_run_settings.py` (below Automation access); informationals

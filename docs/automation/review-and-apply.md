@@ -33,6 +33,23 @@ Apply can still remove a `TXXX:ARTISTS` list that exactly matches the names and 
 IDs you applied earlier to this song. The row shows `cleared` and explains why no new
 list takes its place.
 
+To add the list to these files too, also send `{"changes":{"song_artists_id3v24":true}}`.
+It defaults to false and does nothing without `fill_missing_song_artists`. A file with
+ID3v2.3 that gets a list then changes to ID3v2.4 in the same write.
+
+- Show the person `tag_version_count` and `tag_version_note` before confirming. Some old car
+  stereos and older Windows versions show such files without title or artist.
+- Each changed file has `tag_version` in its `song_artists` row, with `current` and `planned`.
+  In `managed_values.song_artists` the same choice is `switch_from`.
+- `id3v23_kept` means the tag holds data without an exact place in ID3v2.4. The file keeps
+  its version and gets no list. An empty field does not cause this. It comes along empty.
+- The original is always kept, also with **Database history only**. Undo restores its exact
+  bytes.
+- Files that have the list keep ID3v2.4 on every later write, also with both options off, so
+  an album can hold both versions. A list of several album artists (`TXXX:ALBUMARTISTS`)
+  counts as well. The options decide only what gets added or changed.
+- Without a list, `song_artists_id3v24` changes nothing about a write.
+
 The optional `managed_values.song_artists` binds the plan to the confirmation. Replacing
 or removing an exact earlier list keeps the original even with **Database history only**.
 
@@ -430,7 +447,8 @@ media servers still receive the completed changes when configured. If the set-as
 inventory record needs recovery, look in Activity or run Reconcile inventory. A batch whose
 files require a shared Undo puts its writes back from their verified backups.
 
-## Approvals put back by a failed Apply
+<a id="approvals-put-back-by-a-failed-apply"></a>
+## Give back lost approvals
 
 Before 0.8.62, a Bulk Apply that stopped part-way put every file it had written back from its
 verified backup, but left each one's approval marked as used. Review showed those files as
@@ -440,7 +458,7 @@ theirs back.
 
 | Operation | Behavior |
 |---|---|
-| `review.rolled_back_approvals.preview` (read-only) | `record_ids` (optional, 1-5,000: only these files). A file qualifies when its approved decision's write is journaled as committed and then put back by a failed batch's compensation (or by transaction recovery after the write's projection); its candidate is still `applied`; nothing newer exists (below); and the file on disk is exactly the journal's bytes from before the write (the full SHA-256 and size, and its record's size and modification time). `items`: `record_id`, `path`, `title`, `artist`, `album`, `approved` (title, artist, album, date, genre), `decision_id`, `decided_at`, `candidate_id`, `provider`, `put_back` (`kind` `failed_batch` or `recovered`, the operations, `member_position`, `member_count`, `failed_position`, `put_back_at`, the before identity), `reason_text`, `repairs_put_back`, `run_id` and `file` (`size_bytes`, `modified_time_ns`, `sha256`, `file_id`, `state`). `left_out`: the same with `reason` (`newer_decision`, `undone_on_request`, `batch_unfinished`, `kept_by_checkpoint`, `written_since`, `researched_since`, `fingerprinted_since`, `candidate_gone`, `research_gone`, `evidence_missing`, `repair_unproved`, `fingerprint_unrestorable`, `not_readable`, `file_changed`, `moved`) and `reason_text`. `not_in_library` ("File no longer in the library": `unavailable`, `missing`, `record_gone`) is never offered. `counts`, `confirmation_id` (null when nothing qualifies) |
+| `review.rolled_back_approvals.preview` (read-only) | `record_ids` (optional, 1-5,000: only these files). A file qualifies when its approved decision's write is journaled as committed and then put back by a failed batch's compensation (or by transaction recovery after the write's projection); its candidate is still `applied`; nothing newer exists (below); and the file on disk is exactly the journal's bytes from before the write (the full SHA-256 and size, and its record's size and modification time). `items`: `record_id`, `path`, `title`, `artist`, `album`, `approved` (title, artist, album, date, genre), `decision_id`, `decided_at`, `candidate_id`, `provider`, `put_back` (`kind` `failed_batch` or `recovered`, the operations, `member_position`, `member_count`, `failed_position`, `put_back_at`, the before identity), `reason_text`, `repairs_put_back`, `run_id` and `file` (`size_bytes`, `modified_time_ns`, `sha256`, `file_id`, `state`). `left_out`: the same with `reason` (`newer_decision`, `undone_on_request`, `batch_unfinished`, `kept_by_checkpoint`, `written_since`, `researched_since`, `fingerprinted_since`, `candidate_gone`, `research_gone`, `evidence_missing`, `repair_unproved`, `fingerprint_unrestorable`, `not_readable`, `drive_away`, `not_at_scan`, `file_changed`, `moved`) and `reason_text`. `not_in_library` ("File no longer in the library": `unavailable`, `missing`, `record_gone`) is never offered. Each entry of both lists has `outcome` (0.9.9): `settled` (nothing is left to give back), `cannot` (lost, and nothing here can give it back) or `not_checked` (no answer: `drive_away`, `not_readable`, `missing`, `not_at_scan`), so "no approval needs giving back" holds only when every entry is `settled`. `counts` (with `not_checked` and `cannot`), `confirmation_id` (null when nothing qualifies) |
 | `review.rolled_back_approvals.execute` | `confirmation_id` and `record_ids` as previewed: the preview is made again (files read again) and must match; one confirmation serves once. Then one unit per file: it is read again (path, size, modification time, file id, SHA-256), and one short transaction under the write lock compares the file, asks every database fact again, selects the candidate again, gives the record the approval's research run, fingerprint, identification `identified` and Review state `approved`, journals it in `approval_restore_events` (`STARTED`, `RESTORED`) and compares the file once more before it commits. A file for which anything differs stays as it was. Result: `restored`, `left_out` (`reason`, `reason_text`; also `file_changed_since_preview`, `changed_since_preview`, `database_busy`, `writer_unavailable`, `failed`, `cancelled` and `unclear`), `run_id`, `undo` (null when nothing was given back), `files_written` 0, `status` (`completed`; `partial`: some files were left out; `left_out`: none was given back). Errors: below. Another give-back, or an Undo, while it runs leaves out the rest as `changed_since_preview` |
 | `review.rolled_back_approvals.undo` | `run_id`: under the same checks, each record gets back exactly the journaled values (`pipeline_updated_at` included) and its candidate is `applied` again (`UNDONE`), while nothing changed since the give-back: its whole row, its candidates, its file and every later intent. Otherwise it is `left` with the reason, unchanged: a fresh approval, a decision or an Apply is never lost. A second Undo reports `already_undone` |
 
@@ -531,6 +549,11 @@ songs is refused. A run's Continue does this by itself.
 A song written more than once in the group comes back through each of its writes, newest first.
 `undone_count` counts writes and `undone_song_count` counts songs. If its newer write can't be
 put back, the earlier one stays too and says so.
+
+Since 0.9.9 they also put back a batch that moved songs and stopped before it updated the playlists
+that name them (Artist names, or an older version's Apply). It is in `recovery.attention` with the
+playlists' names, and its Activity row has the same `batch_undo_operation_id`. The Undo is refused
+while a playlist's line already names a new place: correct the lines instead, and the entry closes.
 
 A group has no Bulk Apply journal and its `settlement` is null. A missing song has
 `refused_kind` equal to `song_missing`. An unreachable song has `song_unreachable`.
@@ -1676,10 +1699,12 @@ rows, default 200), `filter` (`everything`, `file_changes`, `decisions`, `duplic
 write's journal; empty for a write whose journal did not keep the tags before), `recycled_files`
 (each local duplicate removal's original `path`, UTC `removed_at` and `batch`), the
 `verified_steps` and `steps` of its journal and `undo_items`: each file of an Audio leveling or
-Format conversion run, and each song of a trim, that its tool's own Undo can take, with the
+Format conversion run (since 0.9.9 also one that stopped in the middle; its entry in `tracks` says
+where its original is), and each song of a trim, that its tool's own Undo can take, with the
 `operation_id` to pass to its `undo_operation` (`library.leveling.undo` or
-`library.convert_formats.undo`; for a trim `audio.lossless_repairs.undo`, in `repair_ids`). Both are
-read-only
+`library.convert_formats.undo`; for a trim `audio.lossless_repairs.undo`, in `repair_ids`). The
+covers of several songs in one row have no Undo of one call: `undo_operation` is null and each song
+is in `undo_items`, with `artwork.undo`. Both are read-only
 (`media_changed: false`), at `POST
 /v1/history/activity` and `POST /v1/history/activity/detail`, as the MCP tools `history_activity`
 and `history_activity_detail`, and from a terminal:

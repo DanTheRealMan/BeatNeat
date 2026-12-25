@@ -16,6 +16,7 @@ from beatneat.application.activity_feed import (
     WorkflowDescription,
     WriteDescription,
 )
+from beatneat.application.program_activity import ProgramChange
 from beatneat.domain.identification import (
     ARTIST_NAMES_PROVIDER,
     COMMENT_FRAMES_PROVIDER,
@@ -29,6 +30,8 @@ from beatneat.messages import viewing_draft
 from beatneat.ui import review_messages as msg
 from beatneat.ui.activity_jobs import job_name
 from beatneat.ui.home_activity import _change_title
+from beatneat.ui.program_words import program_words
+from beatneat.ui.tool_texts import tool_text
 
 _REVIEW_ACTIONS = {
     "review.apply.execute": msg.ACTIVITY_WORKFLOW_APPLY,
@@ -103,6 +106,7 @@ _FIELDS = {
     "composer": msg.FIELD_COMPOSER,
     "disc_title": msg.FIELD_WRITTEN_DISC_TITLE,
     "song_artists": msg.FIELD_SONG_ARTISTS,
+    "tag_version": msg.FIELD_TAG_VERSION,
     "conductor": msg.FIELD_CONDUCTOR,
     "orchestra": msg.FIELD_ORCHESTRA,
     "soloists": msg.FIELD_SOLOISTS,
@@ -112,6 +116,8 @@ _FIELDS = {
 def entry_words(entry: ActivityEntry) -> tuple[str, str]:
     """Only replace captions assembled from structured facts. Preserve recorded reasons."""
     facts = entry.description
+    if isinstance(facts, ProgramChange):
+        return program_words(facts)
     if viewing_draft():
         if isinstance(facts, ScanDescription):
             return _scan(entry, facts)
@@ -242,7 +248,7 @@ def _write(entry: ActivityEntry, write: WriteDescription) -> tuple[str, str]:
             "duplicate_removal": (
                 msg.ACTIVITY_WRITE_RECOVERED if undo else msg.ACTIVITY_WRITE_RECOVERABLE
             ),
-            "folder_art": msg.ACTIVITY_WRITE_FOLDER_ART,
+            "folder_art": (msg.ACTIVITY_WRITE_RECOVERED if undo else msg.ACTIVITY_WRITE_FOLDER_ART),
             "library_removal": msg.ACTIVITY_WRITE_REMOVAL,
         }
         parts.append(action[category]())
@@ -262,8 +268,13 @@ def _write(entry: ActivityEntry, write: WriteDescription) -> tuple[str, str]:
 
 
 def _workflow(entry: ActivityEntry, workflow: WorkflowDescription) -> tuple[str, str]:
+    # A fixed sentence of ours; a reason stays as recorded.
+    undone = entry.outcome == "undone"
+    detail = tool_text(entry.detail.removesuffix(" · undone later") if undone else entry.detail)
+    if undone:
+        detail += " · " + msg.HOME_LATER_UNDONE()
     if workflow.synced:
-        return msg.ACTIVITY_WORKFLOW_SYNCED(), entry.detail
+        return msg.ACTIVITY_WORKFLOW_SYNCED(), detail
     if entry.source in _WORKFLOWS:
         operation = _WORKFLOWS[entry.source]()
     elif entry.source in {"research", "plex_sync"}:
@@ -273,10 +284,12 @@ def _workflow(entry: ActivityEntry, workflow: WorkflowDescription) -> tuple[str,
         }
         operation = names[workflow.name]() if workflow.name in names else job_name(workflow.name)
     else:
-        return entry.title, entry.detail
+        return entry.title, detail
     title = _RESULTS.get(workflow.state, msg.ACTIVITY_WORKFLOW_COMPLETED)(operation=operation)
+    if workflow.already_back:
+        title += " · " + msg.ACTIVITY_GROUP_BACK(n=workflow.already_back)
     if workflow.written is None:
-        return title, entry.detail
+        return title, detail
     title += " · " + msg.ACTIVITY_WORKFLOW_WROTE(n=workflow.written)
     return title, " · ".join(
         (
@@ -315,6 +328,12 @@ def track_words(entry: ActivityEntry, index: int, track: ActivityTrack) -> tuple
             msg.ACTIVITY_SCAN_FOLDERS(),
             msg.ACTIVITY_SCAN_SELECTED() if facts.selected_files else track.detail,
         )
+    if isinstance(facts, ProgramChange) and facts.source in {
+        "jriver_playlists",
+        "plex_removed_copies",
+    }:
+        places = facts.items[index][1]
+        return track.title, (msg.JRIVER_UNDO_NOW(n=places) if places else msg.JRIVER_UNDO_SHORT())
     if isinstance(facts, DecisionDescription) and index < len(facts.albums):
         if facts.decision != "approved":
             return track.title, msg.ACTIVITY_DECISION_UNCHANGED()

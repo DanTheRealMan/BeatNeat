@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
@@ -66,12 +66,17 @@ class CheckupRepository:
             try:
                 raw = json.loads(value)
                 generation, found, summary = raw["generation"], raw["found"], raw["summary"]
+                unread, never = raw.get("unread", 0), raw.get("never", 0)
             except (TypeError, KeyError, json.JSONDecodeError):
                 continue
             if (
                 type(generation) is int
                 and type(found) is int
                 and found >= 0
+                and type(unread) is int
+                and unread >= 0
+                and type(never) is int
+                and never >= 0
                 and isinstance(summary, str)
             ):
                 result[key.removeprefix(_PREFIX)] = CheckupRecord(
@@ -81,6 +86,8 @@ class CheckupRepository:
                         found,
                         summary,
                         audit_revision(raw.get("revision")),
+                        unread,
+                        never=never,
                     ),
                     raw.get("scope") if isinstance(raw.get("scope"), str) else "",
                 )
@@ -97,6 +104,8 @@ class CheckupRepository:
                     "summary": record.audit.summary,
                     "scope": record.scope,
                     "revision": uuid4().hex,
+                    **({"unread": record.audit.unread} if record.audit.unread else {}),
+                    **({"never": record.audit.never} if record.audit.never else {}),
                 }
             ),
             updated_at=record.audit.at,
@@ -107,6 +116,11 @@ class CheckupRepository:
                 set_={"value": write.excluded.value, "updated_at": write.excluded.updated_at},
             )
         )
+
+    def forget(self, key: str) -> None:
+        """Drop a check's result: it counts as never run again."""
+
+        self._session.execute(delete(AppSettingModel).where(AppSettingModel.key == _PREFIX + key))
 
     def generations(self) -> dict[str, CheckupGeneration]:
         return {

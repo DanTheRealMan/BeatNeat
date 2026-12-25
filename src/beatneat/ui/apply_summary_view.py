@@ -46,6 +46,7 @@ from beatneat.ui.apply_summary import (
     Rest,
 )
 from beatneat.ui.genres_time_style import tokens_of
+from beatneat.ui.messages_tools_shared import TOOL_PAGE_FIND_CHANGE
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.style_bars import StyleBars
@@ -188,11 +189,14 @@ _COLUMNS: Final = (
 
 
 def fill_change_table(
-    table: QTableWidget, rows: Sequence[ChangeDetail], *, show_track: bool
+    table: QTableWidget, rows: Sequence[ChangeDetail], *, show_track: bool, heading: str = ""
 ) -> None:
-    """Show ``rows`` (one page) in ``table``: track, field, now (struck through), after."""
+    """Show ``rows`` (one page) in ``table``: track, field, now (struck through), after.
+    ``heading`` (0.9.9) names the first column when its rows are no tracks."""
 
     headers = [label() for _, label in (_COLUMNS if show_track else _COLUMNS[1:])]
+    if show_track and heading:
+        headers[0] = heading
     table.setUpdatesEnabled(False)
     try:
         table.clearContents()
@@ -301,6 +305,7 @@ class ChangeList(QWidget):
         *,
         searchable: bool = True,
         show_track: bool = True,
+        heading: str = "",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -319,6 +324,7 @@ class ChangeList(QWidget):
         self._request: tuple[str, str, str, bool] = ("", "", "", False)
         self._projector: TaskRunner | None = None
         self._show_track = show_track and any(row.track for row in self._all)
+        self._heading = heading
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
@@ -326,6 +332,9 @@ class ChangeList(QWidget):
         self.search.setObjectName("applyChangeSearch")
         self.search.setPlaceholderText("Find a track, field or value")
         self.search.setAccessibleName("Find a track, field or value")
+        if heading:  # the rows are no tracks
+            self.search.setPlaceholderText(TOOL_PAGE_FIND_CHANGE())
+            self.search.setAccessibleName(TOOL_PAGE_FIND_CHANGE())
         self.search.setClearButtonEnabled(True)
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
@@ -499,7 +508,7 @@ class ChangeList(QWidget):
 
     def _render(self) -> None:
         rows = self.page_rows()
-        fill_change_table(self.table, rows, show_track=self._show_track)
+        fill_change_table(self.table, rows, show_track=self._show_track, heading=self._heading)
         header = self.table.horizontalHeader()
         header.setSortIndicator(self._sort_column, self._sort_order)
         self.table.setVisible(bool(rows))

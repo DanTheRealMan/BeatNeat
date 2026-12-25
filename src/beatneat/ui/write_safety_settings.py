@@ -30,6 +30,7 @@ from PySide6.QtWidgets import QComboBox, QFormLayout, QLineEdit
 from beatneat.config import UserSettings
 from beatneat.domain.tag_editor import MAX_CUSTOM_FIELDS
 from beatneat.ui import review_messages as words
+from beatneat.ui.settings_captions import field_caption
 from beatneat.ui.settings_editor_rows import ScalarSettingRow, ScalarSettingsEditors
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 
@@ -264,7 +265,7 @@ class WriteSafetySettingsGroup:
         )
         self.restore_copied_comment.setToolTip(
             "On by default. Writes of older BeatNeat versions saved the ID3v1 trailer's "
-            "comment as an ID3v2 frame 'COMM:ID3v1 Comment:eng'; Library > Comment Frames "
+            "comment as an ID3v2 frame 'COMM:ID3v1 Comment:eng'; Tools > Copied comments "
             "removes the frames evidence proves a write added, and only while the trailer still "
             "holds the comment. When an older save also emptied the trailer's comment, the frame "
             "is the file's only copy: on, the same write puts the evidence's comment back into "
@@ -280,9 +281,19 @@ class WriteSafetySettingsGroup:
         form.addRow("Tags from names", self.tag_names_allow_overwrite)
         form.addRow("Rehearse tag writes", self.rehearse)
         form.addRow("Isolate a refused class", self.isolate_class)
-        form.addRow("Restore joined genres", self.restore_genres)
-        form.addRow("Restore ID3v1 comments", self.restore_v1_comment)
-        form.addRow("Restore the comment with a copied frame", self.restore_copied_comment)
+        form.addRow(
+            field_caption("credits_restore_genres", "Restore joined genres"), self.restore_genres
+        )
+        form.addRow(
+            field_caption("credits_restore_id3v1_comment", "Restore ID3v1 comments"),
+            self.restore_v1_comment,
+        )
+        form.addRow(
+            field_caption(
+                "comment_frames_restore_trailer", "Restore the comment with a copied frame"
+            ),
+            self.restore_copied_comment,
+        )
 
     def set_values(self, settings: UserSettings) -> None:
         self.tag_editor_enabled.setChecked(settings.tag_editor_enabled)

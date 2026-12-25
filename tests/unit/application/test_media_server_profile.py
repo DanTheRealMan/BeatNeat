@@ -35,6 +35,7 @@ from beatneat.application.settings_profile import (
     V0950_PROFILE_FIELDS,
     V0960_PROFILE_FIELDS,
     V0980_PROFILE_FIELDS,
+    V0990_PROFILE_FIELDS,
     SettingsProfileError,
     SettingsProfileService,
 )
@@ -79,7 +80,7 @@ def test_v94_records_only_names_of_machine_local_server_settings(tmp_path: Path)
 
     raw = path.read_text(encoding="utf-8")
     saved = json.loads(raw)
-    assert PROFILE_SCHEMA == saved["schema"] == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == saved["schema"] == "mp3-cleaner-settings-profile-v116"
     assert V0848MS_MACHINE_LOCAL_FIELDS == _LOCAL_FIELDS
     assert not _LOCAL_FIELDS.intersection(saved["settings"])
     assert set(saved["preserved_on_import"]) >= _LOCAL_FIELDS
@@ -123,6 +124,7 @@ def test_saved_v92_fields_remain_compatible_without_changing_server_settings(
         | V0950_PROFILE_FIELDS
         | V0960_PROFILE_FIELDS
         | V0980_PROFILE_FIELDS
+        | V0990_PROFILE_FIELDS
     ):
         saved["settings"].pop(field)
     saved["preserved_on_import"] = sorted(
@@ -175,6 +177,7 @@ def test_profile_rejects_connection_values_even_if_every_portable_field_is_prese
             | V0950_PROFILE_FIELDS
             | V0960_PROFILE_FIELDS
             | V0980_PROFILE_FIELDS
+            | V0990_PROFILE_FIELDS
         ):
             saved["settings"].pop(field)
     saved["settings"]["media_server_lidarr"] = {

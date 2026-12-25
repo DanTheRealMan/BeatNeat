@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from beatneat.db.engine import SessionFactory
-from beatneat.db.inventory_scope import MISSING_FROM_SCAN_REASON
+from beatneat.db.inventory_scope import MISSING_FROM_SCAN_REASON, UNREACHABLE_AT_SCAN_REASON
 from beatneat.db.models import InventoryRecordModel, TrackMeasurementModel
 from beatneat.db.operation_run_repository import OperationRunRepository
 from beatneat.db.writer_lease import WriterLeaseUnavailableError
@@ -307,8 +307,12 @@ def _unreadable_count(session: Session, query: Select[Any]) -> int:
     return int(session.scalar(select(func.count()).select_from(paths)) or 0)
 
 
-def unreadable_measurement_count(session: Session) -> int:
-    return _unreadable_count(session, _unreadable_candidates(None))
+def unreadable_measurement_ids(session: Session) -> list[int]:
+    """The inventory ids of the files that ``unreadable_measurements`` lists."""
+
+    query = _unreadable_candidates(None)
+    only = query.with_only_columns(query.selected_columns.inventory_id)
+    return sorted(session.scalars(only.distinct()))
 
 
 def unreadable_measurements(
@@ -532,7 +536,7 @@ class TempoKeyBatchRepository:
                     # Continue can verify a file missing during a scan. Never treat
                     # hidden, staging or retired tracks as returning from an outage.
                     "AND (:measurement = 0 OR inventory.status <> 'unavailable' "
-                    "OR inventory.error_message = :missing) "
+                    "OR inventory.error_message IN (:missing, :unreachable)) "
                     "WHERE track.run_id = :run AND track.ordinal > :after "
                     "AND track.outcome IS NULL ORDER BY track.ordinal LIMIT :limit"
                 ),
@@ -542,6 +546,7 @@ class TempoKeyBatchRepository:
                     "limit": limit,
                     "measurement": self._operation in CONTINUABLE_MEASUREMENTS,
                     "missing": MISSING_FROM_SCAN_REASON,
+                    "unreachable": UNREACHABLE_AT_SCAN_REASON,
                 },
             )
             return [

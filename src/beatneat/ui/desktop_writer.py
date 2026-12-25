@@ -95,7 +95,7 @@ class DesktopHandingOverError(WriterLeaseUnavailableError):
 
 # 0.8.59: why a change is refused while the window hands writing to the automation server.
 HANDING_OVER_MESSAGE: Final = (
-    "Handing writing to the automation server: this window starts no new change meanwhile. "
+    "Handing writing to the background server: this window starts no new change meanwhile. "
     "When it has finished, changes run on the server (or here again, if the server did not take "
     "writing)."
 )
@@ -508,6 +508,12 @@ class DesktopWriter:
 
         return self._lease.other_holder
 
+    def role_seems_free(self) -> bool:
+        """Whether no living program is known to write (0.9.9), read without the database."""
+
+        seems_free = getattr(self._lease, "seems_free", None)  # a lease fake may lack it
+        return bool(seems_free()) if callable(seems_free) else self.holder is None
+
     @property
     def holder_record(self) -> LeaseHolder | None:
         """The other holder's kind, process and holder id (``None`` when unknown)."""
@@ -651,7 +657,7 @@ def read_only_title(record: LeaseHolder | None) -> str:
     here = record.host.casefold() == socket.gethostname().casefold()
     where = "on this computer" if here else "on another computer"
     if record.kind == _API_SERVER_KIND:
-        return f"Read-only: the automation server {where} is writing"
+        return f"Read-only: the background server {where} is writing"
     if record.kind == _MCP_SERVER_KIND:
         return f"Read-only: the MCP server {where} is writing"
     if record.kind == DESKTOP_WRITER_KIND:

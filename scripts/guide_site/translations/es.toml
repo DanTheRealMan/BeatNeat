@@ -256,19 +256,41 @@ demasiado grande, resuelve el problema en la propia carpeta antes de volver a in
 '''
 
 [sections."recovery.activity"]
-source_sha256 = "4f5df0309f4a337266aae8e3b10a967ddb37b887f0d9a116c1bd91aa4b986f7f"
+source_sha256 = "192b73fff542c24e68410e38349a82806f104475b73829ecb4caf3f938cc9fee"
 approved = false
 parts = 2
 continued_list = false
 
+[sections."recovery.undo-covers-names-and-plex-artist-items"]
+source_sha256 = "9c9e33f2f6db9fbd8800091a86df0e661fdbd7b06a0ece199c397c50de85e05a"
+approved = false
+text = '''
+### Deshacer carátulas, nombres y fichas de artista de Plex
+
+Puedes deshacer estos cambios en su fila de Actividad mientras se conserven las copias de seguridad,
+incluso después de abrir otra herramienta o de volver a iniciar BeatNeat:
+
+- *Se insertaron 3 carátulas*: **Deshacer los 3 cambios…** restaura los archivos originales. Para
+  una sola canción, abre la fila y elige **Deshacer en este archivo…** junto a ella. Si una canción
+  cambió después, se queda como está y se indica cuál es.
+- *Se movieron 3 imágenes de carpeta a recuperación*: las imágenes vuelven a sus carpetas. Si el
+  lugar de una imagen está ocupado, esta se queda en la carpeta de recuperación y la fila conserva
+  para ella la opción de deshacer. Si una imagen fue a la Papelera de reciclaje, aquí no puedes
+  deshacer el cambio.
+- [Extensiones de archivo incorrectas](tools.md#files-named-as-another-format): los archivos
+  recuperan sus nombres anteriores.
+- *Finalizado: Plex artist repair (reparación de artistas de Plex)*: la fila deshace toda la
+  reparación, y cada artista tiene también una fila. Lo que cambió después en Plex se queda como está.
+'''
+
 [sections."recovery.undo-album-pictures"]
-source_sha256 = "2e7527381f44108122b0ea8a7c8882d4e5460c1db09416a4fb08f428f6ac8d1d"
+source_sha256 = "9d4c38fee6b03f7985cec92b315e96027dac3b598e314b8374ef3286388db53e"
 approved = false
 text = '''
 ### Deshacer el guardado de imágenes de álbumes
 
 Cuando [guardes varias carátulas nuevas a la vez](media-servers.md#save-a-shared-album-cover)
-en **Herramientas > Portadas de álbumes de Kodi**, busca una sola fila en **Actividad**.
+en **Herramientas > Servidores multimedia > Kodi > Carátulas de álbumes**, busca una sola fila en **Actividad**.
 Para deshacer el cambio de una sola carátula, abre la fila y elige **Deshacer en esta imagen…**
 junto al archivo correspondiente.
 
@@ -299,8 +321,35 @@ imágenes ya trasladadas se quedan en la carpeta de recuperación. Si cancelas o
 la confirmación, vuelve a abrir la fila para revisar las imágenes pendientes.
 
 Deshacer no modifica las canciones ni las carátulas de la caché de Kodi. Para actualizar
-lo que ves en Kodi, actualiza las carátulas de la caché en **Herramientas > Biblioteca de Kodi**.
-Para volver a mostrar una imagen incrustada, analiza la carpeta en Kodi.
+lo que ves en Kodi, actualiza la carpeta en
+**Herramientas > Servidores multimedia > Kodi > Imágenes en caché**. Para volver a mostrar una
+imagen incrustada, analiza la carpeta en Kodi.
+'''
+
+[sections."recovery.changes-in-other-programs"]
+source_sha256 = "8d74aa7ed9e8e3ce4a02665828f5784af12e2b028de48fca523ba3add483dfca"
+approved = false
+text = '''
+### Cambios en otros programas
+
+Cada cambio que una herramienta hace en Kodi, en JRiver o en una lista de Plex ocupa una fila en
+Actividad, en **Herramientas** o en **Plex**. Lo mismo ocurre cada vez que usas
+**Restablecer aprobaciones perdidas**. Tus archivos de música se quedan como están:
+
+| Fila | Deshacer |
+|---|---|
+| *Kodi · Limpiar biblioteca*, *Kodi · Imágenes en caché* | No es posible. La fila indica **No se puede deshacer**. |
+| *JRiver · Se repararon 3 listas*, *Plex · Se repararon 3 listas* | Cada lista recupera sus posiciones anteriores. |
+| *Listas de Plex · Road Songs*, *Se eliminaron 3 repeticiones de «Road Songs»* | La lista queda como estaba. Si es nueva, se elimina. |
+| *12 aprobaciones restablecidas* | Vuelven a estar marcadas como usadas. |
+
+- Es la misma opción de deshacer que ofrece la herramienta, con la misma confirmación.
+- Lo que cambió después en Plex o en JRiver se queda como está, y la fila o el mensaje lo indica.
+- **La restauración no ha terminado** significa que aún falta una parte. Vuelve a elegir **Deshacer…**.
+- Si eliminaste repeticiones de una misma lista dos veces, se deshacen de una en una, empezando
+  por la más reciente.
+- Una solicitud para volver a leer las carpetas, como **Actualizar tras escrituras**, no cambia
+  nada y no tiene fila.
 '''
 
 [sections."recovery.all-journal-entries"]
@@ -472,7 +521,7 @@ enumera las entradas marcadas en `marked_resolved`.
 '''
 
 [sections."recovery.interrupted-writes"]
-source_sha256 = "ec2a78500770de243f1bb17dca58e390bc7ab9049c5453a726acbc91af7d4640"
+source_sha256 = "1a184ae828f559848941ed3c39aac7cc3b6ddb2f74a7435dd420362f67d18a0e"
 approved = false
 parts = 2
 continued_list = true
@@ -863,7 +912,7 @@ text = '''
 '''
 
 [sections."start.install-with-the-guided-installer"]
-source_sha256 = "6fd689f4f4d9f86f988d7cc290600abf716c76563f363ba4db49800203a5c4ba"
+source_sha256 = "269b5e47095dae9cfca5b5097925e608466615af357acfbbce0f64bbf19e4518"
 approved = false
 parts = 2
 continued_list = true
@@ -1169,7 +1218,7 @@ Revisión también muestra los valores propuestos de **Género**, **Compositor**
 Aplicar los escribe, respectivamente, en TCON, TCOM, la función de productor de TIPL/IPLS
 y TPUB.
 
-- Si falta un valor, se conserva la trama existente. Nunca se deducen créditos a partir
+- Si falta un valor, se conserva el marco existente. Nunca se deducen créditos a partir
   de textos de páginas web que no citan fuentes.
 - Si un crédito coincide con el valor del archivo, se deja exactamente como está.
   Si hay varios productores o compositores, se mantienen separados.
@@ -1386,7 +1435,7 @@ Usa la ventana con acceso de escritura para guardar la consulta en la caché de 
 '''
 
 [sections."review.deciding-and-applying"]
-source_sha256 = "2b5cbe30987e8c3147c5688b7f382ddaeac428046f9ee46e1d69dec551e5cca7"
+source_sha256 = "6d84fe2dca9fb4e10047f709198a792ae55bcc21ba2228f9244d3fbbb8a0a887"
 approved = false
 parts = 4
 continued_list = false
@@ -1839,6 +1888,139 @@ BeatNeat puede quitar la lista anterior si coincide con el crédito que aplicast
 antes. Mantiene la versión 2.3 y no añade una lista nueva. Deshacer recupera la anterior.
 '''
 
+[sections."review.older-tags-for-artist-list"]
+source_sha256 = "93ab045d3f775225dde648cab6faed08810648d34effaf5804d7ffaa657f601d"
+approved = false
+text = '''
+### Cambiar las etiquetas MP3 antiguas para la lista
+
+Muchos MP3 tienen una etiqueta de la versión 2.3 (ID3v2.3). Algunos servidores unen los nombres
+de una lista de esa versión en un solo artista, así que BeatNeat normalmente omite la lista.
+Con esta opción, la misma escritura que añade la lista cambia la etiqueta a la versión 2.4
+(ID3v2.4). Está desactivada al principio.
+
+**Antes de activarla:** algunos equipos de música antiguos para el coche y versiones antiguas de
+Windows muestran los archivos con ID3v2.4 sin título ni artista. Prueba primero una canción en
+todos los reproductores que uses.
+
+1. Activa **Guardar por separado a cada artista de la canción**.
+2. Activa **Cambiar las etiquetas MP3 antiguas para la lista**, justo debajo.
+3. Vuelve a abrir la vista previa de la canción. **Versión de las etiquetas** muestra
+   «ID3v2.3 → ID3v2.4» en su propia línea y la advertencia cuenta los archivos que cambian.
+4. Elige **Aplicar**. Para volver atrás, elige **Deshacer**. Se restaura el archivo original exacto.
+
+Qué puedes esperar:
+
+- Solo cambian las canciones que reciben una lista. Una canción de un solo artista conserva su
+  versión, y también una canción que ya tiene una lista.
+- El título, la fecha, la carátula y todos los demás campos conservan sus valores. La fecha y las
+  personas que participaron en la canción pasan a sus campos de ID3v2.4.
+- Una etiqueta con datos que no tienen un lugar exacto en ID3v2.4, como un campo dañado, se queda
+  como está. La vista previa lo indica y no añade ninguna lista. Un campo vacío, como un
+  comentario sin texto, no impide el cambio.
+- Un MP3 o MP2 sin etiqueta recibe una etiqueta ID3v2.4 nueva.
+- Aplicar y el Modo automático conservan el original de cada archivo modificado, incluso con
+  **Solo historial de la base de datos**. Rellenar necesita copias de seguridad completas. Sin
+  ellas, omite la lista y te dice por qué.
+- Los archivos que ya tienen una lista de artistas separados, de la canción o del álbum, conservan
+  la versión más nueva en todas las ediciones posteriores. Por eso un álbum puede contener ambas
+  versiones. Desactivar los dos ajustes solo evita nuevas listas y cambios de versión. Nunca quita
+  una lista.
+'''
+
+[sections."review.artist-alphabet"]
+source_sha256 = "df87aee5d0a32b25fd1d906b3073fbcae0fd19125fb8d03fc0a39bf534d5de26"
+approved = false
+text = '''
+## Nombres de artistas en tu alfabeto
+
+Es posible que algunos artistas de tu biblioteca estén escritos en un alfabeto que no lees, como
+«Тихий Лис». BeatNeat puede escribirlos en el tuyo, por ejemplo «Tikhiy Lis». La opción está
+desactivada al principio.
+
+Activa **Ajustes > Etiquetas y nombres > Nombres de artistas > Avanzado > Artist names in your
+alphabet (Nombres de artistas en tu alfabeto)**. Después, indica dos listas debajo:
+
+- **Language of the names (Idioma de los nombres)**: códigos de idioma, empezando por el que
+  prefieras. El valor predeterminado es `en`, inglés.
+- **Alphabets you read (Alfabetos que lees)**: un nombre escrito solo en estos alfabetos nunca
+  cambia. El valor predeterminado es Latin (latino).
+
+El nombre nuevo es el nombre principal del artista en MusicBrainz en tu idioma, y ningún otro.
+BeatNeat nunca inventa un nombre ni lo toma del nombre de ordenación. Si un artista no tiene un
+nombre así, conserva el original. Nombres de artistas lo muestra con un enlace a su página de
+MusicBrainz, donde cualquiera puede añadir uno.
+'''
+
+[sections."review.artist-alphabet-look-up"]
+source_sha256 = "1034701f9421f45cb2f0767c81a347a197714d73f92327b03347dc5e1413c36c"
+approved = false
+text = '''
+### Buscar los nombres
+
+Abre **Herramientas > Etiquetas y nombres > Nombres de artistas**. Elige **Más > Buscar nombres en
+tu alfabeto…**. BeatNeat cuenta los artistas por los que tiene que preguntar a MusicBrainz y
+primero te pide confirmación. Envía una solicitud por artista y guarda cada respuesta, así que la
+próxima búsqueda es rápida. Todavía no cambia ningún archivo. Las consultas en línea deben estar
+activadas.
+
+BeatNeat solo busca un artista cuando tu biblioteca vincula su nombre a un único artista de
+MusicBrainz. Si dos artistas comparten el nombre, el nombre se queda como está.
+
+Un nombre guardado se sigue usando después de sus días en caché. La próxima búsqueda lo actualiza,
+también para los artistas que ya convertiste.
+'''
+
+[sections."review.artist-alphabet-change"]
+source_sha256 = "733b37e7d805e0a6da00c1519579bd60f9e8d820c72bdb77cc9fa2cd5f3b4095"
+approved = false
+text = '''
+### Cambiar los nombres
+
+Elige **Buscar > Escritos en otro alfabeto** y **Comprobar**. Cada fila marca el nombre nuevo.
+Selecciónala para ver el nombre original y de dónde viene el nuevo. **Unificar … artistas…** cambia
+a la vez las etiquetas Artista y Artista del álbum de todas las canciones de ese artista. Si los
+nombres de tus archivos y carpetas siguen un patrón, también mueve los archivos y las carpetas al
+nombre nuevo y actualiza las líneas de las
+[listas de reproducción locales](plex.md#one-spelling-per-artist) que nombran esas canciones. La
+confirmación enumera todas las líneas que cambian. Deshacer restaura los nombres y las líneas
+originales. Si después moviste las canciones, por ejemplo con Renombrar, deshaz primero ese cambio
+de nombre.
+
+Un nombre se queda como está cuando es posible que otro artista de tu biblioteca ya use el nombre
+nuevo. Selecciona la fila para ver el motivo y abrir las canciones que conservan su nombre. Esto
+ocurre cuando la investigación o Plex vincula ese nombre a otro artista, o cuando nada demuestra
+que las canciones con ese nombre son del mismo artista. Se comprueba de nuevo cada vez, así que las
+canciones de otro artista que lleguen más tarde con el nombre nuevo impiden más cambios.
+
+El nombre original se conserva en Historial, en la copia de seguridad para Deshacer y en los ID de
+artista de MusicBrainz. No se escribe ninguna etiqueta adicional.
+'''
+
+[sections."review.artist-alphabet-follows"]
+source_sha256 = "72aa4f60f145cc5b1b50e18b234c1760e38278a3b255005e8320716452fd6e4c"
+approved = false
+text = '''
+### Qué más sigue este ajuste
+
+- Las aprobaciones escriben el nombre nuevo, también para un artista invitado, como «Tikhiy Lis
+  feat. Belaya Sova». Solo se convierte el artista de MusicBrainz de la propia propuesta.
+- El Modo automático solo escribe el nombre nuevo en las canciones que cambia de todos modos. Nunca
+  cambia una canción solo por este ajuste. El artista del álbum sigue al artista, así que una
+  canción nunca mezcla dos alfabetos.
+- La grafía que elijas tú y las grafías preferidas del grupo tienen prioridad.
+- La grafía de Plex para un artista va después de este ajuste. Es posible que Plex siga mostrando
+  su propio nombre para un artista que ha identificado. BeatNeat lo trata como el mismo artista y
+  no cambia nada en Plex por ello.
+- Una canción con una lista separada de artistas en otro alfabeto conserva sus nombres, para que la
+  lista y la etiqueta Artista coincidan.
+
+Si desactivas el ajuste, las nuevas aprobaciones conservan el alfabeto original. Nombres de
+artistas te ofrece entonces recuperar los nombres originales, solo para las canciones que cambió
+BeatNeat y que todavía llevan el nombre nuevo. Las demás canciones con ese nombre se dejan como
+están. No cambia nada hasta que apliques los cambios.
+'''
+
 [sections."review.fill-missing-conductor"]
 source_sha256 = "92f6b494c1faf84bf5bbf32e9f714902422a9ac27b05ea2d3bbb4d9c0cb2e3e6"
 approved = false
@@ -1959,7 +2141,7 @@ La opción está desactivada al principio. «Aplicar» usa los resultados de inv
 '''
 
 [sections."review.applying-many-files-at-once"]
-source_sha256 = "8c953b24a41c3e90ae39173acad97a010cd204db2c63a393ec12a2811ff5d13e"
+source_sha256 = "2a9a97ec6db0496bfcc69214d84cd1b7ef7fd7c93dc7b62ffd93efba5c777b21"
 approved = false
 text = '''
 ## Aplicar cambios a varios archivos a la vez
@@ -1974,7 +2156,7 @@ La confirmación enumera las canciones excluidas porque su aprobación ya no est
   - El procesamiento de los archivos siguientes no llega a empezar. Se mantienen sus aprobaciones, así que puedes volver a aplicar los cambios.
   - Si en realidad la escritura terminó, el archivo cuenta como escrito y el lote continúa. En ese caso, el archivo nuevo contiene los bytes aprobados, el original ya no está y la copia de seguridad contiene el original.
 - Si algún cambio solo se puede deshacer junto con el lote entero, el lote restaura los archivos escritos en orden inverso. Esto ocurre cuando varios archivos del lote comparten un archivo de lista de reproducción o cuando se trata de un lote de letras o de ediciones de etiquetas. Los archivos restaurados mantienen sus aprobaciones.
-- Antes de la versión 0.8.65, todo lote que se detenía restauraba los archivos escritos. Antes de la 0.8.62, los archivos restaurados también perdían sus aprobaciones. La herramienta [Aprobaciones tras un fallo al aplicar](tools.md#approvals-put-back-by-a-failed-apply) las recupera.
+- Antes de la versión 0.8.65, todo lote que se detenía restauraba los archivos escritos. Antes de la 0.8.62, los archivos restaurados también perdían sus aprobaciones. La herramienta [Restablecer aprobaciones perdidas](tools.md#give-back-lost-approvals) las recupera.
 - Al seleccionar varias filas se desactiva la búsqueda automática de carátulas para una sola pista. Si ya había una búsqueda de solo lectura en curso, «Aplicar lote» la detiene y comienza automáticamente en cuanto termina la tarea de búsqueda. Así, aunque ambas tareas compartan el mismo espacio de ejecución, el comando no parece inactivo.
 - **Undo the last bulk apply (Deshacer los últimos cambios aplicados en lote)** restaura todos los archivos de un lote completado en orden inverso al de confirmación de las escrituras si se conservan todas las copias de seguridad verificadas. Si solo se guardaron algunos originales, usa «Deshacer» en Actividad para cada uno de esos cambios.
   Si un lote se detuvo y conservó los cambios, abre su fila en Actividad y elige **Deshacer todo lo escrito por este lote…** para restaurar esos archivos, empezando por el último escrito. Si un archivo ha cambiado desde que se ejecutó el lote, Actividad indica por qué se ha omitido y continúa restaurando los demás.
@@ -2045,8 +2227,8 @@ ver antes la vista previa.
   segura. Si no puedes continuar, te indica exactamente qué falta, ya sea una aprobación, una imagen
   candidata, activar la incrustación o configurar la carpeta de copias de seguridad.
 - Aplicar conserva las etiquetas y las imágenes válidas que no gestiona. Si una etiqueta antigua o
-  dañada contiene una trama artificial de recuperación de enlaces de un formato anterior con un
-  identificador de trama ID3 inválido que impide escribirla, solo se descarta ese elemento en la
+  dañada contiene un marco artificial de recuperación de enlaces de un formato anterior con un
+  identificador de marco ID3 inválido que impide escribirlo, solo se descarta ese elemento en la
   copia de trabajo. Esta copia solo sustituye al archivo si coinciden exactamente el resumen de los
   datos de audio y los valores solicitados para los campos gestionados.
 - Si la escritura verificada se completa pero no se puede terminar de actualizar la Biblioteca,
@@ -2079,25 +2261,88 @@ ver antes la vista previa.
 '''
 
 [sections."review.write-a-cover"]
-source_sha256 = "b37d6c14d00b640661fc2eb9f88166ad5589e5b32e9765c1c427a16fc090d2c1"
+source_sha256 = "e4eb3d65f08e3db2985be84eb493595ebfdb6d73bd66014ee4a443dea8c17b5b"
 approved = false
 text = '''
-## Escribir una portada
+## Escribir carátula
 
-Elige **Herramientas > Escribir una portada** o abre la herramienta con pistas seleccionadas en Biblioteca, Revisión o Álbumes. La herramienta analiza la selección y carga las portadas ya revisadas cuando están disponibles. **Atrás** te devuelve al espacio de trabajo de origen. Puedes revisar hasta 500 pistas a la vez.
+Elige **Herramientas > Escribir carátula** o abre la herramienta con pistas seleccionadas en
+Biblioteca, Revisión o Álbumes. **Comprobar** lee las carátulas frontales que tienen ahora estas
+pistas y añade la carátula que hayas elegido en Revisión. Puedes revisar hasta 500 pistas a la vez.
+Si se trata de una sola pista, **Pistas**, encima de la comprobación, ofrece **Solo esta pista** y
+**Todo el álbum de esta pista**.
 
-1. **Analizar.** La herramienta lee las portadas frontales actuales. Un MP3 sin etiquetas puede recibir su primera portada. Si un archivo está vacío o no se puede leer, la fila indica por qué se ha omitido. Puedes seguir trabajando con las demás pistas. Si seleccionas una sola pista, puedes incluir su álbum en el siguiente análisis. Para reutilizar una portada en todo el álbum hacen falta el álbum y el artista del álbum. Si el título o el identificador del catálogo indican que puede tratarse de una recopilación, el uso se limita a pistas individuales.
-2. **Revisar resultados.** Compara **Ahora** y **Nueva**. Elige un archivo de imagen local, una dirección HTTPS autorizada para la imagen, una imagen guardada o un resultado de búsqueda. Con **Buscar una imagen representativa** puedes buscar una [imagen sustitutiva](identification-and-research.md#representative-covers-0786). Cada álbum espera tu elección. También puedes usar la misma portada para todos los álbumes de la revisión actual. **Cancelar** cierra la ventana de origen, también durante una búsqueda. Mientras **Más opciones** está plegado, su botón indica si **Conservar la imagen Folder a tamaño completo** está activado.
-3. **Vista previa.** Las coincidencias exactas y las pistas protegidas por la regla del campo de portada se quedan sin marcar. Si la portada actual es más grande, su casilla también queda sin marcar de forma predeterminada. Marca su fila para revisar la sustitución. Comprueba las dimensiones de la imagen seleccionada y la incrustada, además de los nombres de archivo de las nuevas imágenes de álbum. El estado inicial de la casilla de la imagen de carpeta depende de **Ajustes > Covers and art (Carátulas e imágenes)**.
-   **Actualizar el póster en Plex** aparece si has configurado Plex.
-4. **Aplicar.** **Escribir portadas…** abre una única confirmación para las pistas marcadas y sus imágenes de álbum. Se hace una copia de seguridad de cada archivo y se verifica. **Pausar** y **Cancelar…** esperan a que termine el grupo actual. **Continuar** reutiliza los mismos planes mientras el servicio siga abierto.
-5. **Deshacer si hace falta.** La confirmación indica qué archivos puedes restaurar aquí o en Actividad. **Copia de seguridad del archivo completo · Recomendado** conserva los originales verificados. Con **Solo historial de la base de datos (no se pueden deshacer cambios en el archivo tras confirmarlos)** no puedes deshacer una escritura de portada normal. Si la escritura recorta una última trama MP3 incompleta o añade una imagen de álbum vinculada, siempre conserva la copia necesaria para deshacer los cambios. En **Imágenes de carpetas** se aplican las mismas reglas. Cambiar la estrategia de copia de seguridad después de la vista previa no altera la opción confirmada.
+Cada álbum es una tarjeta con su carátula actual, la carátula nueva y lo que reciben las pistas.
 
-Para una grabación en directo, activa **Look for show posters (Buscar carteles de conciertos)** en **Ajustes > Covers and art (Carátulas e imágenes) > Representative covers (Carátulas representativas) > Advanced (Avanzado)**.
-En **Buscar una imagen representativa**, indica como álbum la fecha completa y el lugar del concierto, por ejemplo **2004-02-29 Example Hall**, y usa el nombre del intérprete como artista del álbum. Si las consultas en línea están activadas, primero aparecen los carteles de Wikimedia Commons que coinciden exactamente con el intérprete, el lugar y la fecha. Después aparece la portada de álbum más cercana disponible para ese artista y, a continuación, los demás tipos de portada representativa activados. El selector enlaza a la página de origen de Wikimedia Commons. La confirmación muestra los créditos, la licencia y la fuente.
-**Vista previa** fija la imagen y la opción de copia de seguridad para la escritura. Si para incrustar el cartel hay que convertirlo, elige otro o usa un archivo de imagen propio o una dirección HTTPS autorizada.
+- **Encontradas en línea** busca carátulas de álbumes. **Cambiar la búsqueda** muestra las palabras
+  que busca. También puede encontrar una
+  [imagen sustitutiva](identification-and-research.md#representative-covers-0786).
+- **Carátulas guardadas** son las imágenes que ya revisaste.
+- **Archivo de imagen** acepta un archivo JPEG o PNG. **Dirección web** acepta la dirección de una
+  imagen HTTPS autorizada.
+- **Detener** termina una búsqueda en cualquier momento. La carátula se queda como estaba.
 
-La escritura se bloquea en modo seguro o cuando una tarea en segundo plano está procesando uno de los archivos. Si no hay una carpeta de copias de seguridad (Ajustes > Copias de seguridad y recuperación), se rechaza la vista previa. Para automatizar la operación, usa `artwork.cover_only.preview`, `artwork.cover_only.execute` y `artwork.cover_only_batch.execute` (consulta [automation.md](../automation.md)). La vista previa enumera en `skipped_covers` los archivos omitidos y los motivos. Solo las pistas de `cohort_paths` pueden recibir la portada. El archivo que usaste para seleccionar el álbum debe seguir disponible para la verificación.
+Haz clic en una carátula para usarla en el álbum. Si haces clic en **Ahora** o **Nueva**, se abren
+las dos a tamaño completo. Después, la tarjeta cuenta las pistas: cuántas reciben la carátula,
+cuántas ya la tienen y cuántas tienen una más grande y la conservan. **Mostrar … pistas** las
+enumera. Marca una pista con una carátula más grande para sustituirla de todos modos. Las pistas
+que protege tu regla del campo Carátula y los archivos que no se pueden leer lo indican.
+El resultado cuenta aparte los archivos que ya no están, los que no se pudieron leer o a los que no
+se pudo acceder, y las carátulas que conserva un ajuste. No figuran entre las pistas leídas.
+
+Debajo de las tarjetas eliges qué más se escribe: la imagen a tamaño completo en la carpeta del
+álbum (su estado inicial depende de **Ajustes > Covers and art (Carátulas e imágenes)**), el póster
+en Plex si Plex está configurado y una misma carátula para todos los álbumes de la lista. La casilla
+de Plex solo está marcada al principio si los ajustes actualizan Plex cada vez que aplicas cambios.
+
+**Escribir carátulas en … pistas…** abre una sola confirmación para todos los álbumes. Indica cada
+pista con la carátula que tiene ahora, las imágenes de álbum nuevas y cuántos pósteres cambian en
+Plex. Se hace una copia de seguridad de cada archivo y se verifica. **Pausar** y **Cancelar** esperan
+a que termine el álbum actual y **Continuar** sigue con el mismo plan.
+
+Una pista que cambió desde la comprobación, o que ahora no se puede leer, se omite y la confirmación
+indica por qué. Vuelve a aparecer sin marcar, así que el próximo clic nunca escribe sobre una
+carátula que no has visto. Una pista que ya tiene la imagen nueva también empieza sin marcar. Los
+álbumes cuyas imágenes no caben en una sola escritura siguen marcados para la próxima.
+
+**Deshacer** restaura las carátulas que tenían antes los archivos y el álbum espera una nueva
+elección. Los pósteres de Plex se quedan como están: elige **Sincronizar con Plex** para estas
+canciones en Biblioteca si quieres actualizarlos. Después de escribir y deshacer, solo se vuelven a
+leer las pistas modificadas.
+
+**Copia de seguridad del archivo completo** conserva los originales verificados.
+Con **Solo historial de la base de datos** no se puede deshacer una escritura de carátula normal, así
+que sus pistas empiezan sin marcar: marca cada una de las que quieras escribir. Una escritura que
+recorta una última trama MP3 incompleta, o que añade una imagen de álbum vinculada, siempre conserva
+la copia de seguridad necesaria para Deshacer. Las mismas reglas se aplican en
+**Imágenes de carpetas**.
+
+Si un título parece una recopilación o un número de catálogo, solo se escriben carátulas en pistas
+individuales.
+
+Cuando esta ventana es de solo lectura y escribe el servidor, **Archivo de imagen** sigue
+funcionando: la escribe el servidor. Las demás fuentes indican que primero tienes que activar la
+escritura.
+
+Para una grabación en directo, activa **Look for show posters (Buscar carteles de conciertos)** en
+**Ajustes > Covers and art (Carátulas e imágenes) > Representative covers (Carátulas representativas) > Avanzado**.
+En **Buscar una imagen representativa**, indica como álbum la fecha completa y el lugar del
+concierto, por ejemplo **2004-02-29 Example Hall**, y usa el nombre del intérprete como artista del
+álbum. Si las consultas en línea están activadas, primero aparecen los carteles de Wikimedia Commons
+que coinciden exactamente con el intérprete, el lugar y la fecha. Después aparece la carátula de
+álbum más cercana disponible para ese artista y, a continuación, los demás tipos de carátula
+representativa activados. El selector enlaza a la página de origen de Wikimedia Commons. La
+confirmación muestra los créditos, la licencia y la fuente, y fija la imagen y la opción de copia de
+seguridad para la escritura. Si para incrustar el cartel hay que convertirlo, elige otro o usa un
+archivo de imagen propio o una dirección HTTPS autorizada.
+
+La escritura se bloquea en modo seguro o cuando una tarea en segundo plano está procesando uno de
+los archivos. Si no hay una carpeta de copias de seguridad (Ajustes > Copias de seguridad y
+recuperación), se rechaza la vista previa. Para automatizar la operación, usa
+`artwork.cover_only.preview`, `artwork.cover_only.execute` y `artwork.cover_only_batch.execute`
+(consulta [automation.md](../automation.md)). La vista previa enumera en `skipped_covers` los
+archivos omitidos y los motivos. Solo las pistas de `cohort_paths` pueden recibir la carátula. El
+archivo que usaste para seleccionar el álbum debe seguir disponible para la verificación.
 '''
 
 [sections."review.copy-local-lyrics"]
@@ -2125,7 +2370,7 @@ en la etiqueta. Si una marca de tiempo tiene un error, el mensaje indica la lín
 Comprueba la letra y los dos nombres. Elige **Copiar letra…** y confirma. BeatNeat verifica primero una
 copia de seguridad. Conserva las letras y los archivos existentes. Puedes copiar hasta 20 000 caracteres
 en MP3, MP2, FLAC, Ogg Vorbis y M4A/MP4. El archivo MP4 debe tener un gestor de metadatos.
-No se puede copiar una trama binaria de letra sincronizada.
+No se puede copiar un marco binario de letra sincronizada.
 
 **Al mover la canción**
 
@@ -2187,7 +2432,7 @@ Elige un lote numerado y haz clic en **Preview batch (Vista previa del lote)**. 
 source_sha256 = "64c6d8705b7c04b7004c234c062fbb0ec9af18888fcb5055b8db832b1e3e7d13"
 approved = false
 text = '''
-## Nombres de archivo largos y tramas de etiquetas ilegibles
+## Nombres de archivo largos y marcos de etiquetas ilegibles
 
 Antes de escribir, BeatNeat crea una copia de trabajo en la misma carpeta con un nombre oculto.
 Luego sustituye el archivo por esa copia. Los nombres de trabajo respetan los límites del sistema
@@ -2205,13 +2450,13 @@ de archivos. Un dispositivo de almacenamiento en red (NAS) rechaza nombres de m�
 - Si falla una escritura, tanto el resultado como Actividad indican el archivo y la respuesta
   del sistema de archivos, por ejemplo «The file system refused the staged copy (Errno 22: Invalid argument)»
   (el sistema de archivos rechazó la copia de trabajo por un argumento no válido).
-- Una trama de etiqueta vacía o dañada que ningún lector reconoce no impide la escritura.
-  BeatNeat vuelve a escribirla tal como estaba. A menudo es una trama vacía «Original artist»
+- Un marco de etiqueta vacío o dañado que ningún lector reconoce no impide la escritura.
+  BeatNeat vuelve a escribirlo tal como estaba. A menudo es un marco vacío «Original artist»
   (artista original), «Encoded by» (codificado por) o de URL que dejó un programa de etiquetado antiguo.
 '''
 
 [sections."review.tag-history-and-writes-that-would-lose-data"]
-source_sha256 = "86241a0a29eac744f89434038d1f1c368ecbdc45b220742201aee99a847cfb1b"
+source_sha256 = "0bb09d889d1db63a87cab7678eb90213284a87e57591d096910567e5a8282c1d"
 approved = false
 text = '''
 ## Historial de etiquetas y escrituras que causarían pérdida de datos
@@ -2234,108 +2479,122 @@ text = '''
   idéntica byte por byte en la biblioteca o las etiquetas registradas.
   `library.credits.repair.preview` y `.execute` permiten restaurar los valores exactos. El resultado
   se verifica y puedes usar Deshacer si se conservaron las copias de seguridad.
-- Además de los créditos, Biblioteca > Más > Créditos… y Biblioteca > Más > Tramas de comentarios…
-  pueden restaurar los datos que indican estos ajustes.
-  - **Restore joined genres (Restaurar géneros unidos)** y **Restore ID3v1 comments (Restaurar comentarios ID3v1)**
-    (`credits_restore_genres` y `credits_restore_id3v1_comment`, ambos activados).
-  - **Restore the comment with a copied frame (Restaurar el comentario a partir de una trama copiada)**
-    (`comment_frames_restore_trailer`, activado). Si se vació un comentario ID3v1 y la única copia
-    está en una trama, Tramas de comentarios… restaura primero el comentario y después elimina la trama.
+- Además de los créditos, las herramientas **Créditos** y **Comentarios copiados** pueden restaurar
+  los datos que indican estos ajustes.
+  - **Restaurar géneros unidos** y **Restaurar comentarios ID3v1**
+    (`credits_restore_genres`, `credits_restore_id3v1_comment`, ambos activados).
+  - **Restaurar el comentario si hay un marco copiado**
+    (`comment_frames_restore_trailer`, activado). Si se vació un comentario ID3v1, Comentarios
+    copiados lo restaura antes de quitar la copia que es la única que queda.
 '''
 
 [sections."review.credits-and-comment-frames-that-earlier-writes-changed"]
-source_sha256 = "12c96c18cc8ac108a97533ef259cada766ccf0fc8134fc7d878afb54ecb470ae"
+source_sha256 = "f326c474b7bf9376e0fb0a102ea9b0bbc61f5ede3fc25e05c5ea6a8e0fc4232a"
 approved = false
 text = '''
-## Créditos y tramas de comentarios que cambiaron en escrituras anteriores
+## Créditos y marcos de comentarios que cambiaron en escrituras anteriores
 
-Dos herramientas de la Biblioteca reparan archivos que una escritura anterior modificó
-de una forma que ya no se da en las escrituras actuales. Ambas comprueban primero los archivos,
-crean copias de seguridad verificadas y solo escriben los valores corregidos. Conservan las
-demás etiquetas y el audio. Si la ruta es demasiado larga, el ajuste **Paths too long to write (Rutas demasiado largas para escribir)**
-determina si BeatNeat acorta el nombre u omite el archivo. Consulta [Nombres largos y nombres ya en uso](#long-names-and-taken-names).
+Dos herramientas reparan archivos que una versión anterior de BeatNeat modificó de una forma en que
+ya no lo hace: **Créditos** y **Comentarios copiados** (llamada Marcos de comentarios hasta la
+versión 0.9.8). Ábrelas desde **Herramientas > Etiquetas y nombres** o desde **Biblioteca > Más**.
 
-**Biblioteca > Más > Créditos…** (o **Herramientas > Etiquetas y nombres > Créditos**) restaura
-los créditos que una escritura anterior eliminó o combinó. Pueden ser créditos de ingeniería de
-sonido, mezcla o arreglos junto a los de producción, varios productores o sellos reunidos en un
-solo valor o varios valores de una etiqueta unidos con «/», como códigos ISRC, números de catálogo
-o comentarios como el valor de ajuste de volumen de iTunes. Se abre en los
-[cinco pasos de Herramientas](tools.md).
+Las dos tienen [la nueva página de herramientas](tools.md#the-new-tool-page) y funcionan igual:
 
-1. Elige qué mostrar (**Créditos perdidos** de forma predeterminada, además de *Requiere atención*,
-   *No verificables*, *Modificados desde la escritura*, *Ilegibles* y *Todos los archivos escritos*)
-   y pulsa **Analizar** (solo lectura). Se lee una página de 200 archivos escritos.
-   **Cargar más resultados** lee otro lote. Durante la lectura, **Pausar** hace una pausa al terminar
-   los archivos en curso y **Continuar** sigue con el siguiente. **Cancelar…** pide confirmación, termina la lectura y
-   descarta el punto en que se quedó. Un análisis en pausa conserva los archivos encontrados y te
-   lo indica. **Continuar** retoma el análisis donde se detuvo. **Volver a analizar** te deja elegir
-   entre **Reanudar desde N de M** y **Empezar de nuevo**. La comparación de artistas de Plex
-   también se puede pausar y detener, pero lo hace al llegar al siguiente artista. Se descarta la
-   página en curso y **Continuar** vuelve a leerla. Escribe una carpeta en **Filtrar por carpeta (en blanco para todas)**
-   para limitar de inmediato la lista de archivos. El análisis sigue leyendo todos los archivos
-   escritos. Cada archivo muestra las pruebas disponibles (las etiquetas registradas al escribir,
-   una copia de seguridad conservada o una copia del original idéntica byte por byte en otra ubicación
-   de la biblioteca), qué se restauraría y, en **Sin reparar**, qué no se puede restaurar, por
-   ejemplo un valor que ninguna codificación de etiquetas permite guardar con exactitud. El panel junto a la tabla muestra cada cambio previsto con el valor
-   anterior y el nuevo. Para cada pérdida que no se vaya a reparar, explica qué significa y qué
-   puedes hacer.
-2. Marca los archivos que quieres reparar y elige **Vista previa** (hasta 256 archivos por vez).
-   Solo se prepara la restauración de los créditos perdidos. La vista previa también simula cada
-   escritura en memoria. Si se prevé que una escritura va a fallar, se indica que se omitirá el archivo
-   con el aviso *not writable staging (previsto)* (no se podría escribir la copia de trabajo).
-   Así se evita interrumpir la reparación más adelante.
-3. **Aplicar…** pide una sola confirmación y escribe los cambios. La pestaña **Resultados**
-   enumera los archivos reparados, los que fallaron y por qué, y los que se omitieron porque
-   falló otro archivo para el que se había previsto el mismo valor.
-4. **Deshacer…** restaura los archivos reparados a partir de sus copias de seguridad si usaste la
-   estrategia *Copia de seguridad del archivo completo · Recomendado*.
+1. **Buscar en.** Elige una carpeta o déjalo vacío para leer todos los archivos que escribió BeatNeat.
+2. **Comprobar** compara cada archivo con lo que se sabe de él de antes de la escritura: lo que
+   anotó BeatNeat, una copia de seguridad conservada o una copia exacta en otro lugar de la
+   Biblioteca. Solo lee. **Pausar** conserva la posición y **Continuar** sigue con el archivo
+   siguiente. En otra carpeta, o si han llegado o desaparecido archivos, la comprobación empieza de
+   nuevo.
+3. **Revisar.** Los archivos que se van a reparar están marcados, salvo que tu ajuste de copias de
+   seguridad no permita deshacer: entonces los marcas tú. Selecciona uno para ver cada valor ahora y
+   después, y el motivo.
+4. **Reparar 9 archivos…** vuelve a comprobar los archivos marcados, hasta 256 de una vez, muestra
+   todos los cambios y pide una sola confirmación. Todas las demás etiquetas, el audio, el nombre y
+   la carpeta se conservan. Se omite un archivo que no se pueda escribir de forma segura o que ahora
+   cambiaría de otra manera que la que muestra la lista. Si una ruta es demasiado larga, decide
+   [**Rutas demasiado largas para escribir**](#long-names-and-taken-names).
+5. **Listo** indica cuántos archivos se repararon y, si algunos no, cuántos y por qué. **Deshacer…**
+   restaura los archivos desde sus copias de seguridad. Cuando no puede restaurarlos todos, dice por
+   qué y **Deshacer…** sigue ahí para el resto.
 
-La reparación de créditos también recupera los géneros que se unieron en un solo valor al guardar
-(«Art Pop/Art Rock/Soft Rock» vuelve a dividirse en tres géneros y el primero sigue siendo el
-género que se lee del archivo), los comentarios largos unidos (hasta 32 768 caracteres por valor)
-y el comentario ID3v1 que quedó vacío al guardar. El comentario se restaura en el bloque ID3v1 al
-final del archivo. Si el archivo no tiene ese bloque, no se añade. Puedes desactivar la restauración
-de géneros o de comentarios ID3v1 en **Ajustes > Copias de seguridad y recuperación > Writes (Escrituras) > Restore joined genres (Restaurar géneros unidos)**
-o **Restore ID3v1 comments (Restaurar comentarios ID3v1)**.
+El encabezado solo dice que todo está bien cuando se han leído y comparado todos los archivos. Si no,
+indica qué queda pendiente:
 
-**Biblioteca > Más > Tramas de comentarios…** (o **Herramientas > Etiquetas y nombres > Tramas de comentarios**,
-en los [cinco pasos de Herramientas](tools.md)) elimina la trama de comentario adicional
-*COMM:ID3v1 Comment:eng* que una escritura anterior copió del bloque ID3v1 al final del archivo
-(«Ripped by EAC», «Made with RealJukebox»). Muchos archivos ya tenían esa trama antes de que
-BeatNeat escribiera en ellos, porque otros programas de etiquetado la añaden de la misma forma.
-La herramienta distingue unas de otras y solo elimina las copias que hizo BeatNeat:
+- **no se pudieron leer**: una unidad no está disponible u otro programa mantiene abierto el archivo;
+- **no estaban en el último análisis** (su unidad o su carpeta no respondió) o **fallaron en el último
+  análisis**: conecta la unidad y vuelve a analizar la carpeta;
+- **cambiaron desde el último análisis**: otro programa los guardó. Analiza la carpeta;
+- no queda nada con lo que comparar;
+- archivos que no están bien pero que no se pueden reparar aquí. Selecciona uno para ver el motivo.
 
-1. Elige qué mostrar (**Copiado al escribir** de forma predeterminada, además de *Requiere atención*,
-   *Sin pruebas*, *Ya estaba en el archivo*, *Modificados desde la escritura*, *Ilegibles* y
-   *Todos los archivos con esta trama*) y pulsa **Analizar** (solo lectura). **Cargar más resultados**
-   lee otro lote. **Pausar**, **Continuar** y **Cancelar…** funcionan como en Créditos. El filtro de
-   carpeta limita la lista de inmediato. Para cada archivo con esa trama se muestran su valor, el
-   comentario ID3v1 y las pruebas del estado del archivo antes de que BeatNeat escribiera en él
-   (las etiquetas registradas al escribir, una copia de seguridad conservada o una copia idéntica
-   byte por byte en otro lugar de la biblioteca). El panel junto a la tabla muestra todos los detalles.
+Un archivo que eliminaste o moviste tú no es ninguno de estos. Tras el próximo análisis, una línea
+pequeña dice **3 archivos ya no están** y no tienes que hacer nada.
 
-   | Resultado | Qué significa |
-   |---|---|
-   | **Copiado al escribir** | Las pruebas no contienen esa trama y el valor de la trama coincide exactamente con el comentario del bloque final. Solo se pueden eliminar las tramas de este tipo. |
-   | **Ya estaba en el archivo** | Las pruebas contienen la trama. |
-   | **Sin demostrar** | Las pruebas no permiten determinarlo. La explicación indica por qué. |
+**Deshacer necesita las copias de seguridad.** Si **Estrategia de copia de seguridad** está en *Solo
+historial de la base de datos*, no hay ninguna. Lo indican tanto la comprobación como la
+confirmación, y la confirmación tiene una casilla que debes marcar antes de que se escriba nada.
+'''
 
-2. **Vista previa** vuelve a leer los archivos marcados, hasta 256, y **Aplicar…** pide confirmación.
-   Solo se elimina esa trama. El comentario se conserva en el bloque ID3v1 al final del archivo.
-   Si una escritura anterior también vació el comentario del bloque final, la trama contiene la
-   única copia que queda en el archivo. Por eso, en la misma operación, se restaura primero el
-   comentario en el bloque final (**Ajustes > Copias de seguridad y recuperación > Writes (Escrituras) > Restore the comment with a copied frame (Restaurar el comentario a partir de una trama copiada)**,
-   activado de forma predeterminada). Si desactivas este ajuste, esos archivos conservan la trama.
-3. **Deshacer…** restaura los archivos a partir de sus copias de seguridad si usaste la estrategia
-   *Copia de seguridad del archivo completo · Recomendado*.
+[sections."review.credits"]
+source_sha256 = "4ae4db53a0c428e74abd1020f5a6f199639c3a31b4070e3dbfb301b351d0d844"
+approved = false
+text = '''
+### Créditos
 
-Las mismas operaciones están disponibles en el terminal, la API HTTP y MCP mediante
-`library.credits.audit`, `library.credits.repair.*`, `library.comment_frames.audit` y
-`library.comment_frames.repair.*` (consulta [Automatización](../automation.md)).
+Créditos recupera lo que una escritura anterior omitió o unió en un solo valor:
+
+- créditos de ingeniería de sonido, mezcla y arreglos junto a los de un productor;
+- varios productores o sellos que se convirtieron en un solo valor;
+- varios valores de una etiqueta (códigos ISRC, números de catálogo, comentarios) unidos con «/»,
+  hasta 32 768 caracteres por valor;
+- géneros unidos en uno: «Art Pop/Art Rock/Soft Rock» vuelve a ser los tres géneros y el primero
+  sigue siendo el género del archivo;
+- el comentario de formato antiguo (ID3v1) que una escritura vació. Un archivo sin etiqueta ID3v1
+  no recibe ninguna.
+
+| Botón | Qué contiene |
+|---|---|
+| **Créditos perdidos** | Archivos que la herramienta puede reparar. La fila indica qué se recupera. |
+| **No se pueden recuperar** | Están todos los créditos, pero se perdió otra cosa que no se puede volver a escribir exactamente. El panel indica qué es y si algún ajuste lo permitiría. |
+| **Sin datos para comparar** | No se sabe nada del archivo anterior a la escritura, así que no se puede demostrar una pérdida. |
+| **Modificados desde la escritura** | Otro programa guardó el archivo después, así que se deja como está. |
+| **No se pueden leer** | El archivo no se pudo leer, o el último análisis no pudo acceder a él o no pudo leerlo. |
+| **Ya correctos** | No falta nada. |
+
+**Ajustes > Copias de seguridad y recuperación > Escrituras** incluye **Restaurar géneros unidos** y
+**Restaurar comentarios ID3v1**. Los dos están activados. Desactiva uno para dejar esa parte como está.
+'''
+
+[sections."review.copied-comments"]
+source_sha256 = "0a40056259d158f54c86941118c5fc562bd89f649b8a34b16050069fbaa3bd4c"
+approved = false
+text = '''
+### Comentarios copiados
+
+Una versión anterior copiaba el comentario de formato antiguo (ID3v1) de un archivo, como «Ripped
+by EAC» o «Made with RealJukebox», en un segundo comentario. Otros programas hacen lo mismo, así que
+la herramienta los distingue y solo quita las copias que hizo BeatNeat.
+
+| Botón | Qué contiene |
+|---|---|
+| **Copiados al escribir** | El archivo no tenía ese comentario antes de que BeatNeat escribiera en él, y dice exactamente lo mismo que el de formato antiguo. Solo se pueden quitar estos. |
+| **Sin demostrar** | Nada indica si lo añadió BeatNeat. |
+| **Tuyos, se conservan** | El comentario ya estaba antes, dice otra cosa o es el único que queda. |
+| **Modificados desde la escritura**, **No se pueden leer** | Como en Créditos. |
+
+- El comentario de formato antiguo siempre se conserva.
+- Cuando una escritura anterior también lo vació, la copia es el único que queda. Entonces la
+  reparación restaura primero el comentario de formato antiguo (**Restaurar el comentario si hay un
+  marco copiado**, activado). Mientras ese ajuste esté desactivado, un archivo así conserva su copia.
+
+El terminal, la API HTTP y MCP tienen las mismas operaciones: `library.credits.audit`,
+`library.credits.repair.*`, `library.comment_frames.audit` y `library.comment_frames.repair.*`
+(consulta [Automatización](../automation.md)).
 '''
 
 [sections."review.musicbrainz-release-ids-in-written-files"]
-source_sha256 = "c75ac43b2205bbd00a1e8e282b6b137b0f4c692fe697a685e2e2221ff53efbfe"
+source_sha256 = "7923e7158d2c76b7f7300fa989e749e86382512f201165c6f823744904830d82"
 approved = false
 text = '''
 ## ID de edición de MusicBrainz en los archivos escritos
@@ -2356,33 +2615,45 @@ esos datos al álbum que escribe:
 El ID de grabación es independiente. Al abrirse, la ventana de confirmación de Aplicar enumera
 los identificadores que se escribirán y los que se eliminarán.
 
-**Biblioteca > Más > ID de publicaciones…** (o **Herramientas > Etiquetas y nombres > Identificadores de edición**)
+**Biblioteca > Más > Identificadores de edición…** (o **Herramientas > Etiquetas y nombres > Identificadores de edición**)
 encuentra archivos cuyos identificadores aún corresponden a la edición de la que se sacó la pista,
 por ejemplo una recopilación de varios artistas. Esto puede ocurrir en archivos modificados por una
-escritura anterior. Se abre en los [cinco pasos de Herramientas](tools.md). Si la abres desde la
-Biblioteca, el campo de carpeta empieza con la carpeta de la pista seleccionada.
+escritura anterior. Se abre en la [nueva página de herramientas](tools.md#the-new-tool-page). Si la
+abres desde la Biblioteca, empieza con la carpeta de la pista seleccionada en **Buscar en**.
 
-1. Si quieres, escribe una carpeta (deja el campo vacío para incluir todos los archivos en los que
-   escribió BeatNeat). Elige qué mostrar (*Archivos que reparar* de forma predeterminada) y pulsa
-   **Analizar**. El análisis es de solo lectura y también puedes iniciarlo pulsando Intro en el
-   campo de carpeta. Se lee una página de 200 archivos escritos. **Cargar más resultados** lee otro
-   lote. Para cada archivo se indica *Write the chosen release (Escribir la edición elegida)*,
-   *Remove the former release (Quitar la edición anterior)* o *Unverified former release (Edición anterior sin verificar)*
-   cuando no hay datos que permitan determinar a qué álbum corresponde la edición del archivo.
-   La indicación *another album uses this release (otro álbum usa esta edición)* señala que el grupo
-   de ediciones del archivo difiere del elegido al escribirlo. El panel junto a la tabla muestra los identificadores actuales del archivo, los que tendrá tras la
-   reparación y las pruebas.
-2. Marca los archivos que quieras reparar y elige **Vista previa**. La reparación solo cambia
-   los identificadores de MusicBrainz, con copias de seguridad verificadas. Se conservan el audio
-   y las demás etiquetas. Si la ruta es demasiado larga, BeatNeat puede cambiar el nombre del
-   archivo u omitirlo (consulta [Nombres largos y nombres ya en uso](#long-names-and-taken-names)). Para eliminar también los identificadores sin verificar,
-   marca **Incluir archivos sin verificar** y las filas correspondientes. Confirma hasta
-   256 archivos a la vez. Si uno falla, se omite y se escriben los demás.
-3. **Aplicar…** pide una sola confirmación y escribe los cambios. **Resultados** indica cuántos
-   grupos de álbumes duplicados hay en Plex y cuántos se pueden combinar ahora.
-   Combínalos en **Álbumes duplicados** (consulta [Plex](plex.md)).
-4. **Deshacer…** restaura los archivos reparados a partir de sus copias de seguridad si usaste la
-   estrategia *Copia de seguridad del archivo completo · Recomendado*.
+1. **Buscar en**: una carpeta, o vacío para todos los archivos que escribió BeatNeat. **Comprobar**
+   los lee todos y no escribe nada. Puedes hacer una pausa y continuar más tarde.
+2. Los botones encima de la tabla clasifican lo que se encontró:
+
+   | Botón | Los archivos |
+   |---|---|
+   | **Por reparar** | BeatNeat sabe cuál es el álbum correcto. Ya están marcados. |
+   | **Sin explicación** | Nada de lo que guardó BeatNeat indica a qué álbum pertenecen los identificadores. Solo se muestran hasta que marcas **Quitar también los identificadores sin explicación**. Después, marca los archivos que quieras. |
+   | **Modificados desde la escritura** | Otro programa asignó al archivo otro álbum u otro artista del álbum. Se omiten. |
+   | **No se pueden leer** | El archivo no se pudo leer, o el último análisis no pudo acceder a él o no pudo leerlo. Se omiten. |
+   | **Ya correctos** | No hay nada que hacer. Se cuentan todos y se muestran los primeros 1000. |
+
+   **Qué cambia** indica el nombre del álbum, no su identificador. Selecciona un archivo para ver
+   cuándo lo escribió BeatNeat, qué conservó y por qué es importante. **Mostrar los detalles**
+   enumera los propios identificadores.
+
+   **Todos los identificadores de álbum son correctos** solo aparece cuando se han leído y comparado
+   todos los archivos. Si algunos no se pudieron leer, cambiaron desde el último análisis o tienen
+   identificadores sin explicación, el encabezado lo indica.
+
+   El álbum se lee del propio archivo, para la comprobación y otra vez justo antes de que una
+   reparación escriba. Un archivo que moviste a otro álbum en otro programa conserva los
+   identificadores que escribió ese programa.
+3. **Reparar … archivos…** prepara los archivos marcados, muestra todos los cambios y pide una sola
+   confirmación. Solo cambian los identificadores del álbum y sus datos (como el tipo de álbum), con
+   copias de seguridad verificadas. El audio y las demás etiquetas se conservan. Una ruta larga puede
+   provocar un cambio de nombre o que se omita el archivo según
+   [Nombres largos y nombres ya en uso](#long-names-and-taken-names). Cambian hasta 256 archivos de
+   una vez. Si uno falla, se omite y se escriben los demás.
+4. El resultado cuenta los álbumes duplicados que Plex ya puede fusionar. **Abrir «Álbumes
+   duplicados»** te lleva allí (consulta [Plex](plex.md)).
+5. **Deshacer…** restaura los archivos reparados a partir de sus copias de seguridad (con la
+   estrategia *Copia de seguridad del archivo completo*).
 
 Consulta también [Cómo funciona BeatNeat](../business-logic.md) y [Automatización](../automation.md).
 '''
@@ -2524,7 +2795,7 @@ Si activas **Allow Review decisions (Permitir decisiones de Revisión)**, tienes
 '''
 
 [sections."review.apply-approved-tracks-from-the-browser"]
-source_sha256 = "c6d986d7fc17f9c76adf8531c15792ed35d30019fb6a83111d85571f3ae68b17"
+source_sha256 = "6e9871a01274eebb509a2810c704059331aa3dec79c1627ba947927be4609ca7"
 approved = false
 text = '''
 ### Aplicar cambios a pistas aprobadas desde el navegador
@@ -2532,7 +2803,7 @@ text = '''
 En Ajustes, con **Allow Review decisions (Permitir decisiones de Revisión)** seleccionado, activa
 **Apply files from browser Review (Aplicar cambios a archivos desde Revisión en el navegador)**.
 Abre una nueva sesión desde la aplicación de escritorio de BeatNeat mientras el servidor local
-de automatización tenga el control de la escritura. Para aplicar cambios desde el navegador,
+en segundo plano tenga el control de la escritura. Para aplicar cambios desde el navegador,
 BeatNeat debe conservar una copia de seguridad de cada archivo seleccionado. La opción
 predeterminada **Copia de seguridad del archivo completo · Recomendado** cumple ese requisito.
 Con **Solo historial de la base de datos (no se pueden deshacer cambios en el archivo tras confirmarlos)**, el navegador suele enviarte a la ventana de BeatNeat.
@@ -2549,8 +2820,8 @@ Con **Solo historial de la base de datos (no se pueden deshacer cambios en el ar
    Hello al aplicar cambios desde el navegador necesitas Windows 11. Si Windows Hello no puede
    verificar tu identidad, aplica los cambios desde la aplicación de escritorio. Si seleccionaste
    **No check (Sin verificación)** y aceptaste el riesgo en Ajustes, elige **Prepare to confirm (Preparar la confirmación)**.
-4. Vuelve a la pestaña y elige **Confirm and apply (Confirmar y aplicar)**. Jobs on the automation server
-   (Tareas del servidor de automatización) muestra el progreso de la operación registrada.
+4. Vuelve a la pestaña y elige **Confirm and apply (Confirmar y aplicar)**. Jobs on the background server
+   (Tareas del servidor en segundo plano) muestra el progreso de la operación registrada.
    Consulta el resultado y la opción Deshacer en **Actividad de la aplicación de escritorio**.
    Al volver a abrir la página puedes ver el progreso de una tarea ya aceptada. Abrirla nunca inicia
    una escritura. Si hubo una interrupción antes de comenzar la escritura y los cambios siguen
@@ -2575,7 +2846,7 @@ Si activas **Show full paths (Mostrar rutas completas)**, verás la ruta entera.
 
 Las herramientas de letras y carátulas se ejecutan desde la aplicación de escritorio.
 
-La página también muestra las tareas del servidor de automatización y su progreso, por ejemplo
+La página también muestra las tareas del servidor en segundo plano y su progreso, por ejemplo
 «375 of 1,000 tracks done · 37%» (375 de 1000 pistas procesadas · 37 %), y el tiempo restante.
 Si activas **Allow Review decisions (Permitir decisiones de Revisión)** y
 **Control jobs from browser Review (Controlar tareas desde Revisión en el navegador)**,
@@ -2590,7 +2861,7 @@ de **Browser session length (Duración de la sesión del navegador)** (12 horas)
 **Review in a browser (Revisión en un navegador)**, desactivas **Control jobs from browser Review (Controlar tareas desde Revisión en el navegador)**
 o se genera un token de la API nuevo, todas las sesiones del navegador se cierran en cuestión de
 segundos, incluso las que hayas dejado abiertas sin usar. Vuelve a abrir Revisión desde BeatNeat.
-Si hay un token nuevo, reinicia primero el servidor de automatización. Hasta entonces, Revisión
+Si hay un token nuevo, reinicia primero el servidor en segundo plano. Hasta entonces, Revisión
 no se abrirá en el navegador y te indicará el motivo. La página solo responde a este equipo.
 Muestra los nombres a partir de la carpeta de la biblioteca salvo que actives **Show full paths (Mostrar rutas completas)**.
 Si activas **Show cover thumbnails (Mostrar miniaturas de carátulas)**, verás las carátulas leídas
@@ -2598,12 +2869,12 @@ de los propios archivos.
 '''
 
 [sections."review.format-conversion"]
-source_sha256 = "4fd42c349d7f78a3704cef857be094433fe9626e6227be6de001c884716bdd5b"
+source_sha256 = "55d0199396ab1aa8c913253ec950c7d2666039b3a5da97ae6c7e70dfbe618b3f"
 approved = false
 text = '''
 ## Conversión de formato
 
-En Herramientas, abre **Conversión de formato**. En la Biblioteca, elige «Convertir formato…».
+En Herramientas, abre **Conversión de formato**. En la Biblioteca, elige «Conversión de formato…».
 
 1. Elige las pistas seleccionadas, un álbum, una carpeta con sus subcarpetas o un filtro de la
    Biblioteca. Para acotar la selección, escribe extensiones como `wav, shn, ape`. Pulsa
@@ -2623,7 +2894,9 @@ En Herramientas, abre **Conversión de formato**. En la Biblioteca, elige «Conv
 4. Selecciona **Vista previa**. El panel de detalles junto a la tabla muestra las rutas previstas
    para el archivo seleccionado, las comprobaciones de audio, las advertencias y las etiquetas
    que se omitirán. Si conviertes un archivo con pérdidas a un formato sin pérdidas, obtendrás
-   el mismo audio en un archivo más grande. Si vuelves a codificar audio con pérdidas en un formato
+   el mismo audio en un archivo más grande. BeatNeat recuerda su origen, y
+   [Duplicados](duplicates.md#files-made-from-a-lossy-file) considera el archivo nuevo equivalente
+   a ese origen, no una copia sin pérdidas. Si vuelves a codificar audio con pérdidas en un formato
    con pérdidas, la calidad se reducirá aún más.
    La conversión copia el crédito de la etiqueta Artista. La vista previa te avisa si
    el archivo nuevo omitirá la lista de artistas por separado (`ARTISTS`), tanto si la
@@ -2687,7 +2960,7 @@ text = '''
 Antes de empezar, configura una carpeta de recuperación administrada en
 **Ajustes > Copias de seguridad y recuperación**.
 
-1. Selecciona los dos archivos WAV en la **Biblioteca** y elige **Convertir formato…**.
+1. Selecciona los dos archivos WAV en la **Biblioteca** y elige **Conversión de formato…**.
    BeatNeat cuenta las pistas y abre el paso para elegir el formato. Si aparece
    el paso para elegir las pistas, deja **Pistas seleccionadas** y pulsa **Comprobar**. El recuento
    debería indicar dos pistas.
@@ -3709,12 +3982,12 @@ equipo (sus perfiles de prueba aislados, nunca tu biblioteca). Una escritura inc
 '''
 
 [sections."glossary.operation-run"]
-source_sha256 = "cbf5897b126f1d08d2ed14e0611735a2fc0a7b9b235386580991fd5253cb820b"
+source_sha256 = "18d437b0330e552658760055e7fcecefe845492d77b2ad67e719593001aa6115"
 approved = false
 text = '''
 ### Ejecución de una operación
 
-Una operación larga que se ejecuta en el servidor de automatización como tarea reanudable.
+Una operación larga que se ejecuta en el servidor en segundo plano como tarea reanudable.
 Puedes seguir su progreso, pausarla, reanudarla y detenerla. Cuando el servidor deja de aceptar
 tareas nuevas para terminar las que están en curso, la ejecución se pausa en un punto seguro.
 '''
@@ -3860,12 +4133,12 @@ se llamaba «Skip for now» (Omitir por ahora).)
 '''
 
 [sections."glossary.tranche-job"]
-source_sha256 = "753bc373cc9900086e4399f0ccce4f2d79bec5d8f289c6e45ba24a749cc71fec"
+source_sha256 = "d8c7057bfbf0b603e4822b4d2b47870c34a1a142361595fe8b11b58297ab5371"
 approved = false
 text = '''
 ### Tarea por tramos
 
-El servidor de automatización ejecuta las escrituras de todo un documento de decisiones revisado,
+El servidor en segundo plano ejecuta las escrituras de todo un documento de decisiones revisado,
 comprueba los valores hash y guarda el estado en la base de datos. La tarea va asociada al plan
 de simulación del modo automático. Consulta
 [Planificar un tramo y ejecutarlo](user-guide/full-auto.md#plan-a-tranche-then-run-it).
@@ -3903,13 +4176,13 @@ una transacción verificada. Solo los controles de color ámbar inician una escr
 '''
 
 [sections."glossary.writer-lease"]
-source_sha256 = "5b8500a25ae3764b2c1155a95fbccee696bf11ee6266d47918d30e49630b0d9c"
+source_sha256 = "d362ff7821ab579aa772824381d1a3965bbdfc1afe7756867b562a1d0316b08c"
 approved = false
 text = '''
 ### Permiso exclusivo de escritura
 
 Solo un proceso de BeatNeat a la vez puede escribir en la base de datos, la aplicación de
-escritorio o el servidor de automatización. El otro se queda en modo de solo lectura hasta
+escritorio o el servidor en segundo plano. El otro se queda en modo de solo lectura hasta
 que asume el control de la escritura. Consulta
 [Un solo proceso de escritura a la vez](user-guide/automation-server.md#one-writer-at-a-time).
 '''
@@ -4072,13 +4345,13 @@ y aquí están desactivados.
 '''
 
 [sections."app.tour.tools-list"]
-source_sha256 = "83bdf15770f6c02ed0a70caee84bcc062482f60a2dbd7651a5c8e4a148adeacf"
+source_sha256 = "00eea35e23515242d2d13db01a5e8e0d09423572296162cadff291c409f0fa72"
 approved = false
 text = '''
-# Revisión de la biblioteca
+# Diagnóstico de la biblioteca
 
-Consulta los resultados guardados de las comprobaciones y elige «Revisar N ›» para volver a
-ejecutar la herramienta. Explora «Todas las herramientas (N)» más abajo o pulsa Ctrl+K para buscar una.
+Consulta qué encontraron las comprobaciones guardadas y selecciona Revisar, con su número, para
+repasarlo. Todas las herramientas están en la lista de abajo. Ctrl+K encuentra una.
 '''
 
 [sections."app.tour.tools-steps"]
@@ -4433,7 +4706,7 @@ y el trabajo previsto en la [hoja de ruta](project-status.md#roadmap-and-backlog
 '''
 
 [sections."app.first-run.summary"]
-source_sha256 = "b1c2e2f3c64777a8ea1dfedf58fccc31d98a9ec140738dc4f506453213b54017"
+source_sha256 = "8c93093d51c701a559e21a9d13f4a01c0b2ee0f97c673a3336e9d1eb1becf3ea"
 approved = false
 text = '''
 # Todo listo para finalizar
@@ -4468,9 +4741,9 @@ Solo lectura: la recuperación de inicio falló. Cierra BeatNeat y vuelve a abri
 
 Esta ventana está cediendo la escritura al servidor. Vuelve a intentar conectar tu cuenta de AcoustID en un momento.
 
-Esta ventana es de solo lectura mientras escribe el servidor de automatización. Elige «Asumir el control de la escritura…» para conectar tu cuenta de AcoustID.
+Esta ventana es de solo lectura mientras escribe el servidor en segundo plano. Elige «Asumir el control de la escritura…» para conectar tu cuenta de AcoustID.
 
-El servidor de automatización está escribiendo. Puedes seguir leyendo aquí. Conecta tu cuenta de AcoustID cuando esta ventana vuelva a tener permiso de escritura.
+El servidor en segundo plano está escribiendo. Puedes seguir leyendo aquí. Conecta tu cuenta de AcoustID cuando esta ventana vuelva a tener permiso de escritura.
 
 Esta ventana es de solo lectura mientras escribe el programa auxiliar de automatización. Ciérralo en la aplicación que lo inició o sigue leyendo aquí. Conecta tu cuenta de AcoustID cuando esta ventana vuelva a tener permiso de escritura.
 
@@ -4564,7 +4837,7 @@ Añade primero una carpeta de música.
 '''
 
 [sections."start.contents"]
-source_sha256 = "d8bb5212ec75f6e44e685c305f5886ec647c2e20eb8972fdee0c4cd2e5e80039"
+source_sha256 = "50abe5e98772fd583b202ba3575b588ffda919713b6b84ab9145892e234b2516"
 approved = false
 parts = 2
 continued_list = true
@@ -4890,7 +5163,7 @@ ninguna de estas reglas y las canciones de las carpetas de disco pasan a la carp
 '''
 
 [sections."review.long-names-and-taken-names"]
-source_sha256 = "f2e29c1db12878d5957d051007392a039b0f0aa0cce933ae67180bc32b8c5901"
+source_sha256 = "c130e832d64ac70ebf691ab6fcb4b35e48942378466fc73d3e3f08d3a982d52e"
 approved = false
 parts = 4
 continued_list = false

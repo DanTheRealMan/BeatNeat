@@ -238,8 +238,8 @@ TOPIC_CARDS: dict[str, TopicCard] = {
     "tool-artist-names": _card(
         "Artist names gives each artist one spelling across your files and Plex.",
         (
-            "The audit finds artists spelled more than one way and names the spelling to use.",
-            "Aliases, typos and diacritics wait for your review.",
+            "Check finds artists spelled more than one way and marks the spelling to use.",
+            "Click another spelling to use that one. Aliases and typos wait for your tick.",
             "Undo restores files with kept backups. A Plex artist merge stays.",
         ),
         "One spelling per artist.",
@@ -265,7 +265,7 @@ TOPIC_CARDS: dict[str, TopicCard] = {
     "tool-genres": _card(
         "Genres repairs junk, missing and misspelled genres with the real genre.",
         (
-            "A junk genre such as Unknown counts as no genre everywhere.",
+            "Tick the kinds of fixes to repair, or look at a group and choose its tracks' genres.",
             "The real genre comes from MusicBrainz first, then the earliest backup, then a "
             "mirror copy.",
             "Activity offers Undo for a batch when its backups are kept.",
@@ -282,10 +282,10 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         "Is any music missing from the Library?",
     ),
     "tool-comment-frames": _card(
-        "Comment frames removes comments an older write copied from the ID3v1 trailer.",
+        "Copied comments removes second comments an older write copied from the old-style one.",
         (
-            "Only frames a write is proven to have added are removed.",
-            "The comment stays in the trailer.",
+            "Only copies a write is proven to have added are removed.",
+            "The old-style (ID3v1) comment stays.",
             "Undo restores the files when the backups are kept.",
         ),
         "Copied comments, removed.",
@@ -448,12 +448,12 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         "An artist's albums you don't have yet.",
     ),
     "tool-rolled-back-approvals": _card(
-        "This tool gives back the approvals a failed Apply marked as used although it put the "
-        "files back.",
+        "Give back lost approvals returns the approvals a failed Apply used up although it put "
+        "the files back.",
         (
             "Each file listed still holds exactly its bytes from before the write.",
             "A file in doubt is left out with its reason; a removed file has no action.",
-            "Only the database changes, no file is written, and Undo reverses it.",
+            "Only BeatNeat's records change, no file is written, and Undo reverses it.",
         ),
         "Approvals a failed Apply lost.",
     ),

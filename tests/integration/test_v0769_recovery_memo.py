@@ -170,6 +170,11 @@ def test_the_fingerprint_follows_the_journal_and_every_journaled_file(tmp_path: 
     os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
     assert source.stat().st_size == stat.st_size
     assert memo.fingerprint(events) != second
+    safety = tmp_path / "safety.mp3"  # an Undo's copy of the applied song
+    undo = [Event(1, "RECOVERY_REQUIRED", {"undo_safety": str(safety)})]
+    missing = memo.fingerprint(undo)
+    safety.write_bytes(b"applied")
+    assert memo.fingerprint(undo) != missing
     events.append(Event(3, "RECOVERY_CLEANUP_INTENT", {}))
     assert memo.fingerprint(events) != memo.fingerprint(events[:2])
     assert RecoveryMemo(None, rules="other").fingerprint(events) != memo.fingerprint(events)

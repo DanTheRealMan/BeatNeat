@@ -313,16 +313,67 @@ def _rows(kind: str, items: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...
                 )
             )
         else:
-            rows.append(
-                ChangeRow(
-                    name,
-                    words.AUDIO_REPAIR_AUDIO(),
-                    words.AUDIO_REPAIR_ERRORS(count=number_text(plan.get("errors_before"))),
-                    words.AUDIO_REPAIR_COPY_ERRORS(count=number_text(plan.get("errors_after"))),
-                    str(plan.get("copy") or item["path"]),
-                )
-            )
+            rows.append(_copy_row(item))
     return tuple(rows)
+
+
+def _copy_row(item: Mapping[str, Any]) -> ChangeRow:
+    """0.9.9: a file and the copy its audio comes from: the copy's path and what proves that it is
+    the same recording, how long both play, and what the decoder and the MD5 signature say."""
+
+    plan = item.get("plan") or {}
+    copy = _copy_of(item)
+    now, after = item.get("library_decode") or {}, copy.get("decode") or {}
+    errors = int(plan.get("errors_before") or 0), int(plan.get("errors_after") or 0)
+    md5 = item.get("library_md5"), copy.get("md5")
+
+    def side(index: int, decode: Mapping[str, Any]) -> str:
+        seconds = decode.get("seconds")
+        said = []
+        if isinstance(seconds, (int, float)):
+            length = _seconds(seconds) if seconds > 0 else "0:00"
+            said.append(words.DECODE_COPY_LENGTH(length=length))
+        if any(errors):
+            said.append(
+                words.DECODE_COPY_ERRORS(n=errors[index])
+                if errors[index]
+                else words.DECODE_COPY_CLEAN()
+            )
+        if any(md5):
+            said.append(_MD5_WORDS.get(str(md5[index]), words.DECODE_COPY_NO_MD5)())
+        return " · ".join(said)
+
+    source = words.DECODE_COPY_FROM(path=str(plan.get("copy") or ""))
+    proof = _PROOFS.get(str(plan.get("same_recording")))
+    return _mp3_change(
+        str(item["path"]),
+        source if proof is None else f"{source}\n{proof()}",
+        side(0, now),
+        side(1, after),
+    )
+
+
+# What proves that a copy is the same recording (``AudioRepairOperations._same_sound``).
+_PROOFS: Final[dict[str, Message]] = {
+    "encoding": words.DECODE_COPY_SAME_ENCODING,
+    "fingerprint": words.DECODE_COPY_SAME_FINGERPRINT,
+}
+_MD5_WORDS: Final[dict[str, Message]] = {
+    "match": words.DECODE_COPY_MD5_MATCHES,
+    "mismatch": words.DECODE_COPY_MD5_FAILS,
+}
+
+
+def _copy_of(item: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The chosen copy's own facts among the ones the preview compared."""
+
+    chosen = (item.get("plan") or {}).get("copy")
+    return next((copy for copy in item.get("copies") or () if copy.get("path") == chosen), {})
+
+
+def _fewer_errors(item: Mapping[str, Any]) -> bool:
+    plan = item.get("plan") or {}
+    return int(plan.get("errors_after") or 0) < int(plan.get("errors_before") or 0)
 
 
 def _seconds(value: object) -> str:
@@ -387,7 +438,11 @@ def confirmation(
         )
     else:
         title = words.AUDIO_REPAIR_BACKUP_TITLE(n=count)
-        summary = words.AUDIO_REPAIR_BACKUP_SUMMARY(n=count)
+        # A FLAC whose only damage is its MD5 decodes with no error before and after.
+        by_errors = all(_fewer_errors(item) for item in ready)
+        summary = (words.AUDIO_REPAIR_BACKUP_SUMMARY if by_errors else words.DECODE_COPY_SUMMARY)(
+            n=count
+        )
         unchanged = (
             words.AUDIO_REPAIR_COVERS(),
             words.AUDIO_TRIM_NAMES(),
@@ -407,6 +462,7 @@ def confirmation(
         unchanged=unchanged,
         reversibility=words.AUDIO_REPAIR_UNDO_HERE() if undo_here else words.AUDIO_REPAIR_UNDO(),
         confirm_label=title,
+        item_heading=words.DECODE_FILE() if kind == "backup_replacement" else "",
     )
 
 
@@ -415,6 +471,7 @@ def outcome_text(kind: str, result: Mapping[str, Any], *, undo_here: bool = Fals
 
     repaired = int(result.get("repaired_count") or 0)
     failed = int(result.get("failed_count") or 0)
+    waiting = not_started(result)
     status = {
         "duration_header": words.AUDIO_REPAIR_DURATION_DONE(),
         "flac_rebuild": words.AUDIO_REPAIR_FLAC_DONE(),
@@ -423,6 +480,8 @@ def outcome_text(kind: str, result: Mapping[str, Any], *, undo_here: bool = Fals
     }[kind]
     if kind == "duration_header" and _applied_mp3_changes(result):
         status = words.AUDIO_REPAIR_MP3_DONE()
+    if waiting or result.get("cancelled"):
+        status = words.AUDIO_REPAIR_CANCELLED()
     text = words.AUDIO_REPAIR_OUTCOME(status=status, count=number_text(repaired))
     if failed:
         text += words.AUDIO_REPAIR_REFUSED(count=number_text(failed))
@@ -430,8 +489,25 @@ def outcome_text(kind: str, result: Mapping[str, Any], *, undo_here: bool = Fals
     kept = int(result.get("kept_in_recovery_count") or 0)
     if kept:
         text += words.AUDIO_REPAIR_UNFINISHED(count=number_text(kept))
+    if waiting:
+        text += words.AUDIO_REPAIR_NOT_STARTED(count=number_text(waiting))
     available = words.AUDIO_REPAIR_AVAILABLE_HERE if undo_here else words.AUDIO_REPAIR_AVAILABLE
     return text + available() if repaired or kept else text
+
+
+def not_started(result: Mapping[str, Any]) -> int:
+    """The files a cancelled execute left as they were."""
+
+    return sum(item.get("state") == "not_started" for item in result.get("results") or ())
+
+
+def nothing_done(result: Mapping[str, Any]) -> bool:
+    """Whether an execute was cancelled before it touched any file."""
+
+    counts = ("repaired_count", "failed_count", "kept_in_recovery_count")
+    return bool(result.get("cancelled") or not_started(result)) and not any(
+        result.get(key) for key in counts
+    )
 
 
 def completion(kind: str, result: Mapping[str, Any]) -> tuple[str, str]:
@@ -455,6 +531,8 @@ def completion(kind: str, result: Mapping[str, Any]) -> tuple[str, str]:
     kept = int(result.get("kept_in_recovery_count") or 0)
     if kept:
         detail += words.AUDIO_REPAIR_PENDING(n=kept)
+    if waiting := not_started(result):
+        detail += words.AUDIO_REPAIR_LEFT(n=waiting)
     return title, detail
 
 
@@ -476,5 +554,7 @@ __all__ = [
     "display_action",
     "left_out",
     "manual_options",
+    "not_started",
+    "nothing_done",
     "outcome_text",
 ]

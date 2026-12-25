@@ -31,12 +31,13 @@ from beatneat.automation.service import AutomationService
 from beatneat.automation.writer_readiness import WriterReadiness
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.writer_lease import WriterLease
-from beatneat.ui.decode_verify_dialog import DecodeVerifyDialog
+from beatneat.ui.decode_verify_dialog import DecodeVerifyPage
 from beatneat.ui.desktop_writer import DESKTOP_WRITER_KIND, DesktopWriter
 from beatneat.ui.folder_art_review import FolderPicture
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.plex_nfo_dialog import PlexNfoDialog
+from beatneat.ui.plex_sidecars_page import PlexSidecarsPage
 from beatneat.ui.tool_adapters_folder_art import FolderArtworkTool
 from beatneat.ui.tools_workspace import ToolsWorkspace
 from beatneat.ui.track_context_menu import menu_action
@@ -148,25 +149,37 @@ def test_read_only_desktop_syncs_checks_and_applies_and_undoes_through_http(
             ctrl = window.plex_sync_controller
             confirmed = []
 
-            def accept(scope, **_kwargs):
-                assert scope["sources"]
-                confirmed.append(scope)
+            def accept(preview, _notes):
+                assert preview.review.compared
+                confirmed.append(preview)
                 return True
 
-            monkeypatch.setattr(ctrl, "_confirm_plex_sync_preview", accept)
-            ctrl.start_plex_sync_worker("preview", (target,))
-            qtbot.waitUntil(
-                lambda: "Plex Sync verified" in window.status_label.text(), timeout=45000
-            )
-            assert len(confirmed) == 1
-            assert plex.queries("PUT ")
-            assert SERVER_MODE_LABEL in window.status_label.text()
-            ctrl.start_plex_sync_worker(
-                "preview", (), roots=(seeded.media_directory,), folder_mode=True
-            )
-            qtbot.waitUntil(lambda: len(confirmed) == 2, timeout=45000)
-            qtbot.waitUntil(lambda: not ctrl.sync_job.active(), timeout=45000)
-            assert "Plex Sync verified" in window.status_label.text()
+            with monkeypatch.context() as patch:
+                patch.setattr(ctrl, "_confirm_tool_sync", accept)
+                patch.setattr(ctrl, "plex_setup_blocker", lambda: None)
+                selection = window.library_actions_controller
+                patch.setattr(selection, "inventory_selection_count", lambda: 1)
+                patch.setattr(selection, "selected_inventory_paths", lambda: (target,))
+                patch.setattr(ctrl, "selected_sync_roots", lambda: (seeded.media_directory,))
+                ctrl.start_manual_plex_sync()
+                page = window.tools_workspace.pages.currentWidget()
+                page._count_tracks = None
+                qtbot.waitUntil(page.apply_button.isEnabled, timeout=45000)
+                page.apply_button.click()
+                # "finished", not "verified": this Plex gives no picture to compare the cover with.
+                qtbot.waitUntil(
+                    lambda: "Plex Sync finished" in window.status_label.text(), timeout=45000
+                )
+                assert len(confirmed) == 1
+                assert plex.queries("PUT ")
+                assert SERVER_MODE_LABEL in window.status_label.text()
+                qtbot.waitUntil(lambda: not ctrl.sync_job.active(), timeout=45000)
+                ctrl.start_manual_plex_folder_sync()
+                qtbot.waitUntil(page.apply_button.isEnabled, timeout=45000)
+                page.apply_button.click()
+                qtbot.waitUntil(lambda: len(confirmed) == 2, timeout=45000)
+                qtbot.waitUntil(lambda: not ctrl.sync_job.active(), timeout=45000)
+                assert "Plex Sync finished" in window.status_label.text()
 
             checkup = window.tools_wiring._library_checkup()
             with qtbot.waitSignal(checkup.results_changed, timeout=20000):
@@ -178,14 +191,12 @@ def test_read_only_desktop_syncs_checks_and_applies_and_undoes_through_http(
             assert isinstance(workspace, ToolsWorkspace)
             workspace.open_tool("comment_frames")
             page = workspace.run_page
-            page._confirm = lambda _window, _spec: True
+            ask, page._confirm = page._confirm, lambda _window, _spec: True
             assert _frame(target) is not None
             before = target.read_bytes()
             page.audit()
             qtbot.waitUntil(lambda: bool(page.checked_rows()) and not page.busy, timeout=20000)
-            page.preview()
-            qtbot.waitUntil(lambda: page._preview is not None and not page.busy, timeout=20000)
-            page.apply()
+            page.apply_checked()  # 0.9.9: plans, asks and writes in one go
             qtbot.waitUntil(
                 lambda: page._undo_operation is not None and not page.busy, timeout=20000
             )
@@ -193,6 +204,7 @@ def test_read_only_desktop_syncs_checks_and_applies_and_undoes_through_http(
             page.undo()
             qtbot.waitUntil(lambda: page._undo_operation is None and not page.busy, timeout=20000)
             assert target.read_bytes() == before
+            page._confirm = ask  # the later tools open on the same page
 
             artwork = seeded.media_directory / "Cover.jpg"
             image = cover_image(44, size=640)
@@ -201,8 +213,12 @@ def test_read_only_desktop_syncs_checks_and_applies_and_undoes_through_http(
             picture = FolderPicture(artwork, "file", (digest, None, 640, 640, len(image)), b"")
             backend = window.tools_wiring._tool_workflow_service()
             covers = FolderArtworkTool()
+            # 0.9.9: the server plans a big album as a run; here every album counts as big.
+            monkeypatch.setattr("beatneat.ui.tool_adapters_folder_art.ONE_REQUEST_TRACKS", 0)
             cover = covers.preview(backend, [approved_folder_row(target, picture)])
             assert cover.spec is not None, cover.lines
+            runs = service.operation_runs.list_runs(limit=20)["runs"]
+            assert "artwork.cover_only.preview" in {run["operation"] for run in runs}
             assert cover.count == 1
             assert target.read_bytes() == before
             written = covers.apply(backend, cover, lambda *_values: None)
@@ -212,6 +228,7 @@ def test_read_only_desktop_syncs_checks_and_applies_and_undoes_through_http(
             assert target.read_bytes() == before
             service.update_settings({"backup_strategy": "database_history"})
             _repair_and_undo_final_frame(qtbot, window, target, monkeypatch)
+            _was_a_run(service, "audio.repair.undo")
             _undo_sidecar_from_activity(qtbot, window, service, target, monkeypatch)
             if FFMPEG is not None:
                 _replace_audio_and_undo(
@@ -241,6 +258,13 @@ def test_read_only_desktop_syncs_checks_and_applies_and_undoes_through_http(
             desktop_engine.dispose()
             service.engine.dispose()
     assert not thread.is_alive()
+
+
+def _was_a_run(service: AutomationService, operation: str) -> None:
+    """0.9.9: Activity sent it as a run, not as one request that is given up on."""
+
+    run = service.list_operation_runs(operation=operation, limit=1)["runs"][0]
+    assert run["status"] == "completed", run
 
 
 def _undo_sidecar_from_activity(
@@ -291,21 +315,20 @@ def _undo_sidecar_from_activity(
             timeout=10000,
         )
         window.tools_wiring.open_plex_sidecars()
-        page = window.tools_workspace.run_page
-        qtbot.waitUntil(lambda: not page.busy, timeout=12000)
-        replace_option = page.option_checkbox("replace_existing")
-        assert replace_option is not None
-        replace_option.setChecked(True)
-        page.audit()
-        qtbot.waitUntil(lambda: not page.busy, timeout=12000)
-        assert page.checked_rows(), page.headline_label.text()
-        page.preview()
-        qtbot.waitUntil(lambda: not page.busy and page._preview is not None, timeout=12000)
+        page = window.tools_workspace.pages.currentWidget()
+        assert isinstance(page, PlexSidecarsPage)
+        # The page asks nothing while nobody can see it.
+        window.show()
+        qtbot.waitUntil(lambda: bool(page._proposal), timeout=12000)
+        # The page reads the file itself and shows what is there.
+        assert page.table.item(0, 1).text() == "Before"
+        page.replace_box.setChecked(True)
+        assert page.apply_button.isEnabled(), page.bar.why_label.text()
         assert sidecar.read_bytes() == original
-        page.apply()
-        qtbot.waitUntil(lambda: not page.busy and page._undo_operation is not None, timeout=12000)
+        page.apply_button.click()
+        qtbot.waitUntil(lambda: bool(page._written), timeout=12000)
         assert sidecar.read_bytes() != original
-        receipt = page._undo_operation
+        receipt = page._written["operation_id"]
         entry = next(
             row
             for row in read_activity(window._session_factory).entries
@@ -316,6 +339,7 @@ def _undo_sidecar_from_activity(
         qtbot.waitUntil(lambda: not window.activity_controller.busy, timeout=12000)
         assert not warnings
         assert sidecar.read_bytes() == original
+        _was_a_run(service, "plex.nfo.undo")
 
         receipt = replace()
 
@@ -378,10 +402,11 @@ def _replace_audio_and_undo(
             return QDialog.DialogCode.Accepted
 
         patch.setattr(StructuredWriteDialog, "exec", confirm)
-        decode = DecodeVerifyDialog(window)
+        decode = DecodeVerifyPage(window)
         unreadable = UnreadableFilesDialog(window)
         for dialog in (decode, unreadable):
             qtbot.addWidget(dialog)
+        decode.show()  # it asks to confirm only while the person is on the page
         patch.setattr(
             decode, "selected_items", lambda: [{"path": str(damaged), "status": "damaged"}]
         )
@@ -403,7 +428,7 @@ def _replace_audio_and_undo(
                 stale.setattr(StructuredWriteDialog, "exec", lose_writer)
                 decode.replace_from_backup()
                 qtbot.waitUntil(
-                    lambda: "database writer changed" in decode.status_label.text().lower(),
+                    lambda: "database writer changed" in decode.status_text.lower(),
                     timeout=12000,
                 )
                 assert damaged.read_bytes() == damaged_bytes
@@ -423,10 +448,29 @@ def _replace_audio_and_undo(
                     if entry.undo_operation == "audio.lossless_repairs.undo"
                     and entry.undo_operation_id
                 )
-                window.activity_controller.undo(entry)
-                qtbot.waitUntil(lambda: not window.activity_controller.busy, timeout=12000)
+                if dialog is decode:
+                    # 0.9.9: the page's own Undo, from the same receipt as Activity's.
+                    assert [receipt.repair_id for receipt in decode._receipts] == [
+                        entry.undo_operation_id
+                    ]
+                    decode.undo_button.click()
+                    qtbot.waitUntil(lambda: not decode._runner.busy, timeout=20000)
+                    assert not decode._receipts and not decode.undo_button.isVisible()
+                    assert confirmations[-1].title == "Undo 1 replacement"
+                else:
+                    window.activity_controller.undo(entry)
+                    qtbot.waitUntil(lambda: not window.activity_controller.busy, timeout=12000)
                 assert not warnings
                 assert damaged.read_bytes() == damaged_bytes
+            # 0.9.9: whatever can take long is a run on the server, not one request that the
+            # window gives up on after half a minute.
+            for operation in (
+                "audio.replace_from_backup.preview",
+                "audio.replace_from_backup.execute",
+                "audio.lossless_repairs.undo",
+            ):
+                run = service.list_operation_runs(operation=operation, limit=1)["runs"][0]
+                assert run["status"] == "completed" and run["progress"]["total"] == 1, run
         finally:
             decode.shutdown()
             unreadable.shutdown()

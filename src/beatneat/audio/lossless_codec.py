@@ -47,6 +47,12 @@ LOCAL_AUDIO_INPUT_OPTIONS = (
     "-format_whitelist",
     "aac,aiff,ape,asf,dsf,flac,mov,mp3,mpc,mpc8,ogg,shn,wav,wv",
 )
+# After a seek FFmpeg cannot know the Vorbis block before the first one it reads. Its clock is
+# then wrong by up to a quarter of the difference between a long and a short block. "-t" stops
+# by that clock, so a window of a healthy file can be this much too long. The format allows
+# blocks of 64 to 8,192 samples; the usual encoder's 256 and 2,048 give 448 samples too many.
+# WMA and WebM keep times in whole milliseconds, which gives a few samples at most.
+MOST_SURPLUS_SAMPLES = (8_192 - 64) // 4
 # A conversion of a long live set reads hundreds of megabytes over a network share.
 _MINIMUM_TIMEOUT_SECONDS = 120.0
 _SECONDS_PER_MEBIBYTE = 4.0

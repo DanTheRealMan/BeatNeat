@@ -146,14 +146,20 @@ def test_undo_uses_the_expected_writer_and_verifies_the_receipt(
     window = controller._window
     lease = window.writer_lease_controller
     server = lease.connect_tool_server.return_value
-    server.call.return_value = {"status": "undone", "operation_id": "one", "message": "Verified."}
+    server.run_operation.return_value = {
+        "status": "undone",
+        "operation_id": "one",
+        "message": "Verified.",
+    }
     operation, work = controller._undo_runner.start.call_args.args
     reply = work(Mock())
     assert operation == _COVERS + "undo"
     lease.connect_tool_server.assert_called_once_with(
         expected_holder=lease.tool_server_holder.return_value
     )
-    server.call.assert_called_once_with(operation, {"operation_id": "one"})
+    server.call.assert_not_called()
+    server.run_operation.assert_called_once()
+    assert server.run_operation.call_args.args == (operation, {"operation_id": "one"})
     window._create_ui_automation_service.assert_not_called()
     ActivityController._on_tool_undone(controller, operation, reply)
     assert window.shell.announce.call_args.args[1] == "Verified."
@@ -248,7 +254,7 @@ def test_activity_undo_compares_the_subset_before_using_the_same_writer(
     assert not asked
     phase, read = controller._undo_runner.start.call_args.args
     assert phase == preview
-    server.call.return_value = {
+    server.run_operation.return_value = {
         "group_id": "selection",
         "status": "ready",
         "confirmation_id": "matching",
@@ -260,7 +266,8 @@ def test_activity_undo_compares_the_subset_before_using_the_same_writer(
         ],
     }
     result = read(Mock())
-    assert server.call.call_args.args[:2] == (preview, {"group_id": "selection"})
+    assert server.run_operation.call_args.args == (preview, {"group_id": "selection"})
+    server.call.assert_not_called()
     ActivityController._on_tool_undone(controller, phase, result)
     assert len(asked) == 1 and "Changed." in asked[0].plain_text()
     assert len(asked[0].rows) == 1 and "Undo 1 picture" in asked[0].confirm_label

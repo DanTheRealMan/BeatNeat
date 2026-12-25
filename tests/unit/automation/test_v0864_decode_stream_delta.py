@@ -438,4 +438,4 @@ def test_nothing_to_do_only_when_the_whole_run_checked_nothing(
         "not_fully_checked": 0,
         "glitches": 0,
     }, last["run_totals"]
-    assert result_text(last).startswith("Every MP3 is checked for glitches; nothing to do.")
+    assert result_text(last).startswith("No MP3 to check for glitches now.")

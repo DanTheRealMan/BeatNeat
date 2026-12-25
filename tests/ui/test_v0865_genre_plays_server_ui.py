@@ -112,7 +112,7 @@ def test_the_cache_answers_first_and_the_servers_controls_stay_between_its_answe
     server.open.set()
     _idle(qtbot, section)
     assert view.pause_button.isVisible() and view.cancel_button.isVisible()
-    assert "The automation server is reading all plays from Plex again" in view.freshness.text()
+    assert "The background server is reading all plays from Plex again" in view.freshness.text()
     # The next check waits for a slow answer: nothing it had shown goes meanwhile.
     server.open.clear()
     server.asked.clear()
@@ -145,7 +145,7 @@ def test_a_server_that_does_not_answer_is_named_only_while_it_reads(
     plex_library: Any, server: Server
 ) -> None:
     control = plex_library.plays_control
-    server.failure = "The automation server did not answer."
+    server.failure = "The background server did not answer."
     assert control.status()["reader_connection_error"] == server.failure
     assert control.local_status()["reader_connection_error"] == server.failure
     server.reading = False

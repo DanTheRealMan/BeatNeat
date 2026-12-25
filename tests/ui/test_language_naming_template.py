@@ -21,7 +21,7 @@ from beatneat.ui.path_naming_settings import PathNamingSettingsGroup
         ),
         (
             "fr",
-            "Ajouter « {part} » au modèle de chemin",
+            "Ajouter «\u00a0{part}\u00a0» au modèle de chemin",
             "Ajoute < ({year})>",
             "Aucun exemple disponible. Le modèle de chemin ne fonctionne pas encore.",
         ),

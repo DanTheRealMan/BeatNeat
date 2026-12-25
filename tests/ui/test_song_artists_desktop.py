@@ -7,6 +7,7 @@ from pathlib import PureWindowsPath
 from types import SimpleNamespace
 
 import pytest
+from PySide6.QtCore import Qt
 from tests.unit.application.test_metadata_mutation import _managed_values, _write_source
 from tests.unit.application.test_song_artist_plan import IDS, duet_seed
 
@@ -16,9 +17,11 @@ from beatneat.application.mutation_plan import build_mutation_manifest, serializ
 from beatneat.application.uat_seed import _RECORDING_ID, _RELEASE_ID
 from beatneat.audio.media import inspect_media
 from beatneat.automation.browser_review.apply_preview import PreviewPaths, _project
+from beatneat.automation.full_auto_optional_tags import full_auto_tag_notes
 from beatneat.config import UserSettings
 from beatneat.domain.song_artists import SongArtistPlan
 from beatneat.messages import load_catalog, using_catalog
+from beatneat.ui import review_messages as words
 from beatneat.ui.full_auto_controller import FullAutoController
 from beatneat.ui.release_fill_dialog import ReleaseFillDialog
 from beatneat.ui.review_album_dialog import _confirmation
@@ -36,10 +39,11 @@ def _manifest(tmp_path, action):
     path = root / "Signal.mp3"
     _write_source(path)
     replaces = action in ("replace", "clear", "clear_v23")
-    writes = action in ("add", "replace")
+    writes = action in ("add", "replace", "switch", "untagged")
+    older = action in {"id3v23", "clear_v23", "switch", "untagged"}
     plan = SongArtistPlan(
         "ready" if writes else "cleared" if replaces else action,
-        "id3v23" if action in {"id3v23", "clear_v23"} else "id3v24",
+        "id3v23" if older else "id3v24",
         DISPLAY if writes else NAMES[0],
         IDS if writes else IDS[:1],
         values=NAMES if writes else (),
@@ -50,6 +54,7 @@ def _manifest(tmp_path, action):
         previous_ids=IDS[::-1] if replaces else (),
         previous_decision="earlier" if replaces else None,
         main_names=("Other", NAMES[1]) if writes else (),
+        switch_from={"switch": "id3v23", "untagged": "untagged"}.get(action),
     )
     return build_mutation_manifest(
         decision_id="approved",
@@ -64,7 +69,15 @@ def _manifest(tmp_path, action):
 @pytest.mark.parametrize("language", ("en", "de", "fr", "es"))
 @pytest.mark.parametrize(
     "status",
-    ["guest_title", "missing_id", "changed", "invalid", "kept_artist", "secondary", "id3v23"],
+    [
+        "guest_title",
+        "missing_id",
+        "changed",
+        "invalid",
+        "kept_artist",
+        "secondary",
+        "id3v23",
+    ],
 )
 def test_apply_and_fill_explain_why_the_artist_list_stays(language, status):
     from beatneat.ui.song_artists import artist_reason, fill_artist_note
@@ -138,6 +151,53 @@ def test_review_server_and_album_show_exact_artists_and_reason(tmp_path, languag
                 assert any(r.field == row.field for r in spec.rows)
         if language == "en" and not plan.previous:
             assert any("cannot be undone" in s for s in server.problems)
+        assert not any("ID3v2.4" in problem for problem in server.problems)
+        assert all(row.field != "Tag version" for row in rows)
+
+
+@pytest.mark.parametrize("action, previous", [("switch", "ID3v2.3"), ("untagged", None)])
+def test_a_new_tag_version_has_its_own_row_and_a_counted_warning(tmp_path, action, previous):
+    manifest = _manifest(tmp_path, action)
+    before = inspect_media(manifest.source.path).metadata
+    (row,) = [r for r in apply_change_rows("Signal", before, manifest) if r.field == "Tag version"]
+    assert (row.before, row.after) == (previous, "ID3v2.4")
+    assert "car stereos" in row.tooltip
+    payload = {
+        "plan": {"members": [{"manifest": json.loads(serialize_mutation_manifest(manifest))}]},
+        "path_change_holds": [],
+        "skipped_occupied_destinations": [],
+        "recovery_capacity": {"planned_bytes": 1234, "low_disk_warning": False, "allowed": True},
+        # Even with Database history only, the original of this file is kept.
+        "backup_retained": False,
+    }
+    warning = (
+        "1 file changes to ID3v2.4 for the separate artists. "
+        "Some old car stereos and older Windows versions show such files without title or artist."
+    )
+    for spec in (
+        _confirmation(payload),
+        _review_confirmation(payload, [manifest], {}, keeping_current_cover=False),
+    ):
+        assert any(r.field == "Tag version" for r in spec.rows)
+        assert warning in spec.problems
+        assert not any("cannot be undone" in problem for problem in spec.problems)
+        assert "The tag becomes ID3v2.4." in " ".join((spec.summary, *spec.steps))
+
+
+def test_a_selection_names_how_many_files_change_version():
+    from beatneat.ui.song_artists import tag_version_warning
+
+    assert tag_version_warning(0) == ""
+    assert tag_version_warning(1200).startswith("1,200 files change to ID3v2.4")
+
+
+@pytest.mark.parametrize("status", ["id3v23_kept", "id3v23_backup"])
+def test_a_list_left_out_with_the_choice_on_names_the_reason(status):
+    from beatneat.ui.song_artists import artist_reason, fill_artist_note
+
+    plan = SongArtistPlan(status, "id3v23")
+    assert artist_reason(plan) == plan.reason == fill_artist_note(plan.reason)
+    assert "ID3v2.4" in plan.reason and plan.reason.casefold().endswith("nothing was added.")
 
 
 @pytest.mark.parametrize(
@@ -221,6 +281,97 @@ def test_artist_lists_alone_enable_fill_and_show_every_artist(qtbot):
     assert "MusicBrainz" in dialog.detail.text()
     dialog.write.click()
     assert all(name in shown[0].rows[0].after for name in NAMES)
+
+
+def test_the_browser_shows_the_new_tag_version_as_its_own_change(tmp_path):
+    manifest = _manifest(tmp_path, "switch")
+    row = _project(manifest, PreviewPaths((manifest.source.path.parent,), full_paths=False), "ref")
+    assert {"field": "Tag version", "before": ["ID3v2.3"], "after": ["ID3v2.4"]} in row["tags"]
+    assert "The tag becomes ID3v2.4." in row["song_artists_note"]
+
+
+@pytest.mark.parametrize("fill", [False, True])
+def test_activity_records_the_new_tag_version(tmp_path, fill):
+    from beatneat.ui.activity_labels import field_words
+
+    manifest = _manifest(tmp_path, "switch")
+    managed = json.loads(serialize_mutation_manifest(manifest))["managed_values"]
+    if fill:
+        managed["tag_patch"] = {"release_fill": {"song_artists": list(NAMES)}}
+    payload = {"manifest_document": json.dumps({"managed_values": managed})}
+    changes = [c for c in field_changes(json.dumps(payload)) if c.field == "tag_version"]
+    assert [field_words(change) for change in changes] == ["Tag version: “ID3v2.3” → “ID3v2.4”"]
+
+
+def test_fill_shows_and_confirms_the_tag_version_with_its_note(qtbot):
+    shown = []
+    dialog = ReleaseFillDialog(
+        lambda: None,
+        track_source=lambda: (),
+        selected_count=0,
+        disc=False,
+        sorts=False,
+        artists=True,
+        confirm=lambda parent, spec: shown.append(spec),
+    )
+    qtbot.addWidget(dialog)
+    assert "Tag version" not in dialog.intro.text()
+    item = {
+        "path": "Signal.mp3",
+        "changes": [
+            {"field": "song_artists", "before": [], "after": list(NAMES)},
+            {"field": "tag_version", "before": ["ID3v2.3"], "after": ["ID3v2.4"]},
+        ],
+        "notes": {},
+    }
+    dialog._show_report(
+        {
+            "items": [item],
+            "confirmation_id": "opaque",
+            "backup_retained": True,
+            "backup_bytes": 1000,
+            "backup_drive": "E:",
+            "selection_count": 1,
+            "write_count": 1,
+            "left_out_count": 0,
+            "needs_research_count": 0,
+            "tag_version_count": 1,
+        }
+    )
+    assert "1 file changes to ID3v2.4" in dialog.conductor_counts.text()
+    assert "car stereos" in dialog.conductor_counts.text()
+    dialog._show_page({"items": [item], "kind": "changes", "total": 1, "offset": 0})
+    model = dialog.table.model()
+    headers = [model.headerData(i, Qt.Orientation.Horizontal) for i in range(model.columnCount())]
+    assert model.index(0, headers.index("Tag version")).data() == "ID3v2.4"
+    dialog._confirmed = {}
+    dialog.write.setEnabled(True)
+    dialog.write.click()
+    (spec,) = shown
+    assert [(row.field, row.before) for row in spec.rows] == [
+        ("Separate artists", None),
+        ("Tag version", "ID3v2.3"),
+    ]
+    assert any("1 file changes to ID3v2.4" in problem for problem in spec.problems)
+
+
+def test_full_auto_names_the_tag_version_only_with_the_choice(tmp_path):
+    song = tmp_path / "Signal.mp3"
+    _write_source(song)
+    for chosen in (False, True):
+        settings = UserSettings(
+            backup_directory=str(tmp_path / "backup"),
+            fill_missing_song_artists=True,
+            song_artists_id3v24=chosen,
+        )
+        controller = SimpleNamespace(_window=SimpleNamespace(_user_settings=settings))
+        spec = FullAutoController._confirmation(controller, (song,))
+        assert ("ID3v2.4" in spec.summary) == ("car stereos" in spec.summary) == chosen
+        # The server's note is the same sentence, so the desktop can show it translated.
+        notes = full_auto_tag_notes(settings, {"settings": {}, "sources": []}, ())
+        assert notes.get("tag_version_note", "") == (
+            f"{words.FULL_AUTO_TAG_VERSION.text} {words.TAG_VERSION_NOTE.text}" if chosen else ""
+        )
 
 
 @pytest.mark.parametrize("retained", [True, False])
@@ -405,6 +556,7 @@ def test_full_auto_artist_notice_follows_existing_questions_only(
     source = tmp_path / "Song.mp3"
     target = tmp_path / "Album" / source.name
     note = "A proved earlier artist list may be replaced."
+    version = "Older tags move to ID3v2.4."
     groups = (
         [
             {
@@ -422,6 +574,7 @@ def test_full_auto_artist_notice_follows_existing_questions_only(
             "confirmation_id": "approved",
             "preview": {"companion_moves": groups},
             "song_artists_note": note,
+            "tag_version_note": version,
         },
         execute_full_auto=lambda paths, **options: {"applied_count": 1},
     )
@@ -438,4 +591,4 @@ def test_full_auto_artist_notice_follows_existing_questions_only(
     worker.run()
     assert len(seen) == int(companion)
     if companion:
-        assert note in seen[0].summary
+        assert f"{note} {version}" in seen[0].summary

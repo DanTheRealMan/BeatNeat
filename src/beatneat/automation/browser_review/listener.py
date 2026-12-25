@@ -151,7 +151,7 @@ def bind_review_listener(port: int, *, ipv6: bool = True) -> BoundListener:
             raise ReviewPortInUse(
                 f"Review in a browser could not start: port {port} is in use by another "
                 "program. Choose another Review in a browser port in Settings, then restart "
-                "the automation server."
+                "the background server."
             ) from None
         raise
     actual = int(first.getsockname()[1])
@@ -168,7 +168,7 @@ def bind_review_listener(port: int, *, ipv6: bool = True) -> BoundListener:
                 raise ReviewPortInUse(
                     f"Review in a browser could not start: port {actual} is in use on the "
                     "IPv6 loopback by another program. Choose another Review in a browser port "
-                    "in Settings, then restart the automation server."
+                    "in Settings, then restart the background server."
                 ) from None
             if error.errno in _NO_IPV6 or getattr(error, "winerror", None) in _NO_IPV6:
                 notes.append("This computer has no IPv6 loopback; Review uses IPv4 only.")

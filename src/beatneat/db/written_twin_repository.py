@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -50,11 +50,13 @@ _DOCUMENT = journal_document_sql()
 
 @dataclass(frozen=True, slots=True)
 class ByteState:
-    """One exact whole-file identity: size and lowercase SHA-256, and the path it had."""
+    """One exact whole-file identity: size and lowercase SHA-256, the path it had and (0.9.9)
+    its modification time, when the journal has it."""
 
     size_bytes: int
     sha256: str
     path: str
+    modified_time_ns: int | None = field(default=None, compare=False)
 
     @property
     def key(self) -> tuple[int, str]:
@@ -489,7 +491,13 @@ def _state(value: object, *, sha_field: str, path: object = None) -> ByteState |
         or len(sha) != 64
     ):
         return None
-    return ByteState(size, sha.lower(), "" if location is None else str(location))
+    modified = value.get("modified_time_ns")
+    return ByteState(
+        size,
+        sha.lower(),
+        "" if location is None else str(location),
+        modified if type(modified) is int else None,
+    )
 
 
 def _timestamp(value: object) -> datetime:

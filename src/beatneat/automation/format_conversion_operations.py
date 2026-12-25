@@ -29,6 +29,8 @@ from beatneat.application.format_conversion_preview import (
 from beatneat.application.format_conversion_transactions import (
     ConversionStage,
     FormatConversionTransactions,
+    taken_back,
+    what_it_says,
 )
 from beatneat.application.intake_inbox import is_manual_lane
 from beatneat.application.library_boundaries import available_mutation_roots
@@ -411,7 +413,8 @@ class FormatConversionOperations:
                     operation_id = _entry_id(run_id, index)
                     previous = existing.get(operation_id)
                     if previous is not None:
-                        ordered.append((item, previous))
+                        # What the interrupted run left in the middle of this file, first.
+                        ordered.append((item, transaction.settle(previous)))
                         continue
                     if controls.should_stop():
                         stopped = True
@@ -450,7 +453,7 @@ class FormatConversionOperations:
                         outcome = work_result
                     if outcome.state == "COMMITTED":
                         playlist_batch.committed(transaction.playlists.swaps(outcome))
-                    results.append(outcome.document())
+                    results.append(_document(outcome))
                     controls.position_progress(len(results), len(items), str(item.source))
                 if stopped:
                     break
@@ -482,11 +485,14 @@ class FormatConversionOperations:
                     self._capacity(root, count, size)
                 ),
             )
-            if result.state == "UNDONE":
+            if result.state in {"UNDONE", "FAILED"}:
                 self._project(result, undo=True)
-                if replace_original and target != source:
+                if result.state == "UNDONE" and replace_original and target != source:
                     plex.moved(target, source)
-        return result.document()
+        found = _document(result)
+        if result.state == "FAILED":  # 0.9.9: it never got into place, and is taken back now
+            found["message"] = taken_back(result)
+        return found
 
     def _project(self, entry: JournalEntry, *, undo: bool) -> None:
         source, target = Path(entry.scope), Path(entry.started["target"])
@@ -782,6 +788,10 @@ class FormatConversionOperations:
 
 _ITEM_DOCUMENT = TypeAdapter(ConversionPreviewItem)
 _ALBUM_DOCUMENT = TypeAdapter(tuple)
+
+
+def _document(entry: JournalEntry) -> dict[str, Any]:
+    return {**entry.document(), "message": what_it_says(entry)}
 
 
 def _item_document(item: ConversionPreviewItem) -> dict[str, Any]:

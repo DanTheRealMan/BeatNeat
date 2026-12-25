@@ -39,7 +39,9 @@ def test_confidence_follows_the_viewer_and_copy_keeps_english(
             assert (label.text() == sentence) is (language == "en")
             assert label.text() in label.accessibleName()
             assert sentence in panel.text_for_copy()
-            assert sentence.split(" %")[0].split()[-1] + " %" in label.text()
+            # French has a no-break space before the percent sign.
+            shown = label.text().replace("\N{NO-BREAK SPACE}", " ")
+            assert sentence.split(" %")[0].split()[-1] + " %" in shown
         assert document.to_json() == original
         for other in (
             document.with_origin("mapped"),

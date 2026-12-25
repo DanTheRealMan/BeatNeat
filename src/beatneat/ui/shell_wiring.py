@@ -113,14 +113,14 @@ from beatneat.ui.needs_you_messages import FailureMessages
 from beatneat.ui.service_task import Progress, TaskRunner, Work
 from beatneat.ui.shell_banners import split_detail
 from beatneat.ui.toast import FOCUS_SHORTCUT, CompletionMessage, Toast, ToastHost
-from beatneat.ui.tool_catalog import TOOLS_BY_KEY
+from beatneat.ui.tool_catalog import TOOLS_BY_KEY, resolve_tool
 from beatneat.ui.window_jobs import WindowJob
 
 if TYPE_CHECKING:
     from beatneat.application.job_checkpoints import JobCheckpoint
+    from beatneat.ui.decode_verify_dialog import DecodeVerifyPage
     from beatneat.ui.duplicate_swaps_dialog import DuplicateSwapsDialog
     from beatneat.ui.duplicates_workspace import DuplicatesWorkspace
-    from beatneat.ui.tool_form_page import ToolFormPage
     from beatneat.ui.unreadable_files_dialog import UnreadableFilesDialog
 
 # How often Home's running jobs follow the window while Home is shown and a job runs.
@@ -363,8 +363,7 @@ class ShellWiring(QObject):
         home.unreadable_requested.connect(self.open_unreadable_files)
         # 0.8.37 (part RP): the full-decode line opens the Full decode check.
         home.decode_verify_requested.connect(self.open_decode_verify)
-        self._decode_dialog: Any = None
-        self._decode_page: ToolFormPage | None = None
+        self._decode_page: DecodeVerifyPage | None = None
         home.split_albums_requested.connect(self._open_duplicate_albums)
         # 0.8.37 (part LE): the recovery folder line's Open Settings (Current backup usage).
         home.recovery_settings_requested.connect(
@@ -628,21 +627,12 @@ class ShellWiring(QObject):
     def open_decode_verify(self) -> None:
         """Show the Full decode check on the Tools page, keeping its current run."""
 
-        from beatneat.ui.decode_verify_dialog import DecodeVerifyDialog
-        from beatneat.ui.tool_form_page import ToolFormPage
-
         page = self._decode_page
         if page is None:
-            dialog = DecodeVerifyDialog(self._window, embedded=True)
-            self._decode_dialog = dialog
-            page = ToolFormPage(
-                "Full decode check",
-                "audio-integrity",
-                dialog,
-                indicator=dialog.steps,
-                writing=lambda: dialog.writing,
-                primary_buttons=(dialog.start_button,),
-            )
+            from beatneat.ui.decode_verify_dialog import DecodeVerifyPage
+
+            page = DecodeVerifyPage(self._window)
+            page.activity_requested.connect(lambda: self.open_workspace(Workspace.ACTIVITY))
             self._decode_page = page
         self._window.tools_wiring.show_tool_form(page)
 
@@ -1188,7 +1178,7 @@ class ShellWiring(QObject):
         progress(4, 5, "Reading the last library check-up…")
         checkup = None
         with suppress(OSError, SQLAlchemyError):
-            checkup = read_checkup_summary(factory)
+            checkup = read_checkup_summary(factory, settings)
         outdated = None
         with suppress(OSError, SQLAlchemyError):
             from beatneat.automation.integrity_recheck_runs import count_outdated
@@ -1297,11 +1287,12 @@ class ShellWiring(QObject):
         self.home.set_quality_reading("")
         if read.checkup is not None:
             checkup = read.checkup
-            entry = TOOLS_BY_KEY.get(checkup.largest_tool or "")
+            entry = TOOLS_BY_KEY.get(resolve_tool(checkup.largest_tool or "")[0])
             self.home.set_checkup_summary(
                 checked_at=checkup.checked_at,
                 findings=checkup.findings,
                 largest=f"{entry.name}, {checkup.largest_count:,}" if entry is not None else "",
+                clear=checkup.clear,
             )
         self.home.set_paths_line(
             None if read.paths is None else read.paths.line, checked=read.paths is not None
@@ -1579,6 +1570,8 @@ class ShellWiring(QObject):
             review.review_queue_tabs.setCurrentWidget(review.intake_inbox)
         elif destination == "checkup":
             self.open_workspace(Workspace.TOOLS)
+            self._window.lazy_pages.ensure(Workspace.TOOLS)
+            self._window.tools_workspace.show_checkup()
         elif destination == "overnight_suggestions":
             # 0.8.64: BPM and key on the overnight pass's suggestions (its own preview).
             run_id = getattr(self, "_measured_suggestions_run", None)
@@ -1632,6 +1625,10 @@ class ShellWiring(QObject):
             return
         if window.lazy_pages.is_built(Workspace.TOOLS) and window.tools_workspace.show_job(job):
             self.open_workspace(Workspace.TOOLS)
+            return
+        if job.key == "musicbrainz_recheck":
+            # 0.9.9: its page was not open yet (a check an earlier session paused).
+            window.tools_wiring.open_musicbrainz_recheck()
             return
         bar = job.bar
         if isinstance(bar, QWidget):
@@ -1782,7 +1779,7 @@ class ShellWiring(QObject):
             with suppress(RuntimeError):  # already deleted
                 dialog.shutdown()
         # 0.8.37 (part RP): the Full decode check stops and closes.
-        decode, self._decode_dialog = getattr(self, "_decode_dialog", None), None
+        decode, self._decode_page = getattr(self, "_decode_page", None), None
         if decode is not None:
             with suppress(RuntimeError):  # already deleted
                 decode.shutdown()

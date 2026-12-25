@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
-from typing import TYPE_CHECKING, Any, Final, Protocol
+from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 from uuid import uuid4
 
 from beatneat.db.inventory_scope import normalize_path
@@ -19,6 +19,7 @@ COVER_BATCH_EXECUTE: Final = "artwork.cover_only_batch.execute"
 _MAX_TRACKS: Final = 500
 _MAX_HELD: Final = 8
 _MAX_HELD_BYTES: Final = 48_000_000
+PosterState = Literal["updated", "not_in_plex", "open"]
 
 
 class CoverRunControls(Protocol):
@@ -32,7 +33,7 @@ class CoverRunControls(Protocol):
 @dataclass(slots=True)
 class _CoverBatch:
     plans: tuple[_ArtworkPlan, ...]
-    synchronize_plex: bool
+    synchronize_plex: bool | None
     size_bytes: int
     run_id: str | None = None
     executing: bool = False
@@ -40,6 +41,8 @@ class _CoverBatch:
     done_tracks: int = 0
     receipts: list[dict[str, Any]] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    # 0.9.9: what each written album's update in Plex came to, with Plex's reason.
+    posters: list[tuple[PosterState, str]] = field(default_factory=list)
 
 
 class CoverOnlyRuns:
@@ -60,7 +63,7 @@ class CoverOnlyRuns:
         self,
         albums: object,
         *,
-        synchronize_plex: bool,
+        synchronize_plex: bool | None,
         transport: str,
     ) -> dict[str, Any]:
         requests = _requests(albums)
@@ -150,21 +153,35 @@ class CoverOnlyRuns:
 
     def _write_album(self, bundle: _CoverBatch, plan: _ArtworkPlan) -> None:
         try:
-            result = self._service._execute_confirmed_artwork_plan(
-                plan, synchronize_plex=bundle.synchronize_plex
-            )
+            result = self._service._execute_confirmed_artwork_plan(plan, synchronize_plex=False)
         except (OSError, ValueError) as exc:
+            bundle.problems.extend(_in_doubt(getattr(exc, "recovery_paths", ())))
             bundle.problems.append(f"{plan.source.name}: {exc}")
             return
         bundle.receipts.extend(
             {**receipt, "backup_retained": result["backup_retained"]}
             for receipt in result.get("receipts", ())
         )
+        doubt = result.get("recovery_paths", ())
+        bundle.problems.extend(_in_doubt(doubt))
         bundle.problems.extend(
-            f"{Path(path).name} could not be written." for path in result.get("failed_paths", ())
+            f"{Path(path).name} could not be written."
+            for path in result.get("failed_paths", ())
+            if path not in doubt
         )
         if note := result.get("warning"):
             bundle.problems.append(str(note))
+        if bundle.synchronize_plex is False:
+            return
+        # The covers are written: whatever Plex answers is told beside them.
+        written = [Path(str(receipt["source_path"])) for receipt in result.get("receipts", ())]
+        update = self._service._automatic_plex_after_apply(
+            self._service._inventory_paths_for(written),
+            scan_required=False,
+            requested=bundle.synchronize_plex is True,
+        )
+        if update is not None:
+            bundle.posters.append(_poster_state(update))
 
     def clear(self) -> None:
         with self._lock:
@@ -223,6 +240,42 @@ def _check_plans(plans: Sequence[_ArtworkPlan]) -> int:
     return size
 
 
+def _in_doubt(paths: Sequence[str]) -> list[str]:
+    """A sentence for each file that a write could not put back. Pages show it as it is."""
+
+    return [
+        f"{Path(path).name} may have changed and could not be put back. Look in Activity."
+        for path in paths
+    ]
+
+
+def _poster_state(update: Mapping[str, Any]) -> tuple[PosterState, str]:
+    """What a Plex update of one album's tracks came to: its poster is the new cover, Plex does not
+    have the album, or it is not known to show it (with the reason)."""
+
+    verification = update.get("verification")
+    items = verification.get("items") if isinstance(verification, Mapping) else None
+    if items and all(item.get("status") == "not_in_plex" for item in items):
+        return "not_in_plex", ""
+    if items and not any("artwork" in (item.get("differences") or {}) for item in items):
+        return "updated", ""
+    told = next(iter(update.get("attention_items") or ()), update)
+    return "open", str(told.get("message") or "")
+
+
+def _posters(bundle: _CoverBatch) -> dict[str, Any]:
+    """The albums by what happened to their poster in Plex, and the first reason for one that is
+    still open. All zero: Plex was not asked."""
+
+    states = [state for state, _reason in bundle.posters]
+    return {
+        "updated": states.count("updated"),
+        "not_in_plex": states.count("not_in_plex"),
+        "open": states.count("open"),
+        "reason": next((reason for state, reason in bundle.posters if state == "open"), ""),
+    }
+
+
 def _result(bundle: _CoverBatch, total: int, *, stopped: bool) -> dict[str, Any]:
     # Each album has its own confirmation. A trim can require a backup even when
     # ordinary covers in the same run were confirmed with database history only.
@@ -237,6 +290,7 @@ def _result(bundle: _CoverBatch, total: int, *, stopped: bool) -> dict[str, Any]
         "completed_count": bundle.done_tracks,
         "total": total,
         "stopped": stopped,
+        "plex_posters": _posters(bundle),
         "undo": {
             "operation": "artwork.undo",
             "operation_ids": reversible,

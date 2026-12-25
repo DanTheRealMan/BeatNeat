@@ -22,10 +22,12 @@ from PySide6.QtWidgets import (
     QFrame,
     QLineEdit,
     QPushButton,
-    QToolButton,
     QWidget,
 )
+from sqlalchemy import Engine
+from tests.unit.application.library_analytics_support import seed_rows
 
+from beatneat.application.research_outcomes import ResearchReport, ResearchState, ResearchTrack
 from beatneat.application.tool_states import AUDITED_TOOLS, audit_state, read_tool_states
 from beatneat.db.engine import SessionFactory, create_database, create_session_factory
 from beatneat.db.ui_state_repository import ToolAuditRecord, ToolAuditRepository
@@ -35,6 +37,7 @@ from beatneat.ui.format_conversion_page import FormatConversionPage
 from beatneat.ui.job_choices import answer_with
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
+from beatneat.ui.plex_sidecars_page import PlexSidecarsPage
 from beatneat.ui.research_page import ResearchPage
 from beatneat.ui.tool_catalog import (
     ADAPTERS,
@@ -44,14 +47,10 @@ from beatneat.ui.tool_catalog import (
     value_text,
 )
 from beatneat.ui.tool_run import (
-    READ_ONLY_STEP_NAMES,
     STEP_APPLY,
     STEP_AUDIT,
-    STEP_CHOOSE,
     STEP_PREVIEW,
-    STEP_RESULTS,
     STEP_REVIEW,
-    STEP_RUN,
     STEP_UNDO,
     ApplyOutcome,
     AuditOutcome,
@@ -61,6 +60,7 @@ from beatneat.ui.tool_run import (
     ToolRow,
     ToolRunPage,
 )
+from beatneat.ui.tool_steps import PAGE_CHECK, PAGE_REVIEW, PAGE_SCOPE
 from beatneat.ui.window_jobs import WindowJob
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
@@ -338,46 +338,34 @@ def test_an_audit_can_be_cancelled_and_writes_nothing(qtbot: Any) -> None:
     assert page.steps.current == STEP_AUDIT
 
 
-def test_research_shows_three_steps_and_opens_the_selected_proposal(qtbot: Any) -> None:
-    """0.8.58: research writes no file, so it has the three read-only steps and its results
-    open in Review directly (it had a Preview step that only pointed at Review)."""
+def test_research_shows_three_steps_and_opens_a_proposal(qtbot: Any) -> None:
+    """0.8.58: research writes no file, so it has three steps and its results open in Review
+    directly. 0.9.9: on the redesigned page (``test_v099l_research``)."""
 
     running = [False]
     job: WindowJob[Any] = WindowJob("research", label="Research", busy=lambda: running[0])
     page = ResearchPage(lambda: [job])
     qtbot.addWidget(page)
     page.show()
-    assert page.steps.names == READ_ONLY_STEP_NAMES
-    assert page.steps.current == STEP_CHOOSE
-    assert not any(card.property("writes") for card in page.steps.findChildren(QFrame))
+    assert page.steps.current == PAGE_SCOPE
     opened: list[str] = []
     page.proposal_requested.connect(opened.append)
-    first = "M:/Music/First.mp3"
-    second = "M:/Music/Second.mp3"
-    page.set_pending_tracks((Path(first), Path(second)))
-    assert page.steps.current == STEP_CHOOSE
-    assert not page.open_proposal_button.isVisibleTo(page)
+    first, second = Path("M:/Music/First.mp3"), Path("M:/Music/Second.mp3")
+    page.set_pending_tracks((first, second))
     running[0] = True
     page.refresh_job()
-    assert page.steps.current == STEP_RUN
+    assert page.steps.current == PAGE_CHECK
     running[0] = False
-    page.set_results(
-        tuple(
-            (path, title, "Night Lines", "City Lights", "1982", "96%", "", "Catalog", "Evidence")
-            for path, title in ((first, "First"), (second, "Second"))
+    page.set_report(
+        ResearchReport(
+            tuple(ResearchTrack(path, ResearchState.READY, path.stem) for path in (first, second))
         )
     )
-    page.refresh_job()
-    assert page.steps.current == STEP_RESULTS
-    assert first in page.detail_evidence.text()
-    assert "96%" in page.detail_evidence.text()
-    assert page.open_proposal_button.isVisibleTo(page)
-    assert page.open_proposal_button.property("kind") == "primary"
+    assert page.steps.current == PAGE_REVIEW
+    assert page.card.open_button.property("kind") == "primary"
     page.results_table.selectRow(1)
-    assert page.steps.current == STEP_RESULTS
-    assert second in page.detail_evidence.text()
-    page.open_proposal_button.click()
-    assert opened == [second]
+    page.results_table.activated.emit(page.results_model.index(1, 0))
+    assert opened == [str(second)]
 
 
 def test_a_partial_audit_does_not_replace_the_completed_audit_record(qtbot: Any) -> None:
@@ -427,26 +415,39 @@ def test_the_list_maps_every_tool_into_groups_with_badges(
         window.navigation.setCurrentRow(int(Workspace.TOOLS))
         tools = window.tools_workspace
         assert window.workspace_stack.currentWidget() is tools
-        assert [group.name for group in TOOL_GROUPS] == ["Plex", "Tags and names", "Audio files"]
+        assert [group.name for group in TOOL_GROUPS] == [
+            "Plex",
+            "Other media servers",
+            "Tags and names",
+            "Audio files",
+        ]
         assert set(tools.rows) == set(TOOLS_BY_KEY)
-        catalog = tools.findChild(QToolButton, "toolsCatalogToggle")
-        assert not catalog.isChecked()
-        catalog.click()
+        # The list shows without a switch: its first group is open, the button opens the rest.
+        assert tools.groups["plex"].open and not tools.groups["servers"].open
+        tools.list_page.fold_button.click()
+        tools.list_page.fold_button.click()
+        assert all(group.open for group in tools.groups.values())
         # Network Plex tools remain hidden, but local sidecars and other settings are reachable.
         assert tools.rows["plex_sidecars"].isVisibleTo(tools)
         assert tools.rows["media_servers"].isVisibleTo(tools)
         assert not tools.rows["plex_sync"].isVisibleTo(tools)
-        assert tools.plex_note.isVisibleTo(tools)
+        assert tools.list_page.plex_note.isVisibleTo(tools)
         for key, row in tools.rows.items():
             badge = row.badge
-            assert badge is not None and badge.text(), key
-            assert badge.property("tone") in {"neutral", "accent", "ok", "danger"}
-            assert badge.property("stateKey") in STATE_BY_KEY
+            # A tool that keeps no history of its runs says nothing about them.
+            if badge is None:
+                assert tools.state(key).text == "No saved result", key
+                continue
+            assert badge.text(), key
+            if badge.objectName() == "toolStateBadge":
+                assert badge.property("tone") in {"neutral", "accent", "ok", "danger"}
+                assert badge.property("stateKey") in STATE_BY_KEY
             assert row.open_button.objectName() == f"toolOpen_{key}"
         assert tools.rows["artist_names"].badge.text() == "Never run"
         window._user_settings = window._user_settings.model_copy(update={"plex_enabled": True})
         tools.refresh_states()
-        assert tools.groups["plex"].isVisibleTo(tools) and not tools.plex_note.isVisibleTo(tools)
+        assert tools.groups["plex"].isVisibleTo(tools)
+        assert not tools.list_page.plex_note.isVisibleTo(tools)
         assert tools.rows["plex_sync"].badge.text() == "Never run"
         # A converted tool opens its five steps; More about this tool opens its Help topic.
         tools.open_tool("artist_names")
@@ -467,9 +468,7 @@ def test_format_conversion_and_integrity_open_their_tool_pages(
     qtbot.addWidget(window)
     try:
         window.navigation.setCurrentRow(int(Workspace.TOOLS))
-        assert window.tools_workspace.rows["lossless"].open_button.toolTip() == (
-            "Open the tool's five steps."
-        )
+        assert window.tools_workspace.rows["lossless"].touches == ("files",)
         window.tools_workspace.rows["lossless"].open_button.click()
         conversion = window.tools_workspace.pages.currentWidget()
         assert isinstance(conversion, FormatConversionPage)
@@ -477,7 +476,7 @@ def test_format_conversion_and_integrity_open_their_tool_pages(
         conversion.back_button.click()
         assert window.tools_workspace.pages.currentIndex() == 0
         button = window.tools_workspace.rows["integrity"].open_button
-        assert button.toolTip() == "Open the tool's three read-only steps."
+        assert window.tools_workspace.rows["integrity"].touches == ("reads",)
         button.click()
         page = window.tools_workspace.run_page
         assert window.tools_workspace.pages.currentWidget() is page
@@ -489,7 +488,9 @@ def test_format_conversion_and_integrity_open_their_tool_pages(
         # Plex artist items now): each page carries every option and shows no full tool.
         for key in ADAPTERS:
             window.tools_workspace.run_page.open_tool(ADAPTERS[key], last_audit=None)
-            assert window.tools_workspace.run_page.full_tool_button.isHidden(), key
+            # Media servers' button opens their settings, not another tool.
+            hidden = window.tools_workspace.run_page.full_tool_button.isHidden()
+            assert hidden == (key != "media_servers"), key
         for retired in ("credits", "comment_frames", "plex_artists", "duplicate_copies"):
             assert not hasattr(window.tools_wiring, f"open_{retired}_dialog"), retired
     finally:
@@ -553,8 +554,7 @@ def test_audio_leveling_opens_from_tools_and_loudness_tags_remain_available(
 
         leveling = tools.rows["audio_leveling"]
         for key in ("audio_leveling", "tempo_key"):
-            assert tools.rows[key].badge.text() == "No saved result"
-            assert "Operation runs" in tools.rows[key].badge.toolTip()
+            assert tools.rows[key].badge.text().endswith("Never run")
         leveling.open_button.click()
         page = tools.pages.currentWidget()
         assert isinstance(page, AudioLevelingPage)
@@ -569,8 +569,12 @@ def test_audio_leveling_opens_from_tools_and_loudness_tags_remain_available(
         assert finder is not None
         finder.setText("Loudness tags")
         assert "loudness_tags" not in tools.rows
-        assert leveling.isVisibleTo(tools)
-        leveling.open_button.click()
+        result = tools.list_page.results.matches[0]
+        assert (result.name, result.what) == (
+            "Loudness tags",
+            "Opens Audio leveling with Tags only chosen",
+        )
+        qtbot.keyClick(finder, Qt.Key.Key_Return)
         assert tools.pages.currentWidget() is page
         assert page.method.currentData() == "tags"
         page.back_button.click()
@@ -592,6 +596,7 @@ def test_tools_plex_sync_selects_scope_before_the_existing_preview(
     reported: list[tuple[bool, tuple[Path, ...]]] = []
     controller = window.plex_sync_controller
     monkeypatch.setattr(controller, "selected_sync_roots", lambda: roots)
+    monkeypatch.setattr(controller, "setup_reason", lambda: "")
     monkeypatch.setattr(window.library_actions_controller, "inventory_selection_count", lambda: 12)
     monkeypatch.setattr(
         controller,
@@ -605,16 +610,15 @@ def test_tools_plex_sync_selects_scope_before_the_existing_preview(
         assert finder is not None
         finder.setText("Sync a folder to Plex")
         assert "plex_folder_sync" not in tools.rows
-        button = tools.rows["plex_sync"].open_button
-        assert button.isVisibleTo(tools)
-        button.click()
-        form = tools.pages.currentWidget().form
+        assert tools.list_page.results.matches[0].key == "plex_sync"
+        tools.list_page.results.rows[0].click()
+        form = tools.pages.currentWidget()
         assert not reported
-        form.scope.setCurrentIndex(form.scope.findData("folders"))
+        form.scope_cards.cards["folders"].button.click()
         form.compare_button.click()
-        form.scope.setCurrentIndex(form.scope.findData("tracks"))
+        form.scope_cards.cards["tracks"].button.click()
         form.compare_button.click()
-        assert reported == [(True, roots), (False, roots)]
+        assert reported == [(True, roots), (False, ())]
     finally:
         window.close()
 
@@ -638,24 +642,20 @@ def test_tools_open_existing_sidecar_settings_and_repair_entry_points(
         assert tools.run_page.adapter is not None
         assert tools.run_page.adapter.key == "media_servers"
         tools.run_page.full_tool_button.click()
+        read: list[str] = []
+        monkeypatch.setattr(PlexSidecarsPage, "_check", lambda page: read.append(str(page.track)))
         tools.open_tool("plex_sidecars")
+        # The setting is off: the page says so and opens Settings with its button.
+        sidecars = tools.pages.currentWidget()
+        assert isinstance(sidecars, PlexSidecarsPage) and not sidecars.start_panel.isHidden()
+        sidecars.settings_button.click()
         window._user_settings = window._user_settings.model_copy(
             update={"plex_music_nfo_enabled": True}
         )
-        # Opening from a single selection hands that exact file to the shared tool.
-        original = tools.open_tool
-
-        def open_tool(key: str, **options: Any) -> None:
-            if key == "plex_sidecars" and options:
-                assert options["adapter"].key == "plex_sidecars"
-                assert options["adapter"]._path == track
-                assert options["audit_on_open"] is True
-                opened.append(str(track))
-            else:
-                original(key, **options)
-
-        monkeypatch.setattr(tools, "open_tool", open_tool)
+        # Opening from a single selection hands that exact file to the one page and checks it.
         tools.open_tool("plex_sidecars")
+        assert tools.pages.currentWidget() is sidecars and sidecars.track == track
+        assert read[-1] == str(track)
         for key in ("duration_header", "flac_rebuild"):
             tools.open_tool(key)
             assert tools.pages.currentWidget() is tools.run_page
@@ -663,7 +663,7 @@ def test_tools_open_existing_sidecar_settings_and_repair_entry_points(
             assert tools.run_page.adapter._paths == (track,)
             assert tools.run_page.audit_button.isEnabled()
             assert len(tools.run_page.steps.labels) == 5
-        assert opened == ["media_server_jellyfin", "plex_music_nfo_enabled", str(track)]
+        assert opened == ["media_server_jellyfin", "plex_music_nfo_enabled"]
     finally:
         window.close()
 
@@ -679,32 +679,38 @@ def test_library_sidecar_shortcut_opens_exact_tools_scope_and_goes_back(
     track = tmp_path / "Example.mp3"
     audits: list[str] = []
 
-    def audit(page: Any) -> None:
-        assert page.adapter._path == track
-        audits.append(page.adapter.key)
+    def audit(page: PlexSidecarsPage) -> None:
+        audits.append(str(page.track))
 
     from beatneat.ui.plex_nfo_dialog import PlexNfoDialog
-    from beatneat.ui.tool_run import ToolRunPage
 
     monkeypatch.setattr(PlexNfoDialog, "exec", lambda _dialog: 0)
-    monkeypatch.setattr(ToolRunPage, "audit", audit)
+    monkeypatch.setattr(PlexSidecarsPage, "_check", audit)
     try:
         window.navigation.setCurrentRow(Workspace.LIBRARY)
         item = window.track_menu_controller._plex_nfo_item([track])
         assert item is not None
         item.trigger()
-        assert audits == ["plex_sidecars"]
+        assert audits == [str(track)]
         assert window.navigation.currentRow() == Workspace.TOOLS
-        page = window.tools_workspace.run_page
-        assert page.back_button.text() == "Back to Library"
-        page.back_button.click()
+        page = window.tools_workspace.pages.currentWidget()
+        assert isinstance(page, PlexSidecarsPage)
+        assert page.header.back_button.text() == "Back to Library"
+        page.header.back_button.click()
         assert window.navigation.currentRow() == Workspace.LIBRARY
     finally:
         window.close()
 
 
-def test_a_tools_audit_from_tools_sets_its_badge(session_factory: SessionFactory) -> None:
+def test_a_tools_audit_from_tools_sets_its_badge(
+    session_factory: SessionFactory, tmp_path: Path
+) -> None:
     now = datetime(2026, 11, 9, 12, 0, tzinfo=UTC)
+    with session_factory() as session:
+        engine = session.get_bind()
+    assert isinstance(engine, Engine)
+    # An empty Library is never "OK".
+    seed_rows(engine, tmp_path, [{"relative": "Song.mp3", "audio_integrity_state": "not_checked"}])
     with session_factory.begin() as session:
         repository = ToolAuditRepository(session)
         repository.save("artist_names", ToolAuditRecord(now - timedelta(minutes=5), 4, "4 to fix"))

@@ -71,11 +71,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import and_, bindparam, column, literal_column, or_, select, table, text
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, aliased, sessionmaker
 
 from beatneat.db.data_generations import next_generation
+from beatneat.db.left_out_files import left_out_scope, left_out_sql
+from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import normalize_path
 from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.domain.audit_currency import saved_verdict_current
@@ -778,35 +780,43 @@ def summary_in(session: Session) -> dict[str, Any]:
     was every current result.)"""
 
     quoted = ", ".join(f"'{value}'" for value in _UNAVAILABLE)
+    inside = f"(COALESCE(i.status, '') NOT IN ({quoted}))"
     current = (
         "v.normalized_path IS NOT NULL AND v.size_bytes = i.size_bytes "
         "AND v.modified_time_ns = i.modified_time_ns "
         f"AND v.verify_version IN ({_VERSIONS_SQL}) AND {_RESULT_SQL}"
     )
     glitch_verdicts = ", ".join(f"'{value}'" for value in _GLITCH_VERDICTS)
-    per_status = ", ".join(
-        f"SUM(CASE WHEN {current} AND v.status = '{status}' THEN 1 ELSE 0 END)"
-        for status in VERDICTS
+    counted = (
+        f"SUM({inside})",
+        f"SUM(CASE WHEN {_RESULT_SQL} THEN 1 ELSE 0 END)",
+        *(
+            f"SUM(CASE WHEN {current} AND v.status = '{status}' THEN 1 ELSE 0 END)"
+            for status in VERDICTS
+        ),
+        f"MIN(CASE WHEN {current} THEN v.verified_at END)",
+        f"MAX(CASE WHEN {current} THEN v.verified_at END)",
+        f"SUM(CASE WHEN {current} AND v.status IN ({glitch_verdicts}) "
+        f"AND v.findings_document LIKE '{GLITCH_PATTERN}' THEN 1 ELSE 0 END)",
+        f"SUM(CASE WHEN {current} AND {_UNCHECKED_SQL} THEN 1 ELSE 0 END)",
+        f"SUM(CASE WHEN {current} AND v.status = 'verified' "
+        f"AND {_UNCHECKED_SQL} THEN 1 ELSE 0 END)",
+        f"SUM(CASE WHEN {current} "
+        'AND v.measurement_document LIKE \'%"codec": "mp3"%\' THEN 1 ELSE 0 END)',
+        f"SUM(CASE WHEN {current} "
+        'AND v.measurement_document LIKE \'%"stream_state": "checked"%\' THEN 1 ELSE 0 END)',
     )
-    row = session.execute(
-        text(
-            f"SELECT COUNT(*), SUM(CASE WHEN {_RESULT_SQL} THEN 1 ELSE 0 END), "  # nosec B608 # fixed SQL
-            f"{per_status}, "
-            f"MIN(CASE WHEN {current} THEN v.verified_at END), "
-            f"MAX(CASE WHEN {current} THEN v.verified_at END), "
-            f"SUM(CASE WHEN {current} AND v.status IN ({glitch_verdicts}) "
-            f"AND v.findings_document LIKE '{GLITCH_PATTERN}' THEN 1 ELSE 0 END), "
-            f"SUM(CASE WHEN {current} AND {_UNCHECKED_SQL} THEN 1 ELSE 0 END), "
-            f"SUM(CASE WHEN {current} AND v.status = 'verified' "
-            f"AND {_UNCHECKED_SQL} THEN 1 ELSE 0 END), "
-            f"SUM(CASE WHEN {current} "
-            'AND v.measurement_document LIKE \'%"codec": "mp3"%\' THEN 1 ELSE 0 END), '
-            f"SUM(CASE WHEN {current} "
-            'AND v.measurement_document LIKE \'%"stream_state": "checked"%\' THEN 1 ELSE 0 END) '
-            "FROM inventory_records AS i LEFT JOIN decode_verifications AS v "
-            "ON v.normalized_path = i.normalized_path "
-            f"WHERE COALESCE(i.status, '') NOT IN ({quoted})"
-        )
+    inventory = aliased(InventoryRecordModel, name="i")
+    results = table("decode_verifications", column("normalized_path")).alias("v")
+    # 0.9.9: the files outside the scope that no check opens (``db/left_out_files``), in the same
+    # read of the rows.
+    left_out = left_out_sql(session, inventory)
+    scope = left_out_scope(session, inventory)
+    row: Any = session.execute(
+        select(*map(literal_column, counted), *left_out.counts())
+        .select_from(inventory)
+        .outerjoin(results, literal_column(f"{inside} AND v.normalized_path = i.normalized_path"))
+        .where(or_(literal_column(inside), and_(left_out.every, *scope)))
     ).one()
     in_scope = int(row[0] or 0)
     stored = int(row[1] or 0)
@@ -849,9 +859,38 @@ def summary_in(session: Session) -> dict[str, Any]:
         },
         "changed_since_verified": max(0, stored - current_results),
         "never_verified": max(0, in_scope - stored),
+        # 0.9.9: no check opens these: the last scan could not read them or could not reach them,
+        # or they are gone.
+        "scan_errors": int(row[-1] or 0),
+        "not_found": int(row[-2] or 0),
+        "gone": int(row[-3] or 0),
         "oldest_verified_at": oldest,
         "newest_verified_at": newest,
     }
+
+
+def never_checked(summary: Mapping[str, Any] | None) -> int:
+    """How many files of the Library no decode check ever read, from :func:`summary_in`."""
+
+    return int((summary or {}).get("never_verified") or 0)
+
+
+def without_result(summary: Mapping[str, Any] | None) -> int:
+    """How many files of the Library have no whole result about their current bytes, from
+    :func:`summary_in`: an earlier check read some in part, a file changed since, or the scan left
+    it out (0.9.9)."""
+
+    counts = summary or {}
+    return sum(
+        int(counts.get(key) or 0)
+        for key in (
+            "never_verified",
+            "changed_since_verified",
+            "not_fully_checked",
+            "scan_errors",
+            "not_found",
+        )
+    )
 
 
 # 0.8.64 (review T1008g): every column a judgement made again reads, and saves against.

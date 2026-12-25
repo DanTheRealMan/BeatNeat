@@ -206,7 +206,7 @@ def hand_writing_to_server(
     progress("releasing", "letting go of writing here")
     writer.release_for_handover()
     deadline = clock() + max(0.0, timeout_seconds)
-    progress("asking", "asking the automation server to take writing")
+    progress("asking", "asking the background server to take writing")
     problem: str | None = None
     try:
         answer = server.client.take_writing(
@@ -224,7 +224,7 @@ def hand_writing_to_server(
         answer = {}
     if answer.get("taken") is False and problem is None:
         problem = "it answered that it could not take writing"
-    progress("verifying", "checking that the automation server writes now")
+    progress("verifying", "checking that the background server writes now")
     record = _wait_for_writer(writer, server, own, deadline, sleep=sleep, clock=clock)
     if is_server_holder(record, server):
         writer.end_handover()
@@ -232,7 +232,7 @@ def hand_writing_to_server(
     if record is not None and record.holder != own:
         writer.end_handover()
         return _held_by_other(record)
-    progress("taking_back", "the automation server did not take writing; taking it back")
+    progress("taking_back", "the background server did not take writing; taking it back")
     for attempt in range(TAKE_BACK_ATTEMPTS):
         if writer.take_back():
             return _taken_back(timeout_seconds, problem)
@@ -247,7 +247,7 @@ def hand_writing_to_server(
     return HandoverOutcome(
         "no_writer",
         "Nothing is writing now",
-        "The automation server did not take writing"
+        "The background server did not take writing"
         + (f" ({problem})" if problem else "")
         + ", and this window could not take it back (the database did not answer). Nothing "
         "changes the library until something writes again: the server takes writing by itself "
@@ -280,7 +280,7 @@ def failed_handover(
         return HandoverOutcome(
             "handed_over",
             HANDED_OVER_TITLE,
-            f"The hand-over reported a problem ({name}), but the automation server on this "
+            f"The hand-over reported a problem ({name}), but the background server on this "
             "computer writes the library database now, and this window is read-only.",
         )
     if record is not None and record.holder != writer.lease_holder_id:
@@ -322,7 +322,7 @@ def _handed_over(
     sleep: Callable[[float], None],
     clock: Callable[[], float],
 ) -> HandoverOutcome:
-    progress("starting", "the automation server writes now; it checks for interrupted work first")
+    progress("starting", "the background server writes now; it checks for interrupted work first")
     deadline = clock() + max(0.0, ready_wait_seconds)
     ready = False
     while True:
@@ -338,7 +338,7 @@ def _handed_over(
             break
         sleep(POLL_SECONDS * 2)
     message = (
-        "The automation server on this computer writes the library database now, and this "
+        "The background server on this computer writes the library database now, and this "
         "window is read-only. Changes that can run on the server go through it; the others wait "
         "until this window writes again (Take over writing… in the top bar)."
     )
@@ -355,7 +355,7 @@ def _taken_back(timeout_seconds: float, problem: str | None) -> HandoverOutcome:
     return HandoverOutcome(
         "taken_back",
         "This window is writing again",
-        f"The automation server did not take writing within {seconds} "
+        f"The background server did not take writing within {seconds} "
         f"second{'' if seconds == 1 else 's'}"
         + (f" ({problem})" if problem else "")
         + ", so this window took it back. It checks for interrupted work first and then accepts "
@@ -369,7 +369,7 @@ def _held_by_other(record: LeaseHolder) -> HandoverOutcome:
         "held_by_other",
         "Another process is writing",
         f"While this window handed writing over, {who} took it first. This window is "
-        f"read-only, and so is the automation server, until {who} stops.",
+        f"read-only, and so is the background server, until {who} stops.",
     )
 
 
@@ -381,7 +381,7 @@ def writer_name(record: LeaseHolder | None) -> str:
     here = record.host.casefold() == socket.gethostname().casefold()
     where = "on this computer" if here else "on another computer"
     if record.kind == API_SERVER_KIND:
-        return f"the automation server {where}"
+        return f"the background server {where}"
     if record.kind == "automation MCP server":
         return f"the MCP server {where}"
     if record.kind == DESKTOP_WRITER_KIND:
@@ -393,7 +393,7 @@ def confirmation_text() -> str:
     """What the confirmation says before anything changes."""
 
     return (
-        "The automation server on this computer is running read-only, because this window "
+        "The background server on this computer is running read-only, because this window "
         "writes the library database. Hand writing to it?\n\n"
         "• This window first waits until nothing runs here, then stops starting changes.\n"
         "• The server takes writing and checks for interrupted work first.\n"

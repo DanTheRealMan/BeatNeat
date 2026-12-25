@@ -41,7 +41,8 @@ def test_trim_confirms_the_version_for_a_changed_duration(song, enabled):
     result = support.execute(app, request)
     assert result["results"][0]["state"] == "REPAIRED"
     tags = ID3(path, translate=False)
-    assert tags.version[1] == (4 if enabled else 3)
+    # With the list the option no longer matters: ID3v2.3 would join its names.
+    assert tags.version[1] == (4 if enabled or with_list else 3)
     assert [frame.text for frame in tags.getall("TXXX:ARTISTS")] == ([NAMES] if with_list else [])
     app.invoke("audio.trim.undo", {"run_id": result["run_id"]})
     assert path.read_bytes() == before
@@ -72,7 +73,8 @@ def test_leveling_preserves_the_existing_artist_list_and_exact_undo(song, enable
     (item,) = result["result"]["items"]
     assert item["state"] == "COMMITTED", item
     tags = ID3(path, translate=False)
-    assert tags.version[1] == (4 if enabled else 3)
+    # With the list the option no longer matters: ID3v2.3 would join its names.
+    assert tags.version[1] == (4 if enabled or with_list else 3)
     assert [frame.text for frame in tags.getall("TXXX:ARTISTS")] == ([NAMES] if with_list else [])
     app.invoke("library.leveling.undo", {"operation_id": item["operation_id"]})
     assert path.read_bytes() == before

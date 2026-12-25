@@ -87,6 +87,8 @@ class QualityItem:
     count: int | None = None
     detail: str = ""
     checkup_age: str = ""
+    # What the chip says after its name (0.9.9): a number that is open is on the screen.
+    note: str = ""
 
 
 SPECS: Final[dict[str, QualitySpec]] = {
@@ -279,8 +281,9 @@ def _lower_first(text: str) -> str:
     return text[:1].lower() + text[1:]
 
 
-def checkup_item(text: str | None) -> QualityItem:
-    """The check-up line ("38 findings · 2 days ago · Genres, 14"); None before any check-up."""
+def checkup_item(text: str | None, *, clear: bool = True) -> QualityItem:
+    """The check-up line ("38 findings · 2 days ago · Genres, 14"); None before any check-up.
+    ``clear`` (0.9.9): without findings, whether every check covered everything."""
 
     if not text:
         return QualityItem()
@@ -289,7 +292,10 @@ def checkup_item(text: str | None) -> QualityItem:
     age = _lower_first(parts[1]) if len(parts) > 1 else ""
     largest = " · ".join(parts[2:])
     if count == 0:
-        detail = msg.HOME_NO_FINDINGS() + (" · " + msg.HOME_CHECKED(age=age) if age else "")
+        said = msg.HOME_NO_FINDINGS if clear else msg.TOOLS_LIST_FOUND_SO_FAR
+        detail = said() + (" · " + msg.HOME_CHECKED(age=age) if age else "")
+        if not clear:
+            return QualityItem("unknown", text, detail=detail)
         return QualityItem("ok", text, msg.HOME_FINDINGS(), 0, detail, checkup_age=age)
     if count is None:
         return QualityItem("needs", text, text)
@@ -364,14 +370,21 @@ def retry_item(text: str | None, *, checked: bool = False) -> QualityItem:
     return QualityItem()
 
 
-def unreadable_item(text: str | None, *, checked: bool = False, detail: str = "") -> QualityItem:
+def unreadable_item(
+    text: str | None, *, checked: bool = False, detail: str = "", left: str = ""
+) -> QualityItem:
     """The unreadable files ("61 files BeatNeat can't read (24 copy-protected)"), with each
-    kind's count when Home has them ("24 copy-protected (DRM) · 21 all zeros")."""
+    kind's count when Home has them ("24 copy-protected (DRM) · 21 all zeros"). ``left`` (0.9.9):
+    how many files nobody could read yet ("2 not checked"); then nothing says there are none."""
 
     if text:
         _line, note = _trailing_note(text)
         title = msg.HOME_UNREADABLE()
-        return QualityItem("damaged", text, title, leading_count(text), detail or note)
+        said = " · ".join(filter(None, (detail or note, left)))
+        return QualityItem("damaged", text, title, leading_count(text), said)
+    if checked and left:
+        said = f"{msg.TOOLS_LIST_FOUND_SO_FAR()} · {left}"
+        return QualityItem("unknown", detail=said, note=left)
     if checked:
         return QualityItem("ok", detail=msg.HOME_NO_UNREADABLE())
     return QualityItem()
@@ -726,6 +739,7 @@ class QualityChip(GlyphLabel):
         self.set_glyph("✓" if item.state == "ok" else "○")
         _restyle(self, "state", item.state)
         words = item.detail or item.text
+        self.setText(" · ".join(filter(None, (self.spec.healthy, item.note))))
         self.setToolTip(f"{words}\n{self.spec.action}." if words else f"{self.spec.action}.")
         self.setAccessibleName(f"{self.spec.healthy}: {words}. {self.spec.action}")
 

@@ -28,6 +28,7 @@ from beatneat.ui.action_availability import ask_at_click
 from beatneat.ui.home_decisions import duration_text
 from beatneat.ui.job_controls import JobControlBar
 from beatneat.ui.operation_run_job import OperationCall, OperationRunJob
+from beatneat.ui.table_fit import explain_cut_titles
 from beatneat.ui.window_text import format_bytes
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 
@@ -189,6 +190,7 @@ class WholeRenameDialog(QDialog):
             ]
         )
         header = self.rows.header()
+        explain_cut_titles(header)
         header.setMinimumSectionSize(70)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         for index, width in enumerate((165, 120, 230, 230, 180)):

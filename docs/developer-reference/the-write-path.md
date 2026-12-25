@@ -234,6 +234,31 @@ only that album's lines:
   times the playlist's size. Each album's plan counts it in `backup_bytes`, so the preview's
   forecast and the capacity check before each album cover it.
 
+Artist names uses the same shared edits for its chunks (`application/run_playlists.py`):
+
+- `plan_known_playlists` plans the exact lines from the playlists the last playlist check found.
+  It looks them up by the songs' current paths and by the paths they left since that check
+  (`inventory_path_history`), so an earlier run or Undo doesn't hide a playlist. It lists only the
+  Kodi devices' playlist folders. Eight playlists are read at once (`ordered_reads`), and the
+  changed paths are prepared once for all of them (`PlaylistChanges`).
+- The confirmation binds each playlist's size, SHA-256 and lines. `RunPlaylists.split` makes the
+  chunks: at most 64 songs, and no more than the file journal's size limits hold with their
+  playlist lines (32,768 characters for a manifest, 65,536 for an event). A song joins a chunk
+  when its own journal can hold every playlist that names it, with those playlists' earlier songs
+  in the chunk. It never holds more than that, even when other songs are left out.
+- `RunPlaylists.bind` plans one transaction's edits again just before it is written. With the
+  lines this run already changed back at their old text, the playlist must be the preview's copy.
+  Songs of any other playlist are left out. The last song a playlist names holds its edit, as in
+  Bulk Apply. `IsolatedMetadataWriter` binds again for every retry round.
+- Playlists that several chunks name are marked `shared`. `FileTransactionEventStore`'s
+  `shared_playlist_lines` reads the other chunks' lines from the journal: the run in
+  `bulk_write_runs`, its transactions' files and their committed manifests. An Undo without that
+  link still works while the playlist is exactly as its transaction left it.
+- A transaction with playlist edits keeps the backups of all its songs, whatever the backup
+  setting says, because its Undo needs them.
+- When a batch Undo stopped before it recorded its prepared copies, startup removes only copies
+  with exactly the bytes that Undo would write again (`clear_shared_undo_stages`).
+
 Library Delete binds orphaned companions alongside the audio selection. It rechecks ownership
 after the last selected owner is removed. On shares it keeps the exact verified recovery copy
 and retires the source by identity. Locally it submits the verified private stage to the Recycle
@@ -248,6 +273,16 @@ inner Library calls consume the approved plan and advance it after each verified
 Direct Duplicates binds the retained audio payload hash and its saved Library folder to each
 repointed entry. A permitted metadata carry can change tags while preserving that audio hash.
 Startup requires the same audio proof before completing an interrupted repoint.
+
+A removal or restore that ended before `removal_playlist_checkpoints` held its playlist copies moved
+no audio and changed no playlist. Startup proves its copies with `unrecorded_playlist_stages`, as for
+an Apply, removes them and records `FAILED`, so the playlist is free for the next removal or restore.
+Any other file at such a name stays, and the removal stays pending.
+
+A Rename that ended before its `PREPARED` checkpoint moved no song either. Startup proves its copies
+the same way (`filename_playlist_recovery._unrecorded_copies`), removes them and records
+`ROLLED_BACK`. Any other file at such a name stays, and the Rename needs attention.
+
 Review Apply, Bulk Apply and Rename hold any playlist still owned by an interrupted removal.
 Tool-planned duplicate batches refuse affected selections until their top-level confirmation can
 bind the evolving playlist state.
@@ -467,11 +502,20 @@ checks the native tag before writing and verifies the list, displayed credit and
 on the staged file. The album artist is independent.
 
 On MP3 and MP2, `keep_artist_list_version` records the `fill_missing_song_artists`
-setting independently of `SongArtistPlan`. Bind this flag in the confirmation and
+setting (`mutation_plan.keeps_id3v24`) independently of `SongArtistPlan`.
+`song_artists_id3v24` has no part in it. Bind this flag in the confirmation and
 check the setting again before writing. With it on, every write to an ID3v2.4 file
 keeps that version, including edits to solo songs without a list. Covers, musical
 tags, ReplayGain, leveling and trim use the same check when saving ID3. This flag
 grants no authority to edit a list.
+
+The list itself needs no flag. `id3_writer._safe_output_version` keeps any v2.4 tag that
+holds several separate artists (`song_artists.holds_separate_names`), as it does for TMOO
+and TMCL. ID3v2.3 keeps the names separate in the file too, but some servers then combine
+them into one artist. A list of album artists (`TXXX:ALBUMARTISTS` or `TXXX:ALBUM ARTISTS`)
+counts as well. Several values in TPE1 or TPE2 don't. The check looks at the tag being
+written, so an edit that removes the list saves ID3v2.3 as before. An album can therefore
+hold both versions.
 
 On ID3v2.3, check the recording credit first. Fill counts a solo song as unchanged
 (`single`). Only a collaboration can get the `id3v23` reason. If Apply would replace
@@ -479,13 +523,33 @@ or remove a proven `TXXX:ARTISTS` list in ID3v2.4, it removes the old list in ID
 without adding a new one. This includes a new credited spelling with the same IDs.
 The plan records `status=cleared` and `native=id3v23`. Undo restores the old list.
 
-When the setting is off, omit the flag to preserve earlier confirmation identities.
+With `song_artists_id3v24` on as well, a plan that adds or replaces a list can move the tag to
+ID3v2.4:
+
+- `SongArtistPlan.switch_from` is `id3v23`, or `untagged` for a file without an ID3v2 tag.
+  `native` stays the version the file has. Omit the key when there is no change, so earlier
+  confirmation identities stay the same.
+- `audio/id3_version.can_switch` tries the whole tag in memory while planning. A tag with
+  unknown or damaged frames, or a date without one exact ID3v2.4 form, gets `id3v23_kept`.
+- A text, comment, lyrics or link frame without a value comes along as raw bytes. Only its
+  header follows ID3v2.4, and zero padding goes, because ID3v2.4 reads it as more values.
+- `switch_to_v24` changes the loaded tag before the writer sets its fields. TYER, TDAT and TIME
+  become TDRC, TORY becomes TDOR, IPLS becomes TIPL, and MusicBrainz IDs joined with "/" become
+  separate values. Every other frame stays as stored.
+- It returns the snapshot the staged copy must match. The check fails if anything outside
+  those frames differs from the source. The rehearsal uses the same steps.
+- `backup_policy.requires_review_backup` keeps the original under both backup policies. Fill
+  releases its backups as one run, so with history only it plans `id3v23_backup` instead.
+- The staged and the written file must read back as ID3v2.4 with the exact list, credit and IDs.
+
+When `fill_missing_song_artists` is off, omit the flag to preserve earlier confirmation
+identities.
 The default ID3v2.3 save uses NUL separators for existing values. Other reasons to
 retain ID3v2.4, including a mood tag or a sort name plan, still apply.
 
 | Format | Separate names alongside the usual Artist tag |
 |---|---|
-| MP3 and MP2, ID3v2.3 | Remove only a proven, outdated list. Never add a list or upgrade the tag for one. Keep the slash separator for MusicBrainz IDs. |
+| MP3 and MP2, ID3v2.3 | Remove only a proven, outdated list. Add a list only with the confirmed change to ID3v2.4. Keep the slash separator for MusicBrainz IDs. |
 | MP3 and MP2, ID3v2.4 | One `TXXX:ARTISTS` frame with multiple text values. Keep the tag version. |
 | FLAC, Ogg Vorbis and Opus | One `ARTISTS` comment per name. |
 | M4A and MP4 | One `----:com.apple.iTunes:ARTISTS` item with multiple UTF-8 values. |
@@ -918,6 +982,27 @@ when_stopped="keep_written")` no longer compensates when one member cannot be fi
 - A compensation or a Bulk Undo that cannot put a member back records `put_back_failure` (the
   member, its Undo's operation id, the reason) and says so in its message.
 
+**A stopped batch whose playlist was never updated (0.9.9).** The last member of a batch rewrites
+the playlists for all of its songs. A batch that stopped before that has songs at their new places
+and lines that name the old ones:
+
+- `batch_settlement.judge_stopped_batch` reads the journals only. It gives either the settlement or
+  the `UnwrittenPlaylists`: the playlist edits no member made, for the songs that stay written.
+- `UnwrittenPlaylists.lines` reads the playlists: `OLD` (every line names an old place), `RIGHT`
+  (none does), `MIXED` or `UNREAD`. A playlist that is gone names nothing.
+- Startup (`bulk_file_recovery._put_back_unwritten`) puts the songs back, newest first, only when
+  the lines are `OLD` and `check_undo_preview` accepts every song first. It is all or nothing, and
+  each song has its own `file_undo` journal, so a start that ends part-way is finished by the next.
+- With Plex or Navidrome connected (`servers_with_history`, from the settings only), startup moves
+  nothing. The server may have read the new names since. Only `AutomationService.undo_review_apply`
+  records the songs' plays, ratings and playlist places before they move, and that needs the
+  server's answer. `UnwrittenPlaylists.detail` then asks for the Undo. Plex counts while Playlist
+  carry or the rating and play carry is on; Navidrome counts for songs in a mapped folder.
+- `settle_stopped_batch` closes the batch only when the lines are `RIGHT`. Until then it stays in
+  the recovery list, without the inventory choice, and `stopped_batch_undo` offers its Undo.
+- That Undo is refused while a line names a new place, because the playlist would then name a
+  missing file.
+
 **Interrupted Bulk Undo.** The startup file and projection passes leave an open batch's
 prepared and published restores to `bulk_file_recovery` and `bulk_undo_recovery`.
 The intent still binds the same members. An intent alone can settle in the file pass.
@@ -986,7 +1071,7 @@ projects the Library):
   without the resolution (the batch is open again), then `finished`, `cancelled` or
   `interrupted` with the counts, the `message` and the settlement counted again. Nothing to put
   back appends nothing.
-- `batch_settlement.batch_settlement` leaves a batch Undo running in this process alone, and
+- `batch_settlement.judge_stopped_batch` leaves a batch Undo running in this process alone, and
   closes a `running` mark no run holds, marking it `interrupted`: at start-up
   (`_settle_stopped_batches`, `close_interrupted_run`) and through Reconcile inventory.
   `recovery_attention` leaves a batch being undone out of the recovery list and names an
@@ -1359,7 +1444,15 @@ can provide private directories and stable file identities.
   the beginning or all of the verified backup. The identity and digest of the inspected copy
   follow it to `set_aside_interrupted_stage`, which checks both before removing it.
 - `_intent_stage_reason` gives `not_larger_than_source` or `not_a_verified_result` (through
-  `_staged_copy_verifies`).
+  `_staged_copy_verifies`), and `finished_but_not_recorded` for a complete copy of an Apply that
+  changes playlist lines.
+- An Apply that changes playlist lines, and the Undo of one song, can leave playlist copies its
+  journal doesn't name. `unrecorded_playlist_stages` proves them read-only, and
+  `discard_unrecorded_stages` removes them, each read again. A later try of the same plan reuses
+  its exact playlist backups (`kept_playlist_backups`).
+- With recorded copies, `playlist_was_never_published` lets a song go back from `PREPARED`,
+  `PROMOTION_INTENT` and `TARGET_PROMOTED` whatever a person did to the playlist since. Later
+  events still need one of the two exact sides (`settle_review_playlist_swaps`).
 - `_classify_intent` returns `(outcome, disposal)`; `_classify_with_stage` is what
   `recover_file_transactions` and `retry_required_file_transaction` call.
 - `intent_stage_not_promoted` (`IntentStageEvidence`) and `recheck_intent_stage_apply`
@@ -1378,6 +1471,8 @@ and `supersede_never_promoted_apply`; it walks committed byte events through
 
 Tests: `tests/integration/test_v0751_interrupted_apply_recovery.py` (the recovery matrix and an
 end-to-end sequence with a real cover write),
+`tests/unit/automation/test_v099_apply_crashes.py` (every cut point of an Apply with playlist lines,
+for Artist names, an album and one song),
 `tests/unit/automation/test_v0751_interrupted_apply_interfaces.py` (HTTP, MCP, CLI and server
 startup on a synthetic FLAC sandbox), `tests/unit/db/test_v0751_recovery_payload_fields.py`.
 
@@ -1543,6 +1638,9 @@ retention](database.md).
   passed to `recover_artwork_transactions(memo=)` and `recover_file_transactions(memo=)` by
   `recover_media_transactions(memo_path=)` and by the desktop, so an unchanged state is not
   inspected again at the next start.
+- The fingerprint covers every path the judgment reads. Some follow only from the plan: a
+  playlist's backup and the copies prepared beside it (`file_recovery.recovery_paths`, 0.9.9).
+  A test of a later start must pass `memo_path`, as the program does.
 
 </details>
 

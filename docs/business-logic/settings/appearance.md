@@ -19,7 +19,7 @@ How the window looks, what shows on Home and which notifications appear. This pa
 | `duration_display` | [Appearance → Appearance → Duration display](#setting-duration-display) | Seconds | `seconds` · `minutes_seconds` | Show track lengths in seconds or minutes and seconds. | yes |
 | `startup_screen` | [Appearance → Appearance → Startup screen](#setting-startup-screen) | Only when startup is slow | `always` · `slow` · `never` | When the desktop shows its startup checklist. | yes |
 | `library_checkup` | [Appearance → Appearance → Library check-up](#setting-library-checkup) | When idle, after library changes | `idle_changes` · `never` | Whether Tools refreshes its saved findings automatically. | yes |
-| `library_checkup_deep_schedule` | [Appearance → Appearance → Scheduled deep check-up](#setting-library-checkup-deep-schedule) | Off | `off` | When the automation server runs deeper read-only audits every week. | yes |
+| `library_checkup_deep_schedule` | [Appearance → Appearance → Scheduled deep check-up](#setting-library-checkup-deep-schedule) | Off | `off` | When the background server runs deeper read-only audits every week. | yes |
 | `duplicates_menu_visibility` | [Appearance → Appearance → Show Duplicates in the menu](#setting-duplicates-menu-visibility) | Only when there's something to decide | `when_needed` · `always` | Whether Duplicates shows in the menu when there is nothing to review. | yes |
 | `tools_write_pilot_first` | [Appearance → Appearance → Write a pilot first](#setting-tools-write-pilot-first) | On | On · Off | Preselect a 50-track pilot for eligible writes over 1,000 tracks. | yes |
 | `navigation_history_scope` | [Appearance → Appearance → Back and Forward go through](#setting-navigation-history-scope) | Every place you open | `places` · `workspaces` | What the top bar's Back and Forward step through. | yes |
@@ -241,7 +241,7 @@ How the window looks, what shows on Home and which notifications appear. This pa
 
 **Example.** After a scan changes the inventory, Tools refreshes its counts when jobs finish.
 
-**Works with other settings.** The desktop or the local automation server saves the counts.
+**Works with other settings.** The desktop or the local background server saves the counts.
 
 **When to change it.** Choose Never automatically to control when the check runs.
 
@@ -255,7 +255,7 @@ How the window looks, what shows on Home and which notifications appear. This pa
 <details>
 <summary><b>Scheduled deep check-up</b> · <code>library_checkup_deep_schedule</code> · default: Off</summary>
 
-**What it decides.** Whether the automation server runs a scheduled deep Library check-up.
+**What it decides.** Whether the background server runs a scheduled deep Library check-up.
 
 **Choices and their effect**
 
@@ -409,7 +409,7 @@ The bulk figure measures the time before each bulk action and names the usual nu
 
 **What it decides.** Whether the desktop also tells Windows when a long job finishes while you are working in another window. When a scan, fingerprinting, an Apply, a Bulk Apply, a cover embed, a rename, a duplicate removal, a restore or an Undo that ran at least 30 seconds finishes and the BeatNeat window is not the active window (it is minimized, or another program is in front), BeatNeat sends a Windows notification with the same title and detail as the completion message in its window. Clicking the notification brings the window forward on the job's result (Activity for a write, Library for a scan, Duplicates for a removal).
 
-The notification-area icon that carries it is shown only while a notification waits and goes away when the window is active again. Only the desktop application reads this setting, when Settings are saved; the automation API server never sends notifications.
+The notification-area icon that carries it is shown only while a notification waits and goes away when the window is active again. Only the desktop application reads this setting, when Settings are saved; the background server never sends notifications.
 
 **Choices and their effect**
 

@@ -1,89 +1,75 @@
-"""A late playlist response may retire its own loading notice only."""
+"""The Plex playlists page keeps names and IDs and speaks the language it was opened in."""
 
 from __future__ import annotations
 
 import pytest
-from PySide6.QtWidgets import QLabel
 from pytestqt.qtbot import QtBot
+from tests.ui.plex_playlist_page import PlaylistService, playlist_page, settle, song
 
 from beatneat.messages import load_catalog, using_catalog
 from beatneat.ui.plex_playlists_dialog import PlexPlaylistsDialog
 
 
-@pytest.fixture
-def dialog(qtbot: QtBot, request: pytest.FixtureRequest) -> PlexPlaylistsDialog:
-    with using_catalog(load_catalog(request.param)):
-        view = PlexPlaylistsDialog(lambda: pytest.fail("Unexpected playlist request"))
-    view._initial_read.stop()
+def _unread(qtbot: QtBot) -> PlexPlaylistsDialog:
+    view = PlexPlaylistsDialog(lambda: pytest.fail("Unexpected playlist request"))
+    view._first_read.stop()
     qtbot.addWidget(view)
     return view
 
 
 @pytest.mark.parametrize(
-    ("dialog", "caption"),
+    ("language", "caption"),
     [
         ("en", "Reading Plex playlists…"),
         ("de", "Plex-Wiedergabelisten werden gelesen…"),
         ("fr", "Chargement des listes de lecture Plex…"),
         ("es", "Leyendo las listas de reproducción de Plex…"),
     ],
-    indirect=["dialog"],
 )
-def test_list_completion_does_not_read_the_caption(
-    dialog: PlexPlaylistsDialog, caption: str, monkeypatch: pytest.MonkeyPatch
+def test_the_page_says_that_it_reads_until_the_lists_are_there(
+    qtbot: QtBot, language: str, caption: str
 ) -> None:
-    assert dialog.status.text() == caption
-    monkeypatch.setattr(dialog.status, "text", lambda: pytest.fail("Consulted the visible caption"))
-    dialog._fill_lists({"recipes": [], "targets": [], "changes": []})
-    assert QLabel.text(dialog.status) == ""
+    with using_catalog(load_catalog(language)):
+        view = _unread(qtbot)
+        assert view.summary.headline_label.text() == caption
+        view._fill_lists({"recipes": [], "targets": [], "changes": []})
+        assert view.summary.headline_label.text() != caption
+        assert view.outcome.isHidden()
 
 
-@pytest.mark.parametrize("dialog", ["en", "de"], indirect=True)
-def test_late_refresh_preserves_an_identically_worded_update(dialog: PlexPlaylistsDialog) -> None:
-    response = {"recipes": [], "targets": [], "changes": [], "plex_targets_unavailable": True}
-    caption = dialog.status.text()
-    dialog._fill_lists(response)
-    assert dialog.status.text() == "Plex targets are unavailable. You can choose a playlist file."
-    # The next operation's own words can look just like the first loading notice.
-    dialog._failed("list", caption)
-    dialog._fill_lists(response)
-    assert dialog.status.text() == caption
+def test_a_notice_shown_before_the_first_read_stays(qtbot: QtBot) -> None:
+    view = _unread(qtbot)
+    view.show_notice("Another selection was too large.")
+    view._fill_lists(
+        {"recipes": [], "targets": [], "changes": [], "plex_targets_unavailable": True}
+    )
+    assert view.outcome.message_label.text() == "Another selection was too large."
 
 
-@pytest.mark.parametrize("dialog", ["fr"], indirect=True)
-def test_selection_status_before_first_result_takes_priority(dialog: PlexPlaylistsDialog) -> None:
-    dialog.status.setText("New selection")
-    dialog._fill_lists({"recipes": [], "targets": [], "changes": []})
-    assert dialog.status.text() == "New selection"
-
-
-def test_playlist_editor_preserves_titles_and_ids_in_german(qtbot: QtBot) -> None:
+def test_the_page_preserves_titles_and_ids_in_german(qtbot: QtBot) -> None:
     with using_catalog(load_catalog("de")):
-        view = PlexPlaylistsDialog(lambda: pytest.fail("Unexpected playlist request"))
-        view._initial_read.stop()
-        qtbot.addWidget(view)
+        view = _unread(qtbot)
         view._fill_lists(
             {"recipes": [], "targets": [], "changes": [], "plex_targets_unavailable": True}
         )
-        assert view.windowTitle() == "Plex-Wiedergabelisten"
-        assert view.status.text().startswith("Plex-Ziele")
-        assert view.playlist_order.itemText(0) == "Wie aufgelistet"
-        assert view.playlist_order.itemData(0) == "as_listed"
-        assert view.order_direction.itemData(1) is True
-        view._show_preview(
-            {
-                "status": "ready",
-                "before": [],
-                "after": [{"title": "Moved", "artist": "Kept", "rating_key": "3"}],
-                "match_count": 1,
-                "kept_count": 1,
-            }
-        )
-        assert "1 Treffer" in view.change_summary.text()
-        assert "Hinzugefügt" in view.change_summary.text()
+        assert view.outcome.message_label.text().startswith("Plex-Ziele")
+        order = view.order.order
+        assert (order.itemText(0), order.itemData(0)) == ("Wie aufgelistet", "as_listed")
+        assert view.order.direction.itemData(1) is True
+        service = PlaylistService(after=[song(9, title="Moved", artist="Kept")])
+        page, _ = playlist_page(qtbot, service)
+        page.recipe.setCurrentIndex(0)
+        settle(qtbot, page)
+        model = page.comparison.table.model()
+        texts = {
+            model.index(row, column).data()
+            for row in range(model.rowCount())
+            for column in range(model.columnCount())
+        }
+        assert {"Moved", "Kept", "Hinzugefügt"} <= texts
 
 
-def test_recipe_worker_uses_the_open_dialog_language(
+def test_recipe_worker_uses_the_open_page_language(
     qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from concurrent.futures import ThreadPoolExecutor
@@ -93,7 +79,7 @@ def test_recipe_worker_uses_the_open_dialog_language(
     with using_catalog(load_catalog("fr")):
         view = PlexPlaylistsDialog(lambda: service)
         qtbot.addWidget(view)
-        view._initial_read.stop()
+        view._first_read.stop()
         with ThreadPoolExecutor(max_workers=1) as worker:
 
             def run(_phase: str, work: object) -> None:
@@ -102,4 +88,4 @@ def test_recipe_worker_uses_the_open_dialog_language(
 
             monkeypatch.setattr(view._runner, "start", run)
             with pytest.raises(ValueError, match="Rouvrez les listes de lecture Plex"):
-                view._invoke("preview", "plex.playlists.recipes.preview", {})
+                view._invoke("save", "plex.playlists.recipes.save", {})

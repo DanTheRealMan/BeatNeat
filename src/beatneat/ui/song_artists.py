@@ -18,6 +18,8 @@ _REASONS: Final = {
     "mismatch": words.SONG_ARTISTS_MISMATCH,
     "single": words.SONG_ARTISTS_SINGLE,
     "id3v23": words.SONG_ARTISTS_ID3V23,
+    "id3v23_kept": words.SONG_ARTISTS_ID3V23_KEPT,
+    "id3v23_backup": words.SONG_ARTISTS_ID3V23_BACKUP,
     "unsafe": words.SONG_ARTISTS_UNSAFE,
     "changed": words.SONG_ARTISTS_CHANGED,
     "guest_title": words.SONG_ARTISTS_GUEST_TITLE,
@@ -42,9 +44,13 @@ def recorded_artist_plan(value: object) -> SongArtistPlan | None:
         return None
     try:
         return SongArtistPlan.from_document(
-            {field.name: value[field.name] for field in fields(SongArtistPlan)}
+            {
+                field.name: value[field.name]
+                for field in fields(SongArtistPlan)
+                if field.name in value
+            }
         )
-    except (KeyError, TypeError, ValueError):
+    except (TypeError, ValueError):
         return None
 
 
@@ -66,8 +72,22 @@ def artist_reason(plan: SongArtistPlan) -> str:
                 for name, main in zip(plan.values, plan.main_names, strict=False)
                 if name != main
             ),
+            *((words.SONG_ARTISTS_ID3V24(),) if plan.switch_from is not None else ()),
         )
     )
+
+
+def tag_version_warning(count: int) -> str:
+    """How many files also move to ID3v2.4, and which players may not read those."""
+    if not count:
+        return ""
+    files = words.TAG_VERSION_ONE() if count == 1 else words.TAG_VERSION_MANY(n=count)
+    return f"{files} {words.TAG_VERSION_NOTE()}"
+
+
+def tag_version_count(manifests: Sequence[MutationManifest]) -> int:
+    plans = (manifest.managed_values.song_artists for manifest in manifests)
+    return sum(plan is not None and plan.switch_from is not None for plan in plans)
 
 
 def song_artist_note(plan: SongArtistPlan) -> str:

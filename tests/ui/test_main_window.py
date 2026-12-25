@@ -48,7 +48,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
-    QDialog,
     QDoubleSpinBox,
     QFileDialog,
     QFrame,
@@ -96,6 +95,7 @@ from beatneat.application.backup_retention import (
 )
 from beatneat.application.crash_reporting import SessionRecoveryNotice
 from beatneat.application.exact_duplicate_service import ExactDuplicateAnalysis
+from beatneat.application.home_overview import plural
 from beatneat.application.library_processing import (
     LibraryProcessingProgress,
     LibraryProcessingResult,
@@ -202,6 +202,7 @@ from beatneat.ui.library_workspace import (
 from beatneat.ui.list_layout_store import layout_store
 from beatneat.ui.main_window import MainWindow, RowSelectionCheckBox
 from beatneat.ui.navigation_map import Workspace
+from beatneat.ui.research_page import happened_text
 from beatneat.ui.review_fields_controller import ReviewFieldsController
 from beatneat.ui.review_items import (
     artwork_candidate_list_text,
@@ -220,6 +221,7 @@ from beatneat.ui.table_widgets import (
     SelectionCheckBoxTableView,
 )
 from beatneat.ui.theme import app_stylesheet, stylesheet_for_theme
+from beatneat.ui.tool_steps import PAGE_REVIEW
 from beatneat.ui.window_text import batch_eta_label, deep_stage_eta_label
 from beatneat.ui.window_widgets import (
     FitPixmapLabel,
@@ -1756,8 +1758,8 @@ def test_design_shell_exposes_permanent_controls_and_nonoperational_p2_surfaces(
 
     navigation = window.findChild(QListWidget, "navigationRail")
     navigation.setCurrentRow(Workspace.RESEARCH)
-    research = window.findChild(QWidget, "researchWorkspace")
-    assert research is not None
+    research = window.tools_workspace.pages.currentWidget()
+    assert research is window.research_workspace
     assert any(button.isEnabled() for button in research.findChildren(QPushButton))
     assert window.findChild(QWidget, "designSpecWorkspace") is None
 
@@ -2799,127 +2801,6 @@ def test_plex_progress_renders_verbose_eta_and_automatic_queue_has_no_256_limit(
     assert window.status_label.toolTip() == window.status_label.text()
 
 
-def test_plex_sync_confirmation_shows_exact_mp3_and_plex_values(
-    qtbot: object, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    window = MainWindow(create_session_factory(create_database(tmp_path / "inventory.sqlite3")))
-    qtbot.addWidget(window)
-    preview = {
-        "target_directories": ["/music/Artist"],
-        "comparisons": [
-            {
-                "source_path": r"M:\Music\Artist\Track.mp3",
-                "status": "different",
-                "differences": {
-                    "album": ["Original Album", "Old Plex Album"],
-                    "date": ["1982", "2004-01-01"],
-                },
-            }
-        ],
-    }
-
-    def inspect_dialog(dialog: QDialog) -> QDialog.DialogCode:
-        assert dialog.findChild(QLabel, "plexComparisonSummary").text() == (
-            "1 track compared · 1 track with differences · "
-            "2 metadata fields differ · 0 awaiting automatic match · 1 folder scan"
-        )
-        table = dialog.findChild(QTableView, "plexComparisonTable")
-        assert table is not None
-        model = table.model()
-        assert model.rowCount() == 2
-        assert [model.headerData(column, Qt.Orientation.Horizontal) for column in range(4)] == [
-            "File",
-            "Field",
-            "MP3 Track",
-            "Plex Database",
-        ]
-        assert [model.index(0, column).data() for column in range(4)] == [
-            "Track.mp3",
-            "Album",
-            "Original Album",
-            "Old Plex Album",
-        ]
-        assert (
-            "one full music-library scan"
-            in dialog.findChild(QLabel, "plexComparisonExplanation").text()
-        )
-        assert dialog.findChild(QPushButton, "confirmPlexSyncButton").text() == (
-            "Scan And Synchronize"
-        )
-        return QDialog.DialogCode.Rejected
-
-    monkeypatch.setattr(QDialog, "exec", inspect_dialog)
-
-    assert not window.plex_sync_controller._confirm_plex_sync_preview(preview, track_count=1)
-
-
-def test_plex_sync_preview_labels_unresolved_paths_as_retryable_not_definitively_missing(
-    qtbot: object, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    window = MainWindow(create_session_factory(create_database(tmp_path / "inventory.sqlite3")))
-    qtbot.addWidget(window)
-    preview = {
-        "target_directories": ["/music/Artist"],
-        "comparisons": [
-            {
-                "source_path": r"M:\Music\Artist\Track.mp3",
-                "status": "not_in_plex",
-                "differences": {},
-                "match_diagnostic": (
-                    "No unique Plex path match yet; Synchronize will refresh and retry."
-                ),
-            }
-        ],
-    }
-
-    def inspect_dialog(dialog: QDialog) -> QDialog.DialogCode:
-        summary = dialog.findChild(QLabel, "plexComparisonSummary").text()
-        assert "1 awaiting automatic match" in summary
-        assert "not found in Plex" not in summary
-        model = dialog.findChild(QTableView, "plexComparisonTable").model()
-        assert model.index(0, 1).data() == "Track Match"
-        assert model.index(0, 3).data() == "Pending automatic scan and match"
-        explanation = dialog.findChild(QLabel, "plexComparisonExplanation").text()
-        assert "No manual rescan or retry is required" in explanation
-        assert dialog.findChild(QPushButton, "confirmPlexSyncButton").text() == (
-            "Scan And Synchronize"
-        )
-        return QDialog.DialogCode.Rejected
-
-    monkeypatch.setattr(QDialog, "exec", inspect_dialog)
-
-    assert not window.plex_sync_controller._confirm_plex_sync_preview(preview, track_count=1)
-
-
-def test_plex_sync_confirmation_promises_direct_fast_path_for_matched_track(
-    qtbot: object, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    window = MainWindow(create_session_factory(create_database(tmp_path / "inventory.sqlite3")))
-    qtbot.addWidget(window)
-    preview = {
-        "target_directories": [],
-        "refresh_metadata": True,
-        "comparisons": [
-            {
-                "source_path": r"M:\Music\Artist\Track.mp3",
-                "status": "different",
-                "differences": {"artist": ["Correct Artist", "Wrong Plex Artist"]},
-            }
-        ],
-    }
-
-    def inspect_dialog(dialog: QDialog) -> QDialog.DialogCode:
-        explanation = dialog.findChild(QLabel, "plexComparisonExplanation").text()
-        assert "physical path already matched" in explanation
-        assert "without a library scan" in explanation
-        assert dialog.findChild(QPushButton, "confirmPlexSyncButton").text() == "Synchronize"
-        return QDialog.DialogCode.Rejected
-
-    monkeypatch.setattr(QDialog, "exec", inspect_dialog)
-
-    assert not window.plex_sync_controller._confirm_plex_sync_preview(preview, track_count=1)
-
-
 def test_active_plex_sync_exposes_cooperative_cancel_control(
     qtbot: object, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -2980,9 +2861,8 @@ def test_plex_sync_attention_notice_names_the_track_and_recovery_step(
     assert notices == [
         (
             "Plex synchronization needs attention",
-            "0 direct update(s) completed. After bounded verification, 1 track(s) remain "
-            "unmatched or different and 0 request(s) failed. Activity keeps the "
-            "operation, and the recovery steps for the first affected tracks are shown below.\n\n"
+            "0 direct updates completed. 1 track is still missing or different in Plex. "
+            "Activity keeps the operation. The first affected tracks and what to do are below.\n\n"
             "• No unique Plex item matched Track.mp3. Verify the selected Plex music library and "
             "Windows/server root mapping, then retry.",
             True,
@@ -4714,7 +4594,8 @@ def test_approve_all_proposals_records_decisions_without_writing_files(
     window.review_approvals_controller.approve_all_proposals()
 
     qtbot.waitUntil(  # type: ignore[attr-defined]
-        lambda: f"Approved {approved} proposals" in window.status_label.text(), timeout=15_000
+        lambda: f"Approved {plural(approved, 'proposal')} ·" in window.status_label.text(),
+        timeout=15_000,
     )
     if approved == 1:
         assert "unrecognized source" in window.status_label.text()
@@ -5683,20 +5564,20 @@ def test_library_research_selected_opens_detailed_persisted_results(
 
     assert window.navigation.currentRow() == Workspace.TOOLS
     assert window.tools_workspace.pages.currentWidget() is window.research_workspace
-    # 0.8.58: research writes no file, so it shows the three read-only steps.
-    assert window.research_workspace.steps.names == (
-        "Choose what to check",
-        "Run",
-        "Results",
-    )
-    assert window.research_workspace.steps.current == 2
+    # 0.9.9: the redesigned page: its card says what waits in Review and what it changes.
+    page = window.research_workspace
+    qtbot.waitUntil(lambda: page.steps.current == PAGE_REVIEW)  # read when research would start
+    assert page.card.title_label.text() == "1 proposal waits in Review"
+    changes = {row[0]: row[2] for row in page.card.table_text()[1:]}
+    assert changes["Titles"] == "Original recording"
+    assert changes["Albums"] == "First Album"
+    page.chips.buttons["ready"].click()
     results = window.findChild(QTableView, "researchResultsTable")
     assert results.model().rowCount() == 1
-    assert results.model().headerData(3, Qt.Orientation.Horizontal) == "Original album"
-    assert results.model().data(results.model().index(0, 1)) == "Original recording"
-    assert results.model().data(results.model().index(0, 3)) == "First Album"
-    assert "Release-linked" in str(results.model().data(results.model().index(0, 6)))
-    assert window.findChild(QPushButton, "openResearchProposalButton").isEnabled()
+    assert results.model().headerData(2, Qt.Orientation.Horizontal) == "What happened"
+    assert str(results.model().data(results.model().index(0, 2))).startswith(
+        "Waits in Review: The Artist — Original recording"
+    )
     window.research_workspace.back_button.click()
     assert window.navigation.currentRow() == Workspace.LIBRARY
 
@@ -5720,25 +5601,23 @@ def test_research_workspace_explains_empty_blocked_and_unresolved_states(
 
     window.identification_controller.start_research_workspace()
     assert window.navigation.currentRow() == Workspace.LIBRARY
-    assert "Fingerprint every selected file" in window.research_workspace.status.text()
+    page = window.research_workspace
+    assert page.summary.headline_label.text() == "1 track needs a fingerprint first"
     assert window._research_paths == (unresolved,)
     window._research_paths = ()
 
     unknown = tmp_path / "unknown.mp3"
     window._research_paths = (unresolved, unknown)
     window.identification_controller.refresh_research_results()
-    assert window.research_workspace.results_model.rowCount() == 2
-    assert all(
-        window.research_workspace.results_model.item(row, 1).text() == "Unresolved"
-        for row in range(2)
-    )
-    details = {window.research_workspace.results_model.item(row, 7).text() for row in range(2)}
-    assert details == {"No accepted provider proposal", "No current proposal"}
+    assert [happened_text(track) for track in page.results_model.tracks] == [
+        "No fingerprint yet",
+        "No longer in the Library",
+    ]
 
     window.library_page.inventory_table.selectRow(0)
     window._research_paths = ()
     window.identification_controller.start_research_workspace()
-    assert "Fingerprint every selected file" in window.research_workspace.status.text()
+    assert page.summary.headline_label.text() == "1 track needs a fingerprint first"
     with session_factory() as session:
         InventoryRepository(session).mark_fingerprint_ready(
             unresolved,
@@ -5750,7 +5629,7 @@ def test_research_workspace_explains_empty_blocked_and_unresolved_states(
     window.library_page.inventory_table.selectRow(0)
     window._research_paths = ()
     window.identification_controller.start_research_workspace()
-    assert "Configure online providers" in window.research_workspace.status.text()
+    assert "Turn on online lookups" in page.outcome.message_label.text()
 
     monkeypatch.setattr(window.review_queue_controller, "select_review_path", lambda _path: False)
     window.identification_controller.open_research_proposal(str(unresolved))
@@ -5761,8 +5640,9 @@ def test_research_workspace_explains_empty_blocked_and_unresolved_states(
         window.artwork_lookup_controller, "lookup_selected_cover_art_metadata", lambda: None
     )
     window.identification_controller.open_research_proposal(str(unresolved))
+    window.identification_controller._from_page = True
     window.identification_controller._on_identification_failed("synthetic provider failure")
-    assert "Research failed" in window.research_workspace.status.text()
+    assert "synthetic provider failure." in page.outcome.message_label.text()
 
 
 def test_artwork_embed_prerequisite_failures_are_audited(

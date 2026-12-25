@@ -31,7 +31,7 @@ _WRITER = "needs the database writer to store its result"
 
 def _require_writer(service: AutomationService, what: str) -> None:
     if not service.derived_writes_allowed():
-        raise ValueError(f"{what} {_WRITER}: run it through the automation server.")
+        raise ValueError(f"{what} {_WRITER}: run it through the background server.")
 
 
 def run_report(

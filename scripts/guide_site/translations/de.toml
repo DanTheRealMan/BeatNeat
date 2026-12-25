@@ -269,19 +269,43 @@ es erneut versuchen.
 '''
 
 [sections."recovery.activity"]
-source_sha256 = "4f5df0309f4a337266aae8e3b10a967ddb37b887f0d9a116c1bd91aa4b986f7f"
+source_sha256 = "192b73fff542c24e68410e38349a82806f104475b73829ecb4caf3f938cc9fee"
 approved = false
 parts = 2
 continued_list = false
 
+[sections."recovery.undo-covers-names-and-plex-artist-items"]
+source_sha256 = "9c9e33f2f6db9fbd8800091a86df0e661fdbd7b06a0ece199c397c50de85e05a"
+approved = false
+text = '''
+### Änderungen an Covern, Namen und Interpreten in Plex rückgängig machen
+
+Diese Änderungen machen Sie in ihrer Zeile unter „Aktivität“ rückgängig, solange die Sicherungen
+aufbewahrt werden. Das geht auch, nachdem Sie ein anderes Werkzeug geöffnet oder BeatNeat neu
+gestartet haben:
+
+- *3 Cover eingebettet*: **Alle 3 rückgängig machen…** stellt die Originaldateien wieder her. Für
+  einen einzelnen Titel öffnen Sie die Zeile und wählen neben ihm **Datei wiederherstellen…**. Ein
+  Titel, der sich seitdem geändert hat, bleibt unverändert, und BeatNeat nennt ihn.
+- *3 Ordnerbilder in die Wiederherstellung verschoben*: Die Bilder kommen in ihre Ordner zurück. Ist
+  der Platz eines Bildes belegt, bleibt es im Wiederherstellungsordner. In der Zeile können Sie das
+  Verschieben dieses Bildes dann weiterhin rückgängig machen. Kam ein Bild in den Papierkorb, geht
+  das hier nicht.
+- [Falsche Dateiendungen](tools.md#files-named-as-another-format): Die Dateien erhalten ihre alten
+  Namen zurück.
+- *Plex artist repair abgeschlossen* (Reparatur von Interpreten in Plex): In dieser Zeile machen Sie
+  die ganze Reparatur rückgängig. Jeder Interpret hat außerdem eine eigene Zeile. Was sich seitdem in
+  Plex geändert hat, bleibt, wie es ist.
+'''
+
 [sections."recovery.undo-album-pictures"]
-source_sha256 = "2e7527381f44108122b0ea8a7c8882d4e5460c1db09416a4fb08f428f6ac8d1d"
+source_sha256 = "9d4c38fee6b03f7985cec92b315e96027dac3b598e314b8374ef3286388db53e"
 approved = false
 text = '''
 ### Änderungen an Albumbildern rückgängig machen
 
 Sie können [mehrere neue Cover zusammen speichern](media-servers.md#save-a-shared-album-cover).
-Den Vorgang aus **Werkzeuge > Albumcover in Kodi** finden Sie unter **Aktivität** in einer
+Den Vorgang aus **Werkzeuge > Medienserver > Kodi > Albumcover** finden Sie unter **Aktivität** in einer
 gemeinsamen Zeile. Möchten Sie nur die Änderung an einem Cover
 rückgängig machen, öffnen Sie die Zeile und wählen neben der Datei
 **Bild rückgängig machen…**.
@@ -315,9 +339,38 @@ Wiederherstellungsbereich. Wenn Sie abbrechen oder die Bestätigung abläuft, ö
 die Zeile erneut, um die übrigen Bilder zu prüfen.
 
 Die Titel und die in Kodi zwischengespeicherten Cover bleiben beim Rückgängigmachen
-unverändert. Um die Anzeige in Kodi zu aktualisieren, aktualisieren Sie die
-zwischengespeicherten Cover unter **Werkzeuge > Kodi-Bibliothek**. Damit ein eingebettetes
+unverändert. Um die Anzeige in Kodi zu aktualisieren, aktualisieren Sie den
+Ordner unter **Werkzeuge > Medienserver > Kodi > Bild-Cache**. Damit ein eingebettetes
 Bild wieder erscheint, lassen Sie Kodi den Ordner neu einlesen.
+'''
+
+[sections."recovery.changes-in-other-programs"]
+source_sha256 = "8d74aa7ed9e8e3ce4a02665828f5784af12e2b028de48fca523ba3add483dfca"
+approved = false
+text = '''
+### Änderungen in anderen Programmen
+
+Ändert ein Werkzeug etwas in Kodi, JRiver oder einer Plex-Wiedergabeliste, steht das in einer
+eigenen Zeile unter „Aktivität“. Sie finden sie mit dem Filter **Werkzeuge** oder **Plex**. Auch
+jede Verwendung von **Verlorene Freigaben wiederherstellen** hat eine Zeile. Ihre Musikdateien
+bleiben, wie sie sind:
+
+| Zeile | Rückgängig machen |
+|---|---|
+| *Kodi · Bibliothek bereinigen*, *Kodi · Bild-Cache* | Nicht möglich. In der Zeile steht **Kein Rückgängig**. |
+| *JRiver · 3 Wiedergabelisten repariert*, *Plex · 3 Wiedergabelisten repariert* | Jede Wiedergabeliste erhält ihre früheren Positionen zurück. |
+| *Plex-Wiedergabelisten · Road Songs*, *3 Wiederholungen aus „Road Songs“ entfernt* | Die Wiedergabeliste ist wieder wie vorher. Eine neu angelegte wird entfernt. |
+| *12 Freigaben wiederhergestellt* | Sie sind wieder als verwendet markiert. |
+
+- Sie machen die Änderung genauso rückgängig wie im Werkzeug, mit derselben Bestätigung.
+- Was sich seitdem in Plex oder JRiver geändert hat, bleibt, wie es ist. Die Zeile oder die Meldung
+  weist darauf hin.
+- **Das Rückgängigmachen ist noch nicht abgeschlossen** bedeutet, dass ein Teil noch aussteht. Wählen
+  Sie noch einmal **Rückgängig machen…**.
+- Haben Sie zweimal Wiederholungen aus derselben Wiedergabeliste entfernt, machen Sie das
+  nacheinander rückgängig, die neueste Änderung zuerst.
+- Eine Aufforderung, Ordner neu einzulesen, etwa **Nach Schreibvorgängen aktualisieren**, ändert
+  nichts und hat keine Zeile.
 '''
 
 [sections."recovery.all-journal-entries"]
@@ -492,7 +545,7 @@ führt die markierten Einträge unter `marked_resolved` auf.
 '''
 
 [sections."recovery.interrupted-writes"]
-source_sha256 = "ec2a78500770de243f1bb17dca58e390bc7ab9049c5453a726acbc91af7d4640"
+source_sha256 = "1a184ae828f559848941ed3c39aac7cc3b6ddb2f74a7435dd420362f67d18a0e"
 approved = false
 parts = 2
 continued_list = true
@@ -901,7 +954,7 @@ text = '''
 '''
 
 [sections."start.install-with-the-guided-installer"]
-source_sha256 = "6fd689f4f4d9f86f988d7cc290600abf716c76563f363ba4db49800203a5c4ba"
+source_sha256 = "269b5e47095dae9cfca5b5097925e608466615af357acfbbce0f64bbf19e4518"
 approved = false
 parts = 2
 continued_list = true
@@ -1338,7 +1391,7 @@ Die Option **Veröffentlichungsbelege von Wikidata** ist unter **Einstellungen >
 '''
 
 [sections."review.deciding-and-applying"]
-source_sha256 = "2b5cbe30987e8c3147c5688b7f382ddaeac428046f9ee46e1d69dec551e5cca7"
+source_sha256 = "6d84fe2dca9fb4e10047f709198a792ae55bcc21ba2228f9244d3fbbb8a0a887"
 approved = false
 parts = 4
 continued_list = false
@@ -1736,6 +1789,142 @@ angewendeten Angaben entspricht. Die Version bleibt bei 2.3 und es gibt keine ne
 Liste. Mit „Rückgängig“ stellen Sie die alte Liste wieder her.
 '''
 
+[sections."review.older-tags-for-artist-list"]
+source_sha256 = "93ab045d3f775225dde648cab6faed08810648d34effaf5804d7ffaa657f601d"
+approved = false
+text = '''
+### Ältere MP3-Tags für die Liste ändern
+
+Viele MP3-Dateien haben ein Tag der Version 2.3 (ID3v2.3). Manche Server fassen die Namen
+einer Liste in dieser Version zu einem einzigen Interpreten zusammen. Normalerweise lässt
+BeatNeat die Liste deshalb weg. Mit dieser Option stellt BeatNeat ein solches Tag auf
+Version 2.4 (ID3v2.4) um, und zwar in demselben Schreibvorgang, der die Liste hinzufügt.
+Die Option ist anfangs aus.
+
+**Bevor Sie sie einschalten:** Manche alten Autoradios und älteren Windows-Versionen zeigen
+bei ID3v2.4-Dateien weder Titel noch Interpret an. Probieren Sie zuerst einen Titel auf jedem
+Player aus, den Sie verwenden.
+
+1. Aktivieren Sie **Jeden Interpreten eines Titels einzeln speichern**.
+2. Aktivieren Sie direkt darunter **Ältere MP3-Tags für die Liste ändern**.
+3. Öffnen Sie die Vorschau für den Titel erneut. **Tag-Version** zeigt in einer eigenen Zeile
+   „ID3v2.3 → ID3v2.4“, und die Warnung nennt die Anzahl der Dateien, die sich ändern.
+4. Wählen Sie **Anwenden**. Um zurückzugehen, wählen Sie **Rückgängig machen**. Damit stellen
+   Sie die ursprüngliche Datei exakt wieder her.
+
+Was Sie erwartet:
+
+- Es ändert sich nur ein Titel, der eine Liste erhält. Ein Solotitel behält seine Version,
+  ebenso ein Titel, der schon eine Liste hat.
+- Titel, Datum, Cover und alle anderen Felder behalten ihre Werte. Das Datum und die
+  Beteiligten eines Titels wechseln in die entsprechenden Felder von ID3v2.4.
+- Enthält ein Tag Daten, für die es in ID3v2.4 keinen genau passenden Platz gibt, etwa ein
+  beschädigtes Feld, bleibt es, wie es ist. Die Vorschau weist darauf hin und fügt keine Liste
+  hinzu. Ein leeres Feld, etwa ein Kommentar ohne Text, verhindert die Änderung nicht.
+- Eine MP3- oder MP2-Datei ohne Tag erhält ein neues ID3v2.4-Tag.
+- „Anwenden“ und die Vollautomatik bewahren das Original jeder geänderten Datei auf, auch mit
+  **Nur Datenbankverlauf**. Das Ergänzen braucht vollständige Dateisicherungen. Ohne sie lässt
+  es die Liste weg und nennt den Grund.
+- Dateien, die bereits eine Liste einzelner Interpreten haben, für den Titel oder für das
+  Album, behalten die neuere Version bei jeder späteren Änderung. Ein Album kann deshalb beide
+  Versionen enthalten. Schalten Sie die beiden Einstellungen aus, gibt es nur keine neuen
+  Listen und Versionswechsel mehr. Eine Liste wird dadurch nie entfernt.
+'''
+
+[sections."review.artist-alphabet"]
+source_sha256 = "df87aee5d0a32b25fd1d906b3073fbcae0fd19125fb8d03fc0a39bf534d5de26"
+approved = false
+text = '''
+## Interpretennamen in Ihrem Alphabet
+
+Manche Interpreten in Ihrer Bibliothek sind vielleicht in einem Alphabet geschrieben, das Sie
+nicht lesen, etwa „Тихий Лис“. BeatNeat kann sie stattdessen in Ihrem Alphabet schreiben, etwa
+„Tikhiy Lis“. Die Option ist anfangs aus.
+
+Aktivieren Sie **Einstellungen > Tags und Namen > Interpretennamen > Erweitert > Artist names in
+your alphabet (Interpretennamen in Ihrem Alphabet)**. Legen Sie dann darunter zwei Listen fest:
+
+- **Language of the names (Sprache der Namen)**: Sprachcodes, Ihre erste Wahl zuerst.
+  Voreingestellt ist `en`, Englisch.
+- **Alphabets you read (Alphabete, die Sie lesen)**: Ein Name, der nur in diesen Alphabeten
+  geschrieben ist, ändert sich nie. Voreingestellt ist das lateinische Alphabet.
+
+Der neue Name ist der Hauptname des Interpreten bei MusicBrainz in Ihrer Sprache und nichts
+anderes. BeatNeat erfindet nie einen Namen und übernimmt auch keinen aus dem Sortiernamen. Hat
+ein Interpret keinen solchen Namen, behält er seinen ursprünglichen. „Interpretennamen“ führt ihn
+mit einem Link zu seiner MusicBrainz-Seite auf. Dort kann jeder einen Namen hinzufügen.
+'''
+
+[sections."review.artist-alphabet-look-up"]
+source_sha256 = "1034701f9421f45cb2f0767c81a347a197714d73f92327b03347dc5e1413c36c"
+approved = false
+text = '''
+### Namen nachschlagen
+
+Öffnen Sie **Werkzeuge > Tags und Namen > Interpretennamen**. Wählen Sie **Mehr > Namen in Ihrem
+Alphabet nachschlagen…**. BeatNeat zählt die Interpreten, nach denen es bei MusicBrainz fragen
+muss, und bittet Sie zuerst um Bestätigung. Es sendet eine Anfrage pro Interpret und speichert
+jede Antwort. Das nächste Nachschlagen geht deshalb schnell. Noch ändert sich keine Datei.
+Online-Abfragen müssen eingeschaltet sein.
+
+BeatNeat schlägt einen Interpreten nur nach, wenn Ihre Bibliothek seinen Namen genau einem
+MusicBrainz-Interpreten zuordnet. Teilen sich zwei Interpreten den Namen, bleibt er, wie er ist.
+
+Ein gespeicherter Name wird auch nach Ablauf seiner Cache-Dauer weiter verwendet. Das nächste
+Nachschlagen aktualisiert ihn, auch bei Interpreten, die Sie bereits umgestellt haben.
+'''
+
+[sections."review.artist-alphabet-change"]
+source_sha256 = "733b37e7d805e0a6da00c1519579bd60f9e8d820c72bdb77cc9fa2cd5f3b4095"
+approved = false
+text = '''
+### Namen ändern
+
+Wählen Sie **Suchen nach > In einem anderen Alphabet geschrieben** und dann **Prüfen**. Jede Zeile
+hebt den neuen Namen hervor. Wählen Sie eine Zeile aus, um den ursprünglichen Namen und die Herkunft
+des neuen zu sehen. **… Interpreten vereinheitlichen…** ändert die Tags „Interpret“ und
+„Albuminterpret“ in allen Titeln dieses Interpreten auf einmal. Folgen Ihre Datei- und Ordnernamen
+einem Muster, verschiebt BeatNeat auch die Dateien und Ordner zum neuen Namen und aktualisiert die
+Zeilen [lokaler Wiedergabelisten](plex.md#one-spelling-per-artist), die diese Titel nennen. Die
+Rückfrage führt jede Zeile auf, die sich ändert. „Rückgängig“ stellt die ursprünglichen Namen und
+Zeilen wieder her. Haben Sie die Titel seitdem verschoben, etwa mit „Umbenennen“, machen Sie zuerst
+das Umbenennen rückgängig.
+
+Ein Name bleibt, wie er ist, wenn möglicherweise schon ein anderer Interpret in Ihrer Bibliothek den
+neuen Namen verwendet. Wählen Sie die Zeile aus, um den Grund zu sehen und die Titel zu öffnen,
+deretwegen der Name bleibt. Das kommt vor, wenn die Recherche oder Plex diesen Namen einem anderen
+Interpreten zuordnet oder wenn nichts belegt, dass die Titel mit diesem Namen vom selben Interpreten
+stammen. BeatNeat prüft das jedes Mal neu. Kommen später Titel eines anderen Interpreten unter dem
+neuen Namen hinzu, verhindern sie weitere Änderungen.
+
+Der ursprüngliche Name bleibt im Verlauf, in der Sicherung für „Rückgängig“ und in den
+MusicBrainz-Interpreten-IDs erhalten. Ein zusätzliches Tag wird nicht geschrieben.
+'''
+
+[sections."review.artist-alphabet-follows"]
+source_sha256 = "72aa4f60f145cc5b1b50e18b234c1760e38278a3b255005e8320716452fd6e4c"
+approved = false
+text = '''
+### Was sich noch nach der Einstellung richtet
+
+- Freigaben schreiben den neuen Namen, auch bei einem Gast, etwa „Tikhiy Lis feat. Belaya
+  Sova“. Umgestellt wird nur der MusicBrainz-Interpret des Vorschlags selbst.
+- Die Vollautomatik schreibt den neuen Namen nur in Titel, die sie ohnehin ändert. Allein wegen
+  dieser Einstellung ändert sie nie einen Titel. Der Albuminterpret richtet sich nach dem
+  Interpreten. Ein Titel mischt deshalb nie zwei Alphabete.
+- Vorrang haben Ihre eigene Wahl einer Schreibweise und die von der Band bevorzugten Schreibweisen.
+- Die Schreibweise von Plex kommt erst nach dieser Einstellung. Plex zeigt bei einem zugeordneten
+  Interpreten möglicherweise weiterhin seinen eigenen Namen. BeatNeat betrachtet beide als
+  denselben Interpreten und ändert deswegen nichts in Plex.
+- Ein Titel mit einer separaten Liste von Interpreten in einem anderen Alphabet behält seine
+  Namen, damit die Liste und das Tag „Interpret“ übereinstimmen.
+
+Schalten Sie die Einstellung aus, behalten neue Freigaben das ursprüngliche Alphabet.
+„Interpretennamen“ bietet dann die ursprünglichen Namen wieder an, aber nur für Titel, die BeatNeat
+geändert hat und die noch den neuen Namen tragen. Andere Titel mit diesem Namen bleiben
+unangetastet. Bis Sie die Änderungen anwenden, ändert sich nichts.
+'''
+
 [sections."review.fill-missing-conductor"]
 source_sha256 = "92f6b494c1faf84bf5bbf32e9f714902422a9ac27b05ea2d3bbb4d9c0cb2e3e6"
 approved = false
@@ -1857,7 +2046,7 @@ Die Option ist anfangs deaktiviert. „Anwenden“ verwendet vorhandene Recherch
 '''
 
 [sections."review.applying-many-files-at-once"]
-source_sha256 = "8c953b24a41c3e90ae39173acad97a010cd204db2c63a393ec12a2811ff5d13e"
+source_sha256 = "2a9a97ec6db0496bfcc69214d84cd1b7ef7fd7c93dc7b62ffd93efba5c777b21"
 approved = false
 text = '''
 ## Änderungen an vielen Dateien gleichzeitig anwenden
@@ -1872,7 +2061,7 @@ Die Bestätigung nennt die ausgelassenen Titel, deren Freigabe nicht mehr aktuel
   - Die nachfolgenden Dateien werden nicht angefangen. Ihre Freigaben bleiben erhalten, sodass Sie die Änderungen erneut anwenden können.
   - Ist eine Datei tatsächlich fertiggestellt, zählt sie als geschrieben und der Stapel läuft weiter. Dann enthält die neue Datei die freigegebenen Bytes, die ursprüngliche Datei ist nicht mehr da und die Sicherung enthält das Original.
 - Lässt sich eine Änderung nur für den gesamten Stapel rückgängig machen, stellt der Stapel die geschriebenen Dateien in umgekehrter Reihenfolge wieder her. Das gilt für eine gemeinsame Wiedergabelistendatei mehrerer Dateien im Stapel sowie für Stapel mit Liedtexten oder Tag-Bearbeitungen. Die wiederhergestellten Dateien behalten ihre Freigaben.
-- Vor 0.8.65 stellte jeder angehaltene Stapel die bereits geschriebenen Dateien wieder her. Vor 0.8.62 verloren die wiederhergestellten Dateien außerdem ihre Freigaben. [Freigaben nach fehlgeschlagener Übernahme](tools.md#approvals-put-back-by-a-failed-apply) gibt sie zurück.
+- Vor 0.8.65 stellte jeder angehaltene Stapel die bereits geschriebenen Dateien wieder her. Vor 0.8.62 verloren die wiederhergestellten Dateien außerdem ihre Freigaben. Mit [Verlorene Freigaben wiederherstellen](tools.md#give-back-lost-approvals) erhalten Sie sie zurück.
 - Bei Auswahl mehrerer Zeilen entfällt die automatische Coversuche für einzelne Titel. Läuft eine solche rein lesende Suche bereits, beendet „Stapel anwenden“ die Suche und startet automatisch, sobald der Suchprozess beendet ist. So wirkt der Befehl nicht untätig, wenn die Suche den gemeinsamen Platz für Hintergrundaufgaben belegt.
 - **Undo the last bulk apply (Letzte Stapeländerung rückgängig machen)** stellt alle Dateien eines abgeschlossenen Stapels in umgekehrter Reihenfolge der abgeschlossenen Schreibvorgänge wieder her, wenn alle geprüften Sicherungen noch vorhanden sind. Sind nur einige Originale erhalten, verwenden Sie unter „Aktivität“ die Funktion „Rückgängig machen“ für diese einzelnen Änderungen.
   Hat ein angehaltener Stapel Änderungen beibehalten, öffnen Sie unter „Aktivität“ seine Zeile und wählen Sie **Alle Änderungen dieses Stapels rückgängig machen…**. Die zuletzt geschriebene Datei wird zuerst wiederhergestellt. Hat sich eine Datei seit dem Stapellauf geändert, nennt „Aktivität“ den Grund für das Auslassen und fährt mit der Wiederherstellung der übrigen Dateien fort.
@@ -1936,23 +2125,78 @@ text = '''
 '''
 
 [sections."review.write-a-cover"]
-source_sha256 = "b37d6c14d00b640661fc2eb9f88166ad5589e5b32e9765c1c427a16fc090d2c1"
+source_sha256 = "e4eb3d65f08e3db2985be84eb493595ebfdb6d73bd66014ee4a443dea8c17b5b"
 approved = false
 text = '''
 ## Ein Cover schreiben
 
-Wählen Sie **Werkzeuge > Cover schreiben** oder öffnen Sie das Werkzeug mit ausgewählten Titeln aus „Bibliothek“, „Prüfen“ oder „Alben“. Es prüft die Auswahl und übernimmt bereits geprüfte Cover, sofern vorhanden. Mit **Zurück** gelangen Sie zum Ausgangsbereich. Sie können bis zu 500 Titel auf einmal prüfen.
+Wählen Sie **Werkzeuge > Cover schreiben** oder öffnen Sie das Werkzeug mit ausgewählten Titeln aus
+„Bibliothek“, „Prüfen“ oder „Alben“. Die Schaltfläche **Prüfen** liest die Frontcover, die diese Titel
+jetzt haben, und übernimmt ein Cover, das Sie im Arbeitsbereich „Prüfen“ gewählt haben. Sie können bis
+zu 500 Titel auf einmal prüfen. Bei einem einzelnen Titel stehen unter **Titel** über der Prüfung **Nur
+dieser Titel** und **Das ganze Album dieses Titels** zur Wahl.
 
-1. **Prüfen.** Lassen Sie die aktuellen Frontcover einlesen. Eine MP3-Datei ohne Tags kann ihr erstes Cover erhalten. Ist eine Datei leer oder nicht lesbar, nennt die Zeile den Grund für das Überspringen. Sie können an den übrigen Titeln weiterarbeiten. Bei einem einzelnen Titel können Sie sein Album in die nächste Prüfung einbeziehen. Damit sich ein Cover für das ganze Album verwenden lässt, müssen Album und Albuminterpret bekannt sein. Deuten der Titel oder die Katalogkennung auf eine Zusammenstellung hin, können Sie das Cover nur für einzelne Titel verwenden.
-2. **Ergebnisse prüfen.** Vergleichen Sie **Jetzt** und **Neu**. Wählen Sie eine lokale Bilddatei, eine zugelassene HTTPS-Bildadresse, ein gespeichertes Bild oder einen Suchtreffer. Mit **Ersatzbild suchen** können Sie nach einem [Ersatzbild](identification-and-research.md#representative-covers-0786) suchen. Jedes Album wartet auf Ihre Auswahl. Sie können auch ein ausgewähltes Cover für alle Alben in der aktuellen Prüfung verwenden. **Abbrechen** schließt das Quellenfenster, auch während einer Suche. Solange **Weitere Optionen** zugeklappt ist, zeigt seine Schaltfläche an, ob **Ordnerbild in voller Größe behalten** aktiviert ist.
-3. **Vorschau.** Bei exakten Übereinstimmungen und Titeln, die durch die Feldregel für Cover geschützt sind, bleibt das Kontrollkästchen leer. Auch ein größeres vorhandenes Cover ist standardmäßig nicht markiert. Markieren Sie die Zeile, wenn Sie das Ersetzen prüfen möchten. Vergleichen Sie die Größe des ausgewählten Bildes mit der des eingebetteten Bildes und prüfen Sie die Dateinamen aller neuen Albumbilder. Die Voreinstellung für das Ordnerbild stammt aus **Einstellungen > Covers and art (Cover und Bilder)**.
-   **Poster in Plex aktualisieren** erscheint, wenn Plex eingerichtet ist.
-4. **Anwenden.** **Cover schreiben…** öffnet eine gemeinsame Bestätigung für die markierten Titel und ihre Albumbilder. Jede Datei wird gesichert und geprüft. **Pausieren** und **Abbrechen…** warten das Ende der aktuellen Gruppe ab. **Fortsetzen** verwendet dieselben Pläne, solange der Dienst geöffnet bleibt.
-5. **Ggf. rückgängig machen.** Die Bestätigung zeigt, welche Dateien Sie hier oder unter „Aktivität“ wiederherstellen können. **Vollständige Dateisicherung · Empfohlen** bewahrt die geprüften Originale auf. Bei **Nur Datenbankverlauf (Dateiänderungen nach dem Speichern nicht rückgängig zu machen)** können Sie eine gewöhnliche Coveränderung nicht rückgängig machen. Entfernt der Schreibvorgang einen unvollständigen letzten MP3-Frame oder fügt er ein verknüpftes Albumbild hinzu, bleibt die für die Rücknahme nötige Sicherung immer erhalten. Dieselben Regeln gelten unter **Ordnerbilder**. Ein Wechsel der Sicherungsstrategie nach der Vorschau ändert die bestätigte Auswahl nicht.
+Jedes Album ist eine Karte: Sie zeigt das jetzige Cover, das neue Cover und was die Titel erhalten.
 
-Für eine Liveaufnahme aktivieren Sie **Look for show posters (Nach Konzertplakaten suchen)** unter **Einstellungen > Covers and art (Cover und Bilder) > Representative covers (Ersatzbilder) > Advanced (Erweitert)**.
-Geben Sie unter **Ersatzbild suchen** als Album das vollständige Konzertdatum und den Veranstaltungsort ein, zum Beispiel **2004-02-29 Example Hall**. Geben Sie als Albuminterpreten den auftretenden Künstler an. Bei aktivierten Online-Abfragen erscheinen zuerst Plakate von Wikimedia Commons, bei denen Künstler, Ort und Datum genau übereinstimmen. Es folgen das nächstliegende verfügbare Albumcover des Künstlers und dann die übrigen aktivierten Arten von Ersatzbildern. Die Bildauswahl verlinkt die Quellseite auf Wikimedia Commons. Die Bestätigung zeigt Bildnachweis, Lizenz und Quelle.
-**Vorschau** legt Bild und Sicherungsoption für den Schreibvorgang fest. Müsste das Plakat zum Einbetten konvertiert werden, wählen Sie ein anderes oder verwenden Sie eine eigene Bilddatei oder eine zugelassene HTTPS-Bildadresse.
+- **Online gefunden** sucht nach Albumcovern. **Suche ändern** zeigt die Wörter, nach denen gesucht wird.
+  Dort finden Sie auch ein [Ersatzbild](identification-and-research.md#representative-covers-0786).
+- **Gespeicherte Cover** sind die Bilder, die Sie schon einmal geprüft haben.
+- **Bilddatei** nimmt eine JPEG- oder PNG-Datei an. **Webadresse** nimmt die Adresse eines zugelassenen
+  HTTPS-Bilds an.
+- **Stopp** beendet eine Suche jederzeit. Das Cover bleibt, wie es war.
+
+Klicken Sie auf ein Cover, um es für das Album zu verwenden. Ein Klick auf **Jetzt** oder **Neu** zeigt
+beide in voller Größe. Die Karte zählt dann die Titel: wie viele das Cover erhalten, wie viele es schon
+haben und wie viele ein größeres haben und behalten. **… Titel anzeigen** listet sie auf. Kreuzen Sie
+einen Titel mit größerem Cover an, um es trotzdem zu ersetzen. Bei Titeln, die Ihre Feldregel für das
+Cover schützt, und bei nicht lesbaren Dateien steht das dabei. Das Ergebnis zählt gesondert: Dateien,
+die nicht mehr vorhanden, nicht lesbar oder nicht erreichbar waren, und Cover, die wegen einer
+Einstellung bleiben. Sie gehören nicht zu den gelesenen Titeln.
+
+Unter den Karten wählen Sie, was außerdem geschrieben wird: das Bild in voller Größe im Albumordner (die
+Voreinstellung stammt aus **Einstellungen > Covers and art (Cover und Bilder)**), das Poster in Plex, wenn
+Plex eingerichtet ist, und ein gemeinsames Cover für alle aufgeführten Alben. Das Kästchen für Plex ist
+anfangs nur angekreuzt, wenn BeatNeat laut den Einstellungen Plex nach jedem Anwenden aktualisiert.
+
+**Cover in … Titel schreiben…** öffnet eine einzige Rückfrage für alle Alben. Sie nennt jeden Titel mit
+seinem jetzigen Cover, jedes neue Albumbild und die Anzahl der Poster, die sich in Plex ändern. Jede Datei
+wird gesichert und geprüft. **Pausieren** und **Abbrechen** warten das aktuelle Album ab, und
+**Fortsetzen** macht mit demselben Plan weiter.
+
+Ein Titel, der sich seit der Prüfung geändert hat oder jetzt nicht lesbar ist, wird ausgelassen, und die
+Rückfrage nennt den Grund. Er kommt ohne Häkchen zurück. So überschreibt der nächste Klick nie ein Cover,
+das Sie nicht gesehen haben. Auch ein Titel, der das neue Bild schon hat, ist anfangs nicht angekreuzt.
+Alben, deren Bilder nicht in einen Schreibvorgang passen, bleiben für den nächsten angekreuzt.
+
+**Rückgängig machen** stellt die Cover wieder her, die die Dateien vorher hatten, und das Album
+wartet auf eine neue Auswahl. Die Poster in Plex bleiben, wie sie sind: Um sie zu aktualisieren, wählen
+Sie für diese Titel in der Bibliothek **Mit Plex abgleichen**. Nach dem Schreiben und nach dem
+Rückgängigmachen werden nur die geänderten Titel erneut gelesen.
+
+**Vollständige Dateisicherung · Empfohlen** bewahrt die geprüften Originale auf.
+Bei **Nur Datenbankverlauf** lässt sich eine gewöhnliche Coveränderung nicht rückgängig machen. Die Titel
+sind deshalb anfangs nicht angekreuzt: Kreuzen Sie jeden Titel an, den Sie schreiben möchten. Entfernt der
+Schreibvorgang einen unvollständigen letzten MP3-Frame oder fügt er ein verknüpftes Albumbild hinzu,
+bleibt die zum Rückgängigmachen nötige Sicherung immer erhalten. Dieselben Regeln gelten unter
+**Ordnerbilder**.
+
+Sieht ein Albumtitel nach einer Zusammenstellung oder einer Katalognummer aus, lässt sich ein Cover nur für
+einzelne Titel schreiben.
+
+Ist dieses Fenster schreibgeschützt und schreibt der Server, funktioniert **Bilddatei** trotzdem: Der
+Server schreibt das Cover. Bei den anderen Quellen steht, dass Sie zuerst den Schreibzugriff übernehmen
+müssen.
+
+Für eine Liveaufnahme aktivieren Sie **Look for show posters (Nach Konzertplakaten suchen)** unter
+**Einstellungen > Covers and art (Cover und Bilder) > Representative covers (Ersatzbilder) > Advanced (Erweitert)**.
+Geben Sie unter **Ersatzbild suchen** als Album das vollständige Konzertdatum und den Veranstaltungsort
+ein, zum Beispiel **2004-02-29 Example Hall**. Geben Sie als Albuminterpreten den auftretenden Künstler an.
+Bei aktivierten Online-Abfragen erscheinen zuerst Plakate von Wikimedia Commons, bei denen Künstler, Ort
+und Datum genau übereinstimmen. Es folgen das nächstliegende verfügbare Albumcover des Künstlers und dann
+die übrigen aktivierten Arten von Ersatzbildern. Die Bildauswahl verlinkt die Quellseite auf Wikimedia
+Commons. Die Bestätigung zeigt Bildnachweis, Lizenz und Quelle und legt das Bild und die Sicherungsoption
+für den Schreibvorgang fest. Müsste das Plakat zum Einbetten konvertiert werden, wählen Sie ein anderes
+oder verwenden Sie eine eigene Bilddatei oder eine zugelassene HTTPS-Bildadresse.
 
 Im abgesicherten Modus ist das Schreiben gesperrt. Das gilt auch, wenn eine Hintergrundaufgabe eine der Dateien verarbeitet. Ohne Sicherungsordner (Einstellungen > Sicherungen und Wiederherstellung) wird die Vorschau abgelehnt. Für die Automatisierung gibt es `artwork.cover_only.preview`, `artwork.cover_only.execute` und `artwork.cover_only_batch.execute` (siehe [automation.md](../automation.md)). Die Vorschau führt unter `skipped_covers` die übersprungenen Dateien und die Gründe auf. Nur Titel in `cohort_paths` können das Cover erhalten. Die zur Auswahl des Albums verwendete Datei muss für die Prüfung weiterhin verfügbar sein.
 '''
@@ -2058,7 +2302,7 @@ Vor dem Schreiben legt BeatNeat im selben Ordner eine Kopie unter einem versteck
 '''
 
 [sections."review.tag-history-and-writes-that-would-lose-data"]
-source_sha256 = "86241a0a29eac744f89434038d1f1c368ecbdc45b220742201aee99a847cfb1b"
+source_sha256 = "0bb09d889d1db63a87cab7678eb90213284a87e57591d096910567e5a8282c1d"
 approved = false
 text = '''
 ## Tag-Verlauf und Schutz vor Datenverlust beim Schreiben
@@ -2071,50 +2315,126 @@ text = '''
   können, behalten Sie die Standardeinstellung **Vollständige Dateisicherung · Empfohlen** bei.
 - BeatNeat lässt beim Schreiben keine Änderungen an Tag-Daten zu, die es nicht verwaltet. Würde ein Kommentar, ein Rückcover, ein zweites Plattenlabel oder ein anderer Wert verloren gehen, hält BeatNeat an, schreibt nichts und nennt das betroffene Feld. Beim Schreiben von Covern bleiben Rückcover, Booklets und Interpretenfotos erhalten.
 - **Angaben zu Mitwirkenden, die bei einem früheren Schreibvorgang verloren gingen.** `beatneat automation call library.credits.audit` listet bereits geschriebene Dateien auf, bei denen ein Vergleich mit dem Original Verluste zeigt. Als Beleg dienen eine aufbewahrte Sicherung, eine bytegleiche Kopie in der Bibliothek oder die aufgezeichneten Tags. Die Prüfung erkennt fehlende Angaben zu Tontechnik oder Abmischung, zu einem Eintrag zusammengefasste Produzenten, verlorene Plattenlabels und mit „/“ verbundene Werte. `library.credits.repair.preview` und `.execute` dienen zur Vorschau und zur exakten, geprüften Wiederherstellung dieser Angaben. Bleiben die Sicherungen erhalten, können Sie die Änderungen rückgängig machen.
-- „Bibliothek > Mehr > Mitwirkende…“ und „Bibliothek > Mehr > Kommentarfelder…“ stellen je nach Einstellung weitere Angaben wieder her.
-  - **Restore joined genres (Zusammengefasste Genres wiederherstellen)** und **Restore ID3v1 comments (ID3v1-Kommentare wiederherstellen)** (`credits_restore_genres`, `credits_restore_id3v1_comment`, beide aktiviert).
-  - **Restore the comment with a copied frame (Kommentar aus einem kopierten Frame wiederherstellen)** (`comment_frames_restore_trailer`, aktiviert). „Bibliothek > Mehr > Kommentarfelder…“ stellt einen geleerten ID3v1-Kommentar wieder her, bevor BeatNeat den Frame mit der einzigen Kopie des Kommentars entfernt.
+- Die Werkzeuge **Mitwirkende** und **Kopierte Kommentare** stellen außer Angaben zu Mitwirkenden je nach
+  Einstellung auch Folgendes wieder her:
+  - **Verbundene Genres wiederherstellen** und **ID3v1-Kommentare wiederherstellen**
+    (`credits_restore_genres`, `credits_restore_id3v1_comment`, beide eingeschaltet).
+  - **Kommentar mit kopiertem Frame wiederherstellen** (`comment_frames_restore_trailer`,
+    eingeschaltet): „Kopierte Kommentare“ stellt einen geleerten ID3v1-Kommentar wieder her, bevor das
+    Werkzeug die Kopie entfernt, die als einzige noch übrig ist.
 '''
 
 [sections."review.credits-and-comment-frames-that-earlier-writes-changed"]
-source_sha256 = "12c96c18cc8ac108a97533ef259cada766ccf0fc8134fc7d878afb54ecb470ae"
+source_sha256 = "f326c474b7bf9376e0fb0a102ea9b0bbc61f5ede3fc25e05c5ea6a8e0fc4232a"
 approved = false
 text = '''
 ## Früher geänderte Angaben zu Mitwirkenden und Kommentarfelder
 
-Zwei Werkzeuge in der Bibliothek beheben Änderungen, die bei früheren Schreibvorgängen
-vorkamen und heute nicht mehr auftreten. Beide prüfen zuerst die Dateien, erstellen geprüfte
-Sicherungen und schreiben nur die korrigierten Werte. Alle anderen Tags und die Audiodaten
-bleiben erhalten. Ist der Pfad zu lang, entscheidet **Paths too long to write (Pfade zu lang zum Schreiben)**,
-ob BeatNeat den Namen kürzt oder die Datei überspringt. Siehe [Lange und bereits belegte Namen](#long-names-and-taken-names).
+Zwei Werkzeuge reparieren Dateien, die eine frühere Version von BeatNeat auf eine Weise geändert hat,
+die heute nicht mehr vorkommt: **Mitwirkende** und **Kopierte Kommentare** (bis 0.9.8
+„Kommentarfelder“). Öffnen Sie sie über **Werkzeuge > Tags und Namen** oder über **Bibliothek > Mehr**.
 
-**Bibliothek > Mehr > Mitwirkende…** (oder **Werkzeuge > Tags und Namen > Mitwirkende**) stellt Angaben wieder her, die bei einem früheren Schreibvorgang verloren gingen oder zusammengefasst wurden. Das betrifft neben dem Produzenten etwa Angaben zu Tontechnik, Abmischung und Arrangement, mehrere zu einem Wert zusammengefasste Produzenten oder Plattenlabels und mehrere mit „/“ verbundene Werte eines Tags (ISRCs, Katalognummern, Kommentare wie der Wert für die Lautstärkeanpassung in iTunes). Das Werkzeug führt Sie durch die [fünf Schritte der Werkzeuge](tools.md).
+Beide haben [die neue Werkzeugseite](tools.md#the-new-tool-page) und funktionieren gleich:
 
-1. Wählen Sie, was Sie sehen möchten (standardmäßig **Fehlende Angaben**, außerdem *Zu prüfen*, *Nicht überprüfbar*, *Seit dem Schreiben geändert*, *Nicht lesbar* und *Alle geschriebenen Dateien*). Klicken Sie auf **Prüfen**. Die Prüfung ändert nichts und liest eine Seite mit 200 bereits geschriebenen Dateien ein. **Weitere Ergebnisse laden** liest den nächsten Stapel ein. **Pausieren** hält die Prüfung nach den gerade eingelesenen Dateien an, **Fortsetzen** fährt mit der nächsten Datei fort. **Abbrechen…** beendet die Prüfung und verwirft die aktuelle Position. Bei einer Pause weist BeatNeat darauf hin, dass die bisher gefundenen Dateien in der Liste bleiben. **Fortsetzen** fährt an der unterbrochenen Stelle fort. Bei **Erneut prüfen** haben Sie die Wahl zwischen **Bei N von M fortsetzen** und **Von vorn beginnen**. Beim Werkzeug „Künstlereinträge in Plex“ wirken Pause und Abbruch entsprechend beim nächsten Vergleich eines Eintrags. BeatNeat legt die aktuelle Seite beiseite und liest sie bei **Fortsetzen** erneut ein. Geben Sie unter **Auf einen Ordner beschränken (leer für alle)** einen Ordner ein, um die Liste sofort einzugrenzen. Die Prüfung selbst liest weiterhin alle bereits geschriebenen Dateien. Zu jeder Datei sehen Sie die Belege (beim Schreiben aufgezeichnete Tags, eine aufbewahrte Sicherung oder eine bytegleiche Kopie des Originals an anderer Stelle in der Bibliothek) und die Angaben, die BeatNeat wiederherstellen würde. Unter **Nicht repariert** sehen Sie, was sich nicht wiederherstellen lässt, etwa einen Wert, den keine Tag-Kodierung exakt speichern kann. Der Bereich neben der Tabelle zeigt alle Einzelheiten zur ausgewählten Datei. Zu jeder geplanten Änderung sehen Sie den bisherigen und den neuen Wert. Unter jedem nicht behobenen Verlust erfahren Sie, was er bedeutet und was Sie tun können.
-2. Markieren Sie die zu reparierenden Dateien und wählen Sie **Vorschau** (bis zu 256 Dateien auf einmal). BeatNeat plant nur die Wiederherstellung der verlorenen Angaben. Die Vorschau spielt auch jeden Schreibvorgang im Arbeitsspeicher durch. Würde das Schreiben scheitern, führt die Vorschau die Datei als ausgelassen auf. Sie zeigt den Hinweis *not writable staging (voraussichtlich)* (die Arbeitskopie lässt sich voraussichtlich nicht schreiben). So hält die Datei die Reparatur später nicht auf.
-3. **Anwenden…** fragt einmal nach und schreibt die Änderungen. Auf der Registerkarte **Ergebnisse** sehen Sie alle reparierten Dateien, die fehlgeschlagenen Reparaturen mit Begründung sowie die Dateien, die BeatNeat ausgelassen hat, weil das Schreiben desselben geplanten Werts bei einer anderen Datei fehlgeschlagen ist.
-4. **Rückgängig machen…** stellt die reparierten Dateien aus ihren Sicherungen wieder her (bei der Strategie *Vollständige Dateisicherung · Empfohlen*).
+1. **Suchen in.** Wählen Sie einen Ordner oder lassen Sie das Feld leer, um alle Dateien zu lesen,
+   die BeatNeat geschrieben hat.
+2. **Prüfen** vergleicht jede Datei mit dem, was aus der Zeit vor dem Schreiben über sie bekannt ist:
+   mit den Notizen von BeatNeat, einer aufbewahrten Sicherung oder einer exakten Kopie an anderer
+   Stelle in der Bibliothek. Dabei liest das Werkzeug nur. **Pausieren** merkt sich die Stelle, und
+   **Fortsetzen** macht mit der nächsten Datei weiter. In einem anderen Ordner oder wenn Dateien
+   hinzugekommen oder weggefallen sind, beginnt die Prüfung von vorn.
+3. **Ergebnisse.** Die zu reparierenden Dateien sind angekreuzt, außer wenn Ihre
+   Sicherungseinstellung kein Rückgängigmachen zulässt: Dann kreuzen Sie sie selbst an. Wählen Sie
+   eine Datei aus, um jeden Wert vorher und nachher und den Grund zu sehen.
+4. **9 Dateien reparieren…** prüft die angekreuzten Dateien erneut, bis zu 256 auf einmal, zeigt jede
+   Änderung und fragt einmal nach. Alle anderen Tags, die Audiodaten, der Name und der Ordner bleiben.
+   Eine Datei wird ausgelassen, wenn sie sich nicht sicher schreiben ließe oder sich jetzt anders
+   ändern würde, als die Liste zeigt. Ist ein Pfad zu lang, entscheidet
+   [**Paths too long to write (Pfade zu lang zum Schreiben)**](#long-names-and-taken-names).
+5. **Fertig** zeigt, wie viele Dateien repariert wurden, und falls welche fehlen, wie viele und warum.
+   **Rückgängig machen…** stellt die Dateien aus ihren Sicherungen wieder her. Gelingt das nicht bei
+   allen, sehen Sie den Grund, und **Rückgängig machen…** bleibt für den Rest verfügbar.
 
-Die Reparatur der Angaben zu Mitwirkenden stellt auch Genres wieder her, die bei einem früheren Speichern zusammengefasst wurden. Aus „Art Pop/Art Rock/Soft Rock“ werden wieder drei Genres. Das erste bleibt wie bisher das ausgelesene Genre der Datei. Auch lange zusammengefasste Kommentare (bis zu 32.768 Zeichen pro Wert) und ein früher geleerter ID3v1-Kommentar lassen sich wiederherstellen. Der Kommentar kommt zurück in den ID3v1-Block am Dateiende. Fehlt dieser Block, legt BeatNeat keinen an. Das Wiederherstellen der Genres oder des ID3v1-Kommentars können Sie unter **Einstellungen > Sicherungen und Wiederherstellung > Writes (Schreibvorgänge) > Restore joined genres (Zusammengefasste Genres wiederherstellen)** bzw. **Restore ID3v1 comments (ID3v1-Kommentare wiederherstellen)** deaktivieren.
+Dass alles in Ordnung ist, steht nur dann in der Überschrift, wenn jede Datei gelesen und verglichen
+wurde. Andernfalls nennt sie, was noch offen ist:
 
-**Bibliothek > Mehr > Kommentarfelder…** (oder **Werkzeuge > Tags und Namen > Kommentarfelder**, mit den [fünf Schritten der Werkzeuge](tools.md)) entfernt den zusätzlichen Kommentar-Frame *COMM:ID3v1 Comment:eng*, den BeatNeat bei einem früheren Schreibvorgang aus dem ID3v1-Block am Dateiende kopiert hat („Ripped by EAC“, „Made with RealJukebox“). Viele Dateien enthielten schon vor dem ersten Schreibvorgang mit BeatNeat einen solchen Frame, weil andere Tag-Programme ihn ebenso anlegen. Das Werkzeug unterscheidet die Fälle und entfernt nur die von BeatNeat angelegten Kopien.
+- **nicht lesbar**: Ein Laufwerk ist nicht verbunden, oder ein anderes Programm hat die Datei geöffnet;
+- **beim letzten Scan nicht vorhanden** (das Laufwerk oder der Ordner hat nicht geantwortet) oder **beim
+  letzten Scan fehlgeschlagen**: Verbinden Sie das Laufwerk und scannen Sie den Ordner erneut;
+- **seit dem letzten Scan geändert**: Ein anderes Programm hat die Dateien gespeichert. Scannen Sie den
+  Ordner;
+- Dateien, für die es keinen Vergleich mehr gibt;
+- Dateien, die nicht stimmen, sich hier aber nicht reparieren lassen. Wählen Sie eine aus, um den Grund
+  zu sehen.
 
-1. Wählen Sie, was Sie sehen möchten (standardmäßig **Beim Schreiben kopiert**, außerdem *Zu prüfen*, *Nicht belegt*, *Bereits in der Datei*, *Seit dem Schreiben geändert*, *Nicht lesbar* und *Alle Dateien mit diesem Frame*). Klicken Sie auf **Prüfen**. Die Prüfung ändert nichts. **Weitere Ergebnisse laden** liest einen weiteren Stapel ein. **Pausieren**, **Fortsetzen** und **Abbrechen…** funktionieren wie bei „Mitwirkende“. Das Ordnerfeld grenzt die Liste sofort ein. Für jede Datei mit diesem Frame sehen Sie dessen Inhalt, den ID3v1-Kommentar und den Beleg für den Zustand der Datei vor dem Schreiben mit BeatNeat (beim Schreiben aufgezeichnete Tags, eine aufbewahrte Sicherung oder eine bytegleiche Kopie an anderer Stelle in der Bibliothek). Der Bereich neben der Tabelle zeigt alle Einzelheiten.
+Eine Datei, die Sie selbst gelöscht oder verschoben haben, gehört nicht dazu. Nach dem nächsten Scan
+steht in einer kleinen Zeile **3 Dateien sind nicht mehr vorhanden**, und Sie müssen nichts tun.
 
-   | Prüfergebnis | Bedeutung |
-   |---|---|
-   | **Beim Schreiben kopiert** | Im Beleg fehlt dieser Frame. Sein Inhalt entspricht genau dem Kommentar im ID3v1-Block. Nur solche Frames lassen sich entfernen. |
-   | **Bereits in der Datei** | Der Frame ist schon im Beleg enthalten. |
-   | **Nicht belegt** | Die Belege erlauben keine Entscheidung. Die Begründung erklärt, warum. |
+**Rückgängig braucht die Sicherungen.** Steht **Sicherungsstrategie** auf *Nur Datenbankverlauf*, gibt
+es kein Rückgängig. Die Prüfung und die Rückfrage weisen beide darauf hin, und in der Rückfrage müssen
+Sie ein Kästchen ankreuzen, bevor etwas geschrieben wird.
+'''
 
-2. **Vorschau** liest die markierten Dateien erneut ein (bis zu 256). **Anwenden…** fragt nach Ihrer Bestätigung. BeatNeat entfernt nur diesen Frame. Der Kommentar im ID3v1-Block bleibt erhalten. Wurde beim früheren Speichern auch der Kommentar im ID3v1-Block geleert, enthält der Frame die einzige Kopie in der Datei. Dann stellt BeatNeat den Kommentar im selben Schreibvorgang zuerst im ID3v1-Block wieder her (**Einstellungen > Sicherungen und Wiederherstellung > Writes (Schreibvorgänge) > Restore the comment with a copied frame (Kommentar aus einem kopierten Frame wiederherstellen)**, aktiviert). Bei deaktivierter Einstellung behalten solche Dateien den Frame.
-3. **Rückgängig machen…** stellt die Dateien aus ihren Sicherungen wieder her (bei der Strategie *Vollständige Dateisicherung · Empfohlen*).
+[sections."review.credits"]
+source_sha256 = "4ae4db53a0c428e74abd1020f5a6f199639c3a31b4070e3dbfb301b351d0d844"
+approved = false
+text = '''
+### Mitwirkende
 
-Im Terminal, über die HTTP-API und über MCP stehen dieselben Vorgänge zur Verfügung. Sie heißen `library.credits.audit`, `library.credits.repair.*`, `library.comment_frames.audit` und `library.comment_frames.repair.*` (siehe [Automatisierung](../automation.md)).
+„Mitwirkende“ stellt wieder her, was ein früheres Speichern entfernt oder zu einem Wert verbunden hat:
+
+- Angaben zu Tontechnik, Abmischung und Arrangement neben einem Produzenten;
+- mehrere Produzenten oder Plattenlabels, die zu einem Wert wurden;
+- mehrere mit „/“ verbundene Werte eines Tags (ISRCs, Katalognummern, Kommentare), bis zu 32.768
+  Zeichen pro Wert;
+- zu einem Wert verbundene Genres: Aus „Art Pop/Art Rock/Soft Rock“ werden wieder die drei Genres,
+  und das erste bleibt das Genre der Datei;
+- den ID3v1-Kommentar (altes Format), den ein Speichern geleert hat. Eine Datei ohne ID3v1-Tag
+  erhält keines.
+
+| Schaltfläche | Was sie enthält |
+|---|---|
+| **Fehlende Angaben** | Dateien, die das Werkzeug reparieren kann. Die Zeile sagt, was zurückkommt. |
+| **Nicht wiederherstellbar** | Alle Angaben zu Mitwirkenden sind da, aber etwas anderes ging verloren, das sich nicht exakt zurückschreiben lässt. Der Bereich daneben sagt, was das ist und ob eine Einstellung es zulassen würde. |
+| **Kein Vergleich möglich** | Aus der Zeit vor dem Schreiben ist nichts über die Datei bekannt. Ein Verlust lässt sich deshalb nicht belegen. |
+| **Seit dem Schreiben geändert** | Ein anderes Programm hat die Datei seitdem gespeichert. Deshalb bleibt sie unangetastet. |
+| **Nicht lesbar** | Die Datei konnte nicht gelesen werden, oder der letzte Scan konnte sie nicht erreichen oder nicht lesen. |
+| **Bereits richtig** | Es fehlt nichts. |
+
+Unter **Einstellungen > Sicherungen und Wiederherstellung > Schreiben** finden Sie **Verbundene
+Genres wiederherstellen** und **ID3v1-Kommentare wiederherstellen**. Beide sind eingeschaltet.
+Schalten Sie eine Einstellung aus, damit dieser Teil bleibt, wie er ist.
+'''
+
+[sections."review.copied-comments"]
+source_sha256 = "0a40056259d158f54c86941118c5fc562bd89f649b8a34b16050069fbaa3bd4c"
+approved = false
+text = '''
+### Kopierte Kommentare
+
+Eine ältere Version hat den ID3v1-Kommentar (altes Format) einer Datei, etwa „Ripped by EAC“ oder
+„Made with RealJukebox“, in einen zweiten Kommentar kopiert. Andere Programme tun das auch. Das
+Werkzeug unterscheidet deshalb die Fälle und entfernt nur die Kopien, die BeatNeat angelegt hat.
+
+| Schaltfläche | Was sie enthält |
+|---|---|
+| **Beim Schreiben kopiert** | Die Datei hatte keinen solchen Kommentar, bevor BeatNeat sie geschrieben hat, und er stimmt genau mit dem ID3v1-Kommentar überein. Nur diese Kommentare lassen sich entfernen. |
+| **Nicht belegt** | Nichts zeigt, ob BeatNeat ihn hinzugefügt hat. |
+| **Eigene (bleiben)** | Der Kommentar war schon vorher da, lautet anders oder ist der einzige, der noch übrig ist. |
+| **Seit dem Schreiben geändert**, **Nicht lesbar** | Wie bei „Mitwirkende“. |
+
+- Der ID3v1-Kommentar bleibt immer.
+- Hat ein früheres Speichern auch ihn geleert, ist nur noch die Kopie übrig. Die Reparatur stellt
+  dann zuerst den ID3v1-Kommentar wieder her (**Kommentar mit kopiertem Frame wiederherstellen**,
+  eingeschaltet). Solange diese Einstellung aus ist, behält eine solche Datei ihre Kopie.
+
+Im Terminal, über die HTTP-API und über MCP gibt es dieselben Vorgänge: `library.credits.audit`,
+`library.credits.repair.*`, `library.comment_frames.audit` und `library.comment_frames.repair.*`
+(siehe [Automatisierung](../automation.md)).
 '''
 
 [sections."review.musicbrainz-release-ids-in-written-files"]
-source_sha256 = "c75ac43b2205bbd00a1e8e282b6b137b0f4c692fe697a685e2e2221ff53efbfe"
+source_sha256 = "7923e7158d2c76b7f7300fa989e749e86382512f201165c6f823744904830d82"
 approved = false
 text = '''
 ## MusicBrainz-Veröffentlichungs-IDs in bereits geschriebenen Dateien
@@ -2130,20 +2450,40 @@ Wenn MusicBrainz Picard oder ein anderes Tag-Programm eine Datei mit Tags versie
 Die Aufnahme-ID ist davon unabhängig. Wenn das Bestätigungsfenster für „Anwenden“ erscheint,
 sehen Sie dort, welche Kennungen BeatNeat einträgt und welche es entfernt.
 
-**Bibliothek > Mehr > Veröffentlichungs-IDs…** (oder **Werkzeuge > Tags und Namen > Veröffentlichungs-IDs**) findet Dateien, deren Kennungen noch auf eine frühere Veröffentlichung verweisen, etwa eine Zusammenstellung verschiedener Interpreten. Das kann bei Dateien vorkommen, die BeatNeat früher geändert hat. Das Werkzeug führt Sie durch die [fünf Schritte der Werkzeuge](tools.md). Wenn Sie es aus der Bibliothek öffnen, steht im Ordnerfeld bereits der Ordner des ausgewählten Titels.
+**Bibliothek > Mehr > Veröffentlichungs-IDs…** (oder **Werkzeuge > Tags und Namen > Veröffentlichungs-IDs**) findet Dateien, deren Kennungen noch auf eine frühere Veröffentlichung verweisen, etwa eine Zusammenstellung verschiedener Interpreten. Das kann bei Dateien vorkommen, die BeatNeat früher geändert hat. Das Werkzeug öffnet sich auf der [neuen Werkzeugseite](tools.md#the-new-tool-page). Öffnen Sie es aus der Bibliothek, steht unter **Suchen in** bereits der Ordner des ausgewählten Titels.
 
-1. Geben Sie bei Bedarf einen Ordner ein. Bleibt das Feld leer, prüft BeatNeat alle Dateien, die es bereits geschrieben hat. Wählen Sie, was Sie sehen möchten (standardmäßig *Zu reparierende Dateien*), und klicken Sie auf **Prüfen**. Auch die Eingabetaste im Ordnerfeld startet die Prüfung. Sie ändert nichts und liest eine Seite mit 200 bereits geschriebenen Dateien ein. **Weitere Ergebnisse laden** liest den nächsten Stapel ein. Zu jeder Datei sehen Sie eine der Angaben *Write the chosen release (Gewählte Ausgabe eintragen)*, *Remove the former release (Frühere Ausgabe entfernen)* oder *Unverified former release (Frühere Ausgabe ungeprüft)*. Im letzten Fall lässt sich nicht feststellen, zu welchem Album die in der Datei vermerkte Veröffentlichung gehört. Der Hinweis *another album uses this release (Ein anderes Album verwendet diese Veröffentlichung)* kennzeichnet eine Datei, deren Veröffentlichungsgruppe von der beim Schreiben ausgewählten Gruppe abweicht. Der Bereich neben der Tabelle zeigt die aktuellen Kennungen der ausgewählten Datei, die Kennungen nach der Reparatur und die Belege.
-2. Markieren Sie die zu reparierenden Dateien und wählen Sie **Vorschau**. Die Reparatur ändert
-   nur die MusicBrainz-Kennungen. BeatNeat erstellt geprüfte Sicherungen. Die Audiodaten und
-   die anderen Tags bleiben erhalten. Bei einem langen Pfad kann BeatNeat die Datei umbenennen
-   oder überspringen (siehe [Lange und bereits belegte Namen](#long-names-and-taken-names)). Möchten Sie auch ungeprüfte Kennungen entfernen, aktivieren
-   Sie **Ungeprüfte Dateien einbeziehen** und markieren Sie die betreffenden Zeilen. Sie können
-   bis zu 256 Dateien auf einmal bestätigen. Schlägt die Reparatur einer Datei fehl, lässt
-   BeatNeat diese Datei aus und schreibt die übrigen.
-3. **Anwenden…** fragt einmal nach und schreibt die Änderungen. Unter **Ergebnisse** sehen Sie,
-   wie viele Gruppen doppelter Alben es in Plex gibt und wie viele sich jetzt zusammenführen
-   lassen. Führen Sie die Alben unter **Doppelte Alben** zusammen (siehe [Plex](plex.md)).
-4. **Rückgängig machen…** stellt die reparierten Dateien aus ihren Sicherungen wieder her (bei der Strategie *Vollständige Dateisicherung · Empfohlen*).
+1. **Suchen in**: ein Ordner, oder leer für alle Dateien, die BeatNeat geschrieben hat. **Prüfen** liest
+   sie alle und schreibt nichts. Sie können die Prüfung pausieren und später fortsetzen.
+2. Die Schaltflächen über der Tabelle ordnen, was gefunden wurde:
+
+   | Schaltfläche | Die Dateien |
+   |---|---|
+   | **Zu reparieren** | BeatNeat kennt das richtige Album. Für Sie bereits angekreuzt. |
+   | **Herkunft unklar** | Nichts, was BeatNeat gespeichert hat, zeigt, zu welchem Album die IDs gehören. Nur aufgeführt, bis Sie **Auch IDs unklarer Herkunft entfernen** ankreuzen. Kreuzen Sie danach die gewünschten Dateien an. |
+   | **Seit dem Schreiben geändert** | Ein anderes Programm hat der Datei ein anderes Album oder einen anderen Albuminterpreten gegeben. Ausgelassen. |
+   | **Nicht lesbar** | Die Datei konnte nicht gelesen werden, oder der letzte Scan konnte sie nicht erreichen oder nicht lesen. Ausgelassen. |
+   | **Bereits richtig** | Nichts zu tun. Alle werden gezählt, und die ersten 1.000 sind aufgeführt. |
+
+   **Was sich ändert** nennt das Album, nicht seine ID. Wählen Sie eine Datei aus, um zu sehen, wann
+   BeatNeat sie geschrieben hat, was es dabei beibehalten hat und warum das wichtig ist. **Details
+   anzeigen** führt die IDs selbst auf.
+
+   **Alle Album-IDs sind richtig** erscheint nur, wenn jede Datei gelesen und verglichen wurde. Sonst
+   nennt die Überschrift die Dateien, die nicht lesbar waren, sich seit dem letzten Scan geändert haben
+   oder IDs unklarer Herkunft enthalten.
+
+   Das Album liest BeatNeat aus der Datei selbst, bei der Prüfung und noch einmal unmittelbar bevor eine
+   Reparatur schreibt. Eine Datei, die Sie in einem anderen Programm einem anderen Album zugeordnet haben,
+   behält die IDs, die dieses Programm geschrieben hat.
+3. **… Dateien reparieren…** plant die angekreuzten Dateien, zeigt jede Änderung und fragt einmal nach. Nur
+   die Album-IDs und die Angaben dazu (etwa der Albumtyp) ändern sich, mit geprüften Sicherungen. Die
+   Audiodaten und die anderen Tags bleiben erhalten. Bei einem langen Pfad kann BeatNeat die Datei
+   umbenennen oder überspringen (siehe [Lange und bereits belegte Namen](#long-names-and-taken-names)). Bis
+   zu 256 Dateien ändern sich auf einmal. Schlägt die Reparatur einer Datei fehl, lässt BeatNeat diese
+   Datei aus und schreibt die übrigen.
+4. Das Ergebnis zählt die doppelten Alben, die Plex jetzt zusammenführen kann. **Doppelte Alben öffnen**
+   bringt Sie dorthin (siehe [Plex](plex.md)).
+5. **Rückgängig machen…** stellt die reparierten Dateien aus ihren Sicherungen wieder her (bei der Strategie *Vollständige Dateisicherung · Empfohlen*).
 
 Siehe auch [So funktioniert BeatNeat](../business-logic.md) und [Automatisierung](../automation.md).
 '''
@@ -2266,7 +2606,7 @@ Mit **Allow Review decisions (Prüfentscheidungen zulassen)** stehen Ihnen folge
 '''
 
 [sections."review.apply-approved-tracks-from-the-browser"]
-source_sha256 = "c6d986d7fc17f9c76adf8531c15792ed35d30019fb6a83111d85571f3ae68b17"
+source_sha256 = "6e9871a01274eebb509a2810c704059331aa3dec79c1627ba947927be4609ca7"
 approved = false
 text = '''
 ### Freigegebene Änderungen im Browser anwenden
@@ -2274,7 +2614,7 @@ text = '''
 Aktivieren Sie in den Einstellungen **Apply files from browser Review (Änderungen beim Prüfen im Browser in Dateien schreiben)**,
 während **Allow Review decisions (Prüfentscheidungen zulassen)** ausgewählt ist.
 Öffnen Sie von der BeatNeat-Desktop-App aus eine neue Sitzung, während der lokale
-Automatisierungsserver den Schreibzugriff hat. Sie können die Änderungen im Browser anwenden,
+Hintergrundserver den Schreibzugriff hat. Sie können die Änderungen im Browser anwenden,
 wenn BeatNeat für jede ausgewählte Datei eine Sicherung behält. Dafür sorgt die
 Standardeinstellung **Vollständige Dateisicherung · Empfohlen**. Bei **Nur Datenbankverlauf (Dateiänderungen nach dem Speichern nicht rückgängig zu machen)**
 verweist Sie der Browser in der Regel auf das BeatNeat-Fenster.
@@ -2282,23 +2622,23 @@ verweist Sie der Browser in der Regel auf das BeatNeat-Fenster.
 1. Öffnen Sie **Approved (Freigegeben)**. Wählen Sie 1 bis 256 Titel aus und klicken Sie auf **Preview Apply (Vorschau vor dem Anwenden)**.
 2. Lesen Sie die genauen Änderungen einschließlich der Verschiebungen, zugehörigen Bilder oder Liedtexte und Wiedergabelisteneinträge. Werden bei einer Verschiebung die Originale nach der Prüfung der neuen Dateien am bisherigen Speicherort entfernt, bestätigen Sie diesen Schritt. Zurückgestellte oder geänderte Titel müssen Sie neu auswählen. Öffnen Sie Pläne mit Ausnahmen für Wiedergabelisten oder uneindeutigen Speicherorten in der Desktop-App. Wird eine beschädigte Datei zuerst repariert, erklärt die zugehörige Karte die Reparatur.
 3. Wählen Sie **Verify in BeatNeat (In BeatNeat überprüfen)**. Folgen Sie je nach Einstellung den Anweisungen von Windows Hello oder denen im Desktop-Fenster. Für die Überprüfung mit Windows Hello beim Anwenden im Browser ist Windows 11 erforderlich. Kann Windows Hello Ihre Identität nicht bestätigen, wenden Sie die Änderungen in der Desktop-App an. Haben Sie in den Einstellungen **No check (Keine Überprüfung)** gewählt und das Risiko akzeptiert, wählen Sie **Prepare to confirm (Bestätigung vorbereiten)**.
-4. Kehren Sie zum Browser-Tab zurück und wählen Sie **Confirm and apply (Bestätigen und anwenden)**. Unter „Jobs on the automation server“ (Aufträge auf dem Automatisierungsserver) sehen Sie den Fortschritt des erfassten Auftrags. Unter **Aktivität in der Desktop-App** finden Sie das Ergebnis und können den Vorgang rückgängig machen. Wenn Sie die Seite erneut öffnen, sehen Sie gegebenenfalls den Fortschritt eines angenommenen Auftrags. Das erneute Öffnen löst nie einen Schreibvorgang aus. Kam es vor dem Start des Schreibvorgangs zu einer Unterbrechung und stimmen die Änderungen noch genau mit Ihrer ursprünglichen Bestätigung überein, öffnen Sie „Prüfen“ erneut und wählen Sie in der Auftragsliste **Continue (Fortsetzen)**. Hat die Transaktion bereits begonnen oder hat sich der Plan geändert, öffnen Sie „Aktivität“ in der Desktop-App, um die Wiederherstellung zu prüfen oder erneut zu bestätigen.
+4. Kehren Sie zum Browser-Tab zurück und wählen Sie **Confirm and apply (Bestätigen und anwenden)**. Unter „Jobs on the background server“ (Aufträge auf dem Hintergrundserver) sehen Sie den Fortschritt des erfassten Auftrags. Unter **Aktivität in der Desktop-App** finden Sie das Ergebnis und können den Vorgang rückgängig machen. Wenn Sie die Seite erneut öffnen, sehen Sie gegebenenfalls den Fortschritt eines angenommenen Auftrags. Das erneute Öffnen löst nie einen Schreibvorgang aus. Kam es vor dem Start des Schreibvorgangs zu einer Unterbrechung und stimmen die Änderungen noch genau mit Ihrer ursprünglichen Bestätigung überein, öffnen Sie „Prüfen“ erneut und wählen Sie in der Auftragsliste **Continue (Fortsetzen)**. Hat die Transaktion bereits begonnen oder hat sich der Plan geändert, öffnen Sie „Aktivität“ in der Desktop-App, um die Wiederherstellung zu prüfen oder erneut zu bestätigen.
 5. Bei **Stapel anwenden** können Sie mit **Pause (Pausieren)** oder **Cancel (Abbrechen)** in der Auftragsliste zwischen zwei Dateien anhalten. Schreibt BeatNeat gerade eine Datei, schließt es diesen Schreibvorgang zuerst ab. Die Auftragsliste zeigt, bei wie vielen Dateien die Änderungen bestehen bleiben. Für jede dieser Dateien gibt es unter „Aktivität“ in der Desktop-App die Funktion **Rückgängig machen…**. Müssen Änderungen an einer gemeinsamen Wiedergabelistendatei zusammen rückgängig gemacht werden, setzt BeatNeat den gesamten Stapel zurück. Die Auftragsliste weist darauf hin. Wählen Sie nach einer Pause die übrigen Titel in der Desktop-App unter „Prüfen“ aus und bestätigen Sie eine neue Vorschau. Brechen Sie einen unterbrochenen Vorgang ab, kann er nicht fortgesetzt werden. Die Auftragsliste nennt auch die Anzahl der bereits reparierten beschädigten Dateien. Sie bleiben repariert. Jede Reparatur können Sie einzeln rückgängig machen.
 
 Standardmäßig ist die Vorschau 30 Minuten gültig. Die Überprüfung gilt standardmäßig 15 Minuten, höchstens jedoch bis zum Ablauf der ursprünglichen Vorschau. Beide Fristen können Sie in den Einstellungen ändern. Als Speicherort sehen Sie den Namen des Bibliotheksordners und den vollständigen Pfad innerhalb dieses Ordners. Wenn Sie **Show full paths (Vollständige Pfade anzeigen)** aktivieren, sehen Sie den gesamten Pfad.
 
 Die Werkzeuge für Liedtexte und Cover starten Sie in der Desktop-App.
 
-Die Seite zeigt auch die Aufträge des Automatisierungsservers mit ihrem Fortschritt, etwa
+Die Seite zeigt auch die Aufträge des Hintergrundservers mit ihrem Fortschritt, etwa
 „375 of 1,000 tracks done · 37%“ (375 von 1.000 Titeln erledigt · 37 %), und der verbleibenden Zeit.
 Wenn Sie **Allow Review decisions (Prüfentscheidungen zulassen)** und
 **Control jobs from browser Review (Aufträge beim Prüfen im Browser steuern)** aktivieren, bietet die Seite **Pause (Pausieren)**, **Continue (Fortsetzen)** und **Cancel (Abbrechen)** an, sofern der jeweilige Serverauftrag diese Funktionen unterstützt. Beim Pausieren bleibt der Fortschritt erhalten. Vor dem Abbruch fragt BeatNeat nach. Erfordert ein Auftrag eine neue Bestätigung, setzen Sie ihn in der Desktop-App fort.
 
-Die Anmeldung im Browser erfolgt ausschließlich über BeatNeat. Der Browser erhält nie das API-Token. **Sign out (Abmelden)** auf der Seite beendet die Sitzung. Sie endet auch nach Ablauf der **Browser session length (Dauer der Browsersitzung)** (standardmäßig 12 Stunden) oder bei Inaktivität nach dem **Browser idle limit (Zeitlimit bei Inaktivität im Browser)** (standardmäßig 2 Stunden). Wenn Sie **Review in a browser (Im Browser prüfen)** ändern, **Control jobs from browser Review (Aufträge beim Prüfen im Browser steuern)** deaktivieren oder ein neues API-Token erhalten, enden innerhalb weniger Sekunden alle Browsersitzungen, auch ungenutzte offene Sitzungen. Öffnen Sie „Prüfen“ erneut von BeatNeat aus. Nach einem Wechsel des API-Tokens starten Sie zuerst den Automatisierungsserver neu. Bis dahin lässt sich „Prüfen“ im Browser nicht öffnen. Ein Hinweis erklärt den Grund. Die Seite antwortet nur auf Anfragen von diesem Computer. Sie zeigt die Pfade unterhalb des Bibliotheksordners an, solange **Show full paths (Vollständige Pfade anzeigen)** deaktiviert ist. Wenn Sie **Show cover thumbnails (Cover als Miniaturbilder anzeigen)** aktivieren, sehen Sie die direkt aus den Dateien gelesenen Cover.
+Die Anmeldung im Browser erfolgt ausschließlich über BeatNeat. Der Browser erhält nie das API-Token. **Sign out (Abmelden)** auf der Seite beendet die Sitzung. Sie endet auch nach Ablauf der **Browser session length (Dauer der Browsersitzung)** (standardmäßig 12 Stunden) oder bei Inaktivität nach dem **Browser idle limit (Zeitlimit bei Inaktivität im Browser)** (standardmäßig 2 Stunden). Wenn Sie **Review in a browser (Im Browser prüfen)** ändern, **Control jobs from browser Review (Aufträge beim Prüfen im Browser steuern)** deaktivieren oder ein neues API-Token erhalten, enden innerhalb weniger Sekunden alle Browsersitzungen, auch ungenutzte offene Sitzungen. Öffnen Sie „Prüfen“ erneut von BeatNeat aus. Nach einem Wechsel des API-Tokens starten Sie zuerst den Hintergrundserver neu. Bis dahin lässt sich „Prüfen“ im Browser nicht öffnen. Ein Hinweis erklärt den Grund. Die Seite antwortet nur auf Anfragen von diesem Computer. Sie zeigt die Pfade unterhalb des Bibliotheksordners an, solange **Show full paths (Vollständige Pfade anzeigen)** deaktiviert ist. Wenn Sie **Show cover thumbnails (Cover als Miniaturbilder anzeigen)** aktivieren, sehen Sie die direkt aus den Dateien gelesenen Cover.
 '''
 
 [sections."review.format-conversion"]
-source_sha256 = "4fd42c349d7f78a3704cef857be094433fe9626e6227be6de001c884716bdd5b"
+source_sha256 = "55d0199396ab1aa8c913253ec950c7d2666039b3a5da97ae6c7e70dfbe618b3f"
 approved = false
 text = '''
 ## Formatkonvertierung
@@ -2308,7 +2648,7 @@ text = '''
 1. Wählen Sie „Ausgewählte Titel“, ein Album, „Ordner mit Unterordnern“ oder „Bibliotheksfilter“. Mit Dateiendungen wie `wav, shn, ape` grenzen Sie die Auswahl ein. **Prüfen** zählt die betreffenden Titel. Wenn Sie das Werkzeug für ausgewählte Titel aus der Bibliothek öffnen, beginnt die Zählung sofort. Sie können bis zu 10.000 Titel auf einmal auswählen oder ein Album, einen Ordner mit Unterordnern oder einen Bibliotheksfilter angeben.
 2. Wählen Sie FLAC, ALAC (M4A), WAV, AIFF, MP3, AAC (M4A), Opus oder Ogg Vorbis. Verwenden Sie die Voreinstellung des Zielformats oder legen Sie die Qualität selbst fest. Begrenzen Sie bei Bedarf die Abtastrate und die Bittiefe. Beim Konvertieren bleibt die ursprüngliche Abtastrate erhalten oder wird verringert. Beim Verringern der Bittiefe verwendet BeatNeat Dithering.
 3. Wählen Sie **Neben dem Original**, **Ordnerstruktur übernehmen**, **Original ersetzen** oder **Nur exportieren**. „Neben dem Original“ legt die neue Datei mit einer anderen Endung im selben Ordner ab. „Ordnerstruktur übernehmen“ behält die relative Anordnung der Ordner bei. Beim Export bleibt die Datei außerhalb der Bibliothek. Sie können dabei die Ordner für Interpreten und Alben beibehalten. Beim Ersetzen bewahrt BeatNeat das Original bytegenau im verwalteten Wiederherstellungsbereich auf, auch wenn das neue Format dieselbe Dateiendung verwendet.
-4. Wählen Sie **Vorschau**. Neben der Tabelle sehen Sie für die ausgewählte Datei die geplanten Pfade, die Audioprüfungen, Warnungen und gegebenenfalls die Tags, die BeatNeat bei der Konvertierung auslässt. Wenn Sie eine verlustbehaftete Quelle in ein verlustfreies Format konvertieren, erhalten Sie dieselben Audiodaten in einer größeren Datei. Beim erneuten Kodieren in ein verlustbehaftetes Format geht weitere Qualität verloren.
+4. Wählen Sie **Vorschau**. Neben der Tabelle sehen Sie für die ausgewählte Datei die geplanten Pfade, die Audioprüfungen, Warnungen und gegebenenfalls die Tags, die BeatNeat bei der Konvertierung auslässt. Wenn Sie eine verlustbehaftete Quelle in ein verlustfreies Format konvertieren, erhalten Sie dieselben Audiodaten in einer größeren Datei. BeatNeat merkt sich die Quelle, und [Duplikate](duplicates.md#files-made-from-a-lossy-file) wertet die neue Datei wie diese Quelle, nicht als verlustfreie Kopie. Beim erneuten Kodieren in ein verlustbehaftetes Format geht weitere Qualität verloren.
    Die Konvertierung übernimmt die Angabe im Feld „Interpret“. Die Vorschau warnt Sie,
    wenn die separate Interpretenliste (`ARTISTS`) in der neuen Datei fehlt. Das gilt für
    Listen von BeatNeat und anderen Tag-Editoren.
@@ -3264,12 +3604,12 @@ Ein Schreibvorgang gibt die *Bestätigungs-ID* seiner Vorschau an. Siehe [Automa
 '''
 
 [sections."glossary.operation-run"]
-source_sha256 = "cbf5897b126f1d08d2ed14e0611735a2fc0a7b9b235386580991fd5253cb820b"
+source_sha256 = "18d437b0330e552658760055e7fcecefe845492d77b2ad67e719593001aa6115"
 approved = false
 text = '''
 ### Ausführung einer Operation
 
-Eine längere Operation, die auf dem Automatisierungsserver als fortsetzbarer Auftrag läuft.
+Eine längere Operation, die auf dem Hintergrundserver als fortsetzbarer Auftrag läuft.
 Sie sehen den Fortschritt und können den Auftrag pausieren, fortsetzen und stoppen. Nimmt der
 Server keine neuen Aufträge mehr an, pausiert die Ausführung
 an einem sicheren Punkt.
@@ -3419,12 +3759,12 @@ zurücknehmen** (`U`) nimmt ihn heraus. Beim Überspringen fragt BeatNeat, ob Si
 '''
 
 [sections."glossary.tranche-job"]
-source_sha256 = "753bc373cc9900086e4399f0ccce4f2d79bec5d8f289c6e45ba24a749cc71fec"
+source_sha256 = "d8c7057bfbf0b603e4822b4d2b47870c34a1a142361595fe8b11b58297ab5371"
 approved = false
 text = '''
 ### Auftrag für eine Tranche
 
-Der Automatisierungsserver führt alle Schreibvorgänge aus einem geprüften Dokument mit Entscheidungen
+Der Hintergrundserver führt alle Schreibvorgänge aus einem geprüften Dokument mit Entscheidungen
 aus, prüft die Hashwerte und speichert den Stand in der Datenbank. Der Auftrag gehört
 zum Plan aus dem Probelauf der Vollautomatik. Siehe
 [Eine Tranche planen und ausführen](user-guide/full-auto.md#plan-a-tranche-then-run-it).
@@ -3462,13 +3802,13 @@ das Cover oder der Name. Nur bernsteinfarbene Bedienelemente starten einen Schre
 '''
 
 [sections."glossary.writer-lease"]
-source_sha256 = "5b8500a25ae3764b2c1155a95fbccee696bf11ee6266d47918d30e49630b0d9c"
+source_sha256 = "d362ff7821ab579aa772824381d1a3965bbdfc1afe7756867b562a1d0316b08c"
 approved = false
 text = '''
 ### Schreibrecht für die Datenbank
 
 Zu jedem Zeitpunkt darf nur ein BeatNeat-Prozess in die Datenbank schreiben, die Desktop-App
-oder der Automatisierungsserver. Der andere Prozess kann nur lesen, bis er den Schreibzugriff
+oder der Hintergrundserver. Der andere Prozess kann nur lesen, bis er den Schreibzugriff
 übernimmt. Siehe [Nur ein Prozess schreibt](user-guide/automation-server.md#one-writer-at-a-time).
 '''
 
@@ -3633,13 +3973,13 @@ und sind in diesem Beispiel deaktiviert.
 '''
 
 [sections."app.tour.tools-list"]
-source_sha256 = "83bdf15770f6c02ed0a70caee84bcc062482f60a2dbd7651a5c8e4a148adeacf"
+source_sha256 = "00eea35e23515242d2d13db01a5e8e0d09423572296162cadff291c409f0fa72"
 approved = false
 text = '''
 # Bibliotheksprüfung
 
-Sehen Sie sich die gespeicherten Prüfergebnisse an und wählen Sie „N prüfen ›“, um das Werkzeug
-erneut auszuführen. Stöbern Sie unten unter „Alle Werkzeuge (N)“ oder suchen Sie mit Ctrl+K.
+Sehen Sie, was die gespeicherten Prüfungen gefunden haben, und wählen Sie „Befunde prüfen“ mit der
+Anzahl, um alles durchzugehen. Alle Werkzeuge stehen in der Liste darunter. Mit Strg+K finden Sie eines.
 '''
 
 [sections."app.tour.tools-steps"]
@@ -3990,7 +4330,7 @@ Die [Planung](project-status.md#roadmap-and-backlog) zeigt, welche Arbeiten vorg
 '''
 
 [sections."app.first-run.summary"]
-source_sha256 = "b1c2e2f3c64777a8ea1dfedf58fccc31d98a9ec140738dc4f506453213b54017"
+source_sha256 = "8c93093d51c701a559e21a9d13f4a01c0b2ee0f97c673a3336e9d1eb1becf3ea"
 approved = false
 text = '''
 # Fast fertig
@@ -4025,9 +4365,9 @@ Schreibgeschützt: Die Wiederherstellung beim Start ist fehlgeschlagen. Schließ
 
 Dieses Fenster übergibt den Schreibzugriff an den Server. Versuchen Sie gleich noch einmal, Ihr AcoustID-Konto zu verbinden.
 
-Dieses Fenster ist schreibgeschützt, während der Automatisierungsserver schreibt. Wählen Sie „Schreibzugriff übernehmen…“, um Ihr AcoustID-Konto zu verbinden.
+Dieses Fenster ist schreibgeschützt, während der Hintergrundserver schreibt. Wählen Sie „Schreibzugriff übernehmen…“, um Ihr AcoustID-Konto zu verbinden.
 
-Der Automatisierungsserver schreibt. Sie können hier weiterlesen. Verbinden Sie Ihr AcoustID-Konto, sobald dieses Fenster wieder schreiben kann.
+Der Hintergrundserver schreibt. Sie können hier weiterlesen. Verbinden Sie Ihr AcoustID-Konto, sobald dieses Fenster wieder schreiben kann.
 
 Dieses Fenster ist schreibgeschützt, während das Hilfsprogramm für die Automatisierung schreibt. Schließen Sie das Hilfsprogramm in der App, die es gestartet hat, oder lesen Sie hier weiter. Verbinden Sie Ihr AcoustID-Konto, sobald dieses Fenster wieder schreiben kann.
 
@@ -4121,7 +4461,7 @@ Fügen Sie zuerst einen Musikordner hinzu.
 '''
 
 [sections."start.contents"]
-source_sha256 = "d8bb5212ec75f6e44e685c305f5886ec647c2e20eb8972fdee0c4cd2e5e80039"
+source_sha256 = "50abe5e98772fd583b202ba3575b588ffda919713b6b84ab9145892e234b2516"
 approved = false
 parts = 2
 continued_list = true
@@ -4377,7 +4717,7 @@ Ordner für einzelne CDs wie `CD1` bleiben bestehen. Bei einem Muster ohne die n
 '''
 
 [sections."review.long-names-and-taken-names"]
-source_sha256 = "f2e29c1db12878d5957d051007392a039b0f0aa0cce933ae67180bc32b8c5901"
+source_sha256 = "c130e832d64ac70ebf691ab6fcb4b35e48942378466fc73d3e3f08d3a982d52e"
 approved = false
 parts = 4
 continued_list = false

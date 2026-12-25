@@ -88,18 +88,18 @@ _LABELS: Final = {
 _PAUSABLE: Final = frozenset({"library.identify", "library.deep_research", "library.process"})
 # Why a paused track-menu job can no longer continue from here, by the run's status now.
 _NOT_PAUSED: Final = {
-    "completed": "it finished on the automation server meanwhile",
-    "cancelled": "it was cancelled on the automation server",
-    "failed": "it ended on the automation server",
-    "refused": "it ended on the automation server",
+    "completed": "it finished on the background server meanwhile",
+    "cancelled": "it was cancelled on the background server",
+    "failed": "it ended on the background server",
+    "refused": "it ended on the background server",
     "queued": "it was already continued elsewhere (Home's Running and next or another window)",
     "running": "it was already continued elsewhere (Home's Running and next or another window)",
 }
-_GONE: Final = "the automation server no longer has it"
-_UNREACHABLE: Final = "the automation server could not be reached"
+_GONE: Final = "the background server no longer has it"
+_UNREACHABLE: Final = "the background server could not be reached"
 _STILL_PAUSED: Final = "It stays paused here; Cancel again later"
 _NOT_WRITER: Final = (
-    "the automation server no longer holds the database writer (Home's Running and next still "
+    "the background server no longer holds the database writer (Home's Running and next still "
     "lists it)"
 )
 
@@ -231,6 +231,9 @@ class TrackServerRuns(QObject):
         # server confirms that its segment ended), and whether it did.
         self._starting_over: tuple[ShelvedRun | None, JobCheckpoint] | None = None
         self._start_over_ended = False
+        # 0.9.9: how the latest run ended, for the Research page: why it failed, or cancelled.
+        self.failure = ""
+        self.was_cancelled = False
         # 0.8.62 (round 3): the other paused jobs, newest first, and their Cancels.
         self.shelf: list[ShelvedRun] = []
         self._cancels = TaskRunner(self)
@@ -341,7 +344,7 @@ class TrackServerRuns(QObject):
             return entry.job.continue_()
         if choice == "start_over":
             if self._runner.busy:
-                self._window.status_label.setText("Wait for the current automation server task.")
+                self._window.status_label.setText("Wait for the current background server task.")
                 return False
             # 0.8.62 (round 4): the shelved job stays until the server confirms its segment
             # ended; only then does the fresh run start.
@@ -361,7 +364,7 @@ class TrackServerRuns(QObject):
         shelf) and continues its run."""
 
         if self._runner.busy:
-            self._window.status_label.setText("Wait for the current automation server task.")
+            self._window.status_label.setText("Wait for the current background server task.")
             return False
         self._shelve_front()
         front = replace(saved, job=JOB_KEY)
@@ -422,7 +425,7 @@ class TrackServerRuns(QObject):
         if operation not in _LABELS or not paths:
             raise ValueError("Choose a supported operation and at least one track.")
         if self._runner.busy:
-            self._window.status_label.setText("Wait for the current automation server task.")
+            self._window.status_label.setText("Wait for the current background server task.")
             return
         fresh = _TrackScope(operation, paths)
         saved = self.paused
@@ -480,6 +483,7 @@ class TrackServerRuns(QObject):
     ) -> bool:
         if self._runner.busy:
             return False
+        self.failure, self.was_cancelled = "", False
         token = ScanCancellationToken()
         self.job.cancellation = token
         self._controls_for(scope.operation)
@@ -618,18 +622,15 @@ class TrackServerRuns(QObject):
             self._keep(scope, pause_id, segment if type(segment) is int else None)
             # 0.8.62 (round 4): a Cancel the server answered with a pause did not cancel it.
             note = (
-                "was not cancelled: the automation server paused it instead. It stays paused; "
+                "was not cancelled: the background server paused it instead. It stays paused; "
                 "Cancel again to discard its progress."
                 if cancelled
                 else "paused. Continue when ready."
             )
         else:
             self.durable.finished()
-            note = (
-                "cancelled."
-                if result.get("desktop_cancelled", result.get("cancelled"))
-                else "finished."
-            )
+            self.was_cancelled = bool(result.get("desktop_cancelled", result.get("cancelled")))
+            note = "cancelled." if self.was_cancelled else "finished."
         self._window.inventory_model.reload()
         self._window.review_queue_controller.reload_review_queue(changed_paths=scope.paths)
         self._window.activity_controller.mark_stale()
@@ -637,6 +638,7 @@ class TrackServerRuns(QObject):
 
     @Slot(str, str)
     def _failed(self, _operation: str, message: str) -> None:
+        self.failure = message
         with self._live_lock:
             self._live = None
         continuing, self._continuing = self._continuing, None
@@ -739,7 +741,7 @@ class TrackServerRuns(QObject):
         self._apply_answer(
             entry,
             saved,
-            _CancelAnswer(False, False, "the automation server's answer could not be read"),
+            _CancelAnswer(False, False, "the background server's answer could not be read"),
         )
 
     def _apply_answer(
@@ -765,7 +767,7 @@ class TrackServerRuns(QObject):
             else:
                 self._drop(entry)
             if answer.ended:
-                said = f"{label} cancelled on the automation server. Its progress was discarded."
+                said = f"{label} cancelled on the background server. Its progress was discarded."
                 if answer.reason:
                     said = f"{label}: {answer.reason}. Its progress was discarded."
             else:
@@ -890,12 +892,12 @@ def _reread(server: DesktopServer, run_id: str, segment: int | None) -> _CancelA
 def _answer_from(document: Mapping[str, Any], segment: int | None) -> _CancelAnswer:
     status = str(document.get("status") or "")
     if status == "cancelled":
-        return _CancelAnswer(True, True, "it was already cancelled on the automation server")
+        return _CancelAnswer(True, True, "it was already cancelled on the background server")
     if status == "paused":
         now = document.get("segment")
         if segment is not None and type(now) is int and now != segment:
             return _CancelAnswer(False, False, "", document=document)
-        return _CancelAnswer(False, False, "the automation server did not cancel it")
+        return _CancelAnswer(False, False, "the background server did not cancel it")
     if status in {"queued", "running"}:
         return _CancelAnswer(False, True, f"{_NOT_PAUSED['running']}, so nothing was cancelled")
     return _CancelAnswer(False, True, f"{_NOT_PAUSED.get(status, _GONE)}, so nothing was cancelled")

@@ -626,13 +626,15 @@ class _RepairServer:
         self.calls.append((operation, arguments))
         if operation.endswith(".preview"):
             return self.preview
-        return {"undone_count": self.undone_count}
+        raise AssertionError(f"{operation} is a run")
 
     def run_operation(
         self, operation: str, arguments: dict[str, Any], *, progress: Any, **_kwargs: Any
     ) -> dict[str, Any]:
         self.runs.append((operation, arguments))
         progress(1, 1, "done")
+        if operation.endswith(".undo"):
+            return {"undone_count": self.undone_count}
         return {"repaired_count": 1, "failed_count": 0, "results": []}
 
 
@@ -724,7 +726,8 @@ def test_lossless_repair_uses_held_server_for_the_exact_confirmed_paths(
         assert "preview did not match" in status
     else:
         (spec,) = asked
-        assert spec.rows[0].tooltip == str(path)
+        # Both name the whole path; a copy's row says everything a screen reader needs.
+        assert spec.rows[0].tooltip.splitlines()[0] == str(path)
     if blocker is None:
         assert server.runs == [
             (operation + ".execute", {"paths": [str(path)], "confirmation_id": "c" * 32})
@@ -791,9 +794,9 @@ def test_activity_undo_sends_only_the_repair_receipt_to_the_held_writer(
         window.close()
 
     if blocker == "writer":
-        assert not server.calls and warnings and "database writer changed" in warnings[0]
+        assert not server.runs and warnings and "database writer changed" in warnings[0]
     else:
-        assert server.calls == [("audio.lossless_repairs.undo", {"repair_ids": [receipt]})]
+        assert server.runs == [("audio.lossless_repairs.undo", {"repair_ids": [receipt]})]
         if blocker == "undo":
             assert warnings and "Undo is incomplete" in warnings[0]
         else:

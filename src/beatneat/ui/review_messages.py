@@ -2,6 +2,12 @@
 
 from beatneat.messages import Message
 
+# 0.9.9: the texts of the tool pages have their own files, one for each group of tools.
+from beatneat.ui.messages_tools_audio import *  # noqa: F403
+from beatneat.ui.messages_tools_plex import *  # noqa: F403
+from beatneat.ui.messages_tools_shared import *  # noqa: F403
+from beatneat.ui.messages_tools_tags import *  # noqa: F403
+
 # setup
 SETUP_TITLE = Message(
     "setup.setup_title",
@@ -559,6 +565,18 @@ FILL_SONG_ARTISTS_SWITCH = Message(
     "when its library option Prefer non-standard artists tag is on.",
     "Separate artists switch. Prefer non-standard artists tag is a Jellyfin option.",
 )
+SONG_ARTISTS_ID3V24_FIELD = Message(
+    "settings.field.song_artists_id3v24",
+    "Change older MP3 tags for the list",
+    "Settings switch below Save each song artist separately. It moves a file's tag to ID3v2.4.",
+)
+SONG_ARTISTS_ID3V24_SWITCH = Message(
+    "settings.song_artists_id3v24_switch",
+    "An ID3v2.3 tag can't hold this list. This changes the tag to ID3v2.4, only when a list "
+    "is added. Some old car stereos and older Windows versions show such files without title "
+    "or artist.",
+    "Below the older MP3 tags setting. ID3v2.3 and ID3v2.4 are versions of MP3 tags.",
+)
 FILL_SORT_NAMES_FIELD = Message(
     "settings.field.fill_missing_sort_names",
     "Fill missing sort names",
@@ -763,6 +781,49 @@ SONG_ARTISTS_ID3V23 = Message(
     "apply.song_artists_id3v23",
     "This file's tag version can't hold a list that servers read. Nothing was added.",
     "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_ID3V23_KEPT = Message(
+    "apply.song_artists_id3v23_kept",
+    "This tag holds older data without an exact place in ID3v2.4. "
+    "Its version stays and nothing was added.",
+    "Review and Fill. ID3v2.4 is a version of MP3 tags. The tag was not changed to it.",
+)
+SONG_ARTISTS_ID3V23_BACKUP = Message(
+    "apply.song_artists_id3v23_backup",
+    "Changing the tag to ID3v2.4 needs full backups, and yours are off. Nothing was added.",
+    "Fill. ID3v2.4 is a version of MP3 tags. Backups is a choice in Settings.",
+)
+SONG_ARTISTS_ID3V24 = Message(
+    "apply.song_artists_id3v24",
+    "The tag becomes ID3v2.4.",
+    "Review and Fill. Follows the reason for a list of separate artists.",
+)
+FIELD_TAG_VERSION = Message(
+    "apply.field_tag_version",
+    "Tag version",
+    "Review and Fill. The version of the MP3 tag, such as ID3v2.3 or ID3v2.4.",
+)
+TAG_VERSION_ONE = Message(
+    "apply.tag_version_one",
+    "1 file changes to ID3v2.4 for the separate artists.",
+    "Review and Fill. ID3v2.4 is a version of MP3 tags.",
+)
+TAG_VERSION_MANY = Message(
+    "apply.tag_version_many",
+    "{n} files change to ID3v2.4 for the separate artists.",
+    "Review and Fill. ID3v2.4 is a version of MP3 tags.",
+    fields={"n": "number"},
+)
+TAG_VERSION_NOTE = Message(
+    "apply.tag_version_note",
+    "Some old car stereos and older Windows versions show such files without title or artist.",
+    "Review and Fill. Follows the number of files that change to ID3v2.4.",
+)
+FULL_AUTO_TAG_VERSION = Message(
+    "apply.full_auto_tag_version",
+    "When Full Auto adds this list to an MP3 with an ID3v2.3 tag, it changes the tag to "
+    "ID3v2.4 and keeps the original file for Undo.",
+    "Full Auto confirmation. ID3v2.3 and ID3v2.4 are versions of MP3 tags.",
 )
 SONG_ARTISTS_ID3V23_CLEARED = Message(
     "apply.song_artists_id3v23_cleared",
@@ -2856,13 +2917,13 @@ SETUP_HANDOVER = Message(
 )
 SETUP_SERVER_WRITING = Message(
     "setup.server_writing",
-    "This window is read-only while the automation server writes. Take over writing to "
+    "This window is read-only while the background server writes. Take over writing to "
     "connect your AcoustID account.",
-    "Account connection blocked by the automation server.",
+    "Account connection blocked by the background server.",
 )
 SETUP_SERVER_WAIT = Message(
     "setup.server_wait",
-    "The automation server is writing. You can keep reading here. Connect your AcoustID "
+    "The background server is writing. You can keep reading here. Connect your AcoustID "
     "account when this window can write again.",
     "Account connection blocked without a reachable local server.",
 )
@@ -4624,7 +4685,7 @@ HOME_INACTIVE = Message(
 )
 HOME_STOPPED = Message(
     "home.stopped",
-    "The automation server stopped",
+    "The background server stopped",
     "Home configuration status and actions.",
 )
 HOME_STOPPED_TIP = Message(
@@ -5631,7 +5692,7 @@ HOME_EMPTY_QUEUE = Message(
 )
 HOME_EMPTY_QUEUE_NOTE = Message(
     "home.empty_queue_note",
-    "Work the assistant or a schedule queues on the automation server lines up here.",
+    "Work the assistant or a schedule queues on the background server lines up here.",
     "Home running jobs and schedule.",
 )
 HOME_DONE_TODAY = Message(
@@ -5646,12 +5707,12 @@ HOME_NOTHING_RUNNING = Message(
 )
 HOME_READING_SERVER = Message(
     "home.reading_server",
-    "Reading the automation server…",
+    "Reading the background server…",
     "Home running jobs and schedule.",
 )
 HOME_CONNECTED = Message(
     "home.connected",
-    "Automation server connected",
+    "Background server connected",
     "Home running jobs and schedule.",
 )
 HOME_IDLE = Message(
@@ -5661,7 +5722,7 @@ HOME_IDLE = Message(
 )
 HOME_SERVER_INACTIVE = Message(
     "home.server_inactive",
-    "Automation server not running",
+    "Background server not running",
     "Home running jobs and schedule.",
 )
 HOME_READING_SCHEDULE = Message(
@@ -5676,17 +5737,17 @@ HOME_NONE_SCHEDULED = Message(
 )
 HOME_CHECKING_SERVER = Message(
     "home.checking_server",
-    "Not here · reading the automation server…",
+    "Not here · reading the background server…",
     "Home running jobs and schedule.",
 )
 HOME_EMPTY_SERVER = Message(
     "home.empty_server",
-    "Not here and not on the automation server",
+    "Not here and not on the background server",
     "Home running jobs and schedule.",
 )
 HOME_EMPTY_DOWN = Message(
     "home.empty_down",
-    "Not here · the automation server is not running",
+    "Not here · the background server is not running",
     "Home running jobs and schedule.",
 )
 HOME_NEXT_BEST = Message(
@@ -5839,12 +5900,12 @@ HOME_WAIT_SERVER = Message(
 )
 HOME_RUNNING_SERVER = Message(
     "home.running_server",
-    "Running on the automation server",
+    "Running on the background server",
     "Home running jobs and schedule.",
 )
 HOME_AUTOMATION_SERVER = Message(
     "home.automation_server",
-    "Automation server",
+    "Background server",
     "Home running jobs and schedule.",
 )
 HOME_COUNTING_SCOPE = Message(
@@ -6020,7 +6081,7 @@ HOME_NEXT_SCHEDULED = Message(
 )
 HOME_ON_SERVER = Message(
     "home.on_server",
-    "on the automation server",
+    "on the background server",
     "Home running jobs and schedule.",
 )
 HOME_ON_COMPUTER = Message(
@@ -6030,7 +6091,7 @@ HOME_ON_COMPUTER = Message(
 )
 HOME_WAITS_AUTOMATION = Message(
     "home.waits_automation",
-    "waits for the automation server",
+    "waits for the background server",
     "Home running jobs and schedule.",
 )
 
@@ -12972,68 +13033,68 @@ ACTIVITY_NOTICE_NO_SCAN = Message(
 ACTIVITY_COVERS_WRITER = Message(
     "activity.covers.writer",
     "The database writer changed. Open Activity again.",
-    "Saved-cover notices. Receipt text from the automation server is displayed as received.",
+    "Saved-cover notices. Receipt text from the background server is displayed as received.",
 )
 ACTIVITY_COVERS_NONE = Message(
     "activity.covers.none",
     "No confirmed cover is waiting to be written.",
-    "Saved-cover notices. Receipt text from the automation server is displayed as received.",
+    "Saved-cover notices. Receipt text from the background server is displayed as received.",
 )
 ACTIVITY_COVERS_CHANGED = Message(
     "activity.covers.changed",
     "The waiting covers changed. Open Activity again.",
-    "Saved-cover notices. Receipt text from the automation server is displayed as received.",
+    "Saved-cover notices. Receipt text from the background server is displayed as received.",
 )
 ACTIVITY_COVERS_UPDATE = Message(
     "activity.covers.update",
-    "Update the automation server to confirm the cover backups.",
-    "Saved-cover notices. Receipt text from the automation server is displayed as received.",
+    "Update the background server to confirm the cover backups.",
+    "Saved-cover notices. Receipt text from the background server is displayed as received.",
 )
 ACTIVITY_COVERS_CHECKING = Message(
     "activity.covers.checking",
-    "Checking the waiting covers with the automation server…",
-    "Saved-cover notices. Receipt text from the automation server is displayed as received.",
+    "Checking the waiting covers with the background server…",
+    "Saved-cover notices. Receipt text from the background server is displayed as received.",
 )
 ACTIVITY_COVERS_INTERRUPTED = Message(
     "activity.covers.interrupted",
     "The waiting covers or writer changed. Open Activity again.",
-    "Saved-cover notices. Receipt text from the automation server is displayed as received.",
+    "Saved-cover notices. Receipt text from the background server is displayed as received.",
 )
 ACTIVITY_COVERS_WRITING = Message(
     "activity.covers.writing",
     "Writing {n} confirmed cover · each gets its own Activity row",
-    "Saved-cover notices. Receipt text from the automation server is displayed as received.",
+    "Saved-cover notices. Receipt text from the background server is displayed as received.",
     plural="Writing {n} confirmed covers · each gets its own Activity row",
     fields={"n": "number"},
 )
 ACTIVITY_COVERS_PENDING = Message(
     "activity.covers.pending",
     "{n} still waiting",
-    "Saved-cover notices. Receipt text from the automation server is displayed as received.",
+    "Saved-cover notices. Receipt text from the background server is displayed as received.",
     plural="{n} still waiting",
     fields={"n": "number"},
 )
 ACTIVITY_COVERS_CANCELLED = Message(
     "activity.covers.cancelled",
     "Cover write cancelled.",
-    "Saved-cover notices. Receipt text from the automation server is displayed as received.",
+    "Saved-cover notices. Receipt text from the background server is displayed as received.",
 )
 ACTIVITY_COVERS_SENDING = Message(
     "activity.covers.sending",
-    "Writing {n} confirmed cover through the automation server…",
-    "Saved-cover notices. Receipt text from the automation server is displayed as received.",
-    plural="Writing {n} confirmed covers through the automation server…",
+    "Writing {n} confirmed cover through the background server…",
+    "Saved-cover notices. Receipt text from the background server is displayed as received.",
+    plural="Writing {n} confirmed covers through the background server…",
     fields={"n": "number"},
 )
 ACTIVITY_COVERS_UNKNOWN = Message(
     "activity.covers.unknown",
     "Could not confirm which covers were written. Check Activity.",
-    "Saved-cover notices. Receipt text from the automation server is displayed as received.",
+    "Saved-cover notices. Receipt text from the background server is displayed as received.",
 )
 ACTIVITY_COVERS_SENT = Message(
     "activity.covers.sent",
-    "The confirmed covers were sent to the automation server.",
-    "Saved-cover notices. Receipt text from the automation server is displayed as received.",
+    "The confirmed covers were sent to the background server.",
+    "Saved-cover notices. Receipt text from the background server is displayed as received.",
 )
 
 
@@ -13196,7 +13257,7 @@ ACTIVITY_PICTURES_REMAINING = Message(
 )
 ACTIVITY_PICTURES_GUIDANCE = Message(
     "activity.pictures.guidance",
-    "Refresh cached covers in Tools > Kodi library after restoring or removing a picture."
+    "Refresh cached covers in Tools > Media servers > Kodi after restoring or removing a picture."
     " Scan the folder in Kodi to show an embedded picture again.",
     "Matching album pictures only. Rejected pictures stay listed with the reasons supplied.",
 )
@@ -13417,7 +13478,7 @@ ACTIVITY_EXIT_UNDO = Message(
 )
 ACTIVITY_EXIT_HANDOVER = Message(
     "activity.exit.handover",
-    "Waiting for the hand-over to the automation server to finish before exit...",
+    "Waiting for the hand-over to the background server to finish before exit...",
     "Closing the desktop waits for these operations. Each remains under its existing controller.",
 )
 ACTIVITY_EXIT_APPROVAL = Message(
@@ -15095,18 +15156,6 @@ LIBRARY_FOLDER_ART = Message(
     "Folder artwork",
     "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
 )
-LIBRARY_FOLDER_ART_NAME = Message(
-    "library.folder_art_name",
-    "Audit and quarantine folder artwork",
-    "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
-)
-LIBRARY_FOLDER_ART_TIP = Message(
-    "library.folder_art_tip",
-    "Find Folder.jpg and Windows Media Player AlbumArt images that Plex shows as the poster "
-    "of every album in a mixed-album folder; preview their quarantine (Undo available) and "
-    "repair the Plex posters.",
-    "Library, track browsing, inspection and actions. Keep preview and confirmation distinct.",
-)
 LIBRARY_NAMES = Message(
     "library.names",
     "Artist name spellings…",
@@ -15580,7 +15629,7 @@ LIBRARY_SAFE_MODE = Message(
 )
 LIBRARY_SERVER_APPROVE = Message(
     "library.server_approve",
-    "Save this exact approval on the automation server.",
+    "Save this exact approval on the background server.",
     "Track context menu. Commands keep their original IDs, permissions and shortcuts.",
 )
 LIBRARY_SERVER_APPLY = Message(
@@ -15600,13 +15649,13 @@ LIBRARY_PAUSED_JOB = Message(
 )
 LIBRARY_CONTINUE_TIP = Message(
     "library.continue_tip",
-    "Paused on the automation server. Continue goes on from where it paused, or Start over "
+    "Paused on the background server. Continue goes on from where it paused, or Start over "
     "cancels it and starts again.",
     "Track context menu. Commands keep their original IDs, permissions and shortcuts.",
 )
 LIBRARY_CANCEL_SERVER_TIP = Message(
     "library.cancel_server_tip",
-    "Cancel the paused job on the automation server: its progress is discarded. It asks first.",
+    "Cancel the paused job on the background server: its progress is discarded. It asks first.",
     "Track context menu. Commands keep their original IDs, permissions and shortcuts.",
 )
 LIBRARY_MENU_PLAY_TIP = Message(
@@ -15712,7 +15761,7 @@ LIBRARY_AUDD = Message(
 )
 LIBRARY_SERVER_AUTO = Message(
     "library.server_auto",
-    "Preview and run Full Auto on the verified automation server.",
+    "Preview and run Full Auto on the verified background server.",
     "Track context menu. Commands keep their original IDs, permissions and shortcuts.",
 )
 LIBRARY_MENU_COVER_TIP = Message(
@@ -15722,12 +15771,12 @@ LIBRARY_MENU_COVER_TIP = Message(
 )
 LIBRARY_SERVER_REPAIR = Message(
     "library.server_repair",
-    "Preview and confirm repair with the automation server.",
+    "Preview and confirm repair with the background server.",
     "Track context menu. Commands keep their original IDs, permissions and shortcuts.",
 )
 LIBRARY_SERVER_RECOVER = Message(
     "library.server_recover",
-    "Preview and confirm recovery with the automation server.",
+    "Preview and confirm recovery with the background server.",
     "Track context menu. Commands keep their original IDs, permissions and shortcuts.",
 )
 LIBRARY_MENU_MISSING = Message(
@@ -15833,7 +15882,7 @@ LIBRARY_MINE_MORE = Message(
 )
 LIBRARY_MINE_SERVER = Message(
     "library.mine_server",
-    "Review and approve your exact values on the automation server.",
+    "Review and approve your exact values on the background server.",
     "Track context menu. Commands keep their original IDs, permissions and shortcuts.",
 )
 LIBRARY_MENU_SKIP = Message(
@@ -16048,7 +16097,7 @@ LIBRARY_MENU_SYNC_MAX = Message(
 )
 LIBRARY_MENU_MISSING_TIP = Message(
     "library.menu_missing_tip",
-    "List the albums MusicBrainz knows for {artist} that your Library lacks. Nothing is written.",
+    "List the albums MusicBrainz knows for {artist} that your library lacks. Nothing is written.",
     "Track menu hints. Keep paths, artist names and supplied values unchanged.",
     fields={"artist": "text"},
 )
@@ -23010,11 +23059,6 @@ QUEUE_LOAD_FAILED = Message(
     "Proposals could not be loaded · open Review again",
     "Review queue after a failed read. Name the workspace to reopen.",
 )
-RESEARCH_PENDING = Message(
-    "research.pending",
-    "Research pending",
-    "Placeholder in the proposed title column until Research returns a result.",
-)
 
 # Tools catalog and navigation
 TOOLS_CATALOG_PLEX_NAME = Message(
@@ -23073,46 +23117,6 @@ TOOLS_CATALOG_PLEX_SIDECARS_NAME = Message(
 TOOLS_CATALOG_PLEX_SIDECARS_DESCRIPTION = Message(
     "tools.catalog.plex_sidecars.description",
     "Preview an artist or album sidecar for one selected track",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
-)
-TOOLS_CATALOG_MEDIA_SERVERS_NAME = Message(
-    "tools.catalog.media_servers.name", "Other media servers", "Name shown in the Tools catalog."
-)
-TOOLS_CATALOG_MEDIA_SERVERS_DESCRIPTION = Message(
-    "tools.catalog.media_servers.description",
-    "Review verified changes before asking other servers to refresh",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
-)
-TOOLS_CATALOG_KODI_LIBRARY_NAME = Message(
-    "tools.catalog.kodi_library.name", "Kodi library", "Name shown in the Tools catalog."
-)
-TOOLS_CATALOG_KODI_LIBRARY_DESCRIPTION = Message(
-    "tools.catalog.kodi_library.description",
-    "Clean Kodi's library or refresh replaced covers. New pictures need a folder scan",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
-)
-TOOLS_CATALOG_KODI_ALBUM_COVERS_NAME = Message(
-    "tools.catalog.kodi_album_covers.name", "Kodi album covers", "Name shown in the Tools catalog."
-)
-TOOLS_CATALOG_KODI_ALBUM_COVERS_DESCRIPTION = Message(
-    "tools.catalog.kodi_album_covers.description",
-    "Save a shared album cover and ask Kodi to scan folders with new pictures",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
-)
-TOOLS_CATALOG_KODI_PLAYLISTS_NAME = Message(
-    "tools.catalog.kodi_playlists.name", "Kodi playlists", "Name shown in the Tools catalog."
-)
-TOOLS_CATALOG_KODI_PLAYLISTS_DESCRIPTION = Message(
-    "tools.catalog.kodi_playlists.description",
-    "Check and repair saved Kodi playlists after library files move",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
-)
-TOOLS_CATALOG_JRIVER_PLAYLISTS_NAME = Message(
-    "tools.catalog.jriver_playlists.name", "JRiver playlists", "Name shown in the Tools catalog."
-)
-TOOLS_CATALOG_JRIVER_PLAYLISTS_DESCRIPTION = Message(
-    "tools.catalog.jriver_playlists.description",
-    "Give removed copies' JRiver playlist places to the kept copies, after a preview",
     "Purpose of this tool or group. Keep read-only guarantees explicit.",
 )
 TOOLS_CATALOG_TAGS_NAME = Message(
@@ -23177,7 +23181,7 @@ TOOLS_CATALOG_MISSING_ALBUMS_NAME = Message(
 )
 TOOLS_CATALOG_MISSING_ALBUMS_DESCRIPTION = Message(
     "tools.catalog.missing_albums.description",
-    "Albums, EPs and singles MusicBrainz lists for an artist that your Library lacks; "
+    "Albums, EPs and singles MusicBrainz lists for an artist that your library lacks; "
     "read-only, with a CSV export",
     "Purpose of this tool or group. Keep read-only guarantees explicit.",
 )
@@ -23203,11 +23207,6 @@ TOOLS_CATALOG_MUSICBRAINZ_RECHECK_DESCRIPTION = Message(
 )
 TOOLS_CATALOG_FOLDER_ART_NAME = Message(
     "tools.catalog.folder_art.name", "Folder artwork", "Name shown in the Tools catalog."
-)
-TOOLS_CATALOG_FOLDER_ART_DESCRIPTION = Message(
-    "tools.catalog.folder_art.description",
-    "Compare folder covers, quarantine shared images and repair Plex posters",
-    "Purpose of this tool or group. Keep read-only guarantees explicit.",
 )
 TOOLS_CATALOG_COVER_ONLY_NAME = Message(
     "tools.catalog.cover_only.name", "Write a cover", "Name shown in the Tools catalog."
@@ -23371,100 +23370,21 @@ TOOLS_HUB_OPEN_TOOL = Message(
     "Tools catalog, search and navigation.",
     fields={"name": "text"},
 )
-TOOLS_HUB_STEPS = Message(
-    "tools.hub.steps", "Open the tool's five steps.", "Tools catalog, search and navigation."
-)
-TOOLS_HUB_STEPS_READ = Message(
-    "tools.hub.steps_read",
-    "Open the tool's three read-only steps.",
-    "Tools catalog, search and navigation.",
-)
-TOOLS_HUB_OPEN_CONNECTIONS = Message(
-    "tools.hub.open_connections",
-    "Open connection settings for other media servers.",
-    "Tools catalog, search and navigation.",
-)
-TOOLS_HUB_OPEN_WINDOW = Message(
-    "tools.hub.open_window", "Open this tool's window.", "Tools catalog, search and navigation."
-)
 TOOLS_HUB_WORKSPACE = Message(
     "tools.hub.workspace", "Tools workspace", "Tools catalog, search and navigation."
 )
 TOOLS_HUB_FIND = Message("tools.hub.find", "Find a tool", "Tools catalog, search and navigation.")
-TOOLS_HUB_PLACEHOLDER = Message(
-    "tools.hub.placeholder", "Find a tool…  Ctrl+K", "Tools catalog, search and navigation."
-)
 TOOLS_HUB_LIST = Message(
     "tools.hub.list", "Tools, in groups", "Tools catalog, search and navigation."
 )
 TOOLS_HUB_SET_UP = Message(
     "tools.hub.set_up", "Set up Plex", "Tools catalog, search and navigation."
 )
-TOOLS_HUB_DUPLICATES = Message(
-    "tools.hub.duplicates", "Open Duplicates", "Tools catalog, search and navigation."
-)
-TOOLS_HUB_DUPLICATES_TIP = Message(
-    "tools.hub.duplicates_tip",
-    "Open the Duplicates workspace.",
-    "Tools catalog, search and navigation.",
-)
-TOOLS_HUB_ALL = Message(
-    "tools.hub.all",
-    "All tools ({count})",
-    "Tools catalog, search and navigation.",
-    fields={"count": "number"},
-)
-TOOLS_HUB_HIDE = Message(
-    "tools.hub.hide", "Hide tool list", "Tools catalog, search and navigation."
-)
-TOOLS_HUB_SHOW = Message(
-    "tools.hub.show", "Show tool list", "Tools catalog, search and navigation."
-)
-TOOLS_HUB_NO_MATCH = Message(
-    "tools.hub.no_match", "No tools match your search.", "Tools catalog, search and navigation."
-)
-TOOLS_HUB_GROUPS = Message(
-    "tools.hub.groups",
-    "Review {n} group",
-    "Tools catalog, search and navigation.",
-    plural="Review {n} groups",
-    fields={"n": "number"},
-)
-TOOLS_HUB_REMOVALS = Message(
-    "tools.hub.removals",
-    "Review {n} past removal",
-    "Tools catalog, search and navigation.",
-    plural="Review {n} past removals",
-    fields={"n": "number"},
-)
-TOOLS_HUB_IN_DUPLICATES = Message(
-    "tools.hub.in_duplicates",
-    "{action} in Duplicates",
-    "Tools catalog, search and navigation.",
-    fields={"action": "text"},
-)
-TOOLS_HUB_PLEX_NOTE = Message(
-    "tools.hub.plex_note",
-    "Plex sync, artist items and duplicate albums appear here once Plex is set up.",
-    "Tools catalog, search and navigation.",
-)
-TOOLS_HUB_DUPLICATES_NOTE = Message(
-    "tools.hub.duplicates_note",
-    "Compare copies and preview removal batches in Duplicates. Find Broken albums and Repair "
-    "playlists under Duplicates > More.",
-    "Tools catalog, search and navigation.",
-)
 TOOLS_HUB_GROUP = Message(
     "tools.hub.group",
     "{group} tools",
     "Tools catalog, search and navigation.",
     fields={"group": "text"},
-)
-TOOLS_HUB_SYNC = Message(
-    "tools.hub.sync",
-    "{note} · last sync: {status}",
-    "Tools catalog, search and navigation.",
-    fields={"note": "text", "status": "text"},
 )
 TOOLS_HUB_MOOD_AVAILABLE = Message(
     "tools.hub.mood_available",
@@ -23507,12 +23427,6 @@ TOOLS_CHECK_SMALL = Message(
     "Small covers",
     "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
 )
-TOOLS_CHECK_STALE = Message(
-    "tools.check.stale",
-    "Stale · {when}",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-    fields={"when": "text"},
-)
 TOOLS_CHECK_NOW = Message(
     "tools.check.now",
     "Check now",
@@ -23524,58 +23438,20 @@ TOOLS_CHECK_REVIEW = Message(
     "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
     fields={"count": "number"},
 )
-TOOLS_CHECK_INSPECT = Message(
-    "tools.check.inspect",
-    "Check {name} now",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-    fields={"name": "text"},
-)
-TOOLS_CHECK_ITEMS = Message(
-    "tools.check.items",
-    "Review {count} findings in {name}",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-    fields={"count": "number", "name": "text"},
-)
-TOOLS_CHECK_SPOKEN = Message(
-    "tools.check.spoken",
-    "{name}, {count} findings, {when}",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-    fields={"name": "text", "count": "number", "when": "text"},
-)
 TOOLS_CHECK_CHECKED = Message(
     "tools.check.checked",
     "Checked {when}",
     "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
     fields={"when": "text"},
 )
-TOOLS_CHECK_CONFIDENCE = Message(
-    "tools.check.confidence",
-    "Confidence model",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
-TOOLS_CHECK_REFIT = Message(
-    "tools.check.refit",
-    "Preview refit \u203a",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
 TOOLS_CHECK_REFIT_NAME = Message(
     "tools.check.refit_name",
     "Preview the confidence model refit",
     "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
 )
-TOOLS_CHECK_SUGGEST = Message(
-    "tools.check.suggest",
-    "Refit suggested",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
 TOOLS_CHECK_REASON = Message(
     "tools.check.reason",
     "The accuracy report suggests a refit.",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
-TOOLS_CHECK_REFIT_SPOKEN = Message(
-    "tools.check.refit_spoken",
-    "Confidence model, a refit is suggested",
     "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
 )
 TOOLS_CHECK_REFIT_TIP = Message(
@@ -23613,11 +23489,6 @@ TOOLS_CHECK_AGAIN_TIP = Message(
     "Check saved library facts without reading or changing music.",
     "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
 )
-TOOLS_CHECK_DEEP = Message(
-    "tools.check.deep",
-    "Deep check due",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
 TOOLS_CHECK_DEEP_START = Message(
     "tools.check.deep_start",
     "Run the scheduled deep check-up now",
@@ -23644,21 +23515,6 @@ TOOLS_CHECK_CONTROL = Message(
     "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
     fields={"action": "text"},
 )
-TOOLS_CHECK_ATTENTION = Message(
-    "tools.check.attention",
-    "Needs attention",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
-TOOLS_CHECK_EXPLAIN = Message(
-    "tools.check.explain",
-    "Largest first · Review opens the tool on its Review step",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
-TOOLS_CHECK_TRACKS = Message(
-    "tools.check.tracks",
-    "Show tracks",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
 TOOLS_CHECK_TRACKS_NAME = Message(
     "tools.check.tracks_name",
     "Show tracks without a cover in Library",
@@ -23674,34 +23530,10 @@ TOOLS_CHECK_BLOCKED = Message(
     "Continue or cancel the paused Library check-up first.",
     "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
 )
-TOOLS_CHECK_FAILED = Message(
-    "tools.check.failed",
-    "Could not load saved tool results. Open Tools again to retry.",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
 TOOLS_CHECK_WAITING = Message(
     "tools.check.waiting",
     "reading saved tool results",
     "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
-TOOLS_CHECK_COUNTING = Message(
-    "tools.check.counting",
-    "Counting checks…",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
-TOOLS_CHECK_MISSING = Message(
-    "tools.check.missing",
-    "Missing covers · {n} track without an embedded cover.",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-    plural="Missing covers · {n} tracks without an embedded cover.",
-    fields={"n": "number"},
-)
-TOOLS_CHECK_UNKNOWN = Message(
-    "tools.check.unknown",
-    "Cover status unknown for {n} track.",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-    plural="Cover status unknown for {n} tracks.",
-    fields={"n": "number"},
 )
 TOOLS_CHECK_CLEAR = Message(
     "tools.check.clear",
@@ -23709,62 +23541,9 @@ TOOLS_CHECK_CLEAR = Message(
     "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
     fields={"count": "number"},
 )
-TOOLS_CHECK_SEPARATE = Message(
-    "tools.check.separate",
-    "They measure audio or are turned off: start them on their own.",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
-TOOLS_CHECK_EXCLUDED = Message(
-    "tools.check.excluded",
-    "Not in the check-up",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
 TOOLS_CHECK_EMPTY = Message(
     "tools.check.empty",
     "Add a Library folder and scan it to check the tracks.",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
-TOOLS_CHECK_IDLE = Message(
-    "tools.check.idle",
-    "The first check-up runs in the background when Tools is idle.",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
-TOOLS_CHECK_COUNT = Message(
-    "tools.check.count",
-    "Check again to count the saved library facts.",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
-TOOLS_CHECK_OFF = Message(
-    "tools.check.off",
-    "turned off",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
-TOOLS_CHECK_MEASURE = Message(
-    "tools.check.measure",
-    "measures audio",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
-TOOLS_CHECK_NEVER = Message(
-    "tools.check.never",
-    "never run",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
-TOOLS_CHECK_OVERVIEW = Message(
-    "tools.check.overview",
-    "The read-only audits of {count} tools on {total} tracks · last run {when}, took "
-    "{elapsed} · nothing was written",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-    fields={"count": "number", "total": "number", "when": "text", "elapsed": "text"},
-)
-TOOLS_CHECK_CHANGED = Message(
-    "tools.check.changed",
-    "Files changed since: {count}",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-    fields={"count": "number"},
-)
-TOOLS_CHECK_NOT_KNOWN = Message(
-    "tools.check.not_known",
-    "Files changed since: unknown",
     "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
 )
 TOOLS_CHECK_SAVED = Message(
@@ -23773,23 +23552,6 @@ TOOLS_CHECK_SAVED = Message(
     "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
     plural="Saved results from {n} tools · latest check {when}",
     fields={"n": "number", "when": "text"},
-)
-TOOLS_CHECK_NONE = Message(
-    "tools.check.none",
-    "No saved audits yet.",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-)
-TOOLS_CHECK_MORE = Message(
-    "tools.check.more",
-    "Also found · {count}",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-    fields={"count": "number"},
-)
-TOOLS_CHECK_ACTION = Message(
-    "tools.check.action",
-    "{action} in {name}",
-    "Read-only Library check-up in Tools. Keep scope, elapsed time and safety guarantees.",
-    fields={"action": "text", "name": "text"},
 )
 TOOLS_CHECK_JUST = Message(
     "tools.check.just",
@@ -23960,11 +23722,6 @@ TOOLS_BADGE_LAST_MERGE = Message(
 TOOLS_BADGE_LAST_CHANGE = Message(
     "tools.badge.last_change",
     "Last change",
-    "State of a tool in the catalog. Historical summaries stay as recorded.",
-)
-TOOLS_BADGE_IN_SYNC = Message(
-    "tools.badge.in_sync",
-    "In sync",
     "State of a tool in the catalog. Historical summaries stay as recorded.",
 )
 TOOLS_BADGE_SYNC_FAILED = Message(
@@ -25159,13 +24916,6 @@ TOOL_ADAPTER_NUMBER_FILES = Message(
     plural="{n} files",
     fields={"n": "number"},
 )
-TOOL_ADAPTER_NUMBER_ARTISTS = Message(
-    "tools.adapter.number_artists",
-    "{n} artist",
-    "Tools, write or undo confirmation. Preserve the exact scope, backups and refusal conditions.",
-    plural="{n} artists",
-    fields={"n": "number"},
-)
 TOOL_ADAPTER_PREVIEW_READY = Message(
     "tools.adapter.preview_ready",
     "Preview ready: {files_text} would change. Apply… asks once before anything is written.",
@@ -25196,11 +24946,6 @@ TOOL_ADAPTER_UNDO_NOUN_IDS = Message(
 TOOL_ADAPTER_UNDO_NOUN_CREDITS = Message(
     "tools.adapter.undo_noun_credits",
     "credits repair",
-    "Tools, write or undo confirmation. Preserve the exact scope, backups and refusal conditions.",
-)
-TOOL_ADAPTER_UNDO_NOUN_COMMENT = Message(
-    "tools.adapter.undo_noun_comment",
-    "comment-frame repair",
     "Tools, write or undo confirmation. Preserve the exact scope, backups and refusal conditions.",
 )
 TOOL_ADAPTER_UNDO_SUMMARY = Message(
@@ -25356,12 +25101,6 @@ TOOL_ADAPTER_SCAN_RENAME = Message(
     "Scan the renamed files again as their real format and update Plex.",
     "Tools, write or undo confirmation. Preserve the exact scope, backups and refusal conditions.",
 )
-TOOL_ADAPTER_NOTHING_UNIFY = Message(
-    "tools.adapter.nothing_unify",
-    "Nothing to unify · {excluded} left out, {skipped} already use the spelling.",
-    "Tools preview, write scope or refusal. Keep backup and server consequences explicit.",
-    fields={"excluded": "number", "skipped": "number"},
-)
 TOOL_ADAPTER_NOTHING_REPAIR = Message(
     "tools.adapter.nothing_repair",
     "Nothing to repair · {excluded} left out, {skipped} already consistent.",
@@ -25400,36 +25139,10 @@ TOOL_ADAPTER_FILE_LIMIT = Message(
     "Tools preview, write scope or refusal. Keep backup and server consequences explicit.",
     fields={"first": "number", "limit": "number", "selected": "number"},
 )
-TOOL_ADAPTER_ARTIST_REMAINING = Message(
-    "tools.adapter.artist_remaining",
-    "{n} more file follow in a next unification.",
-    "Tools preview, write scope or refusal. Keep backup and server consequences explicit.",
-    plural="{n} more files follow in a next unification.",
-    fields={"n": "number"},
-)
-TOOL_ADAPTER_ARTIST_SUMMARY = Message(
-    "tools.adapter.artist_summary",
-    "The artist and album artist tags change in {files_text}",
-    "Tools preview, write scope or refusal. Keep backup and server consequences explicit.",
-    fields={"files_text": "text"},
-)
-TOOL_ADAPTER_ARTIST_RENAMES = Message(
-    "tools.adapter.artist_renames",
-    " and {files_text} renamed by your template",
-    "Tools preview, write scope or refusal. Keep backup and server consequences explicit.",
-    fields={"files_text": "text"},
-)
 TOOL_ADAPTER_BACKUP_UNDO = Message(
     "tools.adapter.backup_undo",
     "BeatNeat backs up each file and verifies the copy first. Undo needs the saved backup.",
     "Tools preview, write scope or refusal. Keep backup and server consequences explicit.",
-)
-TOOL_ADAPTER_ARTIST_MERGE = Message(
-    "tools.adapter.artist_merge",
-    "Then Plex is synchronized and duplicate artists of {artists_text} merge into one (a "
-    "Plex merge has no automatic Undo).",
-    "Tools preview, write scope or refusal. Keep backup and server consequences explicit.",
-    fields={"artists_text": "text"},
 )
 TOOL_ADAPTER_NO_SYNC = Message(
     "tools.adapter.no_sync",
@@ -25462,32 +25175,6 @@ TOOL_ADAPTER_REPAIR_SUMMARY = Message(
     "The planned values are written to {files_text}.",
     "Tools preview, write scope or refusal. Keep backup and server consequences explicit.",
     fields={"files_text": "text"},
-)
-TOOL_ADAPTER_IDS_SUMMARY = Message(
-    "tools.adapter.ids_summary",
-    "Only the MusicBrainz identifiers change in {files_text}.",
-    "Tools preview, write scope or refusal. Keep backup and server consequences explicit.",
-    fields={"files_text": "text"},
-)
-TOOL_ADAPTER_CREDITS_SUMMARY = Message(
-    "tools.adapter.credits_summary",
-    "Only the credits change in {files_text}, written back exactly.",
-    "Tools preview, write scope or refusal. Keep backup and server consequences explicit.",
-    fields={"files_text": "text"},
-)
-TOOL_ADAPTER_COMMENT_SUMMARY = Message(
-    "tools.adapter.comment_summary",
-    "Only the copied comment frame is removed from {files_text}.",
-    "Tools preview, write scope or refusal. Keep backup and server consequences explicit.",
-    fields={"files_text": "text"},
-)
-TOOL_ADAPTER_TRAILER_RESTORE = Message(
-    "tools.adapter.trailer_restore",
-    "{n} file first gets its emptied ID3v1 comment written back; the comment stays in the trailer.",
-    "Tools preview, write scope or refusal. Keep backup and server consequences explicit.",
-    plural="{n} files first get their emptied ID3v1 comment written back; the comment stays in "
-    "the trailer.",
-    fields={"n": "number"},
 )
 TOOL_ADAPTER_RENAME_SUMMARY = Message(
     "tools.adapter.rename_summary",
@@ -25525,6 +25212,13 @@ TOOL_ADAPTER_PLAYLIST_LINES = Message(
     "Tools preview, write scope or refusal. Keep backup and server consequences explicit.",
     plural="{n} local playlist lines follow the new names, and Undo puts them back.",
     fields={"n": "number"},
+)
+TOOL_ADAPTER_UNDO_LEFT = Message(
+    "tools.adapter.undo_left",
+    "{n} file stays as it is now. {reason} Undo again to go on with it.",
+    "Tools preview, write scope or refusal. Keep backup and server consequences explicit.",
+    plural="{n} files stay as they are now. {reason} Undo again to go on with them.",
+    fields={"n": "number", "reason": "text"},
 )
 TOOL_RUN_OPEN_FIRST = Message(
     "tools.run.open_first",
@@ -25878,29 +25572,6 @@ TOOL_RUN_FAIL_STEP = Message(
     "Tools, audit summary or failure banner. Do not promise that a failed write made no changes.",
     fields={"detail": "text"},
 )
-TOOL_ADAPTER_ARTISTS_FOUND = Message(
-    "tools.adapter.artists_found",
-    "{n} artist spelled more than one way",
-    "Tools audit results. Display only, keep the original summary in history.",
-    plural="{n} artists spelled more than one way",
-    fields={"n": "number"},
-)
-TOOL_ADAPTER_ALL_SPELLED = Message(
-    "tools.adapter.all_spelled",
-    "Every artist has one spelling",
-    "Tools audit results. Display only, keep the original summary in history.",
-)
-TOOL_ADAPTER_ARTIST_COUNT = Message(
-    "tools.adapter.artist_count",
-    "{files_text} to change",
-    "Tools audit results. Display only, keep the original summary in history.",
-    fields={"files_text": "text"},
-)
-TOOL_ADAPTER_CANNOT_READ = Message(
-    "tools.adapter.cannot_read",
-    "Plex could not be read",
-    "Tools audit results. Display only, keep the original summary in history.",
-)
 TOOL_ADAPTER_REPAIRABLE = Message(
     "tools.adapter.repairable",
     "{files_text} to look at, {repairable} repairable",
@@ -25919,87 +25590,11 @@ TOOL_ADAPTER_SCANNED = Message(
     plural="{done} of {n} written files read",
     fields={"done": "number", "n": "number"},
 )
-TOOL_ADAPTER_RENAMABLE = Message(
-    "tools.adapter.renamable",
-    "{files_text} named as another format, {count} to rename",
-    "Tools audit results. Display only, keep the original summary in history.",
-    fields={"count": "number", "files_text": "text"},
-)
-TOOL_ADAPTER_NO_RENAME = Message(
-    "tools.adapter.no_rename",
-    "No file is named as another format",
-    "Tools audit results. Display only, keep the original summary in history.",
-)
-TOOL_ADAPTER_READ_COUNT = Message(
-    "tools.adapter.read_count",
-    "{done} of {files_text} read",
-    "Tools audit results. Display only, keep the original summary in history.",
-    fields={"done": "number", "files_text": "text"},
-)
-TOOL_ADAPTER_MKA_KEPT = Message(
-    "tools.adapter.mka_kept",
-    "{n} .webm or .mkv file with video or subtitles kept",
-    "Tools audit results. Display only, keep the original summary in history.",
-    plural="{n} .webm or .mkv files with video or subtitles kept",
-    fields={"n": "number"},
-)
-TOOL_ADAPTER_MKA_UNREAD = Message(
-    "tools.adapter.mka_unread",
-    "{n} .webm or .mkv file whose tracks cannot be read kept",
-    "Tools audit results. Display only, keep the original summary in history.",
-    plural="{n} .webm or .mkv files whose tracks cannot be read kept",
-    fields={"n": "number"},
-)
 
 # Playlist recipe editor, sorting and confirmation
-RECIPE_EDITOR_PREVIEW_JOB = Message(
-    "recipe.editor.preview_job",
-    "Preparing the playlist preview on the automation server…",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_EXECUTE_JOB = Message(
-    "recipe.editor.execute_job",
-    "Applying the confirmed playlist on the automation server…",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_UNDO_JOB = Message(
-    "recipe.editor.undo_job",
-    "Restoring the playlist on the automation server…",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_DELETE_PREVIEW_JOB = Message(
-    "recipe.editor.delete_preview_job",
-    "Preparing the recipe deletion on the automation server…",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_DELETE_JOB = Message(
-    "recipe.editor.delete_job",
-    "Deleting the recipe on the automation server…",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_BEFORE_HINT = Message(
-    "recipe.editor.before_hint",
-    "Preview to see the current playlist.",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_EMPTY = Message(
-    "recipe.editor.empty",
-    "The current playlist is empty.",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_AFTER_HINT = Message(
-    "recipe.editor.after_hint",
-    "Preview to see the proposed playlist.",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
 RECIPE_EDITOR_NONE = Message(
     "recipe.editor.none",
     "No tracks match this recipe.",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_ORDER_HINT = Message(
-    "recipe.editor.order_hint",
-    "Preview to see the playlist order.",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
 RECIPE_EDITOR_POSITION = Message(
@@ -26042,11 +25637,6 @@ RECIPE_EDITOR_UNAVAILABLE = Message(
     "Plex targets are unavailable. You can choose a playlist file.",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
-RECIPE_EDITOR_CONNECT = Message(
-    "recipe.editor.connect",
-    "Connect Plex first to use this page.",
-    "Setup prompt above the playlist editor when Plex is off.",
-)
 RECIPE_EDITOR_TITLE = Message(
     "recipe.editor.title",
     "Plex playlists",
@@ -26087,11 +25677,6 @@ RECIPE_EDITOR_DESTINATION = Message(
     "Playlist destination",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
-RECIPE_EDITOR_TARGET = Message(
-    "recipe.editor.target",
-    "Destination",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
 RECIPE_EDITOR_PATH = Message(
     "recipe.editor.path",
     "Playlist file path",
@@ -26107,39 +25692,14 @@ RECIPE_EDITOR_BROWSE = Message(
     "Browse…",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
-RECIPE_EDITOR_FILE_TARGET = Message(
-    "recipe.editor.file_target",
-    "Playlist file",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
 RECIPE_EDITOR_SOURCE = Message(
     "recipe.editor.source",
     "Track source",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
-RECIPE_EDITOR_RULES_SOURCE = Message(
-    "recipe.editor.rules_source",
-    "Match rules",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_APPROVED = Message(
-    "recipe.editor.approved",
-    "Approved Library selection",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
 RECIPE_EDITOR_TRACKS = Message(
     "recipe.editor.tracks",
     "Tracks",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_FILTER = Message(
-    "recipe.editor.filter",
-    "Imported playlist filter",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_RULES = Message(
-    "recipe.editor.rules",
-    "Rules",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
 RECIPE_EDITOR_ORDER = Message(
@@ -26262,89 +25822,9 @@ RECIPE_EDITOR_TRANSITIONS = Message(
     "Playlist transitions",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
-RECIPE_EDITOR_CURRENT = Message(
-    "recipe.editor.current",
-    "Current order",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_PROPOSED = Message(
-    "recipe.editor.proposed",
-    "Proposed order",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
 RECIPE_EDITOR_PLAYLIST_HISTORY = Message(
     "recipe.editor.playlist_history",
     "Playlist change history",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_NO_UNDO = Message(
-    "recipe.editor.no_undo",
-    "No changes to undo",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_HISTORY = Message(
-    "recipe.editor.history",
-    "Change history",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_UNDO_PROMPT = Message(
-    "recipe.editor.undo_prompt",
-    "Undo change…",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_STATUS = Message(
-    "recipe.editor.status",
-    "Playlist status",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_PROGRESS = Message(
-    "recipe.editor.progress",
-    "Playlist progress",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_PAUSE = Message(
-    "recipe.editor.pause",
-    "Pause",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_CONTINUE = Message(
-    "recipe.editor.continue",
-    "Continue",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_CANCEL = Message(
-    "recipe.editor.cancel",
-    "Cancel…",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_CANCEL_READ = Message(
-    "recipe.editor.cancel_read",
-    "Cancel: Reading BPM, key and mood tags",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_CANCEL_REQUEST = Message(
-    "recipe.editor.cancel_request",
-    "Cancel playlist request",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_SAVE = Message(
-    "recipe.editor.save",
-    "Save recipe",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_PREVIEW = Message(
-    "recipe.editor.preview",
-    "Preview",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_APPLY_PROMPT = Message(
-    "recipe.editor.apply_prompt",
-    "Apply playlist…",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_CLOSE = Message(
-    "recipe.editor.close",
-    "Close",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
 RECIPE_EDITOR_ANY = Message(
@@ -26369,7 +25849,7 @@ RECIPE_EDITOR_WRITER_CHANGED = Message(
 )
 RECIPE_EDITOR_REQUEST_CANCEL = Message(
     "recipe.editor.request_cancel",
-    "Asking the automation server to cancel before the write.",
+    "Asking the background server to cancel before the write.",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
 RECIPE_EDITOR_CHOOSE_PATH = Message(
@@ -26397,25 +25877,9 @@ RECIPE_EDITOR_KEEP = Message(
     "Keep the Plex playlist and its change history.",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
-RECIPE_EDITOR_RECREATE = Message(
-    "recipe.editor.recreate",
-    "You can create the recipe again.",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
 RECIPE_EDITOR_CHANGES_RULES = Message(
     "recipe.editor.changes_rules",
     "Changes saved recipes",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_UNSAVED_PREVIEW = Message(
-    "recipe.editor.unsaved_preview",
-    "This preview shows your unsaved rules. Save the recipe, then preview it again to apply it.",
-    "Playlist recipe editor text in Tools, after Preview of rules not saved yet. Keep music and "
-    "server names intact.",
-)
-RECIPE_EDITOR_PREVIEW_ORDER = Message(
-    "recipe.editor.preview_order",
-    "Preview the playlist order before applying it.",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
 RECIPE_EDITOR_VERIFY_FILE = Message(
@@ -26443,26 +25907,6 @@ RECIPE_EDITOR_FILE = Message(
     "File",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
-RECIPE_EDITOR_APPLY_FILE = Message(
-    "recipe.editor.apply_file",
-    "Apply playlist file",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_APPLY_PLEX = Message(
-    "recipe.editor.apply_plex",
-    "Apply Plex playlist",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_RESTORE_HISTORY = Message(
-    "recipe.editor.restore_history",
-    "The change history can restore the previous playlist.",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_APPLY = Message(
-    "recipe.editor.apply",
-    "Apply playlist",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
 RECIPE_EDITOR_CHANGES_FILE = Message(
     "recipe.editor.changes_file",
     "Changes a playlist file",
@@ -26476,21 +25920,6 @@ RECIPE_EDITOR_CHANGES_PLEX = Message(
 RECIPE_EDITOR_CHANGED = Message(
     "recipe.editor.changed",
     "The recipe changed. Preview it again.",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_WRITING = Message(
-    "recipe.editor.writing",
-    "Writing the confirmed playlist file.",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_APPLYING = Message(
-    "recipe.editor.applying",
-    "Applying the confirmed order in Plex.",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_CHOOSE_UNDO = Message(
-    "recipe.editor.choose_undo",
-    "Choose a playlist change to undo.",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
 RECIPE_EDITOR_UNDO_FILE = Message(
@@ -26528,11 +25957,6 @@ RECIPE_EDITOR_READING = Message(
     "Reading BPM, key and mood tags",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
-RECIPE_EDITOR_NO_RUN = Message(
-    "recipe.editor.no_run",
-    "There is no playlist tag read to control.",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
 RECIPE_EDITOR_CANCELLED = Message(
     "recipe.editor.cancelled",
     "The playlist request was cancelled.",
@@ -26541,16 +25965,6 @@ RECIPE_EDITOR_CANCELLED = Message(
 RECIPE_EDITOR_DELETED = Message(
     "recipe.editor.deleted",
     "Recipe deleted. The Plex playlist and its history are still available.",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_SAVED_NOW = Message(
-    "recipe.editor.saved_now",
-    "Recipe saved. Preview its current playlist.",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_VERIFIED = Message(
-    "recipe.editor.verified",
-    "Plex verified the playlist order.",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
 RECIPE_EDITOR_RESTORED = Message(
@@ -26573,34 +25987,14 @@ RECIPE_EDITOR_CHECK_NAME = Message(
     "Plex did not return the new playlist identity. Check its name in Plex.",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
-RECIPE_EDITOR_CONFIRMED = Message(
-    "recipe.editor.confirmed",
-    "Confirmed playlist change",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_NEW_TARGET = Message(
-    "recipe.editor.new_target",
-    "New playlist",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
 RECIPE_EDITOR_APPLIED = Message(
     "recipe.editor.applied",
     "Applied",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
-RECIPE_EDITOR_RECOVER = Message(
-    "recipe.editor.recover",
-    "Needs recovery",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
 RECIPE_EDITOR_UNCHANGED = Message(
     "recipe.editor.unchanged",
     "The playlist already matches this recipe.",
-    "Playlist recipe editor text in Tools. Keep music and server names intact.",
-)
-RECIPE_EDITOR_READ_TAGS = Message(
-    "recipe.editor.read_tags",
-    "Reading file tags",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
 )
 RECIPE_EDITOR_READ_DONE = Message(
@@ -26666,16 +26060,6 @@ RECIPE_METADATA_UPPER = Message(
     "At most",
     "Playlist recipe metadata text in Tools. Keep music and server names intact.",
 )
-RECIPE_METADATA_RULES = Message(
-    "recipe.metadata.rules",
-    "Playlist metadata rules",
-    "Playlist recipe metadata text in Tools. Keep music and server names intact.",
-)
-RECIPE_METADATA_ADD = Message(
-    "recipe.metadata.add",
-    "Add field rule",
-    "Playlist recipe metadata text in Tools. Keep music and server names intact.",
-)
 RECIPE_METADATA_NUMBER = Message(
     "recipe.metadata.number",
     "Number",
@@ -26686,24 +26070,9 @@ RECIPE_METADATA_VALUE = Message(
     "Value",
     "Playlist recipe metadata text in Tools. Keep music and server names intact.",
 )
-RECIPE_METADATA_FIELD = Message(
-    "recipe.metadata.field",
-    "Playlist rule field",
-    "Playlist recipe metadata text in Tools. Keep music and server names intact.",
-)
 RECIPE_METADATA_COMPARISON = Message(
     "recipe.metadata.comparison",
     "Playlist rule comparison",
-    "Playlist recipe metadata text in Tools. Keep music and server names intact.",
-)
-RECIPE_METADATA_REMOVE = Message(
-    "recipe.metadata.remove",
-    "Remove",
-    "Playlist recipe metadata text in Tools. Keep music and server names intact.",
-)
-RECIPE_METADATA_REMOVE_RULE = Message(
-    "recipe.metadata.remove_rule",
-    "Remove this playlist rule",
     "Playlist recipe metadata text in Tools. Keep music and server names intact.",
 )
 RECIPE_METADATA_RULE_VALUE = Message(
@@ -26851,12 +26220,6 @@ RECIPE_PREVIEW_SCORE = Message(
     "Playlist editor, progress and preview. Preserve supplied names and values.",
     fields={"bound": "text", "axis": "text"},
 )
-RECIPE_PREVIEW_RANGE = Message(
-    "recipe.preview.range",
-    "{axis} range",
-    "Playlist editor, progress and preview. Preserve supplied names and values.",
-    fields={"axis": "text"},
-)
 RECIPE_PREVIEW_BOUNDS = Message(
     "recipe.preview.bounds",
     "Enter finite {axis} bounds with the minimum at or below the maximum.",
@@ -26875,32 +26238,12 @@ RECIPE_PREVIEW_REMOVE = Message(
     "Playlist editor, progress and preview. Preserve supplied names and values.",
     fields={"name": "text"},
 )
-RECIPE_PREVIEW_CONFIRM = Message(
-    "recipe.preview.confirm",
-    "Confirm the proposed order for {name}.",
-    "Playlist editor, progress and preview. Preserve supplied names and values.",
-    fields={"name": "text"},
-)
 RECIPE_PREVIEW_LEAVE = Message(
     "recipe.preview.leave",
     "Leave out {n} matching track beyond the preview.",
     "Playlist editor, progress and preview. Preserve supplied names and values.",
     plural="Leave out {n} matching tracks beyond the preview.",
     fields={"n": "number"},
-)
-RECIPE_PREVIEW_MATCHES = Message(
-    "recipe.preview.matches",
-    "{n} match, {count} in playlist order",
-    "Playlist editor, progress and preview. Preserve supplied names and values.",
-    plural="{n} matches, {count} in playlist order",
-    fields={"n": "number", "count": "number"},
-)
-RECIPE_PREVIEW_PROPOSED = Message(
-    "recipe.preview.proposed",
-    "{n} match, {count} in proposed order",
-    "Playlist editor, progress and preview. Preserve supplied names and values.",
-    plural="{n} matches, {count} in proposed order",
-    fields={"n": "number", "count": "number"},
 )
 RECIPE_PREVIEW_ADDED = Message(
     "recipe.preview.added",
@@ -26921,30 +26264,6 @@ RECIPE_PREVIEW_KEPT = Message(
     "recipe.preview.kept",
     "Kept",
     "Playlist editor, progress and preview. Preserve supplied names and values.",
-)
-RECIPE_PREVIEW_COUNT_ADDED = Message(
-    "recipe.preview.count_added",
-    "{count} added",
-    "Playlist editor, progress and preview. Preserve supplied names and values.",
-    fields={"count": "number"},
-)
-RECIPE_PREVIEW_COUNT_REMOVED = Message(
-    "recipe.preview.count_removed",
-    "{count} removed",
-    "Playlist editor, progress and preview. Preserve supplied names and values.",
-    fields={"count": "number"},
-)
-RECIPE_PREVIEW_COUNT_KEPT = Message(
-    "recipe.preview.count_kept",
-    "{count} kept",
-    "Playlist editor, progress and preview. Preserve supplied names and values.",
-    fields={"count": "number"},
-)
-RECIPE_PREVIEW_COUNT_MOVED = Message(
-    "recipe.preview.count_moved",
-    "{count} moved",
-    "Playlist editor, progress and preview. Preserve supplied names and values.",
-    fields={"count": "number"},
 )
 RECIPE_PREVIEW_UNCONFIRMED = Message(
     "recipe.preview.unconfirmed",
@@ -27055,24 +26374,11 @@ RECIPE_PREVIEW_FROM_AUDIO = Message(
     plural="BPM or key measured from the audio on {n} tracks",
     fields={"n": "number"},
 )
-RECIPE_PREVIEW_HISTORY = Message(
-    "recipe.preview.history",
-    "{detail} The rest of change history is unavailable.",
-    "Playlist editor, progress and preview. Preserve supplied names and values.",
-    fields={"detail": "text"},
-)
 RECIPE_PREVIEW_ORIGIN = Message(
     "recipe.preview.origin",
     "Uses the {origin} filter from when you opened this recipe.",
     "Playlist editor, progress and preview. Preserve supplied names and values.",
     fields={"origin": "text"},
-)
-RECIPE_PREVIEW_SELECTED = Message(
-    "recipe.preview.selected",
-    "{n} selected Library tracks",
-    "Playlist editor, progress and preview. Preserve supplied names and values.",
-    plural="{n} selected Library tracks",
-    fields={"n": "number"},
 )
 RECIPE_PREVIEW_READ_STATUS = Message(
     "recipe.preview.read_status",
@@ -27292,7 +26598,7 @@ AUDIO_GAIN_LIMIT = Message(
 )
 AUDIO_GAIN_SELECTED = Message(
     "tools.audio.gain.selected",
-    "Audit {n} selected Library files.",
+    "Audit {n} selected Library file.",
     "Tools. ReplayGain tags and their audit, preview and verified writes.",
     plural="Audit {n} selected Library files.",
     fields={"n": "number"},
@@ -27329,7 +26635,7 @@ AUDIO_GAIN_WRITE_TITLE = Message(
 )
 AUDIO_GAIN_WRITE_CONFIRM = Message(
     "tools.audio.gain.write_confirm",
-    "Write the displayed tag changes for {n} files? A verified backup is kept for each file.",
+    "Write the displayed tag changes for {n} file? A verified backup of the file is kept.",
     "Tools. ReplayGain tags and their audit, preview and verified writes.",
     plural=(
         "Write the displayed tag changes for {n} files? A verified backup is kept for each file."
@@ -27400,14 +26706,14 @@ AUDIO_GAIN_FAILED = Message(
 )
 AUDIO_GAIN_FINDINGS = Message(
     "tools.audio.gain.findings",
-    "{n} findings. Preview changes to see proposed ReplayGain tags.",
+    "{n} finding. Preview changes to see proposed ReplayGain tags.",
     "Tools. ReplayGain tags and their audit, preview and verified writes.",
     plural="{n} findings. Preview changes to see proposed ReplayGain tags.",
     fields={"n": "number"},
 )
 AUDIO_GAIN_READY = Message(
     "tools.audio.gain.ready",
-    "{n} files ready. Review the proposed values.",
+    "{n} file ready. Review the proposed values.",
     "Tools. ReplayGain tags and their audit, preview and verified writes.",
     plural="{n} files ready. Review the proposed values.",
     fields={"n": "number"},
@@ -27429,7 +26735,7 @@ AUDIO_GAIN_UNCHANGED = Message(
 )
 AUDIO_GAIN_WRITTEN_COUNT = Message(
     "tools.audio.gain.written_count",
-    "{n} files written.",
+    "{n} file written.",
     "Tools. ReplayGain tags and their audit, preview and verified writes.",
     plural="{n} files written.",
     fields={"n": "number"},
@@ -27950,7 +27256,7 @@ AUDIO_LEVEL_CONFIRM_TITLE = Message(
 )
 AUDIO_LEVEL_CONFIRM_COUNT = Message(
     "tools.audio.level.confirm_count",
-    "Apply the reviewed changes to {n} tracks.",
+    "Apply the reviewed changes to {n} track.",
     "Tools. Audio leveling, loudness measurements and gain changes.",
     plural="Apply the reviewed changes to {n} tracks.",
     fields={"n": "number"},
@@ -27982,7 +27288,7 @@ AUDIO_LEVEL_STARTING = Message(
 )
 AUDIO_LEVEL_ELIGIBLE = Message(
     "tools.audio.level.eligible",
-    "{count} of {n} tracks are eligible for measurement.",
+    "{count} of {n} track is eligible for measurement.",
     "Tools. Audio leveling, loudness measurements and gain changes.",
     plural="{count} of {n} tracks are eligible for measurement.",
     fields={"count": "number", "n": "number"},
@@ -27996,7 +27302,7 @@ AUDIO_LEVEL_LIMIT = Message(
 )
 AUDIO_LEVEL_READY_COUNT = Message(
     "tools.audio.level.ready_count",
-    "{count} ready out of {n} tracks.",
+    "{count} ready out of {n} track.",
     "Tools. Audio leveling, loudness measurements and gain changes.",
     plural="{count} ready out of {n} tracks.",
     fields={"count": "number", "n": "number"},
@@ -28044,7 +27350,7 @@ AUDIO_LEVEL_REMAINING = Message(
 )
 AUDIO_LEVEL_SUMMARY = Message(
     "tools.audio.level.summary",
-    "{measured} of {n} tracks measured. Preview changes to review their gains.",
+    "{measured} of {n} track measured. Preview changes to review its gain.",
     "Tools. Audio leveling, loudness measurements and gain changes.",
     plural="{measured} of {n} tracks measured. Preview changes to review their gains.",
     fields={"measured": "number", "n": "number"},
@@ -28692,7 +27998,7 @@ AUDIO_CONVERT_LOSSY = Message(
 )
 AUDIO_CONVERT_OPUS = Message(
     "tools.audio.convert.opus",
-    "Opus always plays at 48 kHz. The audio is not upsampled.",
+    "Opus always works at 48 kHz. That adds no detail to the sound.",
     "Tools. Format conversion, its preview and exact file placement.",
 )
 AUDIO_CONVERT_NO_TAGS = Message(
@@ -29217,14 +28523,14 @@ AUDIO_TEMPO_WRITING = Message(
 )
 AUDIO_TEMPO_CONFIRM_COUNT = Message(
     "tools.audio.tempo.confirm_count",
-    "Write the reviewed tags to {n} tracks. {omitted} left out.",
+    "Write the reviewed tags to {n} track. {omitted} left out.",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
     plural="Write the reviewed tags to {n} tracks. {omitted} left out.",
     fields={"n": "number", "omitted": "number"},
 )
 AUDIO_TEMPO_REMAINDER = Message(
     "tools.audio.tempo.remainder",
-    " The remaining {n} tracks need a separate preview.",
+    " The remaining {n} track needs a separate preview.",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
     plural=" The remaining {n} tracks need a separate preview.",
     fields={"n": "number"},
@@ -29295,7 +28601,7 @@ AUDIO_TEMPO_EVIDENCE = Message(
 )
 AUDIO_TEMPO_ELIGIBLE = Message(
     "tools.audio.tempo.eligible",
-    "{measured} of {n} tracks are eligible to measure.",
+    "{measured} of {n} track is eligible to measure.",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
     plural="{measured} of {n} tracks are eligible to measure.",
     fields={"measured": "number", "n": "number"},
@@ -29329,7 +28635,7 @@ AUDIO_TEMPO_REPORT = Message(
 )
 AUDIO_TEMPO_PENDING = Message(
     "tools.audio.tempo.pending",
-    " {n} tracks still need a preview.",
+    " {n} track still needs a preview.",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
     plural=" {n} tracks still need a preview.",
     fields={"n": "number"},
@@ -29360,7 +28666,7 @@ AUDIO_TEMPO_NO_RESULTS = Message(
 )
 AUDIO_TEMPO_SUGGESTED = Message(
     "tools.audio.tempo.suggested",
-    "{position} {n} tracks have suggested tag changes.",
+    "{position} {n} track has suggested tag changes.",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
     plural="{position} {n} tracks have suggested tag changes.",
     fields={"position": "text", "n": "number"},
@@ -29403,7 +28709,7 @@ AUDIO_TEMPO_READY = Message(
 )
 AUDIO_TEMPO_PILOT_SUMMARY = Message(
     "tools.audio.tempo.pilot_summary",
-    "Pilot · {summary} {n} tracks are outside this preview.",
+    "Pilot · {summary} {n} track is outside this preview.",
     "Tools. Local tempo, key and mood analysis and the optional tag write.",
     plural="Pilot · {summary} {n} tracks are outside this preview.",
     fields={"summary": "text", "n": "number"},
@@ -30016,7 +29322,7 @@ AUDIO_TRIM_STILL = Message(
 )
 AUDIO_TRIM_MORE = Message(
     "tools.audio.trim.more",
-    "{n} more are in Activity.",
+    "{n} more is in Activity.",
     "Tools. Trim beginnings and ends. Compare copies before changing a file.",
     plural="{n} more are in Activity.",
     fields={"n": "number"},
@@ -30423,7 +29729,7 @@ AUDIO_TRIM_CHANGED = Message(
 )
 AUDIO_TRIM_UNSUPPORTED = Message(
     "tools.audio.trim.unsupported",
-    "{n} are in a format BeatNeat cannot trim.",
+    "{n} is in a format BeatNeat cannot trim.",
     "Tools. Trim beginnings and ends. Compare copies before changing a file.",
     plural="{n} are in a format BeatNeat cannot trim.",
     fields={"n": "number"},
@@ -30942,7 +30248,7 @@ AUDIO_REPAIR_PADDING = Message(
 )
 AUDIO_REPAIR_ENCODED = Message(
     "tools.audio.repair.encoded",
-    "encoded again · {n} samples lost",
+    "encoded again · {n} sample lost",
     "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
     plural="encoded again · {n} samples lost",
     fields={"n": "number"},
@@ -30959,14 +30265,14 @@ AUDIO_REPAIR_SIZE = Message(
 )
 AUDIO_REPAIR_DECLARED = Message(
     "tools.audio.repair.declared",
-    "{n} bytes declared",
+    "{n} byte declared",
     "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
     plural="{n} bytes declared",
     fields={"n": "number"},
 )
 AUDIO_REPAIR_ACTUAL = Message(
     "tools.audio.repair.actual",
-    "{n} bytes, what the file holds",
+    "{n} byte, what the file holds",
     "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
     plural="{n} bytes, what the file holds",
     fields={"n": "number"},
@@ -30975,18 +30281,6 @@ AUDIO_REPAIR_AUDIO = Message(
     "tools.audio.repair.audio",
     "Audio",
     "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
-)
-AUDIO_REPAIR_ERRORS = Message(
-    "tools.audio.repair.errors",
-    "{count} decode errors",
-    "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
-    fields={"count": "text"},
-)
-AUDIO_REPAIR_COPY_ERRORS = Message(
-    "tools.audio.repair.copy_errors",
-    "the backup copy's audio · {count} errors",
-    "Tools. Repair audio files. Preserve codec names, verified originals and Undo.",
-    fields={"count": "text"},
 )
 AUDIO_REPAIR_NONE = Message(
     "tools.audio.repair.none",
@@ -31339,7 +30633,7 @@ AUDIO_AUDIT_STOP = Message(
 )
 AUDIO_AUDIT_PAUSED = Message(
     "tools.audio.audit.paused",
-    "Integrity audit paused · {done} of {n} files done · Continue audits the rest",
+    "Integrity audit paused · {done} of {n} file done · Continue audits the rest",
     "Tools. Audio integrity checks and verified repairs.",
     plural="Integrity audit paused · {done} of {n} files done · Continue audits the rest",
     fields={"done": "number", "n": "number"},
@@ -31632,223 +30926,6 @@ AUDIO_AUDIT_FAILURE = Message(
 )
 
 # Research workspace and playlist file selection
-TOOLS_RESEARCH_ACCESSIBLE = Message(
-    "tools.research.accessible",
-    "Original album research tool",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_SUMMARY = Message(
-    "tools.research.summary",
-    "Research selected fingerprinted tracks against AcoustID and the complete paged "
-    "MusicBrainz release chronology. Compilation, greatest-hits, remix, live, soundtrack, and "
-    "similar secondary contexts are excluded from original-album proposals. Deep Research can "
-    "also resolve unresolved tracks from filenames, current tags, known versions, and "
-    "local-versus-reference duration.",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_ADVICE = Message(
-    "tools.research.advice",
-    "Select one or more fingerprinted rows in Library, then run research here. Results are "
-    "saved as sourced proposals in Review; research never writes to an MP3.",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_SELECTED = Message(
-    "tools.research.selected",
-    "Selected track research",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_FILE = Message(
-    "tools.research.file",
-    "File",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_PROPOSED_TITLE = Message(
-    "tools.research.proposed_title",
-    "Proposed title",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_ARTIST = Message(
-    "tools.research.artist",
-    "Artist",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_ALBUM = Message(
-    "tools.research.album",
-    "Original album",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_DATE = Message(
-    "tools.research.date",
-    "Original date",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_CONFIDENCE = Message(
-    "tools.research.confidence",
-    "Confidence",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_ARTWORK = Message(
-    "tools.research.artwork",
-    "Cover art",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_EVIDENCE = Message(
-    "tools.research.evidence",
-    "Evidence",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_DURATION = Message(
-    "tools.research.duration",
-    "Duration check",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_RESULTS = Message(
-    "tools.research.results",
-    "Detailed selected-track research results",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_DETAIL = Message(
-    "tools.research.detail",
-    "Research detail",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_CHOOSE = Message(
-    "tools.research.choose",
-    "Select a researched track",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_COVER = Message(
-    "tools.research.cover",
-    "Cover art will be linked from the persisted release result.",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_DETAILS = Message(
-    "tools.research.details",
-    "Provider evidence, chronology, conflicts, and artwork availability appear here.",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_OPEN = Message(
-    "tools.research.open",
-    "Open in Review",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_REVIEW = Message(
-    "tools.research.review",
-    "Open this persisted proposal in Review and load its ranked cover-art candidates.",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_LIBRARY = Message(
-    "tools.research.library",
-    "Choose tracks in Library",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_SELECT = Message(
-    "tools.research.select",
-    "Open Library and select fingerprinted tracks to research.",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_START = Message(
-    "tools.research.start",
-    "Research selected tracks",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_START_HINT = Message(
-    "tools.research.start_hint",
-    "Search fingerprint and structured release evidence, then create Review proposals.",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_DEEP = Message(
-    "tools.research.deep",
-    "Deep research unresolved tracks",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_DEEP_SELECTED = Message(
-    "tools.research.deep_selected",
-    "Deep research selected unresolved tracks",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_DEEP_HINT = Message(
-    "tools.research.deep_hint",
-    "Progressively search filename and current-tag clues, compare expected recording length "
-    "and known variants, and save sourced proposals for Review.",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_WAITING = Message(
-    "tools.research.waiting",
-    "Pending",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_ON_SERVER = Message(
-    "tools.research.on_server",
-    "This window can't change the library now, so the background server researches these "
-    "tracks. Follow it in the activity strip; open Research again to see its results.",
-    "Research tool. Shown when the research of the selected tracks was handed to the "
-    "background server.",
-)
-TOOLS_RESEARCH_WAITING_DETAIL = Message(
-    "tools.research.waiting_detail",
-    "Fingerprint and provider evidence will be recorded here.",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_SEE = Message(
-    "tools.research.see",
-    "See evidence",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_NO_PROPOSAL = Message(
-    "tools.research.no_proposal",
-    "No current proposal was produced",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_NO_COVER = Message(
-    "tools.research.no_cover",
-    "No cover-art release was identified.",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_UNRESOLVED = Message(
-    "tools.research.unresolved",
-    "The provider outcome remains recorded as unresolved or blocked in Library.",
-    "Research tool. Fingerprints compare audio recordings. The original album is the first "
-    "release.",
-)
-TOOLS_RESEARCH_FACTS = Message(
-    "tools.research.facts",
-    "Confidence {confidence} · Duration {duration}",
-    "Research result. The saved evaluation and duration text stay intact.",
-    fields={"confidence": "text", "duration": "text"},
-)
 RECIPE_EDITOR_EXTENSION = Message(
     "recipe.editor.extension", "M3U playlist (*.m3u)", "File chooser filter. Preserve (*.m3u)."
 )
@@ -32543,7 +31620,7 @@ DUP_PAUSE_PROGRESS = Message(
 )
 DUP_PAUSE_RUNNING = Message(
     "duplicates.pause.running",
-    "A comparison is running in the automation server or another window: {progress}.",
+    "A comparison is running in the background server or another window: {progress}.",
     "Duplicates comparison. Pause saves progress. Cancelling or starting over discards it.",
     fields={"progress": "text"},
 )
@@ -32568,7 +31645,7 @@ DUP_PAUSE_PAUSED = Message(
 )
 DUP_PAUSE_STOPPED = Message(
     "duplicates.pause.stopped",
-    "A comparison was interrupted when BeatNeat or the automation server closed: "
+    "A comparison was interrupted when BeatNeat or the background server closed: "
     "{progress}. Continue picks up there.",
     "Duplicates comparison. Pause saves progress. Cancelling or starting over discards it.",
     fields={"progress": "text"},
@@ -32904,7 +31981,7 @@ DUP_PROOF_LIMIT = Message(
 )
 DUP_PROOF_ERRORS = Message(
     "duplicates.proof.errors",
-    "{n} decoder errors",
+    "{n} decoder error",
     "Duplicates evidence. Ratings and plays can transfer to the kept copy. Paths stay unchanged.",
     plural="{n} decoder errors",
     fields={"n": "number"},
@@ -32931,7 +32008,7 @@ DUP_PROOF_BEST_LOSSY = Message(
 )
 DUP_PROOF_PLAYLISTS = Message(
     "duplicates.proof.playlists",
-    "{n} playlists",
+    "{n} playlist",
     "Duplicates evidence. Ratings and plays can transfer to the kept copy. Paths stay unchanged.",
     plural="{n} playlists",
     fields={"n": "number"},
@@ -33243,7 +32320,7 @@ DUP_FILTER_ALL = Message(
 )
 DUP_FILTER_SPOKEN = Message(
     "duplicates.filter.spoken",
-    "{label}, {n} groups",
+    "{label}, {n} group",
     "Duplicates queue. A pilot removes a limited selection after preview and confirmation.",
     plural="{label}, {n} groups",
     fields={"label": "text", "n": "number"},
@@ -33282,7 +32359,7 @@ DUP_FILTER_REMOVE_TRIAL = Message(
 )
 DUP_FILTER_REMOVE_COUNT = Message(
     "duplicates.filter.remove_count",
-    "Remove {n} groups…",
+    "Remove {n} group…",
     "Duplicates queue. A pilot removes a limited selection after preview and confirmation.",
     plural="Remove {n} groups…",
     fields={"n": "number"},
@@ -33580,6 +32657,11 @@ DUP_STEP_AUTHENTICITY = Message(
     "Real quality, not a transcode",
     "Duplicates. Explain an observed ranking criterion while preserving measured values.",
 )
+DUP_STEP_ORIGIN = Message(
+    "duplicates.step.origin",
+    "Original file",
+    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
+)
 DUP_STEP_RESOLUTION = Message(
     "duplicates.step.resolution",
     "Stereo and resolution",
@@ -33743,6 +32825,26 @@ DUP_FACTOR_AUTHENTICITY = Message(
 DUP_FACTOR_RESOLUTION_CHANNELS = Message(
     "duplicates.factor.resolution_channels",
     "real stereo",
+    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
+)
+DUP_FACTOR_AUTHENTICITY_SOURCE = Message(
+    "duplicates.factor.authenticity_source",
+    "real lossless audio",
+    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
+)
+DUP_FACTOR_ORIGIN_SOURCE = Message(
+    "duplicates.factor.origin_source",
+    "the file the other copy was made from",
+    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
+)
+DUP_FACTOR_ORIGIN = Message(
+    "duplicates.factor.origin",
+    "an original file, not one made from another file",
+    "Duplicates. Explain an observed ranking criterion while preserving measured values.",
+)
+DUP_FACTOR_RESOLUTION_PADDING = Message(
+    "duplicates.factor.resolution_padding",
+    "a file that holds no empty bits or added sample rate",
     "Duplicates. Explain an observed ranking criterion while preserving measured values.",
 )
 DUP_FACTOR_RESOLUTION_DEPTH = Message(
@@ -34368,14 +33470,14 @@ DUP_ACTIONS_AGAIN = Message(
 )
 DUP_ACTIONS_PILOT = Message(
     "duplicates.actions.pilot",
-    "Pilot of {n} groups",
+    "Pilot of {n} group",
     "Duplicates. File counts describe the confirmed action. Keep reported errors and data intact.",
     plural="Pilot of {n} groups",
     fields={"n": "number"},
 )
 DUP_ACTIONS_SCOPE = Message(
     "duplicates.actions.scope",
-    "{n} groups",
+    "{n} group",
     "Duplicates. File counts describe the confirmed action. Keep reported errors and data intact.",
     plural="{n} groups",
     fields={"n": "number"},
@@ -34392,7 +33494,7 @@ DUP_ACTIONS_REMOVING = Message(
 )
 DUP_ACTIONS_PAUSED = Message(
     "duplicates.actions.paused",
-    "Paused after {n} removals.",
+    "Paused after {n} removal.",
     "Duplicates. File counts describe the confirmed action. Keep reported errors and data intact.",
     plural="Paused after {n} removals.",
     fields={"n": "number"},
@@ -34909,6 +34011,13 @@ DUP_REFUSAL_KEPT_COPY_UNREACHABLE = Message(
     "compare again when it answers. Nothing is removed.",
     "Duplicates. This built-in reason explains a comparison or refusal. Preserve technical keys.",
 )
+DUP_REFUSAL_KEPT_COPY_DETAIL_UNPROVEN = Message(
+    "duplicates.refusal.kept_copy_detail_unproven",
+    "The copy the rule keeps wins only by its higher bit depth or sample rate, and nothing "
+    "measured shows that the extra detail is real. Choose Analyse the audio, or choose the "
+    "copy to keep.",
+    "Duplicates. This built-in reason explains a comparison or refusal. Preserve technical keys.",
+)
 DUP_REFUSAL_FINGERPRINT_DIFFERS = Message(
     "duplicates.refusal.fingerprint_differs",
     "The files' acoustic fingerprints differ enough to indicate another recording or "
@@ -35144,7 +34253,7 @@ DUP_WRITER_FAILED = Message(
 )
 DUP_WRITER_SERVER = Message(
     "duplicates.writer.server",
-    "the automation server",
+    "the background server",
     "Duplicates. The writer is a process that currently holds the database lease.",
 )
 DUP_WRITER_HELPER = Message(
@@ -36707,12 +35816,6 @@ DUP_QUALITY_TRANSCODE = Message(
     "no transcode signs where every copy without the finding has them",
     "Duplicates. Only translate explanations matching the recorded measurements and paths.",
 )
-DUP_AUDIO_LOSSLESS = Message(
-    "duplicates.audio.lossless",
-    "a {cutoff} kHz cutoff (transcoded from lossy, about {rate} kbps)",
-    "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-    fields={"cutoff": "text", "rate": "text"},
-)
 DUP_AUDIO_LOSSY = Message(
     "duplicates.audio.lossy",
     "a {cutoff} kHz cutoff (upconverted, about {rate} kbps of audio)",
@@ -36802,14 +35905,14 @@ DUP_AUDIO_ENCODER = Message(
 )
 DUP_AUDIO_DROPOUTS = Message(
     "duplicates.audio.dropouts",
-    "{n} dropout(s)",
+    "{n} dropout",
     "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
-    plural="{n} dropout(s)",
+    plural="{n} dropouts",
     fields={"n": "number"},
 )
 DUP_AUDIO_FRAMES = Message(
     "duplicates.audio.frames",
-    "{n} non-conformant frames",
+    "{n} non-conformant frame",
     "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
     plural="{n} non-conformant frames",
     fields={"n": "number"},
@@ -36831,6 +35934,59 @@ DUP_AUDIO_COUNTS = Message(
     "{value} (counts {count})",
     "Duplicates. Technical facts measured for each copy. Keep encoder details and units intact.",
     fields={"value": "text", "count": "text"},
+)
+DUP_ORIGIN_MADE = Message(
+    "duplicates.origin.made_from",
+    "made from {source}",
+    "Duplicates. What a lossless file was made from. It completes a line such as FLAC made from "
+    "an MP3 file, 320 kbps.",
+    fields={"source": "text"},
+)
+DUP_ORIGIN_COUNTS = Message(
+    "duplicates.origin.counts",
+    "{name} was {origin}, so it counts as that file.",
+    "Duplicates. The origin is the phrase made from an MP3 file, 320 kbps. Keep the file name.",
+    fields={"name": "text", "origin": "text"},
+)
+DUP_ORIGIN_MP3 = Message(
+    "duplicates.origin.mp3",
+    "an MP3 file",
+    "Duplicates. The kind of file a lossless file was made from, as in made from an MP3 file.",
+)
+DUP_ORIGIN_MP2 = Message(
+    "duplicates.origin.mp2",
+    "an MP2 file",
+    "Duplicates. The kind of file a lossless file was made from, as in made from an MP3 file.",
+)
+DUP_ORIGIN_AAC = Message(
+    "duplicates.origin.aac",
+    "an AAC file",
+    "Duplicates. The kind of file a lossless file was made from, as in made from an MP3 file.",
+)
+DUP_ORIGIN_VORBIS = Message(
+    "duplicates.origin.vorbis",
+    "an Ogg Vorbis file",
+    "Duplicates. The kind of file a lossless file was made from, as in made from an MP3 file.",
+)
+DUP_ORIGIN_OPUS = Message(
+    "duplicates.origin.opus",
+    "an Opus file",
+    "Duplicates. The kind of file a lossless file was made from, as in made from an MP3 file.",
+)
+DUP_ORIGIN_WMA = Message(
+    "duplicates.origin.wma",
+    "a WMA file",
+    "Duplicates. The kind of file a lossless file was made from, as in made from an MP3 file.",
+)
+DUP_ORIGIN_MUSEPACK = Message(
+    "duplicates.origin.musepack",
+    "a Musepack file",
+    "Duplicates. The kind of file a lossless file was made from, as in made from an MP3 file.",
+)
+DUP_ORIGIN_LOSSY = Message(
+    "duplicates.origin.lossy",
+    "a lossy file",
+    "Duplicates. The kind of file a lossless file was made from, as in made from an MP3 file.",
 )
 DUP_UNIT_LOSSLESS = Message(
     "duplicates.unit.lossless",
@@ -37672,7 +36828,7 @@ TOOL_SERVER_ENTRY_COUNT = Message(
     "tools.server.entry_count",
     "Preview {n} entry",
     "Tools server preview button. The count always refers to the checked rows.",
-    plural="Preview {n} entrys",
+    plural="Preview {n} entries",
     fields={"n": "number"},
 )
 TOOL_SERVER_SONG_COUNT = Message(
@@ -37703,134 +36859,12 @@ TOOL_SERVER_RECEIPT_COUNT = Message(
     plural="Preview {n} receipts",
     fields={"n": "number"},
 )
-TOOL_SYNC_SCOPE = Message(
-    "tools.sync.scope",
-    "What to sync",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_SCOPE_NAME = Message(
-    "tools.sync.scope_name",
-    "What to sync to Plex",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_SELECTED = Message(
-    "tools.sync.selected",
-    "Selected Library tracks",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_SAVED = Message(
-    "tools.sync.saved",
-    "Folders in Scan Scope",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_SETTINGS = Message(
-    "tools.sync.settings",
-    "Open Plex settings",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_COMPARE = Message(
-    "tools.sync.compare",
-    "Compare with Plex",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_COMPARE_TIP = Message(
-    "tools.sync.compare_tip",
-    "Compare your selection to see what Plex would update.",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_STATUS = Message(
-    "tools.sync.status",
-    "Plex synchronization status",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_METADATA = Message(
-    "tools.sync.metadata",
-    "File and Plex metadata differences",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_FIELD = Message(
-    "tools.sync.field",
-    "Field",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_FILE_VALUE = Message(
-    "tools.sync.file_value",
-    "File value",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_PLEX_VALUE = Message(
-    "tools.sync.plex_value",
-    "Plex value",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_RANGE = Message(
-    "tools.sync.range",
-    "Differences shown",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_SYNCHRONIZE = Message(
-    "tools.sync.synchronize",
-    "Synchronize Plex…",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_SELECT = Message(
-    "tools.sync.select",
-    "Choose tracks or saved folders in Library, then reopen Sync to Plex.",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
 TOOL_SYNC_SELECTION_CHANGED = Message(
     "tools.sync.selection_changed",
     "Your selection in Library changed since this page opened. Check the count above, then "
     "click Compare again.",
     "Sync to Plex (0.9.8): nothing was compared, because the selected tracks are no longer the "
     "ones the page showed.",
-)
-TOOL_SYNC_IN_STEP = Message(
-    "tools.sync.in_step",
-    "Plex already matches: nothing to synchronize",
-    "Sync to Plex (0.9.8): after a comparison that found no tag difference and no track to add, "
-    "the Synchronize button stays off.",
-)
-TOOL_SYNC_SPLIT_TRACKS = Message(
-    "tools.sync.split_tracks",
-    "{album} · {n} track",
-    "Sync to Plex (0.9.8), File column of a comparison row: an album that Plex splits over "
-    "several albums, with how many of its tracks were compared. {album} is the album's title.",
-    plural="{album} · {n} tracks",
-    fields={"album": "text", "n": "number"},
-)
-TOOL_SYNC_SPLIT_FIELD = Message(
-    "tools.sync.split_field",
-    "Split album",
-    "Sync to Plex (0.9.8), Field column: Plex lists one album as several; the sync merges them.",
-)
-TOOL_SYNC_SPLIT_ONE = Message(
-    "tools.sync.split_one",
-    "One album",
-    "Sync to Plex (0.9.8), File value column of a split album: the files make one album.",
-)
-TOOL_SYNC_SPLIT_PLEX = Message(
-    "tools.sync.split_plex",
-    "{n} Plex album",
-    "Sync to Plex (0.9.8), Plex value column of a split album: how many albums Plex shows.",
-    plural="{n} Plex albums",
-    fields={"n": "number"},
-)
-TOOL_SYNC_PLEX_ARTIST = Message(
-    "tools.sync.plex_artist",
-    "Plex artist",
-    "Sync to Plex (0.9.8), Field column: Plex lists the track under an artist that is not its "
-    "album artist; the sync checks that artist and repairs it when it safely can.",
-)
-TOOL_SYNC_COMPARING = Message(
-    "tools.sync.comparing",
-    "Comparing the selected scope with Plex…",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_VERIFYING = Message(
-    "tools.sync.verifying",
-    "Sending confirmed updates and verifying the result…",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
 )
 TOOL_SYNC_FOLDER_COUNT = Message(
     "tools.sync.folder_count",
@@ -37846,78 +36880,9 @@ TOOL_SYNC_TRACK_COUNT = Message(
     plural="{n} selected tracks",
     fields={"n": "number"},
 )
-TOOL_SYNC_DIFFERENCES = Message(
-    "tools.sync.differences",
-    "{start} to {end} of {total} differences",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-    fields={"end": "number", "start": "number", "total": "number"},
-)
-TOOL_SYNC_COMPARED = Message(
-    "tools.sync.compared",
-    "{n} track compared",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-    plural="{n} tracks compared",
-    fields={"n": "number"},
-)
-TOOL_SYNC_DIFFERENT = Message(
-    "tools.sync.different",
-    "{n} track with differences",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-    plural="{n} tracks with differences",
-    fields={"n": "number"},
-)
-TOOL_SYNC_DIFFERENCE_COUNT = Message(
-    "tools.sync.difference_count",
-    "{n} difference",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-    plural="{n} differences",
-    fields={"n": "number"},
-)
-TOOL_SYNC_FOLDER_PREVIEW = Message(
-    "tools.sync.folder_preview",
-    "{n} folder scan in this preview.",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-    plural="{n} folder scans in this preview.",
-    fields={"n": "number"},
-)
-TOOL_SYNC_SCAN_COUNT = Message(
-    "tools.sync.scan_count",
-    "{n} folder scan",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-    plural="{n} folder scans",
-    fields={"n": "number"},
-)
-TOOL_SYNC_FIELD_COUNT = Message(
-    "tools.sync.field_count",
-    "{n} metadata field differ",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-    plural="{n} metadata fields differ",
-    fields={"n": "number"},
-)
-TOOL_SYNC_MISSING = Message(
-    "tools.sync.missing",
-    "{count} awaiting automatic match",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-    fields={"count": "number"},
-)
 TOOL_SYNC_LOADING = Message(
     "tools.sync.loading",
     "Loading the saved Plex update. Try Compare again.",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_PAUSED = Message(
-    "tools.sync.paused",
-    "Plex update paused",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_PAUSED_ASK = Message(
-    "tools.sync.paused_ask",
-    "A Plex update is paused. Continue it, or keep it paused and compare only?",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_PAUSED_COMPARE = Message(
-    "tools.sync.paused_compare",
-    "Keep paused and compare only",
     "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
 )
 TOOL_SYNC_SAFE = Message(
@@ -37950,11 +36915,6 @@ TOOL_SYNC_WRITER_CHANGED = Message(
     "The Plex setup or database writer changed. Compare the scope again.",
     "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
 )
-TOOL_SYNC_CANCELLED = Message(
-    "tools.sync.cancelled",
-    "Synchronization cancelled before sending an update.",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
 TOOL_SYNC_PREVIEW_CHANGED = Message(
     "tools.sync.preview_changed",
     "The preview or writer changed. Compare the scope again.",
@@ -37969,94 +36929,6 @@ TOOL_SYNC_REVIEW_READY = Message(
     "tools.sync.review_ready",
     "Plex comparison ready · Review it in Tools",
     "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_CONFIRM = Message(
-    "tools.sync.confirm",
-    "Confirm Plex Synchronization",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_TITLE = Message(
-    "tools.sync.title",
-    "Review MP3 And Plex Metadata",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_TABLE = Message(
-    "tools.sync.table",
-    "MP3 and Plex metadata differences",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_MP3 = Message(
-    "tools.sync.mp3",
-    "MP3 Track",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_DATABASE = Message(
-    "tools.sync.database",
-    "Plex Database",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_CANCEL = Message(
-    "tools.sync.cancel",
-    "Cancel",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_SCAN_SYNC = Message(
-    "tools.sync.scan_sync",
-    "Scan And Synchronize",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_SYNC = Message(
-    "tools.sync.sync",
-    "Synchronize",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-)
-TOOL_SYNC_OVERFLOW = Message(
-    "tools.sync.overflow",
-    "Showing the first {shown} of {total} field differences; the confirmed operation still "
-    "includes every compared track.",
-    "Plex synchronization, scope, counts, confirmation or refusal. No update before confirmation.",
-    fields={"shown": "number", "total": "number"},
-)
-TOOL_SYNC_SCAN_CHANGES = Message(
-    "tools.sync.scan_changes",
-    "Confirming starts the required Plex folder scan automatically and waits for Plex to "
-    "settle. It then retries any pending physical-path matches and updates and locks only "
-    "changed Plex fields.",
-    "Plex comparison confirmation. Describe scans, field locks and settings for this exact mode.",
-)
-TOOL_SYNC_SCAN_ONLY = Message(
-    "tools.sync.scan_only",
-    "Confirming starts the required Plex folder scan automatically and waits for Plex to "
-    "settle. It then retries any pending physical-path matches and verifies the result "
-    "without changing differing Plex fields because Reconciliation is disabled.",
-    "Plex comparison confirmation. Describe scans, field locks and settings for this exact mode.",
-)
-TOOL_SYNC_RETRY = Message(
-    "tools.sync.retry",
-    "No manual rescan or retry is required. If Plex rejects the folder refresh, the "
-    "operation may request one full music-library scan before final verification.",
-    "Plex comparison confirmation. Describe scans, field locks and settings for this exact mode.",
-)
-TOOL_SYNC_MATCHED_CHANGES = Message(
-    "tools.sync.matched_changes",
-    "Every selected physical path already matched. Confirming updates and locks only "
-    "changed Plex fields, then verifies the result without a library scan.",
-    "Plex comparison confirmation. Describe scans, field locks and settings for this exact mode.",
-)
-TOOL_SYNC_MATCHED_ONLY = Message(
-    "tools.sync.matched_only",
-    "Every selected physical path already matched. Confirming verifies the comparison "
-    "without a library scan or changing differing Plex fields because Reconciliation is "
-    "disabled.",
-    "Plex comparison confirmation. Describe scans, field locks and settings for this exact mode.",
-)
-TOOL_SYNC_EXPLANATION = Message(
-    "tools.sync.explanation",
-    "MP3 Track shows the current inventoried media tag value. Plex Database shows the "
-    "current value returned by Plex. {action}Prefer local metadata is not required, and "
-    "media files and Plex library-wide preferences remain unchanged.",
-    "Plex comparison confirmation. The inserted sentence supplies any trailing space.",
-    fields={"action": "text"},
 )
 TOOL_NFO_FIELD_NAME = Message(
     "tools.nfo.field_name",
@@ -38236,7 +37108,7 @@ TOOL_NFO_BUSY_PREVIEW = Message(
 )
 TOOL_NFO_BUSY_WRITE = Message(
     "tools.nfo.busy_write",
-    "Available when the writing the sidecar finishes.",
+    "Available when writing the sidecar finishes.",
     "Plex NFO preview or confirmation. Keep paths, field values, XML and hashes verbatim.",
 )
 TOOL_NFO_BUSY_CHECK = Message(
@@ -38246,7 +37118,7 @@ TOOL_NFO_BUSY_CHECK = Message(
 )
 TOOL_NFO_BUSY_UNDO = Message(
     "tools.nfo.busy_undo",
-    "Available when the putting the sidecar in recovery finishes.",
+    "Available when saving the sidecar to recovery finishes.",
     "Plex NFO preview or confirmation. Keep paths, field values, XML and hashes verbatim.",
 )
 TOOL_NFO_BUSY = Message(
@@ -38372,21 +37244,6 @@ TOOL_NFO_UNDO_NOTE = Message(
     "Use Undo here or in Activity to reverse this write.",
     "Plex NFO preview or confirmation. Keep paths, field values, XML and hashes verbatim.",
 )
-TOOL_NFO_WRITE_READY = Message(
-    "tools.nfo.write_ready",
-    "Preview when this window can write to the database.",
-    "Plex NFO preview or confirmation. Keep paths, field values, XML and hashes verbatim.",
-)
-TOOL_NFO_SELECT = Message(
-    "tools.nfo.select",
-    "Select one sidecar.",
-    "Plex NFO preview or confirmation. Keep paths, field values, XML and hashes verbatim.",
-)
-TOOL_NFO_REVIEW = Message(
-    "tools.nfo.review",
-    "Review the destination and exact fields before writing.",
-    "Plex NFO preview or confirmation. Keep paths, field values, XML and hashes verbatim.",
-)
 TOOL_NFO_MATCHED = Message(
     "tools.nfo.matched",
     "Matched",
@@ -38402,23 +37259,12 @@ TOOL_KODI_NO_ENTRIES = Message(
     "No playlist entries to repair.",
     "Kodi playlist repair confirmation. Keep device names and line numbers intact.",
 )
-TOOL_KODI_ALL_ENTRIES = Message(
-    "tools.kodi.all_entries",
-    "Select every proposed replacement in this check.",
-    "Kodi playlist repair confirmation. Keep device names and line numbers intact.",
-)
 TOOL_KODI_REPAIR_COUNT = Message(
     "tools.kodi.repair_count",
     "Repair {n} confirmed playlist entry for {device}.",
     "Kodi playlist repair confirmation. Keep device names and line numbers intact.",
     plural="Repair {n} confirmed playlist entries for {device}.",
     fields={"device": "text", "n": "number"},
-)
-TOOL_KODI_LIST_LIMIT = Message(
-    "tools.kodi.list_limit",
-    "See all entries in Results. This shows the first {limit}.",
-    "Kodi playlist repair confirmation. Keep device names and line numbers intact.",
-    fields={"limit": "number"},
 )
 TOOL_KODI_REPAIR = Message(
     "tools.kodi.repair",
@@ -38486,32 +37332,12 @@ TOOL_KODI_UNDO_CONFIRM = Message(
     "Undo repair",
     "Kodi playlist repair confirmation. Keep device names and line numbers intact.",
 )
-TOOL_KODI_PREVIEW_CHANGED = Message(
-    "tools.kodi.preview_changed",
-    "Find again: the preview is not current.",
-    "Kodi library preview. Explain permanent effects on the library and preserve file safety.",
-)
-TOOL_KODI_ALL_SONGS = Message(
-    "tools.kodi.all_songs",
-    "Clean removes every listed song.",
-    "Kodi library preview. Explain permanent effects on the library and preserve file safety.",
-)
 TOOL_KODI_DROP = Message(
     "tools.kodi.drop",
     "Ready to drop {n} cached cover from Kodi.",
     "Kodi library preview. Explain permanent effects on the library and preserve file safety.",
     plural="Ready to drop {n} cached covers from Kodi.",
     fields={"n": "number"},
-)
-TOOL_KODI_COVER_GUIDANCE = Message(
-    "tools.kodi.cover_guidance",
-    "Refresh cached covers for a replacement. For a new picture, Kodi must scan the folder.",
-    "Kodi library preview. Explain permanent effects on the library and preserve file safety.",
-)
-TOOL_KODI_MUSIC_SAME = Message(
-    "tools.kodi.music_same",
-    "Music files stay as they are.",
-    "Kodi library preview. Explain permanent effects on the library and preserve file safety.",
 )
 TOOL_KODI_NO_PICTURE = Message(
     "tools.kodi.no_picture",
@@ -38618,13 +37444,6 @@ TOOL_KODI_SAVE_TITLE = Message(
 TOOL_KODI_BACKUP = Message(
     "tools.kodi.backup",
     "Check each source and folder again. Back up any replaced picture.",
-    "Kodi album picture preview, replacement acknowledgement, scan or undo. Device names "
-    "and paths are data.",
-)
-TOOL_KODI_SAVED_HELP = Message(
-    "tools.kodi.saved_help",
-    "For a new picture, choose More > Scan saved folders in Kodi or use Kodi's Update "
-    "library. For a replacement, refresh cached covers in Tools > Kodi library.",
     "Kodi album picture preview, replacement acknowledgement, scan or undo. Device names "
     "and paths are data.",
 )
@@ -38775,13 +37594,6 @@ TOOL_KODI_VERIFY_PICTURE = Message(
     "Kodi album picture preview, replacement acknowledgement, scan or undo. Device names "
     "and paths are data.",
 )
-TOOL_KODI_UNDO_HELP = Message(
-    "tools.kodi.undo_help",
-    "Refresh cached covers in Tools > Kodi library after restoring or removing a picture. "
-    "Scan the folder in Kodi to show an embedded picture again.",
-    "Kodi album picture preview, replacement acknowledgement, scan or undo. Device names "
-    "and paths are data.",
-)
 TOOL_KODI_UNDO_COVER = Message(
     "tools.kodi.undo_cover",
     "Undo cover file",
@@ -38797,11 +37609,6 @@ TOOL_JRIVER_WAITS = Message(
     "tools.jriver.waits",
     "Playlist edits wait until your JRiver build is verified on a real install. The "
     "preview shows what the repair would do; it can't be started yet.",
-    "JRiver playlist repair or restoration. Keep product and command names intact.",
-)
-TOOL_JRIVER_ALL = Message(
-    "tools.jriver.all",
-    "The repair takes every listed place.",
     "JRiver playlist repair or restoration. Keep product and command names intact.",
 )
 TOOL_JRIVER_TITLE = Message(
@@ -38856,12 +37663,6 @@ TOOL_JRIVER_WAITING = Message(
     "Put each removed copy whose places all moved back on JRiver's waiting changes, so its "
     "old entry can go in that separate step (only under Remove).",
     "JRiver playlist repair or restoration. Keep product and command names intact.",
-)
-TOOL_JRIVER_LIMIT = Message(
-    "tools.jriver.limit",
-    "The confirmation lists the first {limit}; Results lists them all.",
-    "JRiver playlist repair or restoration. Keep product and command names intact.",
-    fields={"limit": "number"},
 )
 TOOL_JRIVER_MEDIA = Message(
     "tools.jriver.media",
@@ -38967,12 +37768,6 @@ TOOL_REFRESH_MISSING = Message(
     "server names.",
     plural="Left out {n} receipts without verified changes.",
     fields={"n": "number"},
-)
-TOOL_REPEAT_SELECT = Message(
-    "tools.repeat.select",
-    "Select one static Plex music playlist.",
-    "Confirmation for individual repeated Plex playlist entries. Keep playlist names, "
-    "positions and IDs unchanged.",
 )
 TOOL_REPEAT_ENTRY = Message(
     "tools.repeat.entry",
@@ -39205,21 +38000,6 @@ TOOL_PLEXPLAN_OTHER = Message(
     "Plex artist repair confirmation. Only the Plex item changes. Keep names and rating "
     "keys untouched.",
 )
-TOOL_PLEXPLAN_BLOCKED = Message(
-    "tools.plexplan.blocked",
-    "No checked artist item can be repaired here; duplicate items merge through More > "
-    "Merge duplicate items….",
-    "Plex artist repair confirmation. Only the Plex item changes. Keep names and rating "
-    "keys untouched.",
-)
-TOOL_PLEXPLAN_NOTHING = Message(
-    "tools.plexplan.nothing",
-    "Nothing to repair · {n} item refused (see Results).",
-    "Plex artist repair confirmation. Only the Plex item changes. Keep names and rating "
-    "keys untouched.",
-    plural="Nothing to repair · {n} items refused (see Results).",
-    fields={"n": "number"},
-)
 TOOL_PLEXPLAN_REPAIR = Message(
     "tools.plexplan.repair",
     "Repair {n} Plex artist item",
@@ -39227,15 +38007,6 @@ TOOL_PLEXPLAN_REPAIR = Message(
     "keys untouched.",
     plural="Repair {n} Plex artist items",
     fields={"n": "number"},
-)
-TOOL_PLEXPLAN_SUMMARY = Message(
-    "tools.plexplan.summary",
-    "Titles set: {titles} · agent matches removed: {matches} · tracks re-filed: {tracks}. "
-    "Only Plex changes; each item is checked by reading Plex again, and Undo puts back the "
-    "titles, locks and matches.",
-    "Plex artist repair confirmation. Only the Plex item changes. Keep names and rating "
-    "keys untouched.",
-    fields={"titles": "number", "matches": "number", "tracks": "number"},
 )
 TOOL_PLEXPLAN_FIELD = Message(
     "tools.plexplan.field",
@@ -39273,14 +38044,6 @@ TOOL_PLEXPLAN_JOURNAL = Message(
     "Read Plex again to verify each item, and record the repair so Undo can put it back.",
     "Plex artist repair confirmation. Only the Plex item changes. Keep names and rating "
     "keys untouched.",
-)
-TOOL_PLEXPLAN_REASON = Message(
-    "tools.plexplan.reason",
-    "{reason}: {n} item refused",
-    "Plex artist repair confirmation. Only the Plex item changes. Keep names and rating "
-    "keys untouched.",
-    plural="{reason}: {n} items refused",
-    fields={"n": "number", "reason": "text"},
 )
 TOOL_PLEXPLAN_READY = Message(
     "tools.plexplan.ready",
@@ -39328,13 +38091,6 @@ TOOL_PLEXPLAN_MERGE_BLOCKED = Message(
     "No checked duplicate item can be merged here.",
     "Plex artist merge and Undo limitations. Keep product names, counts and identifiers intact.",
 )
-TOOL_PLEXPLAN_MERGE_NONE = Message(
-    "tools.plexplan.merge_none",
-    "Nothing to merge · {n} item refused (see Results).",
-    "Plex artist merge and Undo limitations. Keep product names, counts and identifiers intact.",
-    plural="Nothing to merge · {n} items refused (see Results).",
-    fields={"n": "number"},
-)
 TOOL_PLEXPLAN_MERGED = Message(
     "tools.plexplan.merged",
     "Merged into",
@@ -39375,13 +38131,6 @@ TOOL_PLEXPLAN_MERGE_CHECK = Message(
     "Read Plex again to verify each merge, and record it in the journal.",
     "Plex artist merge and Undo limitations. Keep product names, counts and identifiers intact.",
 )
-TOOL_PLEXPLAN_MERGE_REFUSED = Message(
-    "tools.plexplan.merge_refused",
-    "{n} artist or item refused and unchanged.",
-    "Plex artist merge and Undo limitations. Keep product names, counts and identifiers intact.",
-    plural="{n} artists or items refused and unchanged.",
-    fields={"n": "number"},
-)
 TOOL_PLEXPLAN_MERGE_READY = Message(
     "tools.plexplan.merge_ready",
     "Merge planned: {n} artist.",
@@ -39410,22 +38159,6 @@ TOOL_PLEXPLAN_UNCHECKED = Message(
     "No checked group can be consolidated.",
     "Plex album consolidation or Various Artists repair. Preserve the literal artist value "
     "Various Artists.",
-)
-TOOL_PLEXPLAN_NO_GROUPS = Message(
-    "tools.plexplan.no_groups",
-    "Nothing to merge · {n} group refused (see Results).",
-    "Plex album consolidation or Various Artists repair. Preserve the literal artist value "
-    "Various Artists.",
-    plural="Nothing to merge · {n} groups refused (see Results).",
-    fields={"n": "number"},
-)
-TOOL_PLEXPLAN_ALBUM_TITLE = Message(
-    "tools.plexplan.album_title",
-    "Merge {n} duplicate album",
-    "Plex album consolidation or Various Artists repair. Preserve the literal artist value "
-    "Various Artists.",
-    plural="Merge {n} duplicate albums",
-    fields={"n": "number"},
 )
 TOOL_PLEXPLAN_ALBUM_SUMMARY = Message(
     "tools.plexplan.album_summary",
@@ -39479,14 +38212,6 @@ TOOL_PLEXPLAN_ALBUM_MERGE = Message(
     "Merge the duplicate albums into the primary album in Plex.",
     "Plex album consolidation or Various Artists repair. Preserve the literal artist value "
     "Various Artists.",
-)
-TOOL_PLEXPLAN_ALBUM_SKIPPED = Message(
-    "tools.plexplan.album_skipped",
-    "{n} group not merged (see Results).",
-    "Plex album consolidation or Various Artists repair. Preserve the literal artist value "
-    "Various Artists.",
-    plural="{n} groups not merged (see Results).",
-    fields={"n": "number"},
 )
 TOOL_PLEXPLAN_NO_UNDO = Message(
     "tools.plexplan.no_undo",
@@ -39579,274 +38304,10 @@ TOOL_PLEXPLAN_LIMIT = Message(
     "Plex confirmation. Keep the documented route and technical identifiers unchanged.",
     fields={"limit": "number"},
 )
-TOOL_PLEXPLAN_ALBUM_UNDO = Message(
-    "tools.plexplan.album_undo",
-    "No automatic Undo. Plex has a split command (PUT /library/metadata/{id}/split, which "
-    "python-plexapi offers for albums), but Plex documents Split Apart only for movies, "
-    "shows and artists and only when the files sit in separate folders; what it does to a "
-    "merged album is not documented, and it would create new album items rather than "
-    "restore the merged ones with their album-level rating, edits and history. The journal "
-    "keeps every original container (title, year, guid, folders and exact track rating "
-    "keys) so a merge can be reviewed, or split by hand in Plex Web, against it.",
-    "Plex confirmation. Keep the documented route and technical identifiers unchanged.",
-    fields={"id": "text"},
-)
-TOOL_SERVERAUDIT_DEVICE = Message(
-    "tools.serveraudit.device",
-    "Choose a Kodi device",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-)
-TOOL_SERVERAUDIT_DEVICE_NOTE = Message(
-    "tools.serveraudit.device_note",
-    "Enter its saved device name.",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-)
-TOOL_SERVERAUDIT_LOCATIONS = Message(
-    "tools.serveraudit.locations",
-    "Inventory history proves one current location.",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-)
-TOOL_SERVERAUDIT_REPLACEMENTS = Message(
-    "tools.serveraudit.replacements",
-    "{n} proposed replacement",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-    plural="{n} proposed replacements",
-    fields={"n": "number"},
-)
-TOOL_SERVERAUDIT_REPAIR_NOTE = Message(
-    "tools.serveraudit.repair_note",
-    "Only the proposed entries will be repaired. Check the other rows in Kodi.",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-)
-TOOL_SERVERAUDIT_SAVE_NEW = Message(
-    "tools.serveraudit.save_new",
-    "Save new cover",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-)
-TOOL_SERVERAUDIT_REPLACE_COVER = Message(
-    "tools.serveraudit.replace_cover",
-    "Replace existing cover",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-)
-TOOL_SERVERAUDIT_UNCHANGED = Message(
-    "tools.serveraudit.unchanged",
-    "Already matches",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-)
-TOOL_SERVERAUDIT_HELD = Message(
-    "tools.serveraudit.held",
-    "Cannot save",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-)
-TOOL_SERVERAUDIT_AVAILABLE = Message(
-    "tools.serveraudit.available",
-    "{n} cover available",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-    plural="{n} covers available",
-    fields={"n": "number"},
-)
-TOOL_SERVERAUDIT_SELECT_COVERS = Message(
-    "tools.serveraudit.select_covers",
-    "Select new covers together or one replacement on its own.",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-)
 TOOL_SERVERAUDIT_REMOVED = Message(
     "tools.serveraudit.removed",
     "Removed from Kodi's library",
     "Display-only server audit text. Do not translate the saved audit record or device data.",
-)
-TOOL_SERVERAUDIT_DROP = Message(
-    "tools.serveraudit.drop",
-    "Drop {n} cached picture",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-    plural="Drop {n} cached pictures",
-    fields={"n": "number"},
-)
-TOOL_SERVERAUDIT_SCAN = Message(
-    "tools.serveraudit.scan",
-    "Scan saved folders in Tools > Kodi album covers or use Kodi's Update library.",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-)
-TOOL_SERVERAUDIT_REFUSED = Message(
-    "tools.serveraudit.refused",
-    "Clean is refused",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-)
-TOOL_SERVERAUDIT_NOTHING = Message(
-    "tools.serveraudit.nothing",
-    "Nothing to clean",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-)
-TOOL_SERVERAUDIT_KEPT = Message(
-    "tools.serveraudit.kept",
-    "The kept copy takes the place",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-)
-TOOL_SERVERAUDIT_DROPPED = Message(
-    "tools.serveraudit.dropped",
-    "Dropped: the playlist holds the kept copy already",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-)
-TOOL_SERVERAUDIT_JRIVER = Message(
-    "tools.serveraudit.jriver",
-    "{places} of removed copies in {playlists}: {replaced} to the kept copy, {removed} "
-    "dropped (held already), {missing} kept copies not in JRiver, {unknown} without a kept "
-    "copy",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-    fields={
-        "places": "text",
-        "playlists": "text",
-        "replaced": "number",
-        "removed": "number",
-        "missing": "number",
-        "unknown": "number",
-    },
-)
-TOOL_SERVERAUDIT_PLACES = Message(
-    "tools.serveraudit.places",
-    "{n} place",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-    plural="{n} places",
-    fields={"n": "number"},
-)
-TOOL_SERVERAUDIT_LISTS = Message(
-    "tools.serveraudit.lists",
-    "{n} static playlist",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-    plural="{n} static playlists",
-    fields={"n": "number"},
-)
-TOOL_SERVERAUDIT_JOURNAL = Message(
-    "tools.serveraudit.journal",
-    "Each playlist is read again before its change; its full order is journaled, so Undo "
-    "rebuilds it exactly.",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-)
-TOOL_SERVERAUDIT_NONE = Message(
-    "tools.serveraudit.none",
-    "No JRiver playlist holds a removed copy's place.",
-    "Display-only server audit text. Do not translate the saved audit record or device data.",
-)
-TOOL_SERVERAUDIT_ARTISTS = Message(
-    "tools.serveraudit.artists",
-    "{n} artist item listed, {repairable} repairable",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-    plural="{n} artist items listed, {repairable} repairable",
-    fields={"n": "number", "repairable": "number"},
-)
-TOOL_SERVERAUDIT_AGREE = Message(
-    "tools.serveraudit.agree",
-    "Every artist item agrees with its tags",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-)
-TOOL_SERVERAUDIT_ARTIST_READ = Message(
-    "tools.serveraudit.artist_read",
-    "{n} Plex artist item read, {count} disagree with their tags",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-    plural="{n} Plex artist items read, {count} disagree with their tags",
-    fields={"count": "number", "n": "number"},
-)
-TOOL_SERVERAUDIT_GROUPS = Message(
-    "tools.serveraudit.groups",
-    "{n} group listed, {count} can be consolidated",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-    plural="{n} groups listed, {count} can be consolidated",
-    fields={"count": "number", "n": "number"},
-)
-TOOL_SERVERAUDIT_NO_DUPLICATES = Message(
-    "tools.serveraudit.no_duplicates",
-    "No album is listed twice",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-)
-TOOL_SERVERAUDIT_ALBUM_READ = Message(
-    "tools.serveraudit.album_read",
-    "{n} Plex album read",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-    plural="{n} Plex albums read",
-    fields={"n": "number"},
-)
-TOOL_SERVERAUDIT_LISTS_READ = Message(
-    "tools.serveraudit.lists_read",
-    "{n} static Plex music playlists",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-    plural="{n} static Plex music playlists",
-    fields={"n": "number"},
-)
-TOOL_SERVERAUDIT_SELECT = Message(
-    "tools.serveraudit.select",
-    "Select one playlist. More opens the original order or the restoration check.",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-)
-TOOL_SERVERAUDIT_ORDER = Message(
-    "tools.serveraudit.order",
-    "Select this playlist to read its order or preview repeat removal.",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-)
-TOOL_SERVERAUDIT_PLAYLIST_KEY = Message(
-    "tools.serveraudit.playlist_key",
-    "Plex playlist key {key}",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-    fields={"key": "text"},
-)
-TOOL_SERVERAUDIT_IN_ALBUM = Message(
-    "tools.serveraudit.in_album",
-    "{n} scanned track in the album folder.",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-    plural="{n} scanned tracks in the album folder.",
-    fields={"n": "number"},
-)
-TOOL_SERVERAUDIT_IN_ARTIST = Message(
-    "tools.serveraudit.in_artist",
-    "{n} scanned track in the artist folder.",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-    plural="{n} scanned tracks in the artist folder.",
-    fields={"n": "number"},
-)
-TOOL_SERVERAUDIT_CURRENT = Message(
-    "tools.serveraudit.current",
-    "The sidecar is up to date",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-)
-TOOL_SERVERAUDIT_ONE = Message(
-    "tools.serveraudit.one",
-    "One sidecar to review",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-)
-TOOL_SERVERAUDIT_REVIEW = Message(
-    "tools.serveraudit.review",
-    "Review the fields and destination before previewing.",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-)
-TOOL_SERVERAUDIT_INCLUDE = Message(
-    "tools.serveraudit.include",
-    "Choose Include an existing sidecar and audit again to preview replacement.",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-)
-TOOL_SERVERAUDIT_REPLACE = Message(
-    "tools.serveraudit.replace",
-    "Replace existing",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-)
-TOOL_SERVERAUDIT_CREATE = Message(
-    "tools.serveraudit.create",
-    "New file",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-)
-TOOL_SERVERAUDIT_AGENT = Message(
-    "tools.serveraudit.agent",
-    "agent",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-)
-TOOL_SERVERAUDIT_LOCAL = Message(
-    "tools.serveraudit.local",
-    "local",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-)
-TOOL_SERVERAUDIT_UNKNOWN_TRACKS = Message(
-    "tools.serveraudit.unknown_tracks",
-    "{count} ({missing} unknown)",
-    "Desktop audit only. Stored results, raw server responses and playlist names remain unchanged.",
-    fields={"count": "number", "missing": "number"},
 )
 TOOL_PLEXDETAIL_CODE_OK = Message(
     "tools.plexdetail.code_ok",
@@ -40341,94 +38802,6 @@ TOOL_PLEXDETAIL_TARGET = Message(
     "original tag values.",
     fields={"files": "text", "value": "text"},
 )
-TOOL_RECEIPT_NO_RECENT = Message(
-    "tools.receipt.no_recent",
-    "No recent write receipts",
-    "Other server audit. Only the heading and built-in status text change. Preserve "
-    "server, receipt and time data.",
-)
-TOOL_RECEIPT_CHOOSE = Message(
-    "tools.receipt.choose",
-    "Choose an exact write from Activity.",
-    "Other server audit. Only the heading and built-in status text change. Preserve "
-    "server, receipt and time data.",
-)
-TOOL_RECEIPT_DISABLED = Message(
-    "tools.receipt.disabled",
-    "No media server is enabled",
-    "Other server audit. Only the heading and built-in status text change. Preserve "
-    "server, receipt and time data.",
-)
-TOOL_RECEIPT_ENABLE = Message(
-    "tools.receipt.enable",
-    "Use Set up servers to enable a connection.",
-    "Other server audit. Only the heading and built-in status text change. Preserve "
-    "server, receipt and time data.",
-)
-TOOL_RECEIPT_READY = Message(
-    "tools.receipt.ready",
-    "{n} receipt ready to preview",
-    "Other server audit. Only the heading and built-in status text change. Preserve "
-    "server, receipt and time data.",
-    plural="{n} receipts ready to preview",
-    fields={"n": "number"},
-)
-TOOL_RECEIPT_NO_WRITES = Message(
-    "tools.receipt.no_writes",
-    "No verified writes match a server mapping",
-    "Other server audit. Only the heading and built-in status text change. Preserve "
-    "server, receipt and time data.",
-)
-TOOL_RECEIPT_NOTE = Message(
-    "tools.receipt.note",
-    "Checked {n} receipt and their local server mappings. Saved replies describe each "
-    "server's last check.",
-    "Other server audit. Only the heading and built-in status text change. Preserve "
-    "server, receipt and time data.",
-    plural="Checked {n} receipts and their local server mappings. Saved replies describe each "
-    "server's last check.",
-    fields={"n": "number"},
-)
-TOOL_RECEIPT_WRITE = Message(
-    "tools.receipt.write",
-    "Selected write",
-    "Other server audit. Only the heading and built-in status text change. Preserve "
-    "server, receipt and time data.",
-)
-TOOL_RECEIPT_RECEIPT = Message(
-    "tools.receipt.receipt",
-    "Receipt {key}",
-    "Other server audit. Only the heading and built-in status text change. Preserve "
-    "server, receipt and time data.",
-    fields={"key": "text"},
-)
-TOOL_RECEIPT_MATCHED = Message(
-    "tools.receipt.matched",
-    "{count} of {total} changes match server mappings in {n} local folder.",
-    "Other server audit. Only the heading and built-in status text change. Preserve "
-    "server, receipt and time data.",
-    plural="{count} of {total} changes match server mappings in {n} local folders.",
-    fields={"count": "number", "n": "number", "total": "number"},
-)
-TOOL_RECEIPT_NO_REPLY = Message(
-    "tools.receipt.no_reply",
-    "No saved reply yet.",
-    "Other server audit. Only the heading and built-in status text change. Preserve "
-    "server, receipt and time data.",
-)
-TOOL_RECEIPT_LAST = Message(
-    "tools.receipt.last",
-    "Latest saved server-wide reply: {result}",
-    "Other server audit. Only the heading and built-in status text change. Preserve "
-    "server, receipt and time data.",
-    fields={"result": "text"},
-)
-TOOL_RECEIPT_UNMAPPED = Message(
-    "tools.receipt.unmapped",
-    "No matching mapping",
-    "Other server audit. Only the heading and built-in status text change. Preserve "
-    "server, receipt and time data.",
-)
 TOOL_RECEIPT_CHECK = Message(
     "tools.receipt.check",
     "Check the server",
@@ -40507,12 +38880,6 @@ TOOL_RECEIPT_UNAVAILABLE = Message(
     "Other server audit. Only the heading and built-in status text change. Preserve "
     "server, receipt and time data.",
 )
-TOOL_RECEIPT_WAITING = Message(
-    "tools.receipt.waiting",
-    "Waiting: Send waiting changes in Settings shows the exact preview",
-    "Other server audit. Only the heading and built-in status text change. Preserve "
-    "server, receipt and time data.",
-)
 TOOL_RECEIPT_ALREADY_WAITING = Message(
     "tools.receipt.already_waiting",
     "Already waiting to be sent",
@@ -40568,7 +38935,7 @@ COVERS_FACTS_COUNTING = Message(
 )
 COVERS_FACTS_COVERAGE = Message(
     "tools.covers.facts.coverage",
-    "Covers read for {covered} of {n} tracks",
+    "Covers read for {covered} of {n} track",
     "Tools. Read embedded cover facts. This operation never modifies files.",
     plural="Covers read for {covered} of {n} tracks",
     fields={"covered": "number", "n": "number"},
@@ -40589,11 +38956,6 @@ COVERS_FACTS_LAST = Message(
 COVERS_FACTS_PROGRESS = Message(
     "tools.covers.facts.progress",
     "Cover facts read progress",
-    "Tools. Read embedded cover facts. This operation never modifies files.",
-)
-COVERS_FACTS_STATUS = Message(
-    "tools.covers.facts.status",
-    "Cover facts read status",
     "Tools. Read embedded cover facts. This operation never modifies files.",
 )
 COVERS_FACTS_START_TIP = Message(
@@ -40626,23 +38988,6 @@ COVERS_FACTS_CANCEL_TIP = Message(
     ),
     "Tools. Read embedded cover facts. This operation never modifies files.",
 )
-COVERS_FACTS_CLOSE_TIP = Message(
-    "tools.covers.facts.close_tip",
-    "Hide this window; a running read goes on.",
-    "Tools. Read embedded cover facts. This operation never modifies files.",
-)
-COVERS_FACTS_READING = Message(
-    "tools.covers.facts.reading",
-    "Reading…",
-    "Tools. Read embedded cover facts. This operation never modifies files.",
-)
-COVERS_FACTS_REST = Message(
-    "tools.covers.facts.rest",
-    "Read the remaining {n}",
-    "Tools. Read embedded cover facts. This operation never modifies files.",
-    plural="Read the remaining {n}",
-    fields={"n": "number"},
-)
 COVERS_FACTS_ERROR = Message(
     "tools.covers.facts.error",
     "The coverage could not be read: {error}",
@@ -40674,12 +39019,6 @@ COVERS_FACTS_STOPPING = Message(
     "Cancelling after the tracks being read…",
     "Tools. Read embedded cover facts. This operation never modifies files.",
 )
-COVERS_FACTS_PAUSED_LINE = Message(
-    "tools.covers.facts.paused_line",
-    "{progress} · Continue reads the rest, also after a restart; what was read is kept.",
-    "Tools. Read embedded cover facts. This operation never modifies files.",
-    fields={"progress": "text"},
-)
 COVERS_FACTS_PAUSED = Message(
     "tools.covers.facts.paused",
     "Paused. Continue reads the rest; what was read is kept.",
@@ -40706,7 +39045,7 @@ COVERS_FACTS_CANCELLED = Message(
 )
 COVERS_FACTS_STOPPED = Message(
     "tools.covers.facts.stopped",
-    "Cancelled after {n} tracks; the facts read are kept, and starting again reads the rest.",
+    "Cancelled after {n} track; the facts read are kept, and starting again reads the rest.",
     "Tools. Read embedded cover facts. This operation never modifies files.",
     plural=(
         "Cancelled after {n} tracks; the facts read are kept, and starting again reads the rest."
@@ -40720,21 +39059,21 @@ COVERS_FACTS_ALREADY = Message(
 )
 COVERS_FACTS_FINISHED = Message(
     "tools.covers.facts.finished",
-    "Read the cover facts of {n} tracks.",
+    "Read the cover facts of {n} track.",
     "Tools. Read embedded cover facts. This operation never modifies files.",
     plural="Read the cover facts of {n} tracks.",
     fields={"n": "number"},
 )
 COVERS_FACTS_LEFT = Message(
     "tools.covers.facts.left",
-    " {n} could not be read now and wait for the next read.",
+    " {n} could not be read now and waits for the next read.",
     "Tools. Read embedded cover facts. This operation never modifies files.",
     plural=" {n} could not be read now and wait for the next read.",
     fields={"n": "number"},
 )
 COVERS_FACTS_SCAN = Message(
     "tools.covers.facts.scan",
-    " {n} changed since the last scan and are read after the next scan.",
+    " {n} changed since the last scan and is read after the next scan.",
     "Tools. Read embedded cover facts. This operation never modifies files.",
     plural=" {n} changed since the last scan and are read after the next scan.",
     fields={"n": "number"},
@@ -40759,59 +39098,11 @@ COVERS_FACTS_WRITING = Message(
     "Waiting for a write to finish before reading more tracks.",
     "Tools. Read embedded cover facts. This operation never modifies files.",
 )
-COVERS_FACTS_BEGIN = Message(
-    "tools.covers.facts.begin",
-    "Reading the cover facts of {n} track.",
-    "Tools. Read embedded cover facts. This operation never modifies files.",
-    plural="Reading the cover facts of {n} tracks.",
-    fields={"n": "number"},
-)
-COVERS_FACTS_READ = Message(
-    "tools.covers.facts.read",
-    "Read {done} of {total} tracks.",
-    "Tools. Read embedded cover facts. This operation never modifies files.",
-    fields={"done": "number", "total": "number"},
-)
 
 # Tools. Credits and ID3v1 comment frames. Preserve quoted values.
 COVERS_CREDIT_LOST = Message(
     "tools.covers.credit.lost",
     "Credits lost",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_CONSISTENT = Message(
-    "tools.covers.credit.consistent",
-    "Consistent",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_UNVERIFIABLE = Message(
-    "tools.covers.credit.unverifiable",
-    "Unverifiable",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_CHANGED = Message(
-    "tools.covers.credit.changed",
-    "Changed since the write",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_UNREADABLE = Message(
-    "tools.covers.credit.unreadable",
-    "Unreadable",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_JOURNAL = Message(
-    "tools.covers.credit.journal",
-    "Journaled tags",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_BACKUP = Message(
-    "tools.covers.credit.backup",
-    "Retained backup",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_COPY = Message(
-    "tools.covers.credit.copy",
-    "Identical copy",
     "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
 )
 COVERS_CREDIT_PEOPLE = Message(
@@ -40844,244 +39135,6 @@ COVERS_CREDIT_COMMENT = Message(
     "ID3v1 comment",
     "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
 )
-COVERS_CREDIT_EMPTY = Message(
-    "tools.covers.credit.empty",
-    "(none)",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_NONE = Message(
-    "tools.covers.credit.none",
-    "none",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_JOINED = Message(
-    "tools.covers.credit.joined",
-    "joined credit without evidence",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_INVOLVED = Message(
-    "tools.covers.credit.involved",
-    "  involved people: {values}",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    fields={"values": "text"},
-)
-COVERS_CREDIT_CURRENT = Message(
-    "tools.covers.credit.current",
-    "  {field}: {values}",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    fields={"field": "text", "values": "text"},
-)
-COVERS_CREDIT_STATUS = Message(
-    "tools.covers.credit.status",
-    "Status: {value}",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    fields={"value": "text"},
-)
-COVERS_CREDIT_FORMAT = Message(
-    "tools.covers.credit.format",
-    " · format {name}",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    fields={"name": "text"},
-)
-COVERS_CREDIT_REPAIRABLE = Message(
-    "tools.covers.credit.repairable",
-    " · repairable",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_WRITES = Message(
-    "tools.covers.credit.writes",
-    "Produced by {n} write of the tool (newest first):",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    plural="Produced by {n} writes of the tool (newest first):",
-    fields={"n": "number"},
-)
-COVERS_CREDIT_WRITE = Message(
-    "tools.covers.credit.write",
-    "  {when} · {kind} write {operation}",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    fields={"when": "text", "kind": "text", "operation": "text"},
-)
-COVERS_CREDIT_SET = Message(
-    "tools.covers.credit.set",
-    " · set {names}",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    fields={"names": "text"},
-)
-COVERS_CREDIT_EVIDENCE = Message(
-    "tools.covers.credit.evidence",
-    "Evidence: {kind} of write {operation} ({when})",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    fields={"kind": "text", "operation": "text", "when": "text"},
-)
-COVERS_CREDIT_ROLES = Message(
-    "tools.covers.credit.roles",
-    "Roles dropped: {values}",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    fields={"values": "text"},
-)
-COVERS_CREDIT_COLLAPSED = Message(
-    "tools.covers.credit.collapsed",
-    "Several producers were collapsed into one entry.",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_LOST_COMPOSER = Message(
-    "tools.covers.credit.lost_composer",
-    "Composer values lost: {values}",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    fields={"values": "text"},
-)
-COVERS_CREDIT_LOST_LABEL = Message(
-    "tools.covers.credit.lost_label",
-    "Label values lost: {values}",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    fields={"values": "text"},
-)
-COVERS_CREDIT_FRAMES = Message(
-    "tools.covers.credit.frames",
-    "Frames whose values were joined with '/': {frames}",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    fields={"frames": "text"},
-)
-COVERS_CREDIT_APPROVED = Message(
-    "tools.covers.credit.approved",
-    "An approved write changed the producer; only its other entries were compared.",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_NO_PROOF = Message(
-    "tools.covers.credit.no_proof",
-    (
-        "A credit the tool wrote is joined with '; ', but no evidence of the original "
-        "values remains, so it cannot be repaired."
-    ),
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_PLANNED = Message(
-    "tools.covers.credit.planned",
-    "Planned changes:",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_BEFORE = Message(
-    "tools.covers.credit.before",
-    "    before: {values}",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    fields={"values": "text"},
-)
-COVERS_CREDIT_AFTER = Message(
-    "tools.covers.credit.after",
-    "    after:  {values}",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    fields={"values": "text"},
-)
-COVERS_CREDIT_SKIPPED = Message(
-    "tools.covers.credit.skipped",
-    "Not repaired (left as they are):",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_NOW = Message(
-    "tools.covers.credit.now",
-    "Credits in the file now:",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_ORIGINAL = Message(
-    "tools.covers.credit.original",
-    "Credits in the evidence:",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_COPIED = Message(
-    "tools.covers.credit.copied",
-    "Copied by a write",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_PRESENT = Message(
-    "tools.covers.credit.present",
-    "Already in the file",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_UNPROVEN = Message(
-    "tools.covers.credit.unproven",
-    "Unproven",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_REMOVED = Message(
-    "tools.covers.credit.removed",
-    "Frame removed",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_FRAME = Message(
-    "tools.covers.credit.frame",
-    "Frame {key}: {value}",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    fields={"key": "text", "value": "text"},
-)
-COVERS_CREDIT_TRAILER = Message(
-    "tools.covers.credit.trailer",
-    "ID3v1 trailer: ",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_TRAILER_COMMENT = Message(
-    "tools.covers.credit.trailer_comment",
-    "comment {value}",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    fields={"value": "text"},
-)
-COVERS_CREDIT_MISSING = Message(
-    "tools.covers.credit.missing",
-    "none (the file has no ID3v1 trailer)",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_HELD = Message(
-    "tools.covers.credit.held",
-    "  before that write the file held such frame; its ID3v1 comment was {value}",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    fields={"value": "text"},
-)
-COVERS_CREDIT_ABSENT = Message(
-    "tools.covers.credit.absent",
-    "  before that write the file had no such frame; its ID3v1 comment was {value}",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    fields={"value": "text"},
-)
-COVERS_CREDIT_MERGED = Message(
-    "tools.covers.credit.merged",
-    " (tags journaled with the trailer merged in: a listed frame proves nothing)",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_PLAN = Message(
-    "tools.covers.credit.plan",
-    "Planned:",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_REMOVE = Message(
-    "tools.covers.credit.remove",
-    "  remove {key} = {value}",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-    fields={"key": "text", "value": "text"},
-)
-COVERS_CREDIT_RESTORE = Message(
-    "tools.covers.credit.restore",
-    "  first write the ID3v1 comment back: ",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_KEPT = Message(
-    "tools.covers.credit.kept",
-    "Why it is kept:",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_INSUFFICIENT = Message(
-    "tools.covers.credit.insufficient",
-    " · no evidence to write back",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_SKIPPED_FRAME = Message(
-    "tools.covers.credit.skipped_frame",
-    " · not removed here",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
-COVERS_CREDIT_NO_TRAILER = Message(
-    "tools.covers.credit.no_trailer",
-    "no trailer",
-    "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
-)
 COVERS_CREDIT_LEFT_OUT = Message(
     "tools.covers.credit.left_out",
     "{name} left out: {why}",
@@ -41111,251 +39164,6 @@ COVERS_CREDIT_REFUSED = Message(
     "Tools. Credits and ID3v1 comment frames. Preserve quoted values.",
 )
 
-# Tools. Current built-in credit and comment explanations. Keep technical limits and evidence exact.
-COVERS_EXPLANATION_STATUS_COPIED = Message(
-    "tools.covers.explanation.status_copied",
-    (
-        "Evidence of the file before the tool's writes has no such frame, and the "
-        "frame holds exactly the ID3v1 comment: a tool write copied it from the "
-        "trailer. A repair removes it."
-    ),
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_STATUS_ALREADY_PRESENT = Message(
-    "tools.covers.explanation.status_already_present",
-    "Evidence shows the file held this frame before the tool's writes; it is kept.",
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_STATUS_UNPROVEN = Message(
-    "tools.covers.explanation.status_unproven",
-    "No evidence proves that a tool write added the frame (see the reason); it is kept.",
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_STATUS_CHANGED_SINCE_WRITE = Message(
-    "tools.covers.explanation.status_changed_since_write",
-    "The file is no longer exactly what the tool's last write produced; it is left alone.",
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_STATUS_UNREADABLE = Message(
-    "tools.covers.explanation.status_unreadable",
-    "The file or its evidence could not be read.",
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_FRAME_NO_EVIDENCE = Message(
-    "tools.covers.explanation.frame_no_evidence",
-    (
-        "No evidence of the file before the tool's writes remains (no journaled tags, "
-        "retained backup or byte-identical copy), or the writes' bytes do not link."
-    ),
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_FRAME_AMBIGUOUS_EVIDENCE = Message(
-    "tools.covers.explanation.frame_ambiguous_evidence",
-    (
-        "The only evidence is the tags BeatNeat journaled before a write: older "
-        "versions read them with the ID3v1 trailer merged in, so they list the "
-        "trailer's comment as this frame whether or not the file held it."
-    ),
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_FRAME_DIFFERENT_COMMENT = Message(
-    "tools.covers.explanation.frame_different_comment",
-    (
-        "The frame's value is not the comment of the evidence's ID3v1 trailer, or the "
-        "file's trailer now holds another comment."
-    ),
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_FRAME_NOT_A_COPIED_COMMENT = Message(
-    "tools.covers.explanation.frame_not_a_copied_comment",
-    (
-        "The frame does not hold exactly one value a copied ID3v1 comment can have "
-        "(1-30 Latin-1 characters)."
-    ),
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_FRAME_TRAILER_COMMENT_EMPTIED = Message(
-    "tools.covers.explanation.frame_trailer_comment_emptied",
-    (
-        "An earlier save emptied the ID3v1 trailer's comment, so the frame is the "
-        "file's only copy of it. Restoring it is off (Settings > Backups and recovery "
-        "> Writes > Restore the comment with a copied frame); the frame is kept."
-    ),
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_FRAME_ID3V1_TRAILER_MISSING = Message(
-    "tools.covers.explanation.frame_id3v1_trailer_missing",
-    (
-        "The file has no ID3v1 trailer, so the frame is the file's only copy of the "
-        "comment; a repair never adds a trailer, and the frame is kept."
-    ),
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_FRAME_ID3V1_COMMENT_NOT_WRITABLE = Message(
-    "tools.covers.explanation.frame_id3v1_comment_not_writable",
-    (
-        "An earlier save emptied the ID3v1 trailer's comment, and the evidence's "
-        "comment does not fit the trailer exactly; the frame is kept."
-    ),
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_CREDIT_JOINED_FRAME_NOT_WRITABLE = Message(
-    "tools.covers.explanation.credit_joined_frame_not_writable",
-    (
-        'An earlier ID3v2.3 save joined several values of an ID3 text frame with "/", '
-        "and the frame is beyond what a repair writes back exactly: more than 64 "
-        "values, a value over 32,768 characters (65,536 for the frame), a NUL "
-        "character, a description over 200 characters or a comment language that is "
-        "not three characters, or the file's 65th such frame. It stays joined. The "
-        "evidence named in this item (a retained backup or a byte-identical copy) "
-        "still holds the original values; copy them with a tag editor if they matter."
-    ),
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_CREDIT_FRAME_ENCODING = Message(
-    "tools.covers.explanation.credit_joined_frame_not_representable",
-    (
-        'An earlier ID3v2.3 save joined several values of an ID3 text frame with "/", '
-        "and no ID3 text encoding stores these values so that they read back exactly "
-        "(for example a lone UTF-16 surrogate). It stays joined. The evidence named "
-        "in this item still holds the original values."
-    ),
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_CREDIT_GENRE_VALUES_NOT_WRITABLE = Message(
-    "tools.covers.explanation.credit_genre_values_not_writable",
-    (
-        'An earlier ID3v2.3 save joined the file\'s genres with "/", and they are '
-        "beyond what a repair restores exactly: more than 64 genres, or one over "
-        "1,024 characters or with a NUL character. The genre stays joined; set the "
-        "genres you want in Review."
-    ),
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_CREDIT_GENRE_VALUES_TRANSLATED = Message(
-    "tools.covers.explanation.credit_genre_values_translated",
-    (
-        'An earlier ID3v2.3 save joined the file\'s genres with "/", and one of them '
-        'is blank, padded with spaces, or an ID3v1 genre reference such as "(17)" or '
-        '"17" that the reader would read as another name, so restoring them would '
-        "change the managed genre. The genre stays joined; set the genres you want in "
-        "Review."
-    ),
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_CREDIT_GENRE_ENCODING = Message(
-    "tools.covers.explanation.credit_genre_values_not_representable",
-    (
-        'An earlier ID3v2.3 save joined the file\'s genres with "/", and no ID3 text '
-        "encoding stores them so that they read back exactly. The genre stays joined; "
-        "set the genres you want in Review."
-    ),
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_CREDIT_GENRE_VALUES_JOINED = Message(
-    "tools.covers.explanation.credit_genre_values_joined",
-    (
-        'An earlier ID3v2.3 save joined the file\'s genres with "/". Restoring joined '
-        "genres is off (Settings > Backups and recovery > Writes > Restore joined "
-        "genres); turn it on and audit again to plan the repair. Reports of older "
-        "BeatNeat versions name every joined genre this way."
-    ),
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_CREDIT_ID3V1_COMMENT = Message(
-    "tools.covers.explanation.credit_id3v1_comment",
-    (
-        "An earlier save emptied the comment of the file's ID3v1 trailer (the trailer "
-        "is rebuilt from the ID3v2 tag, and no ID3v2 frame holds it). Restoring it is "
-        "off (Settings > Backups and recovery > Writes > Restore ID3v1 comments); "
-        "turn it on and audit again to plan the repair. Reports of older BeatNeat "
-        "versions name every emptied comment this way."
-    ),
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_CREDIT_ID3V1_COMMENT_NOT_WRITABLE = Message(
-    "tools.covers.explanation.credit_id3v1_comment_not_writable",
-    (
-        "An earlier save emptied the comment of the file's ID3v1 trailer, and the "
-        "evidence's comment does not fit the trailer exactly (over 30 characters, a "
-        "NUL character or a character outside Latin-1). It stays empty; the evidence "
-        "named in this item still holds it."
-    ),
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
-COVERS_EXPLANATION_CREDIT_ID3V1_TRAILER_MISSING = Message(
-    "tools.covers.explanation.credit_id3v1_trailer_missing",
-    (
-        "An earlier save emptied the comment of the file's ID3v1 trailer, and the "
-        "file no longer has an ID3v1 trailer at all: a repair rewrites a trailer but "
-        "never adds one, so the comment is not restored. The evidence named in this "
-        "item still holds it."
-    ),
-    (
-        "Tools. Current built-in credit and comment explanations. Keep technical "
-        "limits and evidence exact."
-    ),
-)
 
 # Tools. Short reason beside a credit or ID3v1 field. The detailed view also includes the raw code.
 COVERS_REASON_NO_EVIDENCE = Message(
@@ -41471,12 +39279,6 @@ COVERS_REASON_ID3V1_COMMENT = Message(
     ),
 )
 
-# Tools. Confirmation change row for a comment frame.
-COVERS_COMMENT_COPIED = Message(
-    "tools.covers.comment.copied",
-    "Copied comment frame",
-    "Tools. Confirmation change row for a comment frame.",
-)
 
 # Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.
 COVERS_PICKER_KEEP = Message(
@@ -41571,11 +39373,6 @@ COVERS_PICKER_CREDIT = Message(
     "Keep this credit with any copy you share.",
     "Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.",
 )
-COVERS_PICKER_BACKUP = Message(
-    "tools.covers.picker.backup",
-    "Each cover write has its own Undo in Activity.",
-    "Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.",
-)
 COVERS_PICKER_NO_BACKUP = Message(
     "tools.covers.picker.no_backup",
     "The old pictures are not kept. These cover writes cannot be undone.",
@@ -41595,7 +39392,7 @@ COVERS_PICKER_SKIPPED = Message(
 )
 COVERS_PICKER_TITLE = Message(
     "tools.covers.picker.title",
-    "Write a cover to {n} track",
+    "Write covers to {n} track",
     "Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.",
     plural="Write a cover to {n} tracks",
     fields={"n": "number"},
@@ -41702,15 +39499,6 @@ COVERS_PICKER_COMPLETE = Message(
 COVERS_PICKER_NAMES = Message(
     "tools.covers.picker.names",
     "file names",
-    "Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.",
-)
-COVERS_PICKER_REVERSIBLE = Message(
-    "tools.covers.picker.reversible",
-    (
-        "Undo this write here, or Undo in Activity, restores every file from its "
-        "verified backup. A file that changed since the preview is refused, not "
-        "written."
-    ),
     "Tools. Cover choice, write and Undo. Keep image sources, paths and backup promises exact.",
 )
 COVERS_PICKER_FILES = Message(
@@ -42152,8 +39940,8 @@ COVERS_PICKER_CHOSEN = Message(
 COVERS_WRITE_SERVER = Message(
     "tools.covers.write.server",
     (
-        "Choose a JPEG or PNG file for the automation server. This window is "
-        "read-only while the automation server writes. Take over writing to use "
+        "Choose a JPEG or PNG file for the background server. This window is "
+        "read-only while the background server writes. Take over writing to use "
         "another cover source."
     ),
     (
@@ -42164,7 +39952,7 @@ COVERS_WRITE_SERVER = Message(
 COVERS_WRITE_READ_ONLY = Message(
     "tools.covers.write.read_only",
     (
-        "This window is read-only while the automation server writes. Take over "
+        "This window is read-only while the background server writes. Take over "
         "writing to write the chosen cover."
     ),
     (
@@ -42235,15 +40023,6 @@ COVERS_WRITE_CHOOSE = Message(
         "Tools. Compare and write front covers. Preserve scope, file checks and "
         "recovery information."
     ),
-)
-COVERS_WRITE_LARGER = Message(
-    "tools.covers.write.larger",
-    "The new cover is {new}. The current {current} cover is larger.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-    fields={"new": "text", "current": "text"},
 )
 COVERS_WRITE_GETS = Message(
     "tools.covers.write.gets",
@@ -42576,14 +40355,6 @@ COVERS_WRITE_CHANGED = Message(
         "recovery information."
     ),
 )
-COVERS_WRITE_NOW_LARGER = Message(
-    "tools.covers.write.now_larger",
-    "A track now has a larger cover than reviewed. Audit again.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
 COVERS_WRITE_CACHE = Message(
     "tools.covers.write.cache",
     "The preview exceeds the cover cache. Review fewer albums at once.",
@@ -42602,7 +40373,7 @@ COVERS_WRITE_NONE = Message(
 )
 COVERS_WRITE_READY = Message(
     "tools.covers.write.ready",
-    "Preview ready. {n} tracks will get their reviewed cover.",
+    "Preview ready. {n} track will get its reviewed cover.",
     (
         "Tools. Compare and write front covers. Preserve scope, file checks and "
         "recovery information."
@@ -42654,7 +40425,7 @@ COVERS_WRITE_CONTINUE = Message(
 )
 COVERS_WRITE_PAUSED = Message(
     "tools.covers.write.paused",
-    "Paused after writing {n} front covers. Continue starts with the next album.",
+    "Paused after writing {n} front cover. Continue starts with the next album.",
     (
         "Tools. Compare and write front covers. Preserve scope, file checks and "
         "recovery information."
@@ -42664,7 +40435,7 @@ COVERS_WRITE_PAUSED = Message(
 )
 COVERS_WRITE_WROTE = Message(
     "tools.covers.write.wrote",
-    "Wrote {n} front covers.",
+    "Wrote {n} front cover.",
     (
         "Tools. Compare and write front covers. Preserve scope, file checks and "
         "recovery information."
@@ -42680,18 +40451,9 @@ COVERS_WRITE_RECEIPT = Message(
         "recovery information."
     ),
 )
-COVERS_WRITE_RESTORED = Message(
-    "tools.covers.write.restored",
-    "Restored {count}. ",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-    fields={"count": "number"},
-)
 COVERS_WRITE_RESTORED_TRACKS = Message(
     "tools.covers.write.restored_tracks",
-    "Restored {n} tracks from their verified backups.",
+    "Restored {n} track from its verified backup.",
     (
         "Tools. Compare and write front covers. Preserve scope, file checks and "
         "recovery information."
@@ -42710,7 +40472,7 @@ COVERS_WRITE_NO_UNDO = Message(
 )
 COVERS_WRITE_TITLE = Message(
     "tools.covers.write.title",
-    "Write covers to {n} tracks",
+    "Write covers to {n} track",
     (
         "Tools. Compare and write front covers. Preserve scope, file checks and "
         "recovery information."
@@ -42728,7 +40490,7 @@ COVERS_WRITE_SUMMARY = Message(
 )
 COVERS_WRITE_GROUPS = Message(
     "tools.covers.write.groups",
-    "{n} reviewed cover groups",
+    "{n} reviewed cover group",
     (
         "Tools. Compare and write front covers. Preserve scope, file checks and "
         "recovery information."
@@ -42736,25 +40498,9 @@ COVERS_WRITE_GROUPS = Message(
     plural="{n} reviewed cover groups",
     fields={"n": "number"},
 )
-COVERS_WRITE_COMPARE = Message(
-    "tools.covers.write.compare",
-    "Compare front covers",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
 COVERS_WRITE_CHANGE = Message(
     "tools.covers.write.change",
     "Change…",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
-COVERS_WRITE_CHANGE_TIP = Message(
-    "tools.covers.write.change_tip",
-    "Change the cover for this album",
     (
         "Tools. Compare and write front covers. Preserve scope, file checks and "
         "recovery information."
@@ -42768,14 +40514,6 @@ COVERS_WRITE_NEW = Message(
         "recovery information."
     ),
 )
-COVERS_WRITE_FULL = Message(
-    "tools.covers.write.full",
-    "View both full size",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
 COVERS_WRITE_SELECTED = Message(
     "tools.covers.write.selected",
     "Result of the reviewed cover",
@@ -42784,54 +40522,6 @@ COVERS_WRITE_SELECTED = Message(
         "recovery information."
     ),
 )
-COVERS_WRITE_REASON = Message(
-    "tools.covers.write.reason",
-    "Reason for the selected cover result",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
-COVERS_WRITE_KEEPS_FOLDER = Message(
-    "tools.covers.write.keeps_folder",
-    " · keeps the full-size Folder image",
-    "Write a cover. After More options while folded away, when that option is on. Starts "
-    "with a separator.",
-)
-COVERS_WRITE_MORE = Message(
-    "tools.covers.write.more",
-    "More options",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
-COVERS_WRITE_DETAILS = Message(
-    "tools.covers.write.details",
-    "Cover size and backup information",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
-COVERS_WRITE_SIDE = Message(
-    "tools.covers.write.side",
-    "{label} front cover",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-    fields={"label": "text"},
-)
-COVERS_WRITE_SIZE = Message(
-    "tools.covers.write.size",
-    "{label} cover size",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-    fields={"label": "text"},
-)
 COVERS_WRITE_SELECT_COVER = Message(
     "tools.covers.write.select_cover",
     "Choose a cover",
@@ -42839,52 +40529,6 @@ COVERS_WRITE_SELECT_COVER = Message(
         "Tools. Compare and write front covers. Preserve scope, file checks and "
         "recovery information."
     ),
-)
-COVERS_WRITE_COVERS = Message(
-    "tools.covers.write.covers",
-    "Front covers",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
-COVERS_WRITE_AUDIT_FIRST = Message(
-    "tools.covers.write.audit_first",
-    "Audit the selected tracks to see their covers.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
-COVERS_WRITE_READY_COUNT = Message(
-    "tools.covers.write.ready_count",
-    "{n} tracks can get this cover. {same} already have it.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-    plural="{n} tracks can get this cover. {same} already have it.",
-    fields={"n": "number", "same": "number"},
-)
-COVERS_WRITE_MIXED = Message(
-    "tools.covers.write.mixed",
-    " Mixed covers · {n} pictures.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-    plural=" Mixed covers · {n} pictures.",
-    fields={"n": "number"},
-)
-COVERS_WRITE_UNTICKED = Message(
-    "tools.covers.write.unticked",
-    " {n} tracks with larger covers start unticked.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-    plural=" {n} tracks with larger covers start unticked.",
-    fields={"n": "number"},
 )
 COVERS_WRITE_MAXIMUM = Message(
     "tools.covers.write.maximum",
@@ -42895,39 +40539,6 @@ COVERS_WRITE_MAXIMUM = Message(
     ),
     fields={"value": "number"},
 )
-COVERS_WRITE_ORIGINAL_SIZE = Message(
-    "tools.covers.write.original_size",
-    " Found {source}. Writes {target}.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-    fields={"source": "text", "target": "text"},
-)
-COVERS_WRITE_FOLDER = Message(
-    "tools.covers.write.folder",
-    " Preview lists the full-size Folder image and its exact filename.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
-COVERS_WRITE_UNDO_INFO = Message(
-    "tools.covers.write.undo_info",
-    " The confirmation shows which cover writes can be undone.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
-COVERS_WRITE_WAIT_COMPARE = Message(
-    "tools.covers.write.wait_compare",
-    "Available when the cover comparison finishes.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
 COVERS_WRITE_WAIT_JOB = Message(
     "tools.covers.write.wait_job",
     "Available when the front-cover job finishes.",
@@ -42936,42 +40547,9 @@ COVERS_WRITE_WAIT_JOB = Message(
         "recovery information."
     ),
 )
-COVERS_WRITE_SELECT_ONE = Message(
-    "tools.covers.write.select_one",
-    "Select a track to see its cover.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
 COVERS_WRITE_APPLY_FIRST = Message(
     "tools.covers.write.apply_first",
     "Apply or clear the current cover preview before choosing another image.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
-COVERS_WRITE_READ_FIRST = Message(
-    "tools.covers.write.read_first",
-    "Read the selected track before choosing a cover.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
-COVERS_WRITE_MOVED = Message(
-    "tools.covers.write.moved",
-    "The cover chosen for {name} was not applied. The tool changed.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-    fields={"name": "text"},
-)
-COVERS_WRITE_PREVIEW_FIRST = Message(
-    "tools.covers.write.preview_first",
-    "Apply or clear the current cover preview first.",
     (
         "Tools. Compare and write front covers. Preserve scope, file checks and "
         "recovery information."
@@ -43011,26 +40589,9 @@ COVERS_WRITE_FULL_IMAGE = Message(
     ),
     fields={"label": "text"},
 )
-COVERS_WRITE_PICKER = Message(
-    "tools.covers.write.picker",
-    "Choose a cover for {album}",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-    fields={"album": "text"},
-)
 COVERS_WRITE_STATUS = Message(
     "tools.covers.write.status",
     "Cover source status",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
-COVERS_WRITE_REVIEW = Message(
-    "tools.covers.write.review",
-    "Review this cover",
     (
         "Tools. Compare and write front covers. Preserve scope, file checks and "
         "recovery information."
@@ -43100,37 +40661,9 @@ COVERS_WRITE_VALIDATING = Message(
         "recovery information."
     ),
 )
-COVERS_WRITE_REPRESENTATIVES = Message(
-    "tools.covers.write.representatives",
-    "{n} representative images found.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-    plural="{n} representative images found.",
-    fields={"n": "number"},
-)
-COVERS_WRITE_PICTURES = Message(
-    "tools.covers.write.pictures",
-    "{n} pictures found.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-    plural="{n} pictures found.",
-    fields={"n": "number"},
-)
 COVERS_WRITE_NOTHING = Message(
     "tools.covers.write.nothing",
     "No covers found.",
-    (
-        "Tools. Compare and write front covers. Preserve scope, file checks and "
-        "recovery information."
-    ),
-)
-COVERS_WRITE_CHOOSE_SAVED = Message(
-    "tools.covers.write.choose_saved",
-    "Choose a saved picture.",
     (
         "Tools. Compare and write front covers. Preserve scope, file checks and "
         "recovery information."
@@ -43863,105 +41396,18 @@ FOLDER_ART_WRITE = Message(
     "Write covers…",
     "Controls on the Folder artwork tool. These labels never identify a folder or command.",
 )
-FOLDER_ART_KEPT = Message(
-    "tools.covers.folder.kept",
-    "Keeping as is",
-    "Controls on the Folder artwork tool. These labels never identify a folder or command.",
-)
-FOLDER_ART_SKIPPED = Message(
-    "tools.covers.folder.skipped",
-    "Skipped for now",
-    "Controls on the Folder artwork tool. These labels never identify a folder or command.",
-)
-FOLDER_ART_ALBUMS = Message(
-    "tools.covers.folder.albums",
-    "{n} album in Plex",
-    "Controls on the Folder artwork tool. These labels never identify a folder or command.",
-    plural="{n} albums in Plex",
-    fields={"n": "number"},
-)
-FOLDER_ART_AUDIT_FIRST = Message(
-    "tools.covers.folder.audit_first",
-    "Audit the folder before choosing its cover.",
-    "Controls on the Folder artwork tool. These labels never identify a folder or command.",
-)
-FOLDER_ART_AUDIT_PAUSED = Message(
-    "tools.covers.folder.audit_paused",
-    "Audit paused",
-    "Controls on the Folder artwork tool. These labels never identify a folder or command.",
-)
-FOLDER_ART_PREVIOUS_RESULTS = Message(
-    "tools.covers.folder.previous_results",
-    "Previous results remain listed",
-    "Controls on the Folder artwork tool. These labels never identify a folder or command.",
-)
-FOLDER_ART_AUDITED = Message(
-    "tools.covers.folder.audited",
-    "{n} folder audited",
-    "Controls on the Folder artwork tool. These labels never identify a folder or command.",
-    plural="{n} folders audited",
-    fields={"n": "number"},
-)
-FOLDER_ART_SELECT = Message(
-    "tools.covers.folder.select",
-    "choose a folder or scan a library root",
-    "Controls on the Folder artwork tool. These labels never identify a folder or command.",
-)
-FOLDER_ART_COMPARE = Message(
-    "tools.covers.folder.compare",
-    "compare covers and decide",
-    "Controls on the Folder artwork tool. These labels never identify a folder or command.",
-)
 
 # Folder artwork. Decisions about similar folders depend on these facts, including the exact
 # pixel minimum.
-FOLDER_ART_MIXED = Message(
-    "tools.covers.folder.mixed",
-    "Several albums share this folder. Review their Plex posters separately.",
-    "Folder artwork. Decisions about similar folders depend on these facts, including "
-    "the exact pixel minimum.",
-)
-FOLDER_ART_MANUAL = Message(
-    "tools.covers.folder.manual",
-    "This folder is managed by hand.",
-    "Folder artwork. Decisions about similar folders depend on these facts, including "
-    "the exact pixel minimum.",
-)
-FOLDER_ART_LARGE = Message(
-    "tools.covers.folder.large",
-    "Audit a smaller scope. This folder has more than {value} tracks.",
-    "Folder artwork. Decisions about similar folders depend on these facts, including "
-    "the exact pixel minimum.",
-    fields={"value": "number"},
-)
-FOLDER_ART_UNVERIFIED = Message(
-    "tools.covers.folder.unverified",
-    "The audit could not verify that these tracks belong to one album.",
-    "Folder artwork. Decisions about similar folders depend on these facts, including "
-    "the exact pixel minimum.",
-)
 FOLDER_ART_MISSING = Message(
     "tools.covers.folder.missing",
     "No usable front cover was found.",
     "Folder artwork. Decisions about similar folders depend on these facts, including "
     "the exact pixel minimum.",
 )
-FOLDER_ART_SMALL = Message(
-    "tools.covers.folder.small",
-    "No cover meets the preferred minimum of {value} px.",
-    "Folder artwork. Decisions about similar folders depend on these facts, including "
-    "the exact pixel minimum.",
-    fields={"value": "number"},
-)
 FOLDER_ART_ALREADY = Message(
     "tools.covers.folder.already",
     "The tracks already have this cover.",
-    "Folder artwork. Decisions about similar folders depend on these facts, including "
-    "the exact pixel minimum.",
-)
-FOLDER_ART_DIFFERENT = Message(
-    "tools.covers.folder.different",
-    "These tracks embed different covers.",
     "Folder artwork. Decisions about similar folders depend on these facts, including "
     "the exact pixel minimum.",
 )
@@ -43971,18 +41417,6 @@ FOLDER_ART_UNDER = Message(
     "Folder artwork. Decisions about similar folders depend on these facts, including "
     "the exact pixel minimum.",
     fields={"value": "number"},
-)
-FOLDER_ART_CHECK = Message(
-    "tools.covers.folder.check",
-    "Review the proposed cover before writing it.",
-    "Folder artwork. Decisions about similar folders depend on these facts, including "
-    "the exact pixel minimum.",
-)
-FOLDER_ART_CHANGED = Message(
-    "tools.covers.folder.changed",
-    "The cover changed since the audit. Audit again.",
-    "Folder artwork. Decisions about similar folders depend on these facts, including "
-    "the exact pixel minimum.",
 )
 
 # Folder artwork. Plex poster status. Preserve the distinction between a request and a verified
@@ -44047,12 +41481,6 @@ FOLDER_ART_NEEDED = Message(
     "Folder artwork. Plex poster status. Preserve the distinction between a request "
     "and a verified update.",
 )
-FOLDER_ART_FIRST = Message(
-    "tools.covers.folder.first",
-    "Quarantine the folder image first",
-    "Folder artwork. Plex poster status. Preserve the distinction between a request "
-    "and a verified update.",
-)
 FOLDER_ART_INCONSISTENT = Message(
     "tools.covers.folder.inconsistent",
     "Review the tracks' different covers",
@@ -44079,11 +41507,6 @@ FOLDER_ART_STATUS = Message(
 )
 
 # Folder artwork. Confirmation and Undo. Preserve exact destinations and any limitations.
-FOLDER_ART_CAN_RESTORE = Message(
-    "tools.covers.folder.can_restore",
-    "Undo can restore images from the last quarantine that are in the recovery folder.",
-    "Folder artwork. Confirmation and Undo. Preserve exact destinations and any limitations.",
-)
 FOLDER_ART_LIMIT = Message(
     "tools.covers.folder.limit",
     "First {limit} of {total} folders. Review the remaining folders separately.",
@@ -44094,13 +41517,6 @@ FOLDER_ART_NEED_PREVIEW = Message(
     "tools.covers.folder.need_preview",
     "Preview the folder action before confirming it.",
     "Folder artwork. Confirmation and Undo. Preserve exact destinations and any limitations.",
-)
-FOLDER_ART_QUARANTINED = Message(
-    "tools.covers.folder.quarantined",
-    "Quarantined {n} folder image",
-    "Folder artwork. Confirmation and Undo. Preserve exact destinations and any limitations.",
-    plural="Quarantined {n} folder images",
-    fields={"n": "number"},
 )
 FOLDER_ART_VERIFIED = Message(
     "tools.covers.folder.verified",
@@ -44119,7 +41535,7 @@ FOLDER_ART_NEED = Message(
 FOLDER_ART_SERVER = Message(
     "tools.covers.folder.server",
     "This selection includes an embedded or discovered cover. This window is "
-    "read-only while the automation server writes. Take over writing to preview it "
+    "read-only while the background server writes. Take over writing to preview it "
     "here.",
     "Folder artwork. Confirmation and Undo. Preserve exact destinations and any limitations.",
 )
@@ -44234,11 +41650,6 @@ FOLDER_ART_RESTORED_TRACKS = Message(
     plural="Restored {n} tracks.",
     fields={"n": "number"},
 )
-FOLDER_ART_RESTORE_IMAGES = Message(
-    "tools.covers.folder.restore_images",
-    "Restore quarantined folder images",
-    "Folder artwork. Confirmation and Undo. Preserve exact destinations and any limitations.",
-)
 FOLDER_ART_RESTORE_COVERS = Message(
     "tools.covers.folder.restore_covers",
     "Restore the previous covers",
@@ -44273,13 +41684,6 @@ FOLDER_ART_CHOOSE = Message(
     "tools.covers.folder.choose",
     "Choose a cover in the picture panel.",
     "Folder artwork. Confirmation and Undo. Preserve exact destinations and any limitations.",
-)
-FOLDER_ART_QUARANTINE = Message(
-    "tools.covers.folder.quarantine",
-    "Quarantine {n} folder image",
-    "Folder artwork. Confirmation and Undo. Preserve exact destinations and any limitations.",
-    plural="Quarantine {n} folder images",
-    fields={"n": "number"},
 )
 FOLDER_ART_LOCATION = Message(
     "tools.covers.folder.location",
@@ -44400,11 +41804,6 @@ FOLDER_ART_UNREAD_FILE = Message(
     "The file holding the chosen cover could not be read.",
     "Folder artwork. Confirmation and Undo. Preserve exact destinations and any limitations.",
 )
-FOLDER_ART_EMBEDDED_CHANGED = Message(
-    "tools.covers.folder.embedded_changed",
-    "The chosen embedded cover changed since the review. Audit again.",
-    "Folder artwork. Confirmation and Undo. Preserve exact destinations and any limitations.",
-)
 FOLDER_ART_FIND_AGAIN = Message(
     "tools.covers.folder.find_again",
     "Find the stand-in cover again.",
@@ -44438,19 +41837,9 @@ FOLDER_ART_PANEL = Message(
     "Compare artwork for the selected folder",
     "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
 )
-FOLDER_ART_PICK = Message(
-    "tools.covers.folder.pick",
-    "Select a folder",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
 FOLDER_ART_PREVIOUS = Message(
     "tools.covers.folder.previous",
     "Previous",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_PREV_TIP = Message(
-    "tools.covers.folder.prev_tip",
-    "Previous folder (K)",
     "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
 )
 FOLDER_ART_NEXT = Message(
@@ -44458,136 +41847,14 @@ FOLDER_ART_NEXT = Message(
     "Next",
     "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
 )
-FOLDER_ART_NEXT_TIP = Message(
-    "tools.covers.folder.next_tip",
-    "Next folder (J)",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_USE = Message(
-    "tools.covers.folder.use",
-    "Use this cover",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_USE_TIP = Message(
-    "tools.covers.folder.use_tip",
-    "Approve this cover for preview (A)",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_KEEP = Message(
-    "tools.covers.folder.keep",
-    "Keep as is",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_KEEP_TIP = Message(
-    "tools.covers.folder.keep_tip",
-    "Keep the current artwork (N)",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_SKIP = Message(
-    "tools.covers.folder.skip",
-    "Skip for now",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_SKIP_TIP = Message(
-    "tools.covers.folder.skip_tip",
-    "Postpone the choice (S)",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_RESET = Message(
-    "tools.covers.folder.reset",
-    "Undo choice",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_RESET_TIP = Message(
-    "tools.covers.folder.reset_tip",
-    "Clear this folder's decision (U)",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_OWN = Message(
-    "tools.covers.folder.own",
-    "Use your own image…",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_FIND = Message(
-    "tools.covers.folder.find",
-    "Find a stand-in image…",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_SEARCH = Message(
-    "tools.covers.folder.search",
-    "Look up album covers…",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_QUARANTINE_BUTTON = Message(
-    "tools.covers.folder.quarantine_button",
-    "Quarantine images…",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
 FOLDER_ART_REPAIR_BUTTON = Message(
     "tools.covers.folder.repair_button",
     "Repair Plex posters…",
     "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
 )
-FOLDER_ART_ALSO = Message(
-    "tools.covers.folder.also",
-    "Also written",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_EFFECTS = Message(
-    "tools.covers.folder.effects",
-    "What the proposed cover will change",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_WHY = Message(
-    "tools.covers.folder.why",
-    "Why this proposal",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_MORE = Message(
-    "tools.covers.folder.more",
-    "Other covers or albums in the folder",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_NOW = Message(
-    "tools.covers.folder.now",
-    "Now cover",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
 FOLDER_ART_PROPOSED = Message(
     "tools.covers.folder.proposed",
     "Proposed cover",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_NOW_INFO = Message(
-    "tools.covers.folder.now_info",
-    "Now cover size and source",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_PROPOSED_INFO = Message(
-    "tools.covers.folder.proposed_info",
-    "Proposed cover size and source",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_VIEW_NOW = Message(
-    "tools.covers.folder.view_now",
-    "View now full size",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_VIEW_PROPOSED = Message(
-    "tools.covers.folder.view_proposed",
-    "View proposed full size",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_OWN_POSTERS = Message(
-    "tools.covers.folder.own_posters",
-    "{n} album with their own Plex posters",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-    plural="{n} albums with their own Plex posters",
-    fields={"n": "number"},
-)
-FOLDER_ART_NO_COVER = Message(
-    "tools.covers.folder.no_cover",
-    "No usable cover",
     "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
 )
 FOLDER_ART_EMBEDDED = Message(
@@ -44599,98 +41866,9 @@ FOLDER_ART_EMBEDDED = Message(
 )
 FOLDER_ART_OTHER = Message(
     "tools.covers.folder.other",
-    "And {n} other covers",
+    "And {n} other cover",
     "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
     plural="And {n} other covers",
-    fields={"n": "number"},
-)
-FOLDER_ART_SHARED = Message(
-    "tools.covers.folder.shared",
-    "Shared folder image for {n} album",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-    plural="Shared folder image for {n} albums",
-    fields={"n": "number"},
-)
-FOLDER_ART_SEPARATE = Message(
-    "tools.covers.folder.separate",
-    "Separate Plex posters · {n} album need a cover",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-    plural="Separate Plex posters · {n} albums need a cover",
-    fields={"n": "number"},
-)
-FOLDER_ART_SIMILAR = Message(
-    "tools.covers.folder.similar",
-    "Do the same for {n} similar folder",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-    plural="Do the same for {n} similar folders",
-    fields={"n": "number"},
-)
-FOLDER_ART_COPY = Message(
-    "tools.covers.folder.copy",
-    "Copy to {n} folder…",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-    plural="Copy to {n} folders…",
-    fields={"n": "number"},
-)
-FOLDER_ART_CHOOSE_SIBLING = Message(
-    "tools.covers.folder.choose_sibling",
-    "Choose from {n} same-album folder…",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-    plural="Choose from {n} same-album folders…",
-    fields={"n": "number"},
-)
-FOLDER_ART_IN_FOLDER = Message(
-    "tools.covers.folder.in_folder",
-    "{n} album in this folder",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-    plural="{n} albums in this folder",
-    fields={"n": "number"},
-)
-FOLDER_ART_WITH_COVER = Message(
-    "tools.covers.folder.with_cover",
-    "{n} track with a cover",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-    plural="{n} tracks with a cover",
-    fields={"n": "number"},
-)
-FOLDER_ART_RENDITIONS = Message(
-    "tools.covers.folder.renditions",
-    "{n} cover rendition",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-    plural="{n} cover renditions",
-    fields={"n": "number"},
-)
-FOLDER_ART_DISTINCT = Message(
-    "tools.covers.folder.distinct",
-    "{n} different picture",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-    plural="{n} different pictures",
-    fields={"n": "number"},
-)
-FOLDER_ART_CANDIDATE = Message(
-    "tools.covers.folder.candidate",
-    "Cover {index}, {size}, {file}",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-    fields={"index": "number", "size": "text", "file": "text"},
-)
-FOLDER_ART_ALL = Message(
-    "tools.covers.folder.all",
-    "All {total}…",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-    fields={"total": "number"},
-)
-FOLDER_ART_ALL_ALBUMS = Message(
-    "tools.covers.folder.all_albums",
-    "Show all {n} album",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-    plural="Show all {n} albums",
-    fields={"n": "number"},
-)
-FOLDER_ART_ALL_COVERS = Message(
-    "tools.covers.folder.all_covers",
-    "Show all {n} cover",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-    plural="Show all {n} covers",
     fields={"n": "number"},
 )
 FOLDER_ART_LIST_ALBUMS = Message(
@@ -44698,29 +41876,14 @@ FOLDER_ART_LIST_ALBUMS = Message(
     "Albums in this folder",
     "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
 )
-FOLDER_ART_LIST_COVERS = Message(
-    "tools.covers.folder.list_covers",
-    "All covers",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
 FOLDER_ART_CHOOSE_COVER = Message(
     "tools.covers.folder.choose_cover",
     "Choose this cover",
     "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
 )
-FOLDER_ART_BUSY = Message(
-    "tools.covers.folder.busy",
-    "Folder artwork controls are unavailable right now.",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
 FOLDER_ART_PICK_FIRST = Message(
     "tools.covers.folder.pick_first",
     "Choose a folder first.",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_APPROVE_FIRST = Message(
-    "tools.covers.folder.approve_first",
-    "Choose a cover before approving this folder.",
     "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
 )
 FOLDER_ART_FROM_FOLDER = Message(
@@ -44751,11 +41914,6 @@ FOLDER_ART_COPY_TARGETS = Message(
 FOLDER_ART_SAVE = Message(
     "tools.covers.folder.save",
     "Keep these choices",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_BROWSE = Message(
-    "tools.covers.folder.browse",
-    "Choose folder to audit",
     "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
 )
 FOLDER_ART_NEEDS_IMAGE = Message(
@@ -44844,16 +42002,6 @@ FOLDER_ART_SIBLING = Message(
     "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
     fields={"folder": "text"},
 )
-FOLDER_ART_AFTER = Message(
-    "tools.covers.folder.after",
-    "Plex poster after the write",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
-FOLDER_ART_WAIT_AUDIT = Message(
-    "tools.covers.folder.wait_audit",
-    "Available when the folder artwork audit finishes.",
-    "Folder artwork. Compare pictures, then approve for preview. Preserve shortcut letters.",
-)
 FOLDER_ART_WAIT_JOB = Message(
     "tools.covers.folder.wait_job",
     "Available when the folder artwork job finishes.",
@@ -44914,6 +42062,15 @@ LOOK_PLAN_MOVE_SUMMARY = Message(
     "Move {copies} from {groups} to recoverable storage.",
     "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
     fields={"copies": "text", "groups": "text"},
+)
+LOOK_PLAN_HELD = Message(
+    "look.plan.held",
+    "{n} copy stays for you to decide: nothing measured shows that the kept copy is the "
+    "better one. Compare copies shows why.",
+    "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
+    plural="{n} copies stay for you to decide: nothing measured shows that the kept copy is the "
+    "better one. Compare copies shows why.",
+    fields={"n": "number"},
 )
 LOOK_PLAN_TIED = Message(
     "look.plan.tied",
@@ -44995,9 +42152,9 @@ LOOK_PLAN_NO_ADVICE = Message(
 )
 LOOK_PLAN_STOP = Message(
     "look.plan.stop",
-    "Exact-byte verification cancelled after {n} file(s).",
+    "Exact-byte verification cancelled after {n} file.",
     "Fingerprint comparisons. Every listed path and recovery destination must stay visible.",
-    plural="Exact-byte verification cancelled after {n} file(s).",
+    plural="Exact-byte verification cancelled after {n} files.",
     fields={"n": "number"},
 )
 LOOK_PLAN_NONE = Message(
@@ -45024,18 +42181,6 @@ LOOK_PLAN_EXCEPTIONS = Message(
 )
 
 # MusicBrainz checks for matched tracks
-RECHECK_WHAT = Message(
-    "recheck.what",
-    (
-        "MusicBrainz's editors keep correcting titles, artist credits, albums and release "
-        "dates. This check reads each matched track's recording from MusicBrainz as it is "
-        "today and sends what changed since the track was matched to Review as a normal "
-        "proposal. No file changes here: you approve and apply each proposal in Review, with "
-        "a preview and backup. Undo needs the backup, which BeatNeat keeps by default. "
-        "The check keeps running when you close this window."
-    ),
-    "Read-only MusicBrainz check. Changes become proposals for the user to review.",
-)
 RECHECK_EVERY_MATCH = Message(
     "recheck.every_match",
     "every match",
@@ -45175,11 +42320,6 @@ RECHECK_START = Message(
     "Check matched tracks",
     "Read-only MusicBrainz check. Changes become proposals for the user to review.",
 )
-RECHECK_START_HINT = Message(
-    "recheck.start_hint",
-    "Compare the due matched tracks with MusicBrainz; differences go to Review.",
-    "Read-only MusicBrainz check. Changes become proposals for the user to review.",
-)
 RECHECK_PAUSE = Message(
     "recheck.pause",
     "Hold the check before the next track; Continue goes on.",
@@ -45198,32 +42338,11 @@ RECHECK_RESUME = Message(
     "Go on with the tracks the check has not checked yet.",
     "Read-only MusicBrainz check. Changes become proposals for the user to review.",
 )
-RECHECK_REVIEW = Message(
-    "recheck.review",
-    "Open Review",
-    "Read-only MusicBrainz check. Changes become proposals for the user to review.",
-)
-RECHECK_REVIEW_HINT = Message(
-    "recheck.review_hint",
-    "Show the proposals in Review.",
-    "Read-only MusicBrainz check. Changes become proposals for the user to review.",
-)
-RECHECK_CLOSE = Message(
-    "recheck.close",
-    "Close this window; a running check goes on, and Home lists it.",
-    "Read-only MusicBrainz check. Changes become proposals for the user to review.",
-)
 RECHECK_ERROR = Message(
     "recheck.error",
     "The matched tracks could not be counted: {error} Trying again in 15 seconds.",
     "Read-only MusicBrainz check. Changes become proposals for the user to review.",
     fields={"error": "text"},
-)
-RECHECK_STEP_READY = Message(
-    "recheck.step_ready",
-    "Ready to check",
-    "Read-only MusicBrainz check. Its first step: it always checks every matched track, so "
-    "there is nothing to choose.",
 )
 RECHECK_ON_SERVER = Message(
     "recheck.on_server",
@@ -45234,11 +42353,6 @@ RECHECK_HERE = Message(
     "recheck.here",
     "It runs in this window.",
     "Read-only MusicBrainz check. Where the check runs.",
-)
-RECHECK_PAUSED_START = Message(
-    "recheck.paused_start",
-    "Paused: Continue goes on from where it stopped. To start over, cancel it first.",
-    "Read-only MusicBrainz check. Why Start is unavailable while a check is paused.",
 )
 RECHECK_STARTING = Message(
     "recheck.starting",
@@ -47448,7 +44562,7 @@ ACCURACY_NO_REPORT = Message(
 )
 ACCURACY_NO_REPORT_SCHEDULE = Message(
     "accuracy.no_report_schedule",
-    "No report yet. The automation server makes one {schedule}; Run report now measures "
+    "No report yet. The background server makes one {schedule}; Run report now measures "
     "your latest decisions.",
     "Accuracy of proposals in Review. A suggested refit is only a preview.",
     fields={"schedule": "text"},
@@ -47627,15 +44741,6 @@ GENRE_PROPOSED = Message(
     "Proposed genres",
     "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
 )
-GENRE_EXPLAIN = Message(
-    "tools.genres.explain",
-    "Finds every track whose genre is junk (such as BadMusic), missing, spelled differently "
-    "from its most common spelling, a merged name, several genres in one value, a descriptor or "
-    "a Holiday whose holiday is clear, and the real genre from MusicBrainz, the earliest backup "
-    "or a mirror copy. Planning reads only. Repair backs up each file and writes only the genre "
-    "tag. Undo needs the saved backup.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
 GENRE_RECORDING = Message(
     "tools.genres.recording",
     "the identified recording",
@@ -47691,50 +44796,11 @@ GENRE_CLEAN = Message(
     "Every genre already follows the rules; nothing to repair.",
     "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
 )
-GENRE_REVIEW = Message(
-    "tools.genres.review",
-    "{n} tracks to look at: {reasons}.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-    plural="{n} tracks to look at: {reasons}.",
-    fields={"n": "number", "reasons": "text"},
-)
 GENRE_SOURCES = Message(
     "tools.genres.sources",
     "Where the genres come from: {sources}.",
     "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
     fields={"sources": "text"},
-)
-GENRE_FILLABLE = Message(
-    "tools.genres.fillable",
-    "{n} can be repaired now.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-    fields={"n": "number"},
-)
-GENRE_SEVERAL = Message(
-    "tools.genres.several",
-    "{n} get several genres, written as separate genres.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-    fields={"n": "number"},
-)
-GENRE_REFUSED = Message(
-    "tools.genres.refused",
-    "{n} are left alone because the rules would change their letters or digits (listed "
-    "under Refused).",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-    fields={"n": "number"},
-)
-GENRE_REPLACED = Message(
-    "tools.genres.replaced",
-    "{n} lost genres to an older write but their first genre changed since; they are "
-    "listed, not repaired (Genre repair: genres an older write lost).",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-    fields={"n": "number"},
-)
-GENRE_MORE = Message(
-    "tools.genres.more",
-    "{n} get their most applicable genre; their evidence names more, which Choose genres… adds.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-    fields={"n": "number"},
 )
 GENRE_NEEDED = Message(
     "tools.genres.needed",
@@ -47786,56 +44852,6 @@ GENRE_CONTINUE_NOTE = Message(
     "Go on from where the repair paused, with the same confirmation.",
     "Genre repair. Pause keeps the remaining batches. Cancel discards them after confirmation.",
 )
-GENRE_START = Message(
-    "tools.genres.start",
-    "Plan the genres to see what would change.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_REASON = Message(
-    "tools.genres.reason",
-    "Show the tracks of one reason",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_SOURCE = Message(
-    "tools.genres.source",
-    "Show the tracks of one source",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_CHANGES = Message(
-    "tools.genres.changes",
-    "Tracks the genre repair would change",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_PROGRESS = Message(
-    "tools.genres.progress",
-    "Genre repair progress",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_STATUS = Message(
-    "tools.genres.status",
-    "Genre repair status",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_PREVIEW = Message(
-    "tools.genres.preview",
-    "Previewed genre changes",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_AUDIT_TIP = Message(
-    "tools.genres.audit_tip",
-    "Read every track's genre and its sources; nothing changes.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_ORDER_AUDIT = Message(
-    "tools.genres.order_audit",
-    "Audit genre order",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_ORDER_TIP = Message(
-    "tools.genres.order_tip",
-    "Compare the order of stored genres using MusicBrainz relationships.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
 GENRE_ORDER_OFF = Message(
     "tools.genres.order_off",
     "Available when Settings > Tags and names > Genres > Genre order is More specific genres "
@@ -47847,35 +44863,9 @@ GENRE_UNDOING = Message(
     "Undoing the last genre repair batch: restoring its files from their backups…",
     "Genre repair. Shown while the Undo of the last batch runs.",
 )
-GENRE_AUDIT_STOPPING = Message(
-    "tools.genres.audit_stopping",
-    "Stopping the audit; what it read so far is shown.",
-    "Genre repair. Shown after Pause or Cancel during the audit, which writes no files.",
-)
-GENRE_PREVIEW_TIP = Message(
-    "tools.genres.preview_tip",
-    "Check the genre changes for the tracks the filters show.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_APPLY_TIP = Message(
-    "tools.genres.apply_tip",
-    "Confirm and write the previewed genre changes.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
 GENRE_UNDO_LAST = Message(
     "tools.genres.undo_last",
     "Undo last batch…",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_CHOOSE = Message(
-    "tools.genres.choose",
-    "Choose genres…",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_CHOOSE_TIP = Message(
-    "tools.genres.choose_tip",
-    "Pick the genres the selected track gets: its proposed genres and the others its "
-    "evidence names. Nothing is written until you repair.",
     "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
 )
 GENRE_READ = Message(
@@ -47889,19 +44879,9 @@ GENRE_READ_TIP = Message(
     "first genre. Only the genre tag is read; no file changes.",
     "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
 )
-GENRE_WAIT_PLAN = Message(
-    "tools.genres.wait_plan",
-    "Available when the genre audit finishes.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
 GENRE_WAIT_READ = Message(
     "tools.genres.wait_read",
     "Available when the genre read finishes.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_WAIT_PREVIEW = Message(
-    "tools.genres.wait_preview",
-    "Available when the genre repair preview finishes.",
     "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
 )
 GENRE_WAIT_EXECUTE = Message(
@@ -47917,11 +44897,6 @@ GENRE_WAIT_UNDO = Message(
 GENRE_WAIT_OTHER = Message(
     "tools.genres.wait_other",
     "Available when the current genre job finishes.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_EVERY_REASON = Message(
-    "tools.genres.every_reason",
-    "Every reason",
     "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
 )
 GENRE_EVERY_SOURCE = Message(
@@ -47979,48 +44954,6 @@ GENRE_LISTED = Message(
     "Listed only (would be {genres}; its first genre changed since)",
     "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
     fields={"genres": "text"},
-)
-GENRE_SHOWING = Message(
-    "tools.genres.showing",
-    "Showing the first {done} of {total} tracks.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-    fields={"done": "number", "total": "number"},
-)
-GENRE_SELECT = Message(
-    "tools.genres.select",
-    "Select a track with genres you can choose.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_PICK = Message(
-    "tools.genres.pick",
-    "Choose genres",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_OPTIONS = Message(
-    "tools.genres.options",
-    "The genres this track gets",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_SINGLE = Message(
-    "tools.genres.single",
-    "Tick the one genre this track gets (Genres per track is One genre).",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_MULTIPLE = Message(
-    "tools.genres.multiple",
-    "Tick the genres this track gets and put them in order with Move up and Move down (or "
-    "drag them); the first is its main genre.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_MOVE_UP = Message(
-    "tools.genres.move_up",
-    "Move up",
-    "Genre repair. The pick of a track's genres: moves the selected genre one place up.",
-)
-GENRE_MOVE_DOWN = Message(
-    "tools.genres.move_down",
-    "Move down",
-    "Genre repair. The pick of a track's genres: moves the selected genre one place down.",
 )
 GENRE_CHECKING = Message(
     "tools.genres.checking",
@@ -48140,16 +45073,6 @@ GENRE_NO_WRITE = Message(
     "Nothing was written.",
     "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
 )
-GENRE_STALE = Message(
-    "tools.genres.stale",
-    "The selections changed. Preview the changes again.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_NO_UNDO = Message(
-    "tools.genres.no_undo",
-    "There is no genre repair batch to undo.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
 GENRE_UNDO_TITLE = Message(
     "tools.genres.undo_title",
     "Undo the last genre repair batch",
@@ -48180,45 +45103,11 @@ GENRE_CANCELLING = Message(
     "Cancelling after the batch being written. Files already written stay written.",
     "Genre repair. Pause keeps the remaining batches. Cancel discards them after confirmation.",
 )
-GENRE_CONTINUING = Message(
-    "tools.genres.continuing",
-    "Continuing…",
-    "Genre repair. Pause keeps the remaining batches. Cancel discards them after confirmation.",
-)
-GENRE_PLANNED = Message(
-    "tools.genres.planned",
-    "Planned.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_READY = Message(
-    "tools.genres.ready",
-    "{n} ready to repair. Review the changes and apply.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-    fields={"n": "number"},
-)
-GENRE_BLOCKED = Message(
-    "tools.genres.blocked",
-    "{n} checked tracks were held. Run the audit again after resolving them.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-    fields={"n": "number"},
-)
 GENRE_RESTORED = Message(
     "tools.genres.restored",
     "Restored {n} tracks from the last batch.",
     "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
     fields={"n": "number"},
-)
-GENRE_FAIL_PLAN = Message(
-    "tools.genres.fail_plan",
-    "The plan stopped: {message}",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-    fields={"message": "text"},
-)
-GENRE_FAIL_PREVIEW = Message(
-    "tools.genres.fail_preview",
-    "The preview stopped: {message}",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-    fields={"message": "text"},
 )
 GENRE_FAIL_EXECUTE = Message(
     "tools.genres.fail_execute",
@@ -48254,11 +45143,6 @@ GENRE_READ_LEFT = Message(
     "{n} are left (paused, changed or unreadable); Read every genre reads them later.",
     "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
     fields={"n": "number"},
-)
-GENRE_READ_NEXT = Message(
-    "tools.genres.read_next",
-    "Plan genres again to use them.",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
 )
 GENRE_WRITTEN = Message(
     "tools.genres.written",
@@ -48312,18 +45196,6 @@ GENRE_UNDO_INFO = Message(
     "You can undo a batch in Activity while its verified backups are kept.",
     "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
 )
-GENRE_PLANNED_PROGRESS = Message(
-    "tools.genres.planned_progress",
-    "{done} of {total} tracks planned done · {percent}%",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-    fields={"done": "number", "total": "number", "percent": "number"},
-)
-GENRE_CHECKED_PROGRESS = Message(
-    "tools.genres.checked_progress",
-    "{done} of {total} tracks checked done · {percent}%",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-    fields={"done": "number", "total": "number", "percent": "number"},
-)
 GENRE_EMPTY_PROGRESS = Message(
     "tools.genres.empty_progress",
     "0 of 0 {unit}",
@@ -48369,12 +45241,6 @@ GENRE_NOTE_HOLIDAY = Message(
     "tools.genres.note_holiday",
     "Christmas plus its style",
     "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-)
-GENRE_FAIL_OTHER = Message(
-    "tools.genres.fail_other",
-    "The {phase} stopped: {message}",
-    "Genre repair. Preserve track names, genre values, paths and supplied evidence.",
-    fields={"phase": "text", "message": "text"},
 )
 
 # Questions about cancelling a job or starting with a paused job.
@@ -48653,7 +45519,7 @@ JOB_CHOICE_COVERAGE = Message(
 )
 JOB_CHOICE_SERVER = Message(
     "dialog.job.server",
-    "Applying Review changes on the automation server",
+    "Applying Review changes on the background server",
     "Recognized job caption. The recorded operation and custom job names stay intact.",
 )
 
@@ -48661,9 +45527,9 @@ JOB_CHOICE_SERVER = Message(
 # Controls in the read-only Missing albums report. Keep the MusicBrainz name and the CSV format.
 TOOL_META_ALBUM_INTRO = Message(
     "tools.metadata.album_intro",
-    "Lists the albums MusicBrainz knows for an artist that your Library lacks, by "
+    "Lists the albums MusicBrainz knows for an artist that your library lacks, by "
     "release type: albums, EPs, singles, live albums and compilations. A release "
-    "group is in your Library when your matched files belong to it, or when an "
+    "group is in your library when your matched files belong to it, or when an "
     "unmatched album of the artist has its title. Nothing is downloaded and nothing "
     "is written; export the list as CSV.",
     "Controls in the read-only Missing albums report. Keep the MusicBrainz name and "
@@ -48683,13 +45549,13 @@ TOOL_META_ALBUM_DATE = Message(
 )
 TOOL_META_ALBUM_HELD = Message(
     "tools.metadata.album_held",
-    "In your Library",
+    "In your library",
     "Controls in the read-only Missing albums report. Keep the MusicBrainz name and "
     "the CSV format.",
 )
 TOOL_META_ARTIST_HINT = Message(
     "tools.metadata.artist_hint",
-    "Artist, as your Library names it",
+    "Artist, as your library names it",
     "Controls in the read-only Missing albums report. Keep the MusicBrainz name and "
     "the CSV format.",
 )
@@ -48827,7 +45693,7 @@ TOOL_META_OWNED = Message(
 )
 TOOL_META_OWNED_TIP = Message(
     "tools.metadata.owned_tip",
-    "List the release groups your Library has beside the missing ones, with how each was matched.",
+    "List the release groups your library has beside the missing ones, with how each was matched.",
     "Controls in the read-only Missing albums report. Keep the MusicBrainz name and "
     "the CSV format.",
 )
@@ -48975,20 +45841,6 @@ TOOL_META_MISSING_WHY = Message(
     "MusicBrainz report rows and summaries. Artist names, album titles, dates and "
     "identifiers are data.",
 )
-TOOL_META_CHOOSE_WHY = Message(
-    "tools.metadata.choose_why",
-    "MusicBrainz has several artists of this name. Select the right one and choose "
-    "More > Use this artist.",
-    "MusicBrainz report rows and summaries. Artist names, album titles, dates and "
-    "identifiers are data.",
-)
-TOOL_META_CHOOSE_HEAD = Message(
-    "tools.metadata.choose_head",
-    "Choose which MusicBrainz artist is {artist}",
-    "MusicBrainz report rows and summaries. Artist names, album titles, dates and "
-    "identifiers are data.",
-    fields={"artist": "text"},
-)
 TOOL_META_UNKNOWN_HEAD = Message(
     "tools.metadata.unknown_head",
     "MusicBrainz knows no artist named {artist}",
@@ -49001,27 +45853,6 @@ TOOL_META_UNREAD = Message(
     "No discography read yet",
     "MusicBrainz report rows and summaries. Artist names, album titles, dates and "
     "identifiers are data.",
-)
-TOOL_META_MISSING_HEAD = Message(
-    "tools.metadata.missing_head",
-    "{n} release group missing for {artist}",
-    "MusicBrainz report rows and summaries. Artist names, album titles, dates and "
-    "identifiers are data.",
-    plural="{n} release groups missing for {artist}",
-    fields={"n": "number", "artist": "text"},
-)
-TOOL_META_COMPLETE_HEAD = Message(
-    "tools.metadata.complete_head",
-    "Nothing missing for {artist} in the types you chose",
-    "MusicBrainz report rows and summaries. Artist names, album titles, dates and "
-    "identifiers are data.",
-    fields={"artist": "text"},
-)
-TOOL_META_KEPT_FILTERS = Message(
-    "tools.metadata.kept_filters",
-    "Continued with the filters it started with; start a new check to use the filters shown now",
-    "Missing albums. Shown when Continue goes on with the first run's filters while the "
-    "filters on the page changed since.",
 )
 TOOL_META_READ = Message(
     "tools.metadata.read",
@@ -49046,12 +45877,6 @@ TOOL_META_SELECT_FIRST = Message(
     "tools.metadata.select_first",
     "Select a MusicBrainz artist first.",
     "Missing albums actions. The CSV file name and its contents are independent of the language.",
-)
-TOOL_META_USING = Message(
-    "tools.metadata.using",
-    "Using the MusicBrainz artist {artist} ({identity}).",
-    "Missing albums actions. The CSV file name and its contents are independent of the language.",
-    fields={"artist": "text", "identity": "text"},
 )
 TOOL_META_INCOMPLETE = Message(
     "tools.metadata.incomplete",
@@ -49130,35 +45955,6 @@ TOOL_META_GIVE_BUTTON = Message(
     "Failed Apply. A restored approval is permission to write later. No file is "
     "written by this tool.",
 )
-TOOL_META_APPROVED_TIP = Message(
-    "tools.metadata.approved_tip",
-    "Approved: {value}",
-    "Failed Apply. A restored approval is permission to write later. No file is "
-    "written by this tool.",
-    fields={"value": "text"},
-)
-TOOL_META_GIVE_HEAD = Message(
-    "tools.metadata.give_head",
-    "{n} approval can be given back",
-    "Failed Apply. A restored approval is permission to write later. No file is "
-    "written by this tool.",
-    plural="{n} approvals can be given back",
-    fields={"n": "number"},
-)
-TOOL_META_GIVE_EMPTY = Message(
-    "tools.metadata.give_empty",
-    "No approval put back by a failed Apply needs giving back",
-    "Failed Apply. A restored approval is permission to write later. No file is "
-    "written by this tool.",
-)
-TOOL_META_GIVE_READ = Message(
-    "tools.metadata.give_read",
-    "{n} file found in the journal · {left} left out · {gone} no longer in the library",
-    "Failed Apply. A restored approval is permission to write later. No file is "
-    "written by this tool.",
-    plural="{n} files found in the journal · {left} left out · {gone} no longer in the library",
-    fields={"n": "number", "left": "number", "gone": "number"},
-)
 TOOL_META_GIVE_TICK = Message(
     "tools.metadata.give_tick",
     "Nothing to give back: tick the files to give back.",
@@ -49184,20 +45980,6 @@ TOOL_META_GIVE_TITLE = Message(
     "Failed Apply. A restored approval is permission to write later. No file is "
     "written by this tool.",
     plural="Give back {n} approvals",
-    fields={"n": "number"},
-)
-TOOL_META_GIVE_SUMMARY = Message(
-    "tools.metadata.give_summary",
-    "Each of {n} file gets back the approval a failed Apply marked as used, and is "
-    "approved and ready to write in Review again. Only the database changes: no file "
-    "is written, and Undo marks them as used again.",
-    "Failed Apply. A restored approval is permission to write later. No file is "
-    "written by this tool.",
-    plural=(
-        "Each of {n} files gets back the approval a failed Apply marked as used, and is "
-        "approved and ready to write in Review again. Only the database changes: no file "
-        "is written, and Undo marks them as used again."
-    ),
     fields={"n": "number"},
 )
 TOOL_META_APPROVAL = Message(
@@ -49258,18 +46040,6 @@ TOOL_META_GIVE_PREVIEW = Message(
     plural=(
         "Preview ready: {n} approvals would be given back. Give back… asks once; no file "
         "is written."
-    ),
-    fields={"n": "number"},
-)
-TOOL_META_GIVE_DONE = Message(
-    "tools.metadata.give_done",
-    "{n} approval given back: it is in Review's Approved queue, ready to write. No "
-    "file was written.",
-    "Failed Apply. A restored approval is permission to write later. No file is "
-    "written by this tool.",
-    plural=(
-        "{n} approvals given back: they are in Review's Approved queue, ready to write. "
-        "No file was written."
     ),
     fields={"n": "number"},
 )
@@ -50508,7 +47278,7 @@ INTEGRITY_RECHECK_OUTDATED = Message(
 )
 INTEGRITY_RECHECK_CHECKED = Message(
     "integrity_recheck.checked",
-    "Checked {n} files again; their verdicts are current.",
+    "Checked {n} file again; its verdict is current.",
     "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
     "Cancelling forgets the position.",
     plural="Checked {n} files again; their verdicts are current.",
@@ -50516,7 +47286,7 @@ INTEGRITY_RECHECK_CHECKED = Message(
 )
 INTEGRITY_RECHECK_LATER = Message(
     "integrity_recheck.later",
-    "{n} changed since the last scan and are checked after the next scan.",
+    "{n} changed since the last scan and is checked after the next scan.",
     "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
     "Cancelling forgets the position.",
     plural="{n} changed since the last scan and are checked after the next scan.",
@@ -50524,7 +47294,7 @@ INTEGRITY_RECHECK_LATER = Message(
 )
 INTEGRITY_RECHECK_UNREACHABLE = Message(
     "integrity_recheck.unreachable",
-    "{n} could not be reached and wait for the next check.",
+    "{n} could not be reached and waits for the next check.",
     "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
     "Cancelling forgets the position.",
     plural="{n} could not be reached and wait for the next check.",
@@ -50648,8 +47418,8 @@ INTEGRITY_RECHECK_PAUSED = Message(
 )
 INTEGRITY_RECHECK_CANCELLED = Message(
     "integrity_recheck.cancelled",
-    "Cancelled after {n} files; their verdicts are current, and starting again checks "
-    "the rest. No file changed.",
+    "Cancelled after {n} file; its verdict is current, and starting again checks the rest. No "
+    "file changed.",
     "Tools. Read-only integrity recheck. Pausing keeps the results and position. "
     "Cancelling forgets the position.",
     plural="Cancelled after {n} files; their verdicts are current, and starting again checks "
@@ -50684,18 +47454,6 @@ INTEGRITY_RECHECK_STARTING = Message(
 )
 
 # Full decode check
-DECODE_INTRO = Message(
-    "decode.intro",
-    "BeatNeat decodes each file from its first frame to its last, as a player does, to "
-    "find damage inside the audio: decoder errors, a FLAC whose audio no longer matches "
-    "its MD5 signature, runs of digital silence and audio cut short. It also finds MP3 "
-    "files that play with glitches: the music jumps where frames are missing or damaged. "
-    "Files are only read. A file verified before is decoded again only when it changed, "
-    "or once when it is an MP3 whose earlier check showed an old encoder's warnings (for "
-    "the glitch check) or wrong checksums (to see whether the encoder left them empty).",
-    "Tools. Checking only reads files. Replacing from backup is a separate action with "
-    "confirmation.",
-)
 DECODE_FILE = Message(
     "decode.file",
     "File",
@@ -50711,12 +47469,6 @@ DECODE_VERDICT = Message(
 DECODE_FINDINGS = Message(
     "decode.findings",
     "What the decode found",
-    "Tools. Checking only reads files. Replacing from backup is a separate action with "
-    "confirmation.",
-)
-DECODE_VERIFIED_AT = Message(
-    "decode.verified_at",
-    "Verified",
     "Tools. Checking only reads files. Replacing from backup is a separate action with "
     "confirmation.",
 )
@@ -50762,33 +47514,9 @@ DECODE_RECHECK = Message(
     "Tools. Checking only reads files. Replacing from backup is a separate action with "
     "confirmation.",
 )
-DECODE_MISSING = Message(
-    "decode.missing",
-    "Files not verified yet",
-    "Tools. Checking only reads files. Replacing from backup is a separate action with "
-    "confirmation.",
-)
-DECODE_SINCE = Message(
-    "decode.since",
-    "Also files not verified since…",
-    "Tools. Checking only reads files. Replacing from backup is a separate action with "
-    "confirmation.",
-)
 DECODE_ALL = Message(
     "decode.all",
     "Every file again",
-    "Tools. Checking only reads files. Replacing from backup is a separate action with "
-    "confirmation.",
-)
-DECODE_STREAM = Message(
-    "decode.stream",
-    "MP3s not checked for glitches yet (no decode)",
-    "Tools. Checking only reads files. Replacing from backup is a separate action with "
-    "confirmation.",
-)
-DECODE_WHICH = Message(
-    "decode.which",
-    "Which files",
     "Tools. Checking only reads files. Replacing from backup is a separate action with "
     "confirmation.",
 )
@@ -50834,28 +47562,9 @@ DECODE_TABLE = Message(
     "Tools. Checking only reads files. Replacing from backup is a separate action with "
     "confirmation.",
 )
-DECODE_VERIFY = Message(
-    "decode.verify",
-    "Verify",
-    "Tools. Checking only reads files. Replacing from backup is a separate action with "
-    "confirmation.",
-)
-DECODE_VERIFY_TIP = Message(
-    "decode.verify_tip",
-    "Decode files and save the results.",
-    "Tools. Checking only reads files. Replacing from backup is a separate action with "
-    "confirmation.",
-)
 DECODE_PAUSE_TIP = Message(
     "decode.pause_tip",
     "Hold the check before the next file; Continue goes on.",
-    "Tools. Checking only reads files. Replacing from backup is a separate action with "
-    "confirmation.",
-)
-DECODE_CANCEL_TIP = Message(
-    "decode.cancel_tip",
-    "End the check and discard its run (it asks first); every result so far is kept and "
-    "Verify checks the rest.",
     "Tools. Checking only reads files. Replacing from backup is a separate action with "
     "confirmation.",
 )
@@ -50869,12 +47578,6 @@ DECODE_REPLACE_TIP = Message(
     "decode.replace_tip",
     "Look for cleaner copies of the selected damaged MP3 and FLAC files in the mirror "
     "folders and take their audio under the files' own tags (asks first).",
-    "Tools. Checking only reads files. Replacing from backup is a separate action with "
-    "confirmation.",
-)
-DECODE_HIDE = Message(
-    "decode.hide",
-    "Hide this window.",
     "Tools. Checking only reads files. Replacing from backup is a separate action with "
     "confirmation.",
 )
@@ -50954,7 +47657,7 @@ DECODE_COUNT = Message(
 )
 DECODE_PAUSED_SERVER = Message(
     "decode.paused_server",
-    "Paused on the automation server. Continue when ready.",
+    "Paused on the background server. Continue when ready.",
     "Tools. Checking only reads files. Replacing from backup is a separate action with "
     "confirmation.",
 )
@@ -50966,7 +47669,7 @@ DECODE_SEE_ACTIVITY = Message(
 )
 DECODE_SERVER_FAILED = Message(
     "decode.server_failed",
-    "The check could not be followed on the automation server. Check Activity",
+    "The check could not be followed on the background server. Check Activity",
     "Tools. Checking only reads files. Replacing from backup is a separate action with "
     "confirmation.",
 )
@@ -51014,10 +47717,10 @@ DECODE_CHOOSE = Message(
 )
 DECODE_COMPARING = Message(
     "decode.comparing",
-    "Comparing the backup copies of {n} file(s)…",
+    "Comparing the backup copies of {n} file…",
     "Tools. Checking only reads files. Replacing from backup is a separate action with "
     "confirmation.",
-    plural="Comparing the backup copies of {n} file(s)…",
+    plural="Comparing the backup copies of {n} files…",
     fields={"n": "number"},
 )
 DECODE_RETURN = Message(
@@ -51034,21 +47737,15 @@ DECODE_REPLACE_CANCELLED = Message(
 )
 DECODE_REPLACING = Message(
     "decode.replacing",
-    "Replacing the audio of {n} file(s)…",
+    "Replacing the audio of {n} file…",
     "Tools. Checking only reads files. Replacing from backup is a separate action with "
     "confirmation.",
-    plural="Replacing the audio of {n} file(s)…",
+    plural="Replacing the audio of {n} files…",
     fields={"n": "number"},
 )
 DECODE_PAUSING = Message(
     "decode.pausing",
     "Pausing…",
-    "Tools. Checking only reads files. Replacing from backup is a separate action with "
-    "confirmation.",
-)
-DECODE_VERIFYING = Message(
-    "decode.verifying",
-    "Verifying…",
     "Tools. Checking only reads files. Replacing from backup is a separate action with "
     "confirmation.",
 )
@@ -51167,11 +47864,6 @@ DECODE_RESULT_NO_STREAM = Message(
     "No MP3 to check for glitches now.",
     "Tools. Report only the measured counts. Distinguish partial checks and saved results.",
 )
-DECODE_RESULT_ALL_STREAM = Message(
-    "decode_result.all_stream",
-    "Every MP3 is checked for glitches; nothing to do.",
-    "Tools. Report only the measured counts. Distinguish partial checks and saved results.",
-)
 DECODE_RESULT_STREAM_MISSING = Message(
     "decode_result.stream_missing",
     "No glitch check was saved.",
@@ -51210,13 +47902,6 @@ DECODE_RESULT_WAITING = Message(
     "Tools. Report only the measured counts. Distinguish partial checks and saved results.",
     plural="{n} MP3s wait for the next Full decode check: their findings were judged under "
     "another sensitivity.",
-    fields={"n": "number"},
-)
-DECODE_RESULT_CANCELLED = Message(
-    "decode_result.cancelled",
-    "Cancelled after {n} file; the results so far are kept and Verify checks the rest.",
-    "Tools. Report only the measured counts. Distinguish partial checks and saved results.",
-    plural="Cancelled after {n} files; the results so far are kept and Verify checks the rest.",
     fields={"n": "number"},
 )
 DECODE_RESULT_SO_FAR = Message(
@@ -51456,32 +48141,9 @@ EFFECT_SCOPE = Message(
     "Changes Kodi's library",
     "Tools. A library change leaves music files alone. Keep product names and values.",
 )
-EFFECT_SUMMARY = Message(
-    "effect.summary",
-    (
-        "Clean removes {n} song from {device}, including their ratings and plays. There is no "
-        "Undo. Music files stay as they are."
-    ),
-    "Tools. A library change leaves music files alone. Keep product names and values.",
-    plural=(
-        "Clean removes {n} songs from {device}, including their ratings and plays. There is "
-        "no Undo. Music files stay as they are."
-    ),
-    fields={"n": "number", "device": "text"},
-)
-EFFECT_HISTORY = Message(
-    "effect.history",
-    "Kodi history",
-    "Tools. A library change leaves music files alone. Keep product names and values.",
-)
 EFFECT_CHECK = Message(
     "effect.check",
     "Check the folders and songs again and save the ratings and plays in the journal.",
-    "Tools. A library change leaves music files alone. Keep product names and values.",
-)
-EFFECT_ALL = Message(
-    "effect.all",
-    "Ask Kodi to clean the whole library, including songs beyond the first rows shown.",
     "Tools. A library change leaves music files alone. Keep product names and values.",
 )
 EFFECT_FILES = Message(
@@ -51494,59 +48156,8 @@ EFFECT_LOST = Message(
     "Kodi can't put removed songs back.",
     "Tools. A library change leaves music files alone. Keep product names and values.",
 )
-EFFECT_STARS = Message(
-    "effect.stars",
-    "{rating} ({n} star)",
-    "Tools. A library change leaves music files alone. Keep product names and values.",
-    plural="{rating} ({n} stars)",
-    fields={"rating": "text", "n": "number"},
-)
-EFFECT_NONE = Message(
-    "effect.none",
-    "no rating",
-    "Tools. A library change leaves music files alone. Keep product names and values.",
-)
-EFFECT_NEVER = Message(
-    "effect.never",
-    "never",
-    "Tools. A library change leaves music files alone. Keep product names and values.",
-)
-EFFECT_PLAYS = Message(
-    "effect.plays",
-    "rating {rating}, {n} plays, last played {last}",
-    "Tools. A library change leaves music files alone. Keep product names and values.",
-    plural="rating {rating}, {n} plays, last played {last}",
-    fields={"rating": "text", "n": "number", "last": "text"},
-)
-EFFECT_EXTRA = Message(
-    "effect.extra",
-    "Clean also removes {n} more song beyond these rows.",
-    "Tools. A library change leaves music files alone. Keep product names and values.",
-    plural="Clean also removes {n} more songs beyond these rows.",
-    fields={"n": "number"},
-)
-EFFECT_READY = Message(
-    "effect.ready",
-    (
-        "Ready to run Kodi's Clean: it removes {n} song whose files are gone. Everything is "
-        "checked again first. Music files stay as they are. Kodi can't put removed songs "
-        "back."
-    ),
-    "Tools. A library change leaves music files alone. Keep product names and values.",
-    plural=(
-        "Ready to run Kodi's Clean: it removes {n} songs whose files are gone. Everything is "
-        "checked again first. Music files stay as they are. Kodi can't put removed songs "
-        "back."
-    ),
-    fields={"n": "number"},
-)
 
 # Recovery notices and Tools selection guidance
-RECOVER_SIDECAR = Message(
-    "recover.sidecar",
-    "Select one scanned track in Library, then open Plex music sidecars again.",
-    "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-)
 RECOVER_UNAVAILABLE = Message(
     "recover.unavailable",
     "Undo unavailable",
@@ -51628,7 +48239,7 @@ RECOVER_SINGLE = Message(
 )
 RECOVER_REMAINING = Message(
     "recover.remaining",
-    "{n} candidate files remain",
+    "{n} candidate file remains",
     "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
     plural="{n} candidate files remain",
     fields={"n": "number"},
@@ -51659,9 +48270,9 @@ RECOVER_SAFE = Message(
 )
 RECOVER_COMPLETED = Message(
     "recover.completed",
-    "Auto Deduplicate completed · {n} duplicate file(s) moved to recoverable storage.",
+    "Auto Deduplicate completed · {n} duplicate file moved to recoverable storage.",
     "Duplicate recovery or Tools guidance. Keep file names and product names intact.",
-    plural="Auto Deduplicate completed · {n} duplicate file(s) moved to recoverable storage.",
+    plural="Auto Deduplicate completed · {n} duplicate files moved to recoverable storage.",
     fields={"n": "number"},
 )
 RECOVER_RESTORE_FAILED = Message(
@@ -52070,61 +48681,6 @@ SYNC_DIALOG_UNKNOWN = Message(
     "Unknown track",
     "Sync to Plex comparison. Only field names, artwork states and missing-track captions change.",
 )
-SYNC_DIALOG_MATCH = Message(
-    "sync_dialog.match",
-    "Track Match",
-    "Sync to Plex comparison. Only field names, artwork states and missing-track captions change.",
-)
-SYNC_DIALOG_PRESENT = Message(
-    "sync_dialog.present",
-    "Present",
-    "Sync to Plex comparison. Only field names, artwork states and missing-track captions change.",
-)
-SYNC_DIALOG_PENDING = Message(
-    "sync_dialog.pending",
-    "Pending automatic scan and match",
-    "Sync to Plex comparison. Only field names, artwork states and missing-track captions change.",
-)
-SYNC_DIALOG_ALBUM_ARTIST = Message(
-    "sync_dialog.album_artist",
-    "Album Artist",
-    "Sync to Plex comparison. Only field names, artwork states and missing-track captions change.",
-)
-SYNC_DIALOG_DATE = Message(
-    "sync_dialog.date",
-    "Date",
-    "Sync to Plex comparison. Only field names, artwork states and missing-track captions change.",
-)
-SYNC_DIALOG_ARTWORK = Message(
-    "sync_dialog.artwork",
-    "Artwork",
-    "Sync to Plex comparison. Only field names, artwork states and missing-track captions change.",
-)
-SYNC_DIALOG_ART_PRESENT = Message(
-    "sync_dialog.art_present",
-    "present",
-    "Sync to Plex comparison. Only field names, artwork states and missing-track captions change.",
-)
-SYNC_DIALOG_ART_MISSING = Message(
-    "sync_dialog.art_missing",
-    "missing",
-    "Sync to Plex comparison. Only field names, artwork states and missing-track captions change.",
-)
-SYNC_DIALOG_ART_MEDIA = Message(
-    "sync_dialog.art_media",
-    "present · media image",
-    "Sync to Plex comparison. Only field names, artwork states and missing-track captions change.",
-)
-SYNC_DIALOG_ART_UNAVAILABLE = Message(
-    "sync_dialog.art_unavailable",
-    "missing · Plex poster cannot be fetched",
-    "Sync to Plex comparison. Only field names, artwork states and missing-track captions change.",
-)
-SYNC_DIALOG_ART_DIFFERENT = Message(
-    "sync_dialog.art_different",
-    "present · different Plex image",
-    "Sync to Plex comparison. Only field names, artwork states and missing-track captions change.",
-)
 
 # Compare tracks or folders with Plex. Keep setup directions and unrecognized reasons intact.
 SYNC_DIALOG_ENABLE = Message(
@@ -52249,7 +48805,8 @@ SYNC_DIALOG_COMPARE_STOPPED = Message(
 )
 SYNC_DIALOG_UPDATE_STOPPED = Message(
     "sync_dialog.update_stopped",
-    "The update stopped before it finished; Activity shows what Plex received.",
+    "The update stopped before it finished. Plex may have received a part of it. "
+    "Compare again to see what is left.",
     "Shared progress for Sync to Plex. Cancellation cannot recall a request Plex already accepted.",
 )
 SYNC_DIALOG_COMPARE_CANCELLED = Message(
@@ -52257,26 +48814,9 @@ SYNC_DIALOG_COMPARE_CANCELLED = Message(
     "Plex comparison cancelled - no synchronization request sent",
     "Shared progress for Sync to Plex. Cancellation cannot recall a request Plex already accepted.",
 )
-SYNC_DIALOG_SENT = Message(
-    "sync_dialog.sent",
-    "Plex Sync cancelled - {scans} scan(s) and {refreshes} refresh(es) already sent",
-    "Shared progress for Sync to Plex. Cancellation cannot recall a request Plex already accepted.",
-    fields={"scans": "number", "refreshes": "number"},
-)
 SYNC_DIALOG_INVALID = Message(
     "sync_dialog.invalid",
     "Plex Sync preview was invalid · no request sent",
-    "Shared progress for Sync to Plex. Cancellation cannot recall a request Plex already accepted.",
-)
-SYNC_DIALOG_COMPARE_ONLY = Message(
-    "sync_dialog.compare_only",
-    "Plex comparison complete · {count} tracks · the Plex update stays paused",
-    "Shared progress for Sync to Plex. Cancellation cannot recall a request Plex already accepted.",
-    fields={"count": "number"},
-)
-SYNC_DIALOG_CANCELLED = Message(
-    "sync_dialog.cancelled",
-    "Plex Sync cancelled · no Plex request sent",
     "Shared progress for Sync to Plex. Cancellation cannot recall a request Plex already accepted.",
 )
 SYNC_DIALOG_NO_PREVIEW = Message(
@@ -52286,36 +48826,7 @@ SYNC_DIALOG_NO_PREVIEW = Message(
 )
 
 # Plex result. Keep every count, fallback scan, service detail and limited verification explicit.
-SYNC_DIALOG_VERIFIED = Message(
-    "sync_dialog.verified",
-    "Plex Sync verified · {scans} root scan(s) · {updates} direct update(s) · "
-    "{refreshes} artwork refresh(es) · {fallbacks} library fallback scan(s)",
-    "Plex result, shown only when no track needs attention and no request failed. Keep every "
-    "count, fallback scan, service detail and limited verification explicit.",
-    fields={
-        "scans": "number",
-        "updates": "number",
-        "refreshes": "number",
-        "fallbacks": "number",
-    },
-)
 # 0.9.7: a sync that left files needing you never reads as verified.
-SYNC_DIALOG_NEEDS_YOU = Message(
-    "sync_dialog.needs_you",
-    "Plex Sync finished, but {still} track(s) still need you · {updates} direct update(s) · "
-    "{scans} root scan(s) · {refreshes} artwork refresh(es) · {fallbacks} library fallback "
-    "scan(s) · {failed} request failure(s)",
-    "Plex result. Keep every count, fallback scan, service detail and limited "
-    "verification explicit.",
-    fields={
-        "still": "number",
-        "updates": "number",
-        "scans": "number",
-        "refreshes": "number",
-        "fallbacks": "number",
-        "failed": "number",
-    },
-)
 # 0.9.7: the "Plex wasn't updated" banner says each file's reason and offers what can work.
 SYNC_DIALOG_SEVERAL = Message(
     "sync_dialog.several",
@@ -52389,13 +48900,6 @@ SYNC_DIALOG_REOPEN_GONE = Message(
     "Plex follow-up: Undo of Keep Plex's artist for a song whose artist is no longer kept. "
     "Nothing was recorded.",
 )
-SYNC_DIALOG_FORMER = Message(
-    "sync_dialog.former",
-    "{count} former folder scan(s)",
-    "Plex result. Keep every count, fallback scan, service detail and limited "
-    "verification explicit.",
-    fields={"count": "number"},
-)
 SYNC_DIALOG_FOLDER_ART = Message(
     "sync_dialog.folder_art",
     "{tracks} tracks in {folders} mixed-album folders whose folder artwork Plex shows "
@@ -52409,16 +48913,6 @@ SYNC_DIALOG_ATTENTION = Message(
     "Plex synchronization needs attention",
     "Plex result. Keep every count, fallback scan, service detail and limited "
     "verification explicit.",
-)
-SYNC_DIALOG_ATTENTION_DETAIL = Message(
-    "sync_dialog.attention_detail",
-    "{updates} direct update(s) completed. After bounded verification, {attention} "
-    "track(s) remain unmatched or different and {failed} request(s) failed. Activity "
-    "keeps the operation, and the recovery steps for the first affected tracks are "
-    "shown below.",
-    "Plex result. Keep every count, fallback scan, service detail and limited "
-    "verification explicit.",
-    fields={"updates": "number", "attention": "number", "failed": "number"},
 )
 SYNC_DIALOG_NOT_UPDATED = Message(
     "sync_dialog.not_updated",
@@ -53484,7 +49978,7 @@ GCARDS_WAIT_REQUEST = Message(
 )
 GCARDS_SERVER_ALL = Message(
     "gcards.server_all",
-    "The automation server is reading all plays from Plex again…",
+    "The background server is reading all plays from Plex again…",
     (
         "Genre explorer. Play history, last full read, and the next scheduled read. Keep "
         "server responses verbatim."
@@ -53492,7 +49986,7 @@ GCARDS_SERVER_ALL = Message(
 )
 GCARDS_SERVER = Message(
     "gcards.server",
-    "The automation server is reading plays from Plex…",
+    "The background server is reading plays from Plex…",
     (
         "Genre explorer. Play history, last full read, and the next scheduled read. Keep "
         "server responses verbatim."
@@ -58343,12 +54837,12 @@ WRITER_CHECK_HINT = Message(
 )
 WRITER_ANSWERED = Message(
     "settings.writer.answered",
-    "The automation server is writing. Choose Take over writing… to make changes here.",
+    "The background server is writing. Choose Take over writing… to make changes here.",
     "Desktop writing. A status check reads only. Taking over needs separate confirmation.",
 )
 WRITER_WAITING = Message(
     "settings.writer.waiting",
-    "This window is read-only while the automation server writes. Check the server or keep "
+    "This window is read-only while the background server writes. Check the server or keep "
     "reading here.",
     "Desktop writing. A status check reads only. Taking over needs separate confirmation.",
 )
@@ -58371,7 +54865,7 @@ WRITER_WINDOW = Message(
 )
 WRITER_SERVER = Message(
     "settings.writer.server",
-    "This window is read-only while the automation server writes. You can keep reading here "
+    "This window is read-only while the background server writes. You can keep reading here "
     "or stop the server where it runs.",
     "Desktop writing. A status check reads only. Taking over needs separate confirmation.",
 )
@@ -59090,23 +55584,23 @@ RECOVERY_BACKUP_ALL = Message(
 RECOVERY_COUNT_ACTIVE = Message(
     "recover.count.active",
     "Counting the recovery folder… {files} so far · {folders}",
-    "Desktop count of the recovery folder. The automation server uses its own English text.",
+    "Desktop count of the recovery folder. The background server uses its own English text.",
     fields={"files": "text", "folders": "text"},
 )
 RECOVERY_COUNT_STOP = Message(
     "recover.count.stop",
     "Counting stopped",
-    "Desktop count of the recovery folder. The automation server uses its own English text.",
+    "Desktop count of the recovery folder. The background server uses its own English text.",
 )
 RECOVERY_COUNT_DEPLOY = Message(
     "recover.count.deploy",
     "Counting stopped: BeatNeat is being updated",
-    "Desktop count of the recovery folder. The automation server uses its own English text.",
+    "Desktop count of the recovery folder. The background server uses its own English text.",
 )
 RECOVERY_COUNT_SHUTDOWN = Message(
     "recover.count.shutdown",
-    "Counting stopped: the automation server is stopping",
-    "Desktop count of the recovery folder. The automation server uses its own English text.",
+    "Counting stopped: the background server is stopping",
+    "Desktop count of the recovery folder. The background server uses its own English text.",
 )
 
 # Guided installer labels (graphical setup, terminal and maintenance)
@@ -60228,9 +56722,9 @@ QUEUE_ALL_TITLE = Message(
 )
 QUEUE_ALL_QUESTION = Message(
     "review.queue.all_question",
-    "Approve {n} current metadata proposal(s)?",
+    "Approve {n} current metadata proposal?",
     "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
-    plural="Approve {n} current metadata proposal(s)?",
+    plural="Approve {n} current metadata proposals?",
     fields={"n": "number"},
 )
 QUEUE_ALL_NO_WRITE = Message(
@@ -60240,17 +56734,17 @@ QUEUE_ALL_NO_WRITE = Message(
 )
 QUEUE_ALL_UNKNOWN = Message(
     "review.queue.all_unknown",
-    "{n} proposal(s) from an unrecognized source left for individual review",
+    "{n} proposal from an unrecognized source left for individual review",
     "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
-    plural="{n} proposal(s) from an unrecognized source left for individual review",
+    plural="{n} proposals from an unrecognized source left for individual review",
     fields={"n": "number"},
 )
 QUEUE_ALL_DAMAGE = Message(
     "review.queue.all_damage",
-    "{n} damaged source(s) are skipped and stay in Review > Damaged sources for manual review.",
+    "{n} damaged source is skipped and stays in Review > Damaged sources for manual review.",
     "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
     plural=(
-        "{n} damaged source(s) are skipped and stay in Review > Damaged sources for manual review."
+        "{n} damaged sources are skipped and stay in Review > Damaged sources for manual review."
     ),
     fields={"n": "number"},
 )
@@ -60511,16 +57005,6 @@ LETTERS_FILTER_ERROR = Message(
     "Review Issues filter failed to get its count.",
 )
 
-M3U_FROM = Message(
-    "m3u.from",
-    "From M3U file",
-    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
-)
-M3U_SOURCE = Message(
-    "m3u.source",
-    "Source",
-    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
-)
 M3U_OPEN = Message(
     "m3u.open",
     "Open an M3U file…",
@@ -60895,11 +57379,6 @@ M3U_RECOVERY = Message(
     "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
 )
 
-M3U_WRITING = Message(
-    "m3u.writing",
-    "Wait for Plex to verify the new playlist. BeatNeat's other playlist work waits until then.",
-    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
-)
 M3U_SAME_NAME = Message(
     "m3u.same_name",
     "“{name}” is in Plex now. Plex has another playlist with the same name. "

@@ -108,6 +108,8 @@ The run preserves a verified original, decodes the stage, and supports Pause, Co
 <summary><code>library.leveling.undo</code>: Restore the original bytes from a verified audio leveling write by <code>operation_id</code>.</summary>
 
 - **Arguments:** `operation_id`.
+- **Result:** `state` is `UNDONE`, or `FAILED` with the original at its place when the write had
+  stopped in the middle; `message` says where the files are otherwise.
 - **Safety:** checks both file identities and preserves an Undo recovery copy.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
   `operation_id`.
@@ -190,6 +192,8 @@ The converted file goes to managed recovery and restores the verified original a
 changed.
 
 - **Arguments:** `operation_id`.
+- **Result:** `state` is `UNDONE`, or `FAILED` with the original at its place when the conversion
+  had stopped in the middle; `message` says where the files are otherwise.
 - **Safety:** writes media after checking recorded file identities.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
   `operation_id`.
@@ -663,7 +667,8 @@ are read again and it is audited again.
 
 Each file is decoded (error-tolerant): the samples it gives, the samples the decoder already drops
 (STREAMINFO's total minus the decoded count), whether they still match STREAMINFO's MD5 and the
-bytes before the first valid frame.
+bytes before the first valid frame. A file that decodes cleanly is `not_needed` only when the MD5 or
+the checksum of every frame proves its audio; else it is `refused` (`damaged_audio_frames`).
 
 - **Arguments:** `paths`. `paths`.
 - **Result:** per file its `status`, these facts and the plan, `recovery_capacity` and the

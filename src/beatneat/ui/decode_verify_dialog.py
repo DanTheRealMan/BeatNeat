@@ -1,99 +1,113 @@
-"""The Full decode check window (0.8.37 part RP).
+"""The Full decode check page (0.8.37 part RP; the redesigned page of 0.9.9).
 
 Tools > Audio files > Full decode check and Home's "files failed the full decode check" line open
 it. It runs ``library.decode_verify.audit`` to read audio and store the verification results, and
 lists what it found (``library.decode_verify.findings``):
 
-* the summary line: "Verified 120,345 of 147,907 files · 9 damaged · 3 can't be decoded · 4,210
-  changed since verified" (verified: decoded to its end and checked whole, 0.8.64);
-* **Which files**: the files not verified yet (the default: a run decodes only new and changed
-  files), also those not verified since a date, or every file again;
-* **Verify** starts the run; **Pause** holds it before the next file and **Continue** goes on;
-  **Cancel** (0.8.61, instead of Stop; it asks first) ends it and discards the run, keeping
-  every result so far (Verify again checks the rest). The progress line says "X of Y files done
-  · N%" and the time left, paused time excluded (``application/job_progress``);
-* the list of damaged, undecodable and worth-a-look files with what the decode found, in plain
-  words; **Replace from backup…** previews and runs ``audio.replace_from_backup`` for the
-  selected damaged MP3 and FLAC files (the lossless repair's confirmation).
+* **Scope**: how far the Library is verified, and four cards for which files a check takes: the
+  files not verified yet (the default: only new and changed files), also those not verified since
+  a date, every file again, or the quick glitch check of MP3s, which decodes nothing;
+* **Check** starts the run; **Pause** holds it before the next file and **Continue** goes on;
+  **Cancel** (0.8.61; it asks first) ends it and discards the run, keeping every result so far
+  (the next check takes the rest). The progress line says "X of Y files done · N%" and the time
+  left, paused time excluded (``application/job_progress``);
+* **Review**: the damaged, undecodable and worth-a-look files with what the decode found, in
+  plain words, a chip for each verdict, and the selected file in full beside them;
+* **Replace from backup…** previews and runs ``audio.replace_from_backup`` for the selected
+  damaged MP3 and FLAC files (the lossless repair's confirmation). **Undo** then puts the
+  originals back from the same receipts as Activity's Undo.
 
 Reads and runs use the desktop writer or the verified local automation writer. Both run off the
 GUI thread (``TaskRunner``). The server records Pause, Continue and Cancel on the same durable
-run. Closing the window hides it; a running check goes on. ``shutdown`` (the main window's close)
+run. Leaving the page hides it; a running check goes on. ``shutdown`` (the main window's close)
 pauses it (a server run keeps its progress for Continue).
 
-0.8.58: the check writes nothing, so the window shows the three read-only steps of the Tools page
-(``tool_catalog.tool_steps``): Choose what to check (Which files), Run (the check, also while
-paused) and Results (the finished check and its list). Replace from backup… acts on a result: it
-is a separate repair with its own preview and confirmation.
+The check changes no file, so the page has the three steps of a tool that only reads. It stores
+its results, and Replace writes files: a window that only reads asks at the click whether to
+switch to writing (``ToolShell.on_write``).
 """
 
 from __future__ import annotations
 
 import re
 import threading
-from collections.abc import Callable, Mapping
+from collections import Counter
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from ntpath import basename
 from pathlib import Path, PureWindowsPath
-from typing import Any, Final
+from typing import Any, Final, Literal, NamedTuple
 from uuid import uuid4
 
-from PySide6.QtCore import QDate, Qt, QTimer
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtCore import QDate, QItemSelection, QItemSelectionModel, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QComboBox,
     QDateEdit,
-    QDialog,
-    QHBoxLayout,
+    QHeaderView,
     QLabel,
-    QProgressBar,
-    QPushButton,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
-    QVBoxLayout,
     QWidget,
 )
 
 from beatneat.application.job_progress import ScopeProgress, job_line
 from beatneat.automation.desktop_server import DesktopServer
+from beatneat.db.decode_verify_repository import without_result
 from beatneat.domain.decode_verify import GLITCH_CODE, VERDICT_LABELS
-from beatneat.messages import Catalog, Message, using_catalog, viewing_draft
+from beatneat.messages import Catalog, Message, display_time, using_catalog, viewing_draft
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import report_blocker
 from beatneat.ui.activity_jobs import job_progress
 from beatneat.ui.job_choices import confirm_cancel
 from beatneat.ui.service_task import Progress, TaskRunner, Work
 from beatneat.ui.table_widgets import fit_table_contents, remember_table_layout
-from beatneat.ui.tool_catalog import tool_steps
+from beatneat.ui.tool_chips import CountChip, CountChips
 from beatneat.ui.tool_common import plural
-from beatneat.ui.tool_run import STEP_CHOOSE, STEP_RESULTS, STEP_RUN, StepIndicator
-from beatneat.ui.tool_server_service import ToolWritePreview, ToolWriteRoute
+from beatneat.ui.tool_inspector import InspectorAction, WhyInspector
+from beatneat.ui.tool_model import Why
+from beatneat.ui.tool_scope import CoverageLine, ScopeCards, ScopeChoice
+from beatneat.ui.tool_server_service import NoAnswer, ToolWritePreview, ToolWriteRoute
+from beatneat.ui.tool_shell import ToolShell
+from beatneat.ui.tool_status_line import Tone
+from beatneat.ui.tool_steps import PAGE_CHECK, PAGE_REVIEW, PAGE_SCOPE
+from beatneat.ui.wrapping_row import WrappingRowLayout
+from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
-INTRO: Final = words.DECODE_INTRO.text
-# Layout keys and mode values are independent of the language shown on screen.
 _COLUMNS: Final = (
     words.DECODE_FILE,
     words.DECODE_VERDICT,
     words.DECODE_FINDINGS,
-    words.DECODE_VERIFIED_AT,
+    words.DECODE_CHECKED,
 )
-HEADERS: Final = tuple(label.text for label in _COLUMNS)
-_MODES: Final = (
-    (words.DECODE_MISSING, "missing"),
-    (words.DECODE_SINCE, "not_verified_since"),
-    (words.DECODE_ALL, "all"),
-    (words.DECODE_STREAM, "stream_only"),
+# Layout keys: the columns' first names, whatever the header or its language says.
+FINDINGS: Final = "What the decode found"
+HEADERS: Final = ("File", "Verdict", FINDINGS, "Verified")
+# The mode of the run, its card's title and what it covers.
+_CHOICES: Final = (
+    ("missing", words.DECODE_CHOICE_MISSING, words.DECODE_CHOICE_MISSING_NOTE),
+    ("not_verified_since", words.DECODE_CHOICE_SINCE, words.DECODE_CHOICE_SINCE_NOTE),
+    ("all", words.DECODE_ALL, words.DECODE_CHOICE_ALL_NOTE),
+    ("stream_only", words.DECODE_CHOICE_STREAM, words.DECODE_CHOICE_STREAM_NOTE),
 )
-MODES: Final = tuple((label.text, value) for label, value in _MODES)
+_CHOICE_TITLES: Final = {value: title for value, title, _note in _CHOICES}
+_GLITCH: Final = "glitch"
 _VERDICT_NAMES: Final = {
     "verified": words.DECODE_VERIFIED,
     "attention": words.DECODE_ATTENTION,
+    _GLITCH: words.DECODE_GLITCH,
     "damaged": words.DECODE_DAMAGED,
     "undecodable": words.DECODE_UNDECODABLE,
     "decoder_missing": words.DECODE_DECODER_MISSING,
 }
+_VERDICT_CHIPS: Final = (
+    ("", words.DECODE_CHIP_ALL, words.DECODE_CHIP_ALL_TIP),
+    ("damaged", words.DECODE_DAMAGED, words.DECODE_CHIP_DAMAGED_TIP),
+    ("undecodable", words.DECODE_UNDECODABLE, words.DECODE_CHIP_UNDECODABLE_TIP),
+    (_GLITCH, words.DECODE_GLITCH, words.DECODE_CHIP_GLITCH_TIP),
+    ("attention", words.DECODE_ATTENTION, words.DECODE_CHIP_ATTENTION_TIP),
+)
 # 0.8.64: the files the glitch check alone reads at once, by default and at most.
 STREAM_WORKERS: Final = 2
 MAX_STREAM_WORKERS: Final = 8
@@ -105,20 +119,47 @@ _NOT_READ: Final = (
     "changed_since_scan",
     "changed_during_check",
 )
+# The full check's states of a file without a new result.
+_NOT_CHECKED: Final = (
+    "unavailable",
+    "changed_during_verification",
+    "not_completed",
+    "kept_earlier_result",
+)
 # The files in a row that could not be read which pause it on a share that answers
 # (automation/decode_verify_runs.MAX_UNREAD_IN_A_ROW).
 _UNREAD_IN_A_ROW: Final = 8
 LISTED: Final = ("damaged", "undecodable", "attention")
+_DAMAGE: Final = ("damaged", "undecodable")
 # Review T1008t: the Verdict of a saved result judged with an earlier header finding.
 HEADER_RECHECK_SUFFIX: Final = words.DECODE_RECHECK.text
 # Review T1008q: the states of saved results a run's totals give per file (a decode's verdicts, or
 # the glitch check alone's walk states); a part's other states are its files without a result.
 _VERDICTS: Final = frozenset({*VERDICT_LABELS, "decoded_not_fully_checked"})
 _SAVED_WALK_STATES: Final = frozenset({"checked", *_NOT_WHOLE})
+# 0.9.9: why a file has no whole result, for the reasons a sentence of the result names
+# (``_left_states``); any other one is counted as "others", so none is ever silent.
+_UNSAVED: Final = ("not_saved", "superseded", "needs_scan")
+_LEFT_OUT: Final = ("in_part", "to_do", "not_found", "scan_errors")
+_KNOWN_REASONS: Final = frozenset({*_UNSAVED, *_LEFT_OUT, *_NOT_CHECKED})
+_KNOWN_WALK_REASONS: Final = frozenset({*_UNSAVED, *_LEFT_OUT, *_NOT_READ, "waiting"})
 REPLACEABLE: Final = frozenset({".mp3", ".flac"})
+# The files one replacement takes (the preview's own limit), and the reasons a card lists.
+MAX_REPLACED: Final = 256
+_LINES: Final = 3
+# The steps that write files.
+_WRITES: Final = frozenset({"replace", "undo"})
+# Those, and the comparison before a replacement: each can be cancelled between two files.
+_STEPS: Final = _WRITES | {"replace_preview"}
+# What the page says of its last step: the words, their tone, and whether Activity has more.
+_Said = tuple[str, Tone, bool]
+# How a check ended: before its last file, with files left out, with every file checked, or
+# without a file to check.
+_Ended = Literal["early", "part", "whole", "none"]
 REFRESH_MS: Final = 1_000
 _AUDIT: Final = "library.decode_verify.audit"
 _FINDINGS: Final = "library.decode_verify.findings"
+_JOURNAL: Final = "audio.lossless_repairs.journal"
 
 
 def summary_text(summary: Mapping[str, Any] | None) -> str:
@@ -187,6 +228,75 @@ def _cumulative(result: Mapping[str, Any]) -> Mapping[str, Any]:
     }
 
 
+def _left_states(result: Mapping[str, Any]) -> dict[str, int]:
+    """0.9.9: how many files of a check have no whole result, by the reason ("others" for a
+    reason nobody named): what the scan left out, what could not be read or saved, what was
+    checked only in part, and what the check never reached. Empty: every file was checked."""
+
+    result = _cumulative(result)
+    statuses = result.get("by_status")
+    counts = {
+        str(state): int(count or 0)
+        for state, count in (statuses if isinstance(statuses, Mapping) else {}).items()
+    }
+    stream = result.get("mode") == "stream_only"
+    saved = _SAVED_WALK_STATES if stream else _VERDICTS - {"decoder_missing"}
+    left = {state: count for state, count in counts.items() if state not in saved}
+    reached = int(result.get("stored") or 0) + sum(left.values())
+    if stream:
+        left["in_part"] = sum(counts.get(state, 0) for state in _NOT_WHOLE)
+        left["waiting"] = int(result.get("waiting_for_full_check") or 0)
+    else:
+        left["in_part"] = int(result.get("not_fully_checked") or 0)
+    left["to_do"] = to_do = int(result.get("still_to_do") or 0)
+    for state in ("not_found", "scan_errors"):
+        left[state] = int(result.get(state) or 0)
+    # Named files outside the Library; one the scan did not find is counted above, and one that
+    # is gone (``db/left_out_files.py``) is nothing left to check.
+    named = int(result.get("not_current_inventory") or 0)
+    left["not_current_inventory"] = max(0, named - left["not_found"] - _int(result, "gone"))
+    known = _KNOWN_WALK_REASONS if stream else _KNOWN_REASONS
+    left["others"] = sum(left.pop(state) for state in [*left] if state not in known)
+    left["others"] += max(0, _in_run(result) - reached - to_do)
+    return {state: count for state, count in left.items() if count}
+
+
+def unchecked_files(result: Mapping[str, Any]) -> int:
+    """How many files of a check have no whole result (:func:`_left_states`)."""
+
+    return sum(_left_states(result).values())
+
+
+def checked_all(result: Mapping[str, Any]) -> bool:
+    """0.9.9: whether a check ended by itself with a whole result for every file it was to
+    check. Only then may the page say that there is nothing, or show a green card."""
+
+    if result.get("status") != "completed" or unchecked_files(result):
+        return False
+    if result.get("mode") == "stream_only":
+        # Without an MP3 to read it proved nothing: others may still wait for a decode.
+        return bool(_in_run(result))
+    return bool(_in_run(result) or int(result.get("in_scope") or 0))
+
+
+def _left_out_text(result: Mapping[str, Any]) -> str:
+    """The files of a check that no other sentence of its result names, each part with a space
+    before it ("" when every one is named)."""
+
+    left = _left_states(result)
+    text = ""
+    for state, message in (
+        ("others", words.DECODE_LEFT_OTHERS),
+        ("scan_errors", words.DECODE_LEFT_SCAN_ERRORS),
+        ("not_found", words.DECODE_LEFT_NOT_FOUND),
+    ):
+        if count := left.get(state):
+            text += " " + message(n=count)
+    if gone := _int(result, "gone"):
+        text += " " + words.TAGS_GONE(n=gone)
+    return text
+
+
 def _in_run(result: Mapping[str, Any]) -> int:
     """Review T1008r: the files of the check over all its parts (``run_totals`` ``in_run``, a
     part after Continue), else the part's selection: "nothing to do" is said only when the
@@ -251,7 +361,12 @@ def _stream_summary(result: Mapping[str, Any]) -> str:
     said = words.DECODE_RESULT_GLITCH(n=glitches) if glitches else words.DECODE_RESULT_NONE()
     if result.get("status") in {"stopped", "paused"}:
         reason = result.get("stop_reason")
-        done = words.DECODE_RESULT_STREAM_SAVED(n=stored, detail=said)
+        done = (
+            words.DECODE_RESULT_STREAM_SAVED(n=stored, detail=said)
+            if stored
+            # 0.9.9: before the first one, nobody knows whether one plays with glitches.
+            else words.DECODE_RESULT_STREAM_MISSING().removesuffix(".")
+        )
         if reason == "source_unreachable":
             text = words.DECODE_RESULT_OUTAGE(detail=done)
         elif reason == "share_unavailable" and result.get("share_not_answering"):
@@ -272,16 +387,14 @@ def _stream_summary(result: Mapping[str, Any]) -> str:
         else:
             text = words.DECODE_RESULT_STREAM_CANCELLED(detail=done)
     elif not _in_run(result):
-        text = (
-            words.DECODE_RESULT_NO_STREAM()
-            if int(result.get("waiting_for_full_check") or 0)
-            else words.DECODE_RESULT_ALL_STREAM()
-        )
-    elif not stored and _unsaved(counts):
-        text = words.DECODE_RESULT_STREAM_MISSING()
-    elif not stored and _changed(result):
+        # 0.9.9: this check takes only the MP3s decoded before; whether every MP3 of the Library
+        # was checked is not known here (the line about the Library counts them).
+        text = words.DECODE_RESULT_NO_STREAM()
+    elif not stored and not _unsaved(counts) and _changed(result):
         # Review T1008s: every walk of the run is of bytes no longer on disk (the step says why).
         text = words.DECODE_RESULT_STREAM_OLD()
+    elif not stored:
+        text = words.DECODE_RESULT_STREAM_MISSING()
     else:
         text = words.DECODE_RESULT_STREAM(n=stored, detail=said)
     part = sum(int(counts.get(state) or 0) for state in _NOT_WHOLE)
@@ -296,7 +409,7 @@ def _stream_summary(result: Mapping[str, Any]) -> str:
     waiting = int(result.get("waiting_for_full_check") or 0)
     if waiting:
         text += " " + words.DECODE_RESULT_WAITING(n=waiting)
-    return text
+    return text + _left_out_text(result)
 
 
 def _changed(result: Mapping[str, Any]) -> int:
@@ -309,7 +422,7 @@ def _changed(result: Mapping[str, Any]) -> int:
 def _unsaved(counts: Mapping[str, Any]) -> int:
     """Review T1008j: the files measured whose result was not saved."""
 
-    return sum(int(counts.get(state) or 0) for state in ("not_saved", "superseded", "needs_scan"))
+    return sum(int(counts.get(state) or 0) for state in _UNSAVED)
 
 
 def _unsaved_text(counts: Mapping[str, Any], noun: Message) -> str:
@@ -345,12 +458,12 @@ def result_text(result: Mapping[str, Any]) -> str:
     done = max(0, int(result.get("stored") or 0) - unchecked - undecodable)
     damaged = int(counts.get("damaged") or 0)
     if result.get("status") == "stopped":
-        text = words.DECODE_RESULT_CANCELLED(n=done)
+        text = words.DECODE_CANCELLED_AFTER(n=done)
     elif result.get("share_not_answering"):
         # Review T1008r: the check of the run's credits on disk met a share that did not answer.
         text = words.DECODE_RESULT_NOT_ANSWERING() + " " + words.DECODE_RESULT_SO_FAR(n=done)
     elif not _in_run(result):
-        text = words.DECODE_RESULT_CURRENT()
+        text = _nothing_to_check(result)
     elif not int(result.get("stored") or 0) and _unsaved(counts):
         text = words.DECODE_RESULT_NO_RESULT()
     else:
@@ -389,9 +502,21 @@ def result_text(result: Mapping[str, Any]) -> str:
         # Review T1008l: the run paused for the files it left to check again.
         again = int(result.get("read_again") or 0)
         text += " " + words.DECODE_RESULT_RETRY(n=again)
-    if note := result.get("scan_error_note"):
+    text += _left_out_text(result)
+    if (note := result.get("scan_error_note")) and not _int(result, "scan_errors"):
         text += f" {note}"
     return text + _limit_text(result) + words.INTEGRITY_RECHECK_UNCHANGED()
+
+
+def _nothing_to_check(result: Mapping[str, Any]) -> str:
+    """The result of a check that found no file to read. 0.9.9: "every file" only when no file
+    of the Library was left out."""
+
+    if "in_scope" in result and not _int(result, "in_scope"):
+        return words.DECODE_NO_FILES()
+    if _int(result, "not_found") or _int(result, "scan_errors"):
+        return words.DECODE_CURRENT_FOUND()
+    return words.DECODE_RESULT_CURRENT()
 
 
 def _limit_text(result: Mapping[str, Any]) -> str:
@@ -446,6 +571,12 @@ class RunToken:
     @property
     def stopped(self) -> bool:
         return self._stop.is_set()
+
+    @property
+    def discard_requested(self) -> bool:
+        """0.9.9: whether the server's run is cancelled, not paused (``server_control``)."""
+
+        return self.discard
 
     def server_control(self) -> str | None:
         if self.stopped:
@@ -554,22 +685,258 @@ def _follow_server(
     return result
 
 
-class DecodeVerifyDialog(QDialog):
-    """The Full decode check window (see the module)."""
+def coverage_text(summary: Mapping[str, Any] | None) -> str:
+    """How far the Library is verified, above the choice of files; the chips above the list
+    count what was found: "Verified 120,345 of 147,907 files · 4,210 changed since verified ·
+    last check today 22:10"."""
 
-    def __init__(
-        self, window: Any, parent: QWidget | None = None, *, embedded: bool = False
-    ) -> None:
-        super().__init__(parent if parent is not None else window)
-        self._embedded = embedded
-        if embedded:
-            self.setWindowFlags(Qt.WindowType.Widget)
+    if not summary:
+        return words.DECODE_RESULT_LOADING()
+    parts = [
+        words.DECODE_RESULT_VERIFIED(
+            done=_int(summary, "verified_current"), total=_int(summary, "in_scope")
+        )
+    ]
+    if unchecked := _int(summary, "not_fully_checked"):
+        parts.append(words.DECODE_RESULT_PARTIAL(count=unchecked))
+    if changed := _int(summary, "changed_since_verified"):
+        parts.append(words.DECODE_RESULT_CHANGED(count=changed))
+    if never := _int(summary, "never_verified"):
+        parts.append(words.DECODE_NEVER(n=never))
+    # 0.9.9: the files outside those counts, which no check opens.
+    if errors := _int(summary, "scan_errors"):
+        parts.append(words.DECODE_SCAN_ERRORS(n=errors))
+    if away := _int(summary, "not_found"):
+        parts.append(words.DECODE_NOT_FOUND(n=away))
+    glitches = summary.get("glitch_check")
+    if isinstance(glitches, Mapping) and _int(glitches, "checked") < _int(glitches, "mp3"):
+        parts.append(
+            words.DECODE_RESULT_COVERAGE(
+                done=_int(glitches, "checked"), total=_int(glitches, "mp3")
+            )
+        )
+    if when := _when(summary.get("newest_verified_at")):
+        parts.append(words.DECODE_LAST(when=when))
+    if gone := _int(summary, "gone"):
+        parts.append(words.TAGS_GONE(n=gone).rstrip("."))
+    return " · ".join(parts)
+
+
+def _when(value: object, *, capital: bool = False) -> str:
+    """ "today 22:10" for a saved time (UTC), in local time; "" without one."""
+
+    if not isinstance(value, str) or not value:
+        return ""
+    from beatneat.ui.home_workspace import format_when
+
+    try:
+        return format_when(datetime.fromisoformat(value), capital=capital)
+    except ValueError:
+        return value[:16].replace("T", " ")
+
+
+class _Moments:
+    """The times of one list, in ``_when``'s words. A list has many times and few days, so each
+    day and each minute of the clock is written once."""
+
+    def __init__(self) -> None:
+        self._days: dict[date, str] = {}
+        self._clock: dict[tuple[int, int], str] = {}
+
+    def text(self, value: object) -> str:
+        try:
+            read = datetime.fromisoformat(str(value))
+        except ValueError:
+            return _when(value, capital=True)
+        local = (read if read.tzinfo is not None else read.replace(tzinfo=UTC)).astimezone()
+        minute = (local.hour, local.minute)
+        clock = self._clock.get(minute)
+        if clock is None:
+            clock = self._clock[minute] = display_time(local)
+        day = self._days.get(local.date())
+        if day is None:
+            whole = _when(local.isoformat(), capital=True)
+            day = self._days[local.date()] = whole.removesuffix(clock)
+        return day + clock
+
+
+def _kind(item: Mapping[str, Any]) -> str:
+    """The chip a file belongs to: its verdict, with the glitches apart (they are no damage)."""
+
+    status = str(item.get("status") or "")
+    if status == "attention" and any(
+        entry.get("code") == GLITCH_CODE for entry in item.get("findings") or []
+    ):
+        return _GLITCH
+    return status
+
+
+def _verdict(item: Mapping[str, Any], kind: str) -> str:
+    name = _VERDICT_NAMES.get(kind)
+    label = name() if name is not None else VERDICT_LABELS.get(kind, kind)
+    # Review T1008t: saved under an earlier header finding; the next check redoes it.
+    return f"{label} {words.DECODE_RECHECK()}" if item.get("header_recheck") else label
+
+
+def _findings(item: Mapping[str, Any]) -> list[str]:
+    found = [str(entry.get("text") or "") for entry in item.get("findings") or []]
+    if item.get("header_recheck"):
+        found.append(str(item.get("header_recheck_note") or ""))
+    return [text for text in found if text]
+
+
+def _can_replace(item: Mapping[str, Any]) -> bool:
+    suffix = PureWindowsPath(str(item.get("path") or "")).suffix.casefold()
+    return item.get("status") in _DAMAGE and suffix in REPLACEABLE
+
+
+def _why(item: Mapping[str, Any]) -> Why:
+    """The selected file in full, and what can be done about it."""
+
+    path, kind = str(item.get("path") or ""), _kind(item)
+    if kind in _DAMAGE:
+        note = words.DECODE_CAN_REPLACE() if _can_replace(item) else words.DECODE_CANNOT_REPLACE()
+    else:
+        note = next((tip() for value, _text, tip in _VERDICT_CHIPS if value == kind), "")
+    return Why(
+        title=PureWindowsPath(path).name,
+        path=path,
+        text="\n".join(_findings(item)),
+        facts=(
+            (words.DECODE_VERDICT(), _verdict(item, kind)),
+            (words.DECODE_CHECKED(), _when(item.get("verified_at"), capital=True)),
+        ),
+        note=note,
+    )
+
+
+def _read_findings(read: Callable[[list[str]], Any]) -> object:
+    """The summary and the files with findings, from ``read(verdicts)``. One read gives the first
+    1,000 files by path: when there are more, the damaged ones are read by themselves and come
+    first, so the files that need a repair never hide behind the ones that need a listen."""
+
+    result = read(list(LISTED))
+    if not isinstance(result, Mapping):
+        return result
+    items = list(result.get("items") or [])
+    if _int(result, "total") <= len(items):
+        return result
+    harmed = read(list(_DAMAGE))
+    first = list(harmed.get("items") or []) if isinstance(harmed, Mapping) else []
+    known = {str(item.get("path")) for item in first}
+    rest = [
+        item
+        for item in items
+        if item.get("status") not in _DAMAGE and str(item.get("path")) not in known
+    ]
+    return {**result, "items": [*first, *rest]}
+
+
+def _with_undone(result: object, run_id: str | None, journal: Callable[[str], Any]) -> object:
+    """``result`` with the replacements of ``run_id`` that are undone by now (in Activity, or by
+    another program), read from ``journal``: they aren't offered here again."""
+
+    if run_id is None or not isinstance(result, Mapping):
+        return result
+    entries = journal(run_id).get("entries") or []
+    undone = {str(entry.get("id")) for entry in entries if entry.get("state") == "UNDONE"}
+    return {**result, "undone": undone}
+
+
+class _Row(NamedTuple):
+    """A file of the list: its record, its chip, its cells and what each cell says on hover."""
+
+    item: dict[str, Any]
+    kind: str
+    cells: tuple[str, ...]
+    tip: str
+
+
+def _rows(items: Sequence[dict[str, Any]]) -> list[_Row]:
+    moments, rows = _Moments(), []
+    for item in items:
+        path, kind, findings = str(item.get("path") or ""), _kind(item), _findings(item)
+        cells = (
+            basename(path),
+            _verdict(item, kind),
+            "; ".join(findings) or "—",
+            moments.text(item.get("verified_at")),
+        )
+        rows.append(_Row(item, kind, cells, "\n".join([path, *findings])))
+    return rows
+
+
+@dataclass(frozen=True, slots=True)
+class _Receipt:
+    """A replacement this page made: what its Undo puts back."""
+
+    repair_id: str
+    path: str
+
+
+def _undo_spec(receipts: Sequence[_Receipt]) -> WriteConfirmationSpec:
+    title = words.DECODE_UNDO_TITLE(n=len(receipts))
+    return WriteConfirmationSpec(
+        title=title,
+        summary=words.DECODE_UNDO_SUMMARY(),
+        rows=tuple(
+            ChangeRow(
+                PureWindowsPath(receipt.path).name,
+                words.DECODE_UNDO_FIELD(),
+                words.DECODE_UNDO_NOW(),
+                words.DECODE_UNDO_AFTER(),
+                receipt.path,
+            )
+            for receipt in receipts
+        ),
+        steps=(
+            words.DECODE_UNDO_CHECK(),
+            words.DECODE_UNDO_RESTORE(),
+            words.DECODE_UNDO_RECORD(),
+        ),
+        confirm_label=title,
+    )
+
+
+def _errors(entries: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
+    """Why files of a finished step were left as they were, one line each."""
+
+    return tuple(
+        f"{PureWindowsPath(str(item.get('path') or '')).name}: {item['error']}".removeprefix(": ")
+        for item in entries
+        if item.get("error")
+    )
+
+
+def _with_lines(text: str, lines: Sequence[str]) -> str:
+    """``text`` with the first few ``lines`` under it, and how many more there are."""
+
+    more = len(lines) - _LINES
+    shown = [text, *lines[:_LINES]]
+    return "\n".join([*shown, words.DECODE_LEFT_OUT_MORE(n=more)] if more > 0 else shown)
+
+
+class DecodeVerifyPage(ToolShell):
+    """The Full decode check page (see the module)."""
+
+    # "View in Activity" beside a finished replacement or Undo.
+    activity_requested = Signal()
+
+    def __init__(self, window: Any) -> None:
+        super().__init__(
+            words.TOOLS_CATALOG_DECODE_VERIFY_NAME(),
+            "audio-integrity",
+            description=words.DECODE_SUBTITLE(),
+            # The check changes no file. Its one repair asks by itself, below.
+            touches=("reads",),
+            actions=True,
+            writing=lambda: self._runner.phase in _WRITES,
+            running=lambda: self._runner.busy,
+        )
+        self.header.touches.set_tip("reads", words.DECODE_READS_TIP())
+        # The check stores its results, and Replace writes files: both need writing.
+        self.check_writes = True
         self._window = window
-        self.setObjectName("decodeVerifyDialog")
-        self.setWindowTitle(words.TOOLS_CATALOG_DECODE_VERIFY_NAME())
-        self.setAccessibleName(words.TOOLS_CATALOG_DECODE_VERIFY_NAME())
-        self.setModal(False)
-        self.resize(960, 600)
         self._service: Any = None
         self._closed = False
         self._token: RunToken | None = None
@@ -579,62 +946,69 @@ class DecodeVerifyDialog(QDialog):
         # Review T1008h: a Continue's seconds worked before the pause (None: a new check).
         self._progress_carried: float | None = None
         self._verify_on_server = False
-        self._items: list[dict[str, Any]] = []
+        self._stream_only = False  # what the running or paused check reads
+        self._rows: list[_Row] = []
+        self._total = 0  # the files with findings; the list can hold fewer
+        self._shown: list[_Row] = []
         self._summary: Mapping[str, Any] | None = None
         self._progress = ScopeProgress()
         self._finished = False
-        self._replace_stop = threading.Event()
+        # 0.9.9: how the last check ended (``_show_steps``), the files it left without a whole
+        # result, and whether the list was read again since.
+        self._ended: _Ended = "early"
+        self._left = 0
+        self._listed = False
+        # The stop of the running comparison, replacement or Undo.
+        self._step = RunToken()
+        # 0.9.9: the replacements of this page, which its Undo puts back.
+        self._receipts: tuple[_Receipt, ...] = ()
+        self._replace_run: str | None = None  # the run they came from
+        self._replaced_text = ""  # what the page said about it
+        # What the page says about its last step (``_say``), and what the card shows of it.
+        self.status_text = ""
+        self._said: _Said = ("", "neutral", False)
+        self._card_shown = False
         self._runner = TaskRunner(self)
         self._runner.succeeded.connect(self._on_succeeded)
         self._runner.failed.connect(self._on_failed)
         self._runner.progress.connect(self._on_progress)
-        self._runner.busy_changed.connect(lambda _busy: self._update_buttons())
+        self._runner.busy_changed.connect(lambda _busy: self._update())
         self._reader = TaskRunner(self)
         self._reader.succeeded.connect(self._on_read)
         self._reader.failed.connect(self._on_read_failed)
         self._ticker = QTimer(self)
         self._ticker.setInterval(REFRESH_MS)
         self._ticker.timeout.connect(self._show_progress)
+        self._build_scope()
+        self._build_run()
+        self._build_results()
+        self._show_summary(None)
+        self._update()
 
-        layout = QVBoxLayout(self)
-        self.steps = StepIndicator(names=tool_steps("decode_verify"))
-        self.steps.setObjectName("decodeVerifySteps")
-        layout.setSpacing(8)
-        if embedded:
-            layout.setContentsMargins(0, 0, 0, 0)
-        else:
-            layout.setContentsMargins(16, 16, 16, 16)
-            heading = QLabel(words.TOOLS_CATALOG_DECODE_VERIFY_NAME())
-            heading.setProperty("typeStyle", "title")
-            layout.addWidget(heading)
-            layout.addWidget(self.steps)
-        intro = QLabel(words.DECODE_INTRO())
-        intro.setObjectName("decodeVerifyIntro")
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-        self.summary_label = QLabel(summary_text(None))
-        self.summary_label.setObjectName("decodeVerifySummaryLabel")
-        self.summary_label.setProperty("typeStyle", "bodyStrong")
-        self.summary_label.setWordWrap(True)
-        layout.addWidget(self.summary_label)
-        choose = QHBoxLayout()
-        which = QLabel(words.DECODE_WHICH())
-        choose.addWidget(which)
-        self.mode = QComboBox()
-        which.setBuddy(self.mode)
-        self.mode.setObjectName("decodeVerifyModeComboBox")
+    def _build_scope(self) -> None:
+        self.coverage = CoverageLine()
+        self.coverage.setObjectName("decodeVerifySummaryLabel")
+        self.mode = ScopeCards(
+            [ScopeChoice(value, title(), note()) for value, title, note in _CHOICES]
+        )
         self.mode.setAccessibleName(words.DECODE_SCOPE())
-        for label, value in _MODES:
-            self.mode.addItem(label(), value)
-        self.mode.currentIndexChanged.connect(self._mode_changed)
-        choose.addWidget(self.mode)
+        self.mode.set_value("missing")
+        self.mode.changed.connect(lambda _value: self._mode_changed())
+        self._mode_options = QWidget()
+        self._mode_options.setObjectName("decodeVerifyOptions")
+        row = WrappingRowLayout(self._mode_options)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        self._since_label = QLabel(words.DECODE_SINCE_LABEL())
+        row.addWidget(self._since_label)
         self.since = QDateEdit()
+        self._since_label.setBuddy(self.since)
         self.since.setObjectName("decodeVerifySinceDateEdit")
         self.since.setAccessibleName(words.DECODE_DATE())
         self.since.setCalendarPopup(True)
         self.since.setDisplayFormat("yyyy-MM-dd")
         self.since.setDate(QDate.currentDate().addMonths(-6))
-        self.since.setVisible(False)
+        row.addWidget(self.since)
         # 0.8.64: the files the glitch check alone reads at once (gentle on a network share).
         self.workers = QSpinBox()
         self.workers.setObjectName("decodeVerifyStreamWorkersSpinBox")
@@ -642,21 +1016,35 @@ class DecodeVerifyDialog(QDialog):
         self.workers.setRange(1, MAX_STREAM_WORKERS)
         self.workers.setValue(STREAM_WORKERS)
         self.workers.setPrefix(words.DECODE_READ())
-        self.workers.setVisible(False)
-        choose.addWidget(self.since)
-        choose.addWidget(self.workers)
-        choose.addStretch(1)
-        layout.addLayout(choose)
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setObjectName("decodeVerifyProgressBar")
+        row.addWidget(self.workers)
+        self.add_scope(self.coverage, self.mode, self._mode_options)
+
+    def _build_run(self) -> None:
+        self.start_button = self.summary.check_button
+        self.start_button.setToolTip(words.DECODE_CHECK_TIP())
+        self.on_write(self.start_button, "check files for damage", self.start, targets=self._chosen)
+        line = self.run_line
+        self.progress_bar = line.progress_bar
         self.progress_bar.setAccessibleName(words.DECODE_PROGRESS())
-        self.progress_bar.setVisible(False)
-        layout.addWidget(self.progress_bar)
-        self.status_label = QLabel("")
-        self.status_label.setObjectName("decodeVerifyStatusLabel")
-        self.status_label.setWordWrap(True)
-        self.status_label.setAccessibleName(words.DECODE_STATUS())
-        layout.addWidget(self.status_label)
+        line.progress_label.setAccessibleName(words.DECODE_STATUS())
+        self.pause_button = line.pause_button
+        self.pause_button.setToolTip(words.DECODE_PAUSE_TIP())
+        self.pause_button.clicked.connect(self.toggle_pause)
+        self.continue_button = line.continue_button
+        self.continue_button.clicked.connect(self.toggle_pause)
+        # 0.8.61: Cancel (it asks first) instead of Stop; Pause keeps the run for Continue.
+        self.cancel_button = line.cancel_button
+        self.cancel_button.clicked.connect(self.cancel)
+
+    def _build_results(self) -> None:
+        self.chips = CountChips(
+            [CountChip(value, text(), tip()) for value, text, tip in _VERDICT_CHIPS]
+        )
+        self.chips.chosen.connect(lambda _value: self._fill())
+        self.list_note = QLabel()
+        self.list_note.setObjectName("toolPageScopeNote")
+        self.list_note.setWordWrap(True)
+        self.add_filters(self.chips, self.list_note)
         self.table = QTableWidget(0, len(HEADERS))
         self.table.setObjectName("decodeVerifyTable")
         self.table.setAccessibleName(words.DECODE_TABLE())
@@ -666,64 +1054,36 @@ class DecodeVerifyDialog(QDialog):
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setWordWrap(False)
-        self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.itemSelectionChanged.connect(self._update_buttons)
+        # What was found takes the room that is left: the date stays in view.
+        header = self.table.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(HEADERS.index(FINDINGS), QHeaderView.ResizeMode.Stretch)
+        self.table.itemSelectionChanged.connect(self._selected)
         remember_table_layout(
             self.table,
-            getattr(window, "_session_factory", None),
+            getattr(self._window, "_session_factory", None),
             "decode-verification-findings",
             column_ids=HEADERS,
         )
-        layout.addWidget(self.table, 1)
-        buttons = QHBoxLayout()
-        self.start_button = self._button(
-            words.DECODE_VERIFY(), "decodeVerifyStartButton", "primary", words.DECODE_VERIFY_TIP()
+        self.set_body(self.table)
+        self.why = WhyInspector()
+        self.set_inspector(self.why)
+        # The one repair of this page: it takes the audio of a cleaner backup copy.
+        self.bar.set_reading(False)
+        self.replace_button = self.bar.apply_button
+        self.on_write(
+            self.replace_button,
+            "replace audio from a backup copy",
+            self.replace_from_backup,
+            targets=self._chosen_files,
         )
-        self.start_button.clicked.connect(self.start)
-        buttons.addWidget(self.start_button)
-        self.pause_button = self._button(
-            words.TOOL_RUN_PAUSE(),
-            "decodeVerifyPauseButton",
-            "quiet",
-            words.DECODE_PAUSE_TIP(),
+        self.undo_button = self.bar.undo_button
+        self.on_write(
+            self.undo_button,
+            "undo a replacement",
+            self.undo_replacements,
+            targets=lambda: self._receipts,
         )
-        self.pause_button.clicked.connect(self.toggle_pause)
-        buttons.addWidget(self.pause_button)
-        # 0.8.61: Cancel (it asks first) instead of Stop; Pause keeps the run for Continue.
-        self.cancel_button = self._button(
-            words.TOOL_RUN_CANCEL(),
-            "decodeVerifyCancelButton",
-            "quiet",
-            words.DECODE_CANCEL_TIP(),
-        )
-        self.cancel_button.clicked.connect(self.cancel)
-        buttons.addWidget(self.cancel_button)
-        buttons.addStretch(1)
-        self.replace_button = self._button(
-            words.DECODE_REPLACE(),
-            "decodeVerifyReplaceButton",
-            "write",
-            words.DECODE_REPLACE_TIP(),
-        )
-        self.replace_button.clicked.connect(self.replace_from_backup)
-        buttons.addWidget(self.replace_button)
-        if not embedded:
-            close = self._button(
-                words.CLOSE(), "decodeVerifyCloseButton", "quiet", words.DECODE_HIDE()
-            )
-            close.clicked.connect(self.close)
-            buttons.addWidget(close)
-        layout.addLayout(buttons)
-        self._update_buttons()
-
-    @staticmethod
-    def _button(text: str, name: str, kind: str, tooltip: str) -> QPushButton:
-        button = QPushButton(text)
-        button.setObjectName(name)
-        button.setProperty("kind", kind)
-        button.setToolTip(tooltip)
-        button.setAccessibleName(text.rstrip("…"))
-        return button
 
     # -- the service -------------------------------------------------------------------------
 
@@ -742,17 +1102,18 @@ class DecodeVerifyDialog(QDialog):
 
     # -- reading -----------------------------------------------------------------------------
 
-    @property
-    def writing(self) -> bool:
-        return self._runner.phase == "replace"
-
     def refresh(self) -> None:
         """Read the summary and the list again, off the GUI thread."""
 
-        if self._closed or self._reader.busy:
+        if self._closed:
+            return
+        if self._reader.busy:
+            # What that read brings can be older than the check or the write that just ended.
+            self._reader.replace_when_idle(self.refresh)
             return
         lease = getattr(self._window, "writer_lease_controller", None)
         holder = lease.tool_server_holder() if lease is not None else None
+        run_id = self._replace_run if self._receipts else None
         if holder is None:
             if lease is not None and (reason := lease.unrouted_tool_reason()):
                 self._on_read_failed("findings", reason)
@@ -761,7 +1122,13 @@ class DecodeVerifyDialog(QDialog):
 
             def read_local(_progress: Progress) -> object:
                 service = saved if saved is not None else create_service()
-                return service.decode_findings(statuses=list(LISTED), limit=1_000)
+                return _with_undone(
+                    _read_findings(
+                        lambda statuses: service.decode_findings(statuses=statuses, limit=1_000)
+                    ),
+                    run_id,
+                    lambda run: service.lossless_repairs_journal(run_id=run, limit=MAX_REPLACED),
+                )
 
             self._reader.start("findings", read_local)
             return
@@ -774,67 +1141,184 @@ class DecodeVerifyDialog(QDialog):
             server = route.connect_server()
             if server is None:
                 raise RuntimeError(changed_message)
-            return server.call(_FINDINGS, {"statuses": list(LISTED), "limit": 1_000})
+            return _with_undone(
+                _read_findings(
+                    lambda statuses: server.call(_FINDINGS, {"statuses": statuses, "limit": 1_000})
+                ),
+                run_id,
+                lambda run: server.call(_JOURNAL, {"run_id": run, "limit": MAX_REPLACED}),
+            )
 
         self._reader.start("findings", read)
 
     def _on_read(self, _phase: str, result: object) -> None:
         if self._closed or not isinstance(result, Mapping):
             return
+        self._listed = True
         summary = result.get("summary")
-        self._summary = summary if isinstance(summary, Mapping) else None
-        self.summary_label.setText(summary_text(self._summary))
-        self.show_items([dict(item) for item in result.get("items") or []])
+        self._show_summary(summary if isinstance(summary, Mapping) else None)
+        items = [dict(item) for item in result.get("items") or []]
+        self.show_items(items, total=int(result.get("total") or 0))
+        self._drop_undone(result.get("undone") or ())
+
+    def _drop_undone(self, undone: Collection[str]) -> None:
+        """Offer no Undo for a replacement that was undone in Activity meanwhile."""
+
+        left = tuple(item for item in self._receipts if item.repair_id not in undone)
+        gone = len(self._receipts) - len(left)
+        if not gone or self._runner.phase in _WRITES:
+            return  # a running write says by itself what it did
+        self._receipts = left
+        if self.status_text == self._replaced_text:
+            self._say(words.DECODE_ALREADY_BACK(n=gone), activity=True)
+        self._update()
 
     def _on_read_failed(self, _phase: str, message: str) -> None:
         if not self._closed:
-            self.summary_label.setText(words.DECODE_READ_FAILED(message=message[:300]))
+            self.coverage.show_text(words.DECODE_READ_FAILED(message=message[:300]))
+            if not self._rows:  # an empty list says nothing about files nobody could list
+                self.list_note.hide()
 
-    def show_items(self, items: list[dict[str, Any]]) -> None:
-        self._items = items
-        self.table.setRowCount(len(items))
-        for row, item in enumerate(items):
-            findings = [str(entry.get("text") or "") for entry in item.get("findings") or []]
-            status = str(item.get("status"))
-            verdict = _VERDICT_NAMES.get(status)
-            label = verdict() if verdict is not None else VERDICT_LABELS.get(status, status)
-            if item.get("status") == "attention" and any(
-                entry.get("code") == GLITCH_CODE for entry in item.get("findings") or []
-            ):
-                label = words.DECODE_GLITCH()  # Worth a look, not damaged.
-            if item.get("header_recheck"):
-                # Review T1008t: saved under an earlier header finding; the next check redoes it.
-                label = f"{label} {words.DECODE_RECHECK()}"
-                findings.append(str(item.get("header_recheck_note") or ""))
-            cells = (
-                str(item.get("path") or ""),
-                label,
-                "; ".join(findings) or "—",
-                str(item.get("verified_at") or "")[:16].replace("T", " "),
+    def _show_summary(self, summary: Mapping[str, Any] | None) -> None:
+        self._summary = summary
+        self.coverage.show_text(coverage_text(summary))
+        self.coverage.setToolTip(summary_text(summary))  # with the verdicts of the chips
+        whole = int((summary or {}).get("in_scope") or 0)
+        # Only the whole Library's count is known before a check selects its files.
+        self.mode.set_counts({"all": whole} if whole else {})
+
+    def show_items(self, items: list[dict[str, Any]], *, total: int | None = None) -> None:
+        self._rows = _rows(items)
+        self._total = max(len(items), total or 0)
+        listed = Counter(row.kind for row in self._rows)
+        counts = {"": self._total}
+        if self._total == len(items):
+            counts |= {value: listed[value] for value, _text, _tip in _VERDICT_CHIPS if value}
+        elif self._summary is not None:
+            # A part of the list says nothing about the rest; the damage is counted apart.
+            undecodable = int(self._summary.get("undecodable") or 0)
+            damaged = int(self._summary.get("damaged") or 0) - undecodable
+            counts |= {"undecodable": undecodable, "damaged": max(0, damaged)}
+        self.chips.set_counts(counts)
+        self._fill()
+
+    def _fill(self) -> None:
+        """List the files of the chosen verdict; the files selected before stay selected."""
+
+        chosen = self.chips.value()
+        before = {item.get("path") for item in self.selected_items()}
+        self._shown = [row for row in self._rows if chosen in {"", row.kind}]
+        table = self.table
+        table.setUpdatesEnabled(False)
+        table.blockSignals(True)
+        try:
+            table.clearSelection()
+            table.setRowCount(len(self._shown))
+            for index, row in enumerate(self._shown):
+                for column, text in enumerate(row.cells):
+                    cell = QTableWidgetItem(text)
+                    cell.setToolTip(row.tip)
+                    table.setItem(index, column, cell)
+            fit_table_contents(table)
+            model, selection = table.model(), QItemSelection()
+            for index, row in enumerate(self._shown if before else ()):
+                if row.item.get("path") in before:
+                    selection.select(model.index(index, 0), model.index(index, 0))
+            table.selectionModel().select(
+                selection,
+                QItemSelectionModel.SelectionFlag.ClearAndSelect
+                | QItemSelectionModel.SelectionFlag.Rows,
             )
-            for column, text in enumerate(cells):
-                cell = QTableWidgetItem(text)
-                cell.setToolTip("\n".join([str(item.get("path") or ""), *findings]))
-                self.table.setItem(row, column, cell)
-        fit_table_contents(self.table)
-        self._update_buttons()
+        finally:
+            table.blockSignals(False)
+            table.setUpdatesEnabled(True)
+        any_listed = bool(self._rows)
+        # Without a list its place stays, empty, so the parts above keep together.
+        for part in (self.chips, self.table, self.why):
+            part.setVisible(any_listed)
+        if any_listed:
+            hidden = self._total > len(self._rows)
+            note = words.DECODE_LISTED(shown=len(self._rows), total=self._total) if hidden else ""
+        elif self._summary is None:
+            note = ""
+        else:
+            seen = int(self._summary.get("current_results") or 0) or int(
+                self._summary.get("verified_current") or 0
+            )
+            note = words.DECODE_NONE_FOUND() if seen else words.DECODE_NONE_CHECKED()
+        self.list_note.setText(note)
+        self.list_note.setVisible(bool(note))
+        self._selected()
 
     def selected_items(self) -> list[dict[str, Any]]:
         rows = sorted({index.row() for index in self.table.selectionModel().selectedRows()})
-        return [self._items[row] for row in rows if 0 <= row < len(self._items)]
+        return [self._shown[row].item for row in rows if 0 <= row < len(self._shown)]
+
+    def _selected(self) -> None:
+        """The selected file in full, in the pane."""
+
+        rows = self.table.selectionModel().selectedRows()
+        current = self.table.currentRow()
+        chosen = {index.row() for index in rows}
+        row = current if current in chosen else min(chosen, default=-1)
+        item = self._shown[row].item if 0 <= row < len(self._shown) else None
+        self.why.show_why(
+            _why(item) if item is not None else None,
+            self._row_actions(item) if item is not None else (),
+            writes=False,
+        )
+        self._update()
+
+    def _row_actions(self, item: Mapping[str, Any]) -> tuple[InspectorAction, ...]:
+        menus = getattr(self._window, "track_menu_controller", None)
+        if menus is None:
+            return ()
+        path = Path(str(item.get("path") or ""))
+        offered = (menus.play_item((path,)), menus.show_in_library_item((path,), source="Tools"))
+        return tuple(
+            InspectorAction(entry.text, entry.trigger, entry.tooltip, entry.enabled)
+            for entry in offered
+        )
+
+    # -- what the page says --------------------------------------------------------------------
+
+    def _say(self, text: str, tone: Tone = "neutral", *, activity: bool = False) -> None:
+        """What the page says about its last step: in the running line while a step runs or
+        waits, else in the result card (``activity``: with View in Activity)."""
+
+        self.status_text = text
+        self._said = (text, tone, activity)
+        self._card_shown = False
+        self._show_said()
+
+    def _refused(self, text: str) -> None:
+        self._say(text, "danger")
+
+    def _show_said(self) -> None:
+        text, tone, activity = self._said
+        if self._runner.busy or self._paused_run is not None:
+            self.run_line.progress_label.setText(text)
+            self.outcome.hide()
+            self._card_shown = False
+        elif not self._card_shown:  # once: a card the person closed stays closed
+            self._card_shown = True
+            actions = (
+                [(words.HOME_VIEW_ACTIVITY(), self.activity_requested.emit)] if activity else []
+            )
+            self.outcome.show_outcome(text, tone, actions)
 
     # -- the run -----------------------------------------------------------------------------
 
     def _mode_changed(self) -> None:
-        self.since.setVisible(self.mode.currentData() == "not_verified_since")
-        self.workers.setVisible(self.mode.currentData() == "stream_only")
         # Choosing other files starts over at the first step; the last run's summary is about
         # other files (0.9.8: it stayed).
         if self._finished:
-            self.status_label.setText("")
-            self.status_label.setToolTip("")
+            self._say("")
         self._finished = False
-        self._update_buttons()
+        self._update()
+
+    def _chosen(self) -> tuple[str, QDate, int]:
+        return self.mode.value(), self.since.date(), self.workers.value()
 
     def start(self) -> bool:
         """Start the check (False while one runs or after shutdown)."""
@@ -842,17 +1326,17 @@ class DecodeVerifyDialog(QDialog):
         if self._closed:
             return False
         if self._runner.busy:
-            self.status_label.setText(words.DECODE_WAIT())
+            self._refused(words.DECODE_WAIT())
             return False
         if self._paused_run is not None:
-            self.status_label.setText(words.DECODE_PAUSED_FIRST())
+            self._refused(words.DECODE_PAUSED_FIRST())
             return False
         lease = getattr(self._window, "writer_lease_controller", None)
-        route = ToolWriteRoute.begin(lease, self.status_label.setText)
+        route = ToolWriteRoute.begin(lease, self._refused)
         if route is None:
             return False
         token = RunToken()
-        mode = str(self.mode.currentData())
+        mode = self.mode.value()
         since = (
             datetime(
                 self.since.date().year(),
@@ -864,6 +1348,7 @@ class DecodeVerifyDialog(QDialog):
             else None
         )
         workers = int(self.workers.value()) if mode == "stream_only" else None
+        self._stream_only = mode == "stream_only"
         if route.holder is not None:
             arguments: dict[str, Any] = {"mode": mode}
             if since is not None:
@@ -964,16 +1449,13 @@ class DecodeVerifyDialog(QDialog):
         started = self._runner.start("verify", work)
         if started:
             self.progress_bar.setRange(0, 0)
-            self.progress_bar.setVisible(True)
             self._show_verify_status(words.DECODE_CHOOSING())
             self._ticker.start()
-        self._update_buttons()
+        self._update()
         return started
 
     def _show_verify_status(self, text: str) -> None:
-        self.status_label.setText(
-            f"{words.HOME_RUNNING_SERVER()} · {text}" if self._verify_on_server else text
-        )
+        self._say(f"{words.HOME_RUNNING_SERVER()} · {text}" if self._verify_on_server else text)
 
     def toggle_pause(self) -> None:
         paused_run = self._paused_run
@@ -1016,53 +1498,59 @@ class DecodeVerifyDialog(QDialog):
             self._show_verify_status(words.DECODE_PAUSE_DECODE())
         else:
             self._show_progress()
-        self._update_buttons()
+        self._update()
 
     def cancel(self) -> None:
-        """0.8.61: Cancel asks first, then ends the check (or the replacement) and discards the
-        run; every result so far is kept."""
+        """0.8.61: Cancel asks first, then ends the check (or the write) and discards the run;
+        every result so far is kept. The comparison before a replacement writes nothing, so it
+        ends without a question."""
 
-        replacing = self._runner.phase == "replace"
+        phase = self._runner.phase
+        writing = phase in _WRITES
+        name = words.TOOLS_CATALOG_DECODE_VERIFY_NAME
+        if writing:
+            name = words.DECODE_REPLACE_JOB if phase == "replace" else words.DECODE_RUNNING_UNDO
         progress = self._progress
-        if not confirm_cancel(
+        if phase == "replace_preview" or confirm_cancel(
             self,
-            words.DECODE_REPLACE_JOB() if replacing else words.TOOLS_CATALOG_DECODE_VERIFY_NAME(),
-            done=progress.done if progress.started and not replacing else 0,
-            total=progress.total if not replacing else None,
+            name(),
+            done=progress.done if progress.started and not writing else 0,
+            total=progress.total if not writing else None,
             unit="files",
-            writes_files=replacing,
+            writes_files=writing,
             paused=self._paused_run is not None,
         ):
-            return
-        self._send_cancel()
+            self._send_cancel()
 
     def _send_cancel(self) -> None:
         paused_run = self._paused_run
         if isinstance(paused_run, _PausedLocal) and not self._runner.busy:
             self._paused_run = None
-            self.status_label.setText(words.DECODE_CANCELLED())
+            self._say(words.DECODE_CANCELLED())
         elif isinstance(paused_run, _PausedDecode) and not self._runner.busy:
             self._paused_run = None
-            self._show_verify_status(words.DECODE_CANCEL_PAUSED())
             server_run = paused_run
             self._runner.start(
                 "stop_paused",
                 lambda _progress: server_run.server.control(server_run.run_id, "cancel"),
             )
+            self._show_verify_status(words.DECODE_CANCEL_PAUSED())
         elif self._token is not None and self.running:
             self._token.cancel()
             self._show_verify_status(words.DECODE_CANCELLING())
-        elif self._runner.phase == "replace":
-            self._replace_stop.set()
-        self._update_buttons()
+        elif self._runner.phase in _STEPS:
+            self._step.cancel()
+        self._update()
 
     def _on_progress(self, phase: str, done: int, total: int, text: str) -> None:
         if self._closed:
             return
         if phase != "verify":
-            self.status_label.setText(
-                words.DECODE_COUNT(detail=text, done=done, total=total) if total else text
-            )
+            if total:
+                self.progress_bar.setRange(0, total)
+                self.progress_bar.setValue(done)
+                text = words.DECODE_COUNT(detail=text, done=done, total=total)
+            self._say(text)
             return
         if total > 0:
             if not self._progress.started:
@@ -1102,15 +1590,21 @@ class DecodeVerifyDialog(QDialog):
         if phase in {"verify", "stop_paused"}:
             discard = self._token is not None and self._token.stopped and self._token.discard
             self._token = None
-            self._finished = True
-            self.progress_bar.setVisible(False)
+            if (
+                phase == "verify"
+                and not isinstance(result, _PausedDecode)
+                and not value.get("status")
+            ):
+                self._on_failed(phase, words.DECODE_SEE_ACTIVITY())  # it said nothing
+                return
+            self._finished, self._ended, self._listed = True, "early", False
             local, self._local_run = self._local_run, None
             if isinstance(result, _PausedDecode):
                 self._paused_run = result
                 if discard:
                     self._send_cancel()
                     return
-                self.status_label.setText(words.DECODE_PAUSED_SERVER())
+                self._say(words.DECODE_PAUSED_SERVER())
             elif phase == "verify" and local is not None and value.get("paused") is True:
                 # 0.8.64 (review T1008f): it paused itself; Continue goes on from there.
                 arguments, started_at, before, earlier = local
@@ -1129,32 +1623,46 @@ class DecodeVerifyDialog(QDialog):
                     done,
                     worked,
                 )
-                self.status_label.setText(result_text(done))
+                self._say(result_text(done))
             elif phase == "stop_paused":
                 if value.get("status") != "cancelled":
                     self._on_failed(phase, words.DECODE_SEE_ACTIVITY())
                     return
                 previous = value.get("result")
                 saved = previous if isinstance(previous, Mapping) else {}
-                self.status_label.setText(result_text({**saved, "status": "stopped"}))
+                self._say(result_text({**saved, "status": "stopped"}))
             else:
-                earlier = local[3] if local is not None else {}
-                self.status_label.setText(result_text(_with_earlier(earlier, value)))
+                whole = _with_earlier(local[3] if local is not None else {}, value)
+                # Green only when every file has a result (0.9.9).
+                self._say(result_text(whole), "ok" if self._check_ended(whole) else "neutral")
             self._verify_on_server = isinstance(self._paused_run, _PausedDecode)
             self.refresh()
             shell = getattr(self._window, "shell", None)
             if shell is not None and hasattr(shell, "mark_home_stale"):
                 shell.mark_home_stale()
+        elif isinstance(result, NoAnswer):
+            lost = words.DECODE_LOST_UNDO if phase == "undo" else words.DECODE_LOST_REPLACE
+            self._say(lost(), "danger", activity=True)
+            self._after_write()
         elif phase == "replace_preview" and isinstance(result, ToolWritePreview):
             self._confirm_replace(result)
         elif phase == "replace":
-            from beatneat.ui import lossless_repair_flow
+            self._replaced(value)
+        elif phase == "undo":
+            self._undone(value)
+        self._update()
 
-            self.status_label.setText(
-                lossless_repair_flow.outcome_text("backup_replacement", dict(value))
-            )
-            self.refresh()
-        self._update_buttons()
+    def _check_ended(self, result: Mapping[str, Any]) -> bool:
+        """Keep how the check ended, for the step Review; True: every file has its result."""
+
+        self._left = unchecked_files(result)
+        if result.get("status") != "completed":
+            self._ended = "early"
+        elif checked_all(result):
+            self._ended = "whole"
+        else:
+            self._ended = "part" if self._left else "none"
+        return self._ended == "whole"
 
     def _on_failed(self, phase: str, message: str) -> None:
         self._ticker.stop()
@@ -1163,161 +1671,422 @@ class DecodeVerifyDialog(QDialog):
         self._token = None
         self._local_run = None
         on_server, self._verify_on_server = self._verify_on_server, False
-        self._finished = self._finished or phase == "verify"
-        self.progress_bar.setVisible(False)
+        if phase in {"verify", "stop_paused"}:
+            self._finished, self._ended, self._listed = True, "early", False
         prefix = {
             "verify": (words.DECODE_SERVER_FAILED() if on_server else words.DECODE_ENDED()),
             "stop_paused": words.DECODE_CANCEL_FAILED(),
             "replace_preview": words.DECODE_PREVIEW_FAILED(),
             "replace": words.DECODE_REPLACE_ENDED(),
+            "undo": words.DECODE_UNDO_ENDED(),
         }.get(phase, words.DECODE_OTHER_ENDED())
-        self.status_label.setText(f"{prefix}: {message[:300]}")
-        self.refresh()
-        self._update_buttons()
+        self._say(f"{prefix}: {message[:300]}", "danger", activity=phase in _WRITES)
+        if phase in _WRITES:
+            self._after_write()  # it can have written files before it ended
+        else:
+            self.refresh()
+        self._update()
 
     # -- Replace from backup -----------------------------------------------------------------
 
     def _replaceable(self) -> list[dict[str, Any]]:
-        return [
-            item
-            for item in self.selected_items()
-            if item.get("status") in {"damaged", "undecodable"}
-            and PureWindowsPath(str(item.get("path") or "")).suffix.casefold() in REPLACEABLE
-        ]
+        return [item for item in self.selected_items() if _can_replace(item)]
+
+    def _chosen_files(self) -> tuple[str, ...]:
+        return tuple(str(item.get("path")) for item in self._replaceable())
 
     def replace_from_backup(self) -> None:
+        """Look for cleaner copies of the selected damaged files; nothing is written yet."""
+
         files = self._replaceable()
         controller = getattr(self._window, "writer_lease_controller", None)
         if self._closed:
             return
-        if report_blocker(
-            words.DECODE_WAIT_COMPARE() if self._runner.busy else "",
-            self.status_label.setText,
-        ):
+        if report_blocker(words.DECODE_WAIT_COMPARE() if self._runner.busy else "", self._refused):
             return
         if self._paused_run is not None:
-            self.status_label.setText(words.DECODE_PAUSED_FIRST())
+            self._refused(words.DECODE_PAUSED_FIRST())
             return
         if not files:
-            self.status_label.setText(words.DECODE_CHOOSE())
+            self._refused(words.DECODE_CHOOSE())
             return
-        route = ToolWriteRoute.begin(controller, self.status_label.setText)
+        route = ToolWriteRoute.begin(controller, self._refused)
         if route is None:
             return
-        paths = [Path(str(item["path"])) for item in files][:256]
+        paths = [Path(str(item["path"])) for item in files][:MAX_REPLACED]
         local = self._automation()
-        self.status_label.setText(words.DECODE_COMPARING(n=len(paths)))
+        self._step = step = RunToken()
+        self.progress_bar.setRange(0, 0)
         self._runner.start(
             "replace_preview",
-            lambda _progress: route.preview(
-                local, lambda service: service.preview_backup_replacement(paths)
+            lambda progress: route.preview(
+                local,
+                lambda service: service.preview_backup_replacement(
+                    paths, is_cancelled=step.cancelled, progress=progress
+                ),
             ),
         )
-        self._update_buttons()
+        self._say(words.DECODE_COMPARING(n=len(paths)))
+        self._update()
 
     def _confirm_replace(self, prepared: ToolWritePreview) -> None:
-        if self._embedded and not self.isVisible():
-            self.status_label.setText(words.DECODE_RETURN())
+        if self._step.stopped or prepared.data.get("cancelled"):
+            self._say(words.DECODE_REPLACE_CANCELLED())
+            return
+        if not self.isVisible():
+            self._say(words.DECODE_RETURN())
             return
         from beatneat.ui import lossless_repair_flow
-        from beatneat.ui.write_confirmation import confirm_write
 
+        self._say("")
         preview = prepared.data
         ready = [item for item in preview.get("items") or [] if item.get("status") == "ready"]
         if not ready or not preview.get("confirmation_id"):
-            action = lossless_repair_flow.ACTIONS["backup_replacement"]
-            self.status_label.setText(action.nothing)
-            self.status_label.setToolTip(
-                "\n".join(lossless_repair_flow.left_out(preview.get("items") or []))
-            )
+            action = lossless_repair_flow.display_action("backup_replacement")
+            left_out = lossless_repair_flow.left_out(preview.get("items") or [])
+            self._say(_with_lines(action.nothing, left_out))
             return
-        if not confirm_write(
-            self, lossless_repair_flow.confirmation("backup_replacement", preview)
-        ):
-            self.status_label.setText(words.DECODE_REPLACE_CANCELLED())
+        spec = lossless_repair_flow.confirmation("backup_replacement", preview, undo_here=True)
+        if not self._confirm(spec):
+            self._say(words.DECODE_REPLACE_CANCELLED())
             return
-        if not prepared.route.allows_apply(self.status_label.setText):
+        if self._closed or not prepared.route.allows_apply(self._refused):
             return
         paths = [Path(str(item["path"])) for item in ready]
         confirmation = str(preview["confirmation_id"])
-        stop = self._replace_stop
-        stop.clear()
+        self._step = step = RunToken()
 
-        def work(progress: Callable[..., None]) -> object:
-            return prepared.service.execute_backup_replacement(
-                paths,
-                confirmation_id=confirmation,
-                is_cancelled=stop.is_set,
-                progress=lambda done, total, text: progress(done, total, text),
+        def work(progress: Progress) -> object:
+            return prepared.route.answered(
+                lambda: prepared.service.execute_backup_replacement(
+                    paths,
+                    confirmation_id=confirmation,
+                    is_cancelled=step.cancelled,
+                    progress=progress,
+                ),
             )
 
-        self.status_label.setText(words.DECODE_REPLACING(n=len(paths)))
+        self.progress_bar.setRange(0, 0)
         self._runner.start("replace", work)
+        self._say(words.DECODE_REPLACING(n=len(paths)))
+
+    def _confirm(self, spec: WriteConfirmationSpec) -> bool:
+        from beatneat.ui.write_confirmation import confirm_write
+
+        return confirm_write(self, spec)
+
+    def _replaced(self, result: Mapping[str, Any]) -> None:
+        from beatneat.ui import lossless_repair_flow
+
+        entries = [item for item in result.get("results") or [] if isinstance(item, Mapping)]
+        receipts = tuple(
+            _Receipt(str(item["repair_id"]), str(item.get("path") or ""))
+            for item in entries
+            if item.get("state") == "REPAIRED" and item.get("repair_id")
+        )
+        if receipts:
+            self._receipts = receipts
+            run = result.get("run_id")
+            self._replace_run = run if isinstance(run, str) else None
+        if lossless_repair_flow.nothing_done(result):
+            self._say(words.DECODE_REPLACE_CANCELLED())
+        else:
+            text = lossless_repair_flow.outcome_text(
+                "backup_replacement", dict(result), undo_here=bool(receipts)
+            )
+            repaired = int(result.get("repaired_count") or 0)
+            failed = int(result.get("failed_count") or 0)
+            # One that stopped half-way keeps its original in recovery; Activity says why.
+            kept = int(result.get("kept_in_recovery_count") or 0)
+            cancelled = bool(lossless_repair_flow.not_started(result))
+            tone: Tone = "neutral" if cancelled or not repaired else "ok"
+            self._say(
+                _with_lines(text, _errors(entries)),
+                "danger" if failed or kept else tone,
+                activity=bool(repaired or failed or kept),
+            )
+            self._replaced_text = self.status_text
+        self._after_write()
+
+    def _after_write(self) -> None:
+        """The list here, and what the window keeps of the files (Library, Review, Home and
+        Activity), are read again: this page or the automation server wrote them."""
+
+        self.refresh()
+        tools = getattr(self._window, "tools_wiring", None)
+        if tools is not None:
+            tools.after_tool_write("decode_verify")
+
+    # -- Undo --------------------------------------------------------------------------------
+
+    def undo_replacements(self) -> None:
+        """Put the originals of this page's last replacement back (it asks first). The same
+        receipts, and the same Undo, as Activity's."""
+
+        receipts = self._receipts
+        if self._closed or not receipts:
+            return
+        if report_blocker(words.DECODE_WAIT_COMPARE() if self._runner.busy else "", self._refused):
+            return
+        if self._paused_run is not None:
+            self._refused(words.DECODE_PAUSED_FIRST())
+            return
+        controller = getattr(self._window, "writer_lease_controller", None)
+        route = ToolWriteRoute.begin(controller, self._refused)
+        if route is None:
+            return
+        if not self._confirm(_undo_spec(receipts)):
+            self._say(words.DECODE_UNDO_CANCELLED())
+            return
+        # The window closed, or Activity undid them, while the question was open.
+        if self._closed or self._receipts is not receipts:
+            self._say(words.DECODE_UNDO_CANCELLED())
+            return
+        if not route.allows_apply(self._refused):
+            return
+        local = self._automation()
+        self._step = step = RunToken()
+
+        def work(progress: Progress) -> object:
+            service = route.service(local)
+            return route.answered(
+                lambda: service.undo_lossless_repairs(
+                    repair_ids=[receipt.repair_id for receipt in receipts],
+                    is_cancelled=step.cancelled,
+                    progress=progress,
+                ),
+            )
+
+        self.progress_bar.setRange(0, 0)
+        self._runner.start("undo", work)
+        self._say(words.DECODE_RUNNING_UNDO())
+
+    def _undone(self, result: Mapping[str, Any]) -> None:
+        # A result names its repair; the file is the one of its receipt.
+        paths = {item.repair_id: item.path for item in self._receipts}
+        entries = [
+            {"path": paths.get(str(item.get("repair_id"))), **item}
+            for item in result.get("results") or []
+            if isinstance(item, Mapping)
+        ]
+        back = [item for item in entries if item.get("state") == "UNDONE"]
+        undone = {str(item.get("repair_id")) for item in back}
+        left = tuple(item for item in self._receipts if item.repair_id not in undone)
+        self._receipts = left
+        # Put back before, in Activity: not by this Undo.
+        already = sum(bool(item.get("already_undone")) for item in back)
+        count = len(back) - already
+        text = words.DECODE_UNDONE(n=count)
+        lines = errors = _errors(entries)
+        cancelled = bool(left) and bool(result.get("cancelled"))
+        failed = bool(errors) or (bool(left) and not cancelled)
+        if cancelled and entries:
+            lines = (words.DECODE_UNDO_STOPPED(), *lines)
+        elif cancelled:  # before the first file
+            text = words.DECODE_UNDO_CANCELLED()
+        if already and count:
+            lines = (words.DECODE_ALREADY_BACK(n=already), *lines)
+        elif already:
+            text = words.DECODE_ALREADY_BACK(n=already)
+        self._say(
+            _with_lines(text, lines),
+            "danger" if failed else "neutral" if cancelled else "ok",
+            activity=True,
+        )
+        self._after_write()
 
     # -- state -------------------------------------------------------------------------------
 
-    def _update_buttons(self) -> None:
-        busy = self._runner.busy
-        running = self.running
+    def _update(self) -> None:
+        if self._closed:
+            return
+        phase = self._runner.phase if self._runner.busy else ""
         paused_run = self._paused_run is not None
-        # 0.9.8: a paused check is still on Run (it showed Results).
-        step = (
-            STEP_RUN if running or paused_run else STEP_RESULTS if self._finished else STEP_CHOOSE
-        )
-        if step != self.steps.current:
-            self.steps.set_current(step)
-        ready = not busy and not paused_run
-        stopping = self._token is not None and self._token.stopped
-        pausing = running and self._verify_on_server and self.paused
-        self.start_button.setEnabled(ready and not self._closed)
+        under_way = bool(phase) or paused_run
+        ready = not under_way
+        self._show_steps(phase)
         self.mode.setEnabled(ready)
-        self.since.setEnabled(ready)
-        self.workers.setEnabled(ready)
-        self.pause_button.setEnabled(paused_run or (running and not pausing and not stopping))
-        pause_text = (
-            words.DECODE_PAUSING()
-            if pausing
-            else (words.TOOL_RUN_CONTINUE() if self.paused else words.TOOL_RUN_PAUSE())
+        mode = self.mode.value()
+        since, stream = mode == "not_verified_since", mode == "stream_only"
+        self._since_label.setVisible(since)
+        self.since.setVisible(since)
+        self.workers.setVisible(stream)
+        self._mode_options.setVisible(since or stream)
+        self._mode_options.setEnabled(ready)
+        self.summary.setVisible(ready)
+        self.run_line.setVisible(under_way)
+        if under_way:
+            self._show_run(phase)
+        else:
+            self._show_start(mode)
+        # Off as well as hidden: a shortcut or a program can still press them.
+        self.start_button.setEnabled(ready)
+        self._show_bar(ready=ready)
+        self._show_said()
+
+    def _show_steps(self, phase: str) -> None:
+        checking = phase in {"verify", "stop_paused"} or self._paused_run is not None
+        # 0.9.8: a paused check is still on Check (it showed the results).
+        if checking:
+            step = PAGE_CHECK
+        elif phase or self._finished or self._receipts:
+            step = PAGE_REVIEW
+        else:
+            step = PAGE_SCOPE
+        # 0.9.9: no green check for a check that left a file without a result.
+        whole = (self._ended == "whole" or not self._finished) and not without_result(self._summary)
+        partial = frozenset() if whole else frozenset({PAGE_CHECK, PAGE_REVIEW})
+        if (step, partial) != (self.steps.current, self.steps.partial):
+            self.steps.set_current(step, partial=partial)
+        if checking:
+            check = words.TOOL_PAGE_FACT_PAUSED if self.paused else words.TOOL_PAGE_FACT_CHECKING
+        else:
+            check = words.TOOL_PAGE_FACT_READS
+        if self._rows:
+            review = words.TOOL_PAGE_FACT_FOUND(n=self._total)
+        else:
+            review = self._empty_fact() if self._finished else ""
+        chosen = _CHOICE_TITLES.get(self.mode.value())
+        self.steps.set_facts(
+            {
+                PAGE_SCOPE: chosen() if chosen is not None else "",
+                PAGE_CHECK: check(),
+                PAGE_REVIEW: review,
+            }
         )
-        self.pause_button.setText(pause_text)
-        self.pause_button.setAccessibleName(pause_text.rstrip("…"))
+
+    def _empty_fact(self) -> str:
+        """What the step Review says of a list without files after a check. The list is of the
+        whole Library, so "Nothing found" stands only when each file of the check has a result,
+        and so has every other file of the Library when the list was read since (0.9.9)."""
+
+        if self._ended == "early":
+            return words.TOOL_PAGE_FACT_UNFINISHED()
+        left = self._left if self._ended == "part" else 0
+        if self._listed:
+            left = max(left, without_result(self._summary))
+        if left and self._ended != "none":
+            return words.TOOL_PAGE_UNREAD(n=left)
+        if self._ended == "none":
+            return words.TOOL_PAGE_FACT_READ(n=0)
+        return words.TOOL_PAGE_FACT_NOTHING() if self._listed else ""
+
+    def _show_start(self, mode: str) -> None:
+        """The button that starts the check, and what it will do. Only for the whole Library is
+        the number of files known before the run selects them (review T1008d of 0.8.64)."""
+
+        whole = int((self._summary or {}).get("in_scope") or 0)
+        self.start_button.setText(
+            words.DECODE_CHECK_COUNT(n=whole)
+            if mode == "all" and whole
+            else words.TOOL_PAGE_CHECK()
+        )
+        title = _CHOICE_TITLES.get(mode)
+        self.summary.headline_label.setText(title() if title is not None else "")
+        self.summary.note_label.setText(self._reading_note(mode == "stream_only"))
+
+    def _reading_note(self, stream_only: bool) -> str:
+        lease = getattr(self._window, "writer_lease_controller", None)
+        if lease is not None and lease.tool_server_holder() is not None:
+            return words.DECODE_ON_SERVER()
+        settings = getattr(self._window, "_user_settings", None)
+        at_once = (
+            self.workers.value()
+            if stream_only
+            else getattr(settings, "decode_verify_workers", None)
+        )
+        if isinstance(at_once, int):
+            return words.DECODE_READS_ONLY_COUNT(n=at_once)
+        return words.DECODE_READS_ONLY()
+
+    def _show_run(self, phase: str) -> None:
+        """The running line: what runs, and the buttons that can stop it."""
+
+        paused_run = self._paused_run is not None
+        stopping = self._token is not None and self._token.stopped
+        pausing = phase == "verify" and self._verify_on_server and self.paused
+        waiting = self.paused and not pausing
+        if phase in _WRITES:
+            title = words.DECODE_REPLACE_JOB if phase == "replace" else words.DECODE_RUNNING_UNDO
+            note = words.DECODE_WRITE_NOTE() if phase == "replace" else ""
+        elif phase == "replace_preview":
+            title, note = words.DECODE_RUNNING_COMPARE, words.DECODE_COMPARE_NOTE()
+        else:
+            title = words.DECODE_RUNNING_STREAM if self._stream_only else words.DECODE_RUNNING
+            title = words.TOOL_PAGE_FACT_PAUSED if waiting or phase == "stop_paused" else title
+            note = words.DECODE_READS_ONLY()
+        self.run_line.set_step(title(), note, writes=phase in _WRITES)
+        self.pause_button.setVisible(phase == "verify" and not waiting)
+        self.pause_button.setEnabled(phase == "verify" and not pausing and not stopping)
+        text = words.DECODE_PAUSING() if pausing else words.TOOL_RUN_PAUSE()
+        self.pause_button.setText(text)
+        self.pause_button.setAccessibleName(text.rstrip("…"))
+        self.continue_button.setVisible(waiting and phase in {"", "verify"})
+        self.continue_button.setEnabled(not stopping)
+        # Cancel asks first, except while files are only compared.
+        comparing = phase == "replace_preview"
+        self.cancel_button.setText(words.CANCEL() if comparing else words.TOOL_RUN_CANCEL())
+        tip = words.DECODE_CANCEL_COMPARE_TIP if comparing else words.DECODE_CANCEL_CHECK_TIP
+        self.cancel_button.setToolTip(
+            words.DECODE_CANCEL_WRITE_TIP() if phase in _WRITES else tip()
+        )
+        self.cancel_button.setVisible(paused_run or phase == "verify" or phase in _STEPS)
         self.cancel_button.setEnabled(
-            paused_run or (running and not stopping) or self._runner.phase == "replace"
+            not self._step.stopped if phase in _STEPS else paused_run or not stopping
         )
-        self.replace_button.setEnabled(ready and bool(self._replaceable()))
-        # 0.8.64: no number. The run also takes changed files and files due to be checked again,
-        # which the summary does not count (review T1008d); counting them takes a whole selection.
-        self.start_button.setText(words.DECODE_VERIFYING() if running else words.DECODE_VERIFY())
+
+    def _show_bar(self, *, ready: bool) -> None:
+        """Replace from backup, for the selected damaged files, and Undo after it."""
+
+        bar = self.bar
+        bar.setVisible(bool(self._rows or self._receipts))
+        chosen = len(self._replaceable())
+        count = min(chosen, MAX_REPLACED)
+        if chosen > MAX_REPLACED:
+            bar.set_selection(words.DECODE_SELECTED_LIMIT(n=chosen, limit=MAX_REPLACED))
+        elif chosen:
+            bar.set_selection(words.DECODE_SELECTED(n=chosen))
+        else:
+            bar.set_selection(words.DECODE_SELECTED_NONE())
+        if not ready:
+            why = (
+                words.DECODE_PAUSED_FIRST()
+                if self._paused_run is not None
+                else words.DECODE_WAIT_COMPARE()
+            )
+        else:
+            why = words.DECODE_REPLACE_WHY() if chosen else words.DECODE_CHOOSE()
+        bar.set_apply(
+            words.DECODE_REPLACE_COUNT(n=count) if chosen else words.DECODE_REPLACE(),
+            why,
+            enabled=ready and bool(chosen),
+        )
+        if ready and chosen:
+            bar.apply_button.setToolTip(words.DECODE_REPLACE_TIP())
+        bar.done.setVisible(bool(self._receipts))
+        if self._receipts:
+            bar.undo_button.setText(words.DECODE_UNDO_COUNT(n=len(self._receipts)))
+        bar.undo_button.setEnabled(ready and bool(self._receipts))
 
     def showEvent(self, event: Any) -> None:
         super().showEvent(event)
         if not self._runner.busy:
             self.refresh()
 
-    def closeEvent(self, event: QCloseEvent) -> None:
-        """Closing hides the window; a running check goes on (see the module)."""
-
-        event.accept()
-
-    def keyPressEvent(self, event: Any) -> None:
-        if event.key() == Qt.Key.Key_Escape:
-            if self._embedded:
-                event.ignore()
-            else:
-                self.close()
-            return
-        super().keyPressEvent(event)
-
     def shutdown(self) -> None:
-        """The main window is closing: end the check (a server run pauses, keeping its
-        progress for Continue); later results go nowhere."""
+        """The main window is closing: end the check or the write after its current file (a
+        server run pauses, keeping its progress for Continue); a comparison ends for good. Later
+        results go nowhere."""
 
         self._closed = True
         if self._token is not None:
             self._token.stop()
         self._paused_run = None
         self._local_run = None
-        self._replace_stop.set()
+        if self._runner.phase == "replace_preview":
+            self._step.cancel()
+        else:
+            self._step.stop()
         self._ticker.stop()
         self._runner.discard()
         self._reader.discard()
@@ -1331,10 +2100,9 @@ class DecodeVerifyDialog(QDialog):
 
 __all__ = [
     "HEADERS",
-    "INTRO",
-    "MODES",
-    "DecodeVerifyDialog",
+    "DecodeVerifyPage",
     "RunToken",
+    "coverage_text",
     "result_text",
     "summary_text",
 ]

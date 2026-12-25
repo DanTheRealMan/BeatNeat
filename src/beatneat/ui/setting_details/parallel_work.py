@@ -22,7 +22,7 @@ DETAILS: dict[str, SettingDetails] = {
             "the whole Review queue on a large library, and run the cover facts read and the "
             "audio-quality analysis. Each worker is a separate process at below-normal priority: "
             "it starts at the first such job, is kept for the next one, and ends when the window "
-            "or the automation server closes. Writes never run in a worker: the results come back "
+            "or the background server closes. Writes never run in a worker: the results come back "
             "in order and are written by the program itself."
         ),
         options=(
@@ -44,7 +44,7 @@ DETAILS: dict[str, SettingDetails] = {
         default=(
             "Automatic: on a 16-core computer 14 workers. Measured on a 146,000-track library: "
             "the content-class audit took 68 s on one core and 17 s with 14 workers, and the "
-            "automation server answered its health check in 2 ms (median) instead of 76 ms "
+            "background server answered its health check in 2 ms (median) instead of 76 ms "
             "while it ran."
         ),
         example=(

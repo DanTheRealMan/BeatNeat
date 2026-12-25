@@ -74,7 +74,7 @@ DETAILS: dict[str, SettingDetails] = {
     ),
     "operation_runs_resume_after_outage": SettingDetails(
         decides=(
-            "What a background automation server does with an operation run that paused "
+            "What the background server does with an operation run that paused "
             "because its storage stopped answering (`stop_reason` `source_unreachable`: a "
             "tranche job whose volumes did not answer within Unreachable storage wait). Every "
             "30 seconds the server checks the volumes each such run waited for "
@@ -153,7 +153,7 @@ DETAILS: dict[str, SettingDetails] = {
                 "for that walk, whose Cancel ends the wait, not the walk. The figures are kept "
                 "in the library's database: after a restart, an update or a take-over of "
                 "writing, a check answers from them (only within the headroom) while the folder "
-                "is counted again in the background, and a preview on the automation server "
+                "is counted again in the background, and a preview on the background server "
                 "says when it waits for that count.",
             ),
             choice(

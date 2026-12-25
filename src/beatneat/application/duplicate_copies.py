@@ -71,7 +71,7 @@ import threading
 import time
 import weakref
 from collections import OrderedDict, defaultdict, namedtuple
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -83,6 +83,7 @@ from mutagen import MutagenError
 from sqlalchemy import String, bindparam, select, text, type_coerce
 from sqlalchemy.orm import Session, sessionmaker
 
+from beatneat.application.audio_origins import AudioOrigins
 from beatneat.application.audio_quality import (
     AnalysisSettings,
     QualityProfiles,
@@ -147,6 +148,7 @@ from beatneat.domain.identification import (
     DUPLICATE_COPIES_PROVIDER,
     TRANSACTION_ONLY_PROVIDERS,
 )
+from beatneat.domain.lossy_origin import cutoffs_decide
 from beatneat.domain.naming_parts import without_leading_year
 from beatneat.domain.source_damage import classify_source_integrity
 from beatneat.filesystem.path_identity import mapped_drive_roots
@@ -203,6 +205,22 @@ REASON_MESSAGES: Final[Mapping[str, str]] = {
     "kept_copy_unreachable": (
         "The copy the rule keeps could not be read just now (its storage did not answer); "
         "compare again when it answers. Nothing is removed."
+    ),
+    # 0.9.9: what the kept copy promises is not proven, and a real lossless copy would go for it.
+    "kept_copy_lossy": (
+        "The rule would keep a lossy copy and remove a lossless one. Nothing is removed until "
+        "you choose the copy to keep."
+    ),
+    "kept_copy_origin_unclear": (
+        "Nothing shows for certain which copy is better: the one the rule keeps may come from a "
+        "file of lower quality, such as an MP3, or the recording itself has no higher "
+        "frequencies. Nothing is "
+        "removed until you choose the copy to keep."
+    ),
+    "kept_copy_detail_unproven": (
+        "The copy the rule keeps wins only by its higher bit depth or sample rate, and nothing "
+        "measured shows that the extra detail is real. Choose Analyse the audio, or choose the "
+        "copy to keep."
     ),
     # 0.7.85: look-alikes whose Chromaprint fingerprints clearly differ.
     "fingerprint_differs": (
@@ -1975,6 +1993,7 @@ class Member:
 
     row: CopyRow
     signature: Signature = field(default_factory=Signature)
+    # Whether it counts as lossless: a FLAC file made from an MP3 file does not (0.9.9).
     lossless: bool = False
     integrity: str = "not_checked"
     integrity_source: str = "stored"
@@ -1999,6 +2018,11 @@ class Member:
     remaster: bool = False
     # 0.8.12: the integrity check measured in memory for this copy (when, reused or not).
     integrity_check: IntegrityCheck | None = None
+    # 0.9.9: the lossy file this lossless one was made from, and the one it may still be when
+    # another program changed the file since (it is ranked as a real one then, and never replaces
+    # another copy without a person's decision).
+    origin: aq.LossyOrigin | None = None
+    possible_origin: aq.LossyOrigin | None = None
 
     @property
     def successor_path(self) -> str | None:
@@ -2035,6 +2059,7 @@ class Member:
             duration=self.row.duration,
             fingerprint_ber=self.fingerprint_ber,
             remaster=self.remaster,
+            origin=self.origin,
         )
 
     def quality_document(self) -> dict[str, Any] | None:
@@ -2049,7 +2074,7 @@ class Member:
         )
         profile = self.profile
         return {
-            "summary": aq.summary(view.header, view.decoded, settings),
+            "summary": rules.quality_summary(self.facts(), settings),
             "status": "not_read" if profile is None else profile.status,
             "analysed": view.analysed,
             "codec": view.header.codec,
@@ -2084,6 +2109,8 @@ class Member:
             "format": row.suffix.lstrip("."),
             "lossless": self.lossless,
             "format_class": rules.format_class(self.lossless),
+            # 0.9.9: the lossy file it was made from; such a copy counts as that file.
+            "made_from": None if self.origin is None else self.origin.document(),
             "bitrate_kbps": None if not row.bitrate else round(row.bitrate / 1000),
             "duration_seconds": row.duration,
             "sample_rate": row.sample_rate,
@@ -2493,6 +2520,24 @@ def print_agreement(
     return PrintAgreement("unproven", rate, segmented, kind)
 
 
+def unproven_replacement(
+    kept: Member, removed: Member, settings: AuditSettings, *, deciding_stage: str | None = None
+) -> str | None:
+    """0.9.9: why ``removed`` does not go for ``kept`` without a person's decision (a reason
+    code), or None (:func:`domain.duplicate_copies.unproven_replacement`)."""
+
+    return rules.unproven_replacement(
+        kept.facts(),
+        removed.facts(),
+        order=settings.quality_order,
+        priority=settings.location_priority,
+        prefer_fitting_folders=settings.prefer_fitting_folders,
+        quality=settings.quality,
+        possible_origin=kept.possible_origin,
+        deciding_stage=None if deciding_stage == "album" else deciding_stage,
+    )
+
+
 class DuplicateCopiesAuditor:
     """Prove and rank one cluster of look-alike files at a time (read-only)."""
 
@@ -2508,9 +2553,12 @@ class DuplicateCopiesAuditor:
         profiles: QualityProfiles | None = None,
         exclusions: Sequence[ExcludedPair] = (),
         videos: VideoTrackIndex | None = None,
+        origins: AudioOrigins | None = None,
     ) -> None:
         self._session_factory = session_factory
         self.settings = settings
+        # 0.9.9: the lossless files made from a lossy one (BeatNeat's own journals).
+        self.origins = origins or AudioOrigins(session_factory)
         # 0.8.61: the files with a video track every cluster leaves out (the comparison's shared
         # index; else one that reads each file it decides and remembers nothing, as a removal
         # plan needs).
@@ -2522,6 +2570,13 @@ class DuplicateCopiesAuditor:
             profiles
             if profiles is not None or not settings.quality.detailed
             else QualityProfiles(session_factory, settings.analysis)
+        )
+        # 0.9.9: the basic model compares no profile, but audio already analysed that ends early
+        # holds a group there too (nothing is read for it).
+        self._measured_profiles = (
+            QualityProfiles(session_factory, replace(settings.analysis, on_preview="off"))
+            if self.profiles is None and cutoffs_decide(settings.quality)
+            else None
         )
         self.reader = reader or FileReader(
             session_factory, fingerprint_executable=settings.fingerprint_executable
@@ -2634,6 +2689,12 @@ class DuplicateCopiesAuditor:
                     members[index].row.modified_time_ns,
                 )
                 for index in sorted(grouped)
+            )
+        elif self._measured_profiles is not None and grouped:
+            self._measured_profiles.prefetch(
+                (row.path, row.size_bytes, row.modified_time_ns)
+                for index in sorted(grouped)
+                if self._reads_measured(row := members[index].row)
             )
         for index in grouped:
             member = members[index]
@@ -3476,15 +3537,17 @@ class DuplicateCopiesAuditor:
             return None
         return IntegrityCheck(found[0], found[1], checked_at=datetime.now(UTC).isoformat())
 
-    def copy_facts(self, member: Member) -> rules.CopyFacts:
-        """Fill a member's ranking facts (lossless, integrity, name, folder fit)."""
+    def copy_facts(self, member: Member, *, lossless: bool | None = None) -> rules.CopyFacts:
+        """Fill a member's ranking facts (lossless, integrity, name, folder fit). ``lossless``:
+        the file's own format, when the caller read it (a removed copy where it waits)."""
 
         member.integrity = self.integrity_of(member.row)
         if member.integrity != member.row.integrity_class:
             member.integrity_source = "checked_in_memory"
             with self._lock:
                 member.integrity_check = self._checks.get(albums.path_key(member.row.path))
-        member.lossless = self.lossless(member.row)
+        if lossless is None:
+            lossless = self.lossless(member.row)
         # 0.7.96 (ruling dc): a remaster typically has better audio.
         member.remaster = self.settings.prefer_remasters and names_remaster(
             member.row.title, member.row.album
@@ -3500,7 +3563,34 @@ class DuplicateCopiesAuditor:
                 member.profile = self.profiles.profile(
                     row.path, row.size_bytes, row.modified_time_ns
                 )
+        elif self._measured_profiles is not None and member.profile is None:
+            row = member.row
+            if lossless or self._reads_measured(row):
+                member.profile = self._measured_profiles.profile(
+                    row.path, row.size_bytes, row.modified_time_ns
+                )
+        member.lossless, member.origin, member.possible_origin = lossless, None, None
+        if lossless:
+            self._read_origin(member)
         return member.facts()
+
+    def _reads_measured(self, row: CopyRow) -> bool:
+        """Whether the basic model looks at a file's stored measurements: a lossless file may end
+        early, and where one copy of all kinds is kept a lossy one shows whether it does too."""
+
+        return not self.settings.keep_per_format_class or self.lossless(row)
+
+    def _read_origin(self, member: Member) -> None:
+        """0.9.9: whether a lossless file was made from a lossy one, by BeatNeat's own journals
+        (it then counts as lossy); what the audio measures never says so."""
+
+        found = self.origins.of(member.row)
+        if found is None:
+            return
+        if found.certain:
+            member.origin, member.lossless = found.origin, False
+        else:
+            member.possible_origin = found.origin
 
     def _rank(self, item: GroupItem) -> None:
         settings = self.settings
@@ -3562,6 +3652,7 @@ class DuplicateCopiesAuditor:
             item.not_removable.append("kept_copy_damaged")
         elif _storage_unreachable(keeper):
             item.not_removable.append("kept_copy_unreachable")
+        item.not_removable.extend(self._unproven(item))
         self._plan_carry(item, keeper)
         if settings.album_scope == "same_album" and item.album_relation != "same_album":
             item.not_removable.append("different_albums")
@@ -3570,6 +3661,33 @@ class DuplicateCopiesAuditor:
         if any(unit.get("decision") == "split_selection" for unit in item.album_units):
             item.not_removable.append(self.incomplete_code)
         item.not_removable = list(dict.fromkeys(item.not_removable))
+
+    def _unproven(self, item: GroupItem) -> Iterator[str]:
+        """0.9.9: why a person decides about a group (:func:`unproven_replacement`): for each
+        removed copy but those that go for the copy the person chose."""
+
+        same_audio = {
+            frozenset(albums.path_key(path) for path in proof["paths"])
+            for proof in item.proofs
+            if proof["kind"] in {"identical_file", "identical_audio"}
+        }
+        for member in item.removed:
+            kept = item.successor_of(member)
+            if kept is None or (kept.ranked is not None and kept.ranked.deciding_stage == "chosen"):
+                continue
+            pair = frozenset((albums.path_key(kept.row.path), albums.path_key(member.row.path)))
+            if pair in same_audio:
+                continue
+            ranked = member.ranked
+            same = ranked is not None and ranked.successor == kept.row.path
+            code = unproven_replacement(
+                kept,
+                member,
+                self.settings,
+                deciding_stage=ranked.deciding_stage if ranked is not None and same else None,
+            )
+            if code is not None:
+                yield code
 
     def keep_chosen(self, item: GroupItem, path: str) -> str | None:
         """0.8.10: keep the copy the user chose instead of a ranked one (``keep``).

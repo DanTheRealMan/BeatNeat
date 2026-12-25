@@ -1,4 +1,5 @@
-"""Folder artwork shows an empty Library by the error's kind, never by its wording (0.9.7)."""
+"""Folder artwork knows an empty Library by the error's kind, never by its wording (0.9.7).
+0.9.9: nothing was checked then, so the check fails and says what to do."""
 
 from __future__ import annotations
 
@@ -23,11 +24,12 @@ def _audit(service: AutomationService, folder: str = "") -> Any:
     )
 
 
-def test_a_library_without_roots_lists_no_folders(tmp_path: Path) -> None:
+def test_a_library_without_roots_was_not_checked(tmp_path: Path) -> None:
     with closing(AutomationService.open(AppPaths.from_base(tmp_path / "app"))) as service:
         with pytest.raises(NoLibraryRootError):
             service.audit_folder_art(limit=5_000)
-        assert _audit(service).rows == ()
+        with pytest.raises(ValueError, match="No library folder is saved"):
+            _audit(service)
 
 
 def test_only_the_missing_root_kind_means_an_empty_library(
@@ -42,7 +44,8 @@ def test_only_the_missing_root_kind_means_an_empty_library(
             raise ValueError("No available library root is saved; add a scan root or pass roots.")
 
         monkeypatch.setattr(service, "audit_folder_art", no_root)
-        assert _audit(service).rows == ()
+        with pytest.raises(ValueError, match="No library folder is saved"):
+            _audit(service)
         with pytest.raises(NoLibraryRootError):
             _audit(service, str(tmp_path / "Music"))
         monkeypatch.setattr(service, "audit_folder_art", other)

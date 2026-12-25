@@ -88,8 +88,13 @@ _REASONS = {
     ),
     "target_not_in_jriver": "The kept copy has no JRiver entry yet, so its places stay.",
     "playlist_unreadable": "JRiver did not give this playlist in a form BeatNeat reads.",
-    "too_many_changes": "Too many places for one change; Repair JRiver playlists takes it.",
-    "too_many_playlists": "Too many playlists for one preview; Repair JRiver playlists takes it.",
+    "playlist_unfinished": (
+        "An earlier change of this playlist stopped halfway. Continue or undo that one first."
+    ),
+    "too_many_changes": "Too many places for one change; Tools > Media servers > JRiver takes it.",
+    "too_many_playlists": (
+        "Too many playlists for one preview; Tools > Media servers > JRiver takes it."
+    ),
     "report_only": "Moved files are only reported (JRiver: Moved and renamed files).",
     "no_history": "JRiver has no entry and the copy of ratings and plays has none either.",
     "version": "This JRiver version has not been tested yet.",

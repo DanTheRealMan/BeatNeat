@@ -59,6 +59,7 @@ from beatneat.application.lossless_conversion import (
 from beatneat.application.move_without_copy import MoveRecoverySummary, MoveWithoutCopy
 from beatneat.application.pending_file_recovery import remember_unsettled_changes
 from beatneat.application.playlist_recipe_files import PlaylistFileTransactions
+from beatneat.application.plex_activity import close_unfinished_plex_changes
 from beatneat.application.plex_nfo_transactions import PlexNfoTransactions
 from beatneat.application.recovery_memo import RecoveryMemo
 from beatneat.application.removal_playlists import recover_pending_removal_playlists
@@ -251,7 +252,7 @@ def _recover_media_transactions(
         conversions = recover_interrupted_conversions(LosslessConversionEventStore(session_factory))
     format_conversions = 0
     with checks.part("other interrupted format conversions", "song"):
-        format_conversions = FormatConversionTransactions(session_factory).recover_pending()
+        format_conversions = FormatConversionTransactions(session_factory).recover_pending(memo)
     companions = 0
     with checks.part("interrupted companion file creation", "folder file"):
         from beatneat.application.lyric_exports import LyricExports
@@ -368,5 +369,8 @@ def recover_interrupted_jobs(session_factory: SessionFactory) -> int:
         recovered = ScanJobRepository(session).recover_stale_running(stale_before=timestamp)
     with checks.part("interrupted research", "research"), session_factory.begin() as session:
         recovered += IdentificationWorkRepository(session).recover_interrupted(now=timestamp)
+    # 0.9.9: only their Activity rows get an end. Nothing is sent to Plex again.
+    with checks.part("unfinished changes of Plex", "plex"):
+        close_unfinished_plex_changes(session_factory)
     checks.raise_if_failed()
     return recovered

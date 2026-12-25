@@ -38,6 +38,7 @@ from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_history import BACK_SHORTCUT, FORWARD_SHORTCUT
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.theme import THEME_TOKENS, stylesheet_for_theme
+from beatneat.ui.tool_catalog import TOOL_ALIASES, ToolAlias
 
 
 @pytest.fixture
@@ -311,6 +312,28 @@ def test_back_returns_to_a_tool_page_without_running_it_again(
     tools.restore_place("page:999")
     assert tools.pages.currentIndex() == 0
     assert dialogs == []
+
+
+def test_a_place_with_the_key_of_a_merged_tool_shows_the_tool_it_is_part_of(
+    window: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.9.9: a place that was saved before two tools became one still opens."""
+
+    monkeypatch.setitem(TOOL_ALIASES, "old_names", ToolAlias("artist_names"))
+    monkeypatch.setitem(TOOL_ALIASES, "old_window", ToolAlias("plex_sync"))
+    build_page(window, Workspace.TOOLS)
+    tools = window.tools_workspace
+    dialogs: list[str] = []
+    monkeypatch.setattr(
+        tools,
+        "_callbacks",
+        dataclasses.replace(tools._callbacks, open_dialog=dialogs.append),
+    )
+    tools.restore_place("tool:old_names")
+    assert tools.run_page.adapter is not None and tools.run_page.adapter.key == "artist_names"
+    assert tools.pages.currentWidget() is tools.run_page
+    tools.restore_place("tool:old_window")
+    assert tools.pages.currentIndex() == 0 and dialogs == []
 
 
 def test_back_restores_librarys_filters_and_an_analytics_drill_down(

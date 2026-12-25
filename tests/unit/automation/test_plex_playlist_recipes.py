@@ -19,6 +19,7 @@ from mutagen.id3 import ID3, TBPM, TKEY, TMOO
 from pydantic import ValidationError
 from sqlalchemy import event, insert, select, update
 
+from beatneat.application.media_server_settings import NavidromeConnection, NavidromePathMapping
 from beatneat.application.metadata_mutation import capture_source_identity
 from beatneat.application.plex_integration import (
     PlexIntegrationError,
@@ -42,7 +43,7 @@ from beatneat.db.mood_observations import MoodObservations
 from beatneat.db.repositories import InventoryRepository
 from beatneat.domain.library import InventoryFilter, LibraryBrowse
 from beatneat.domain.mood_measurements import AxisReading, MoodReading
-from beatneat.domain.plex_playlist_recipe import PlaylistRecipeInput, PlaylistRule
+from beatneat.domain.plex_playlist_recipe import PlaylistRecipeInput, PlaylistRule, PlexTrackKeys
 
 
 class LocalPlex:
@@ -1474,3 +1475,187 @@ def test_preview_of_unsaved_rules_has_cli_http_and_mcp_parity(
     monkeypatch.setattr(AppPaths, "from_platform", classmethod(lambda _cls: seed.app_paths))
     assert main(["automation", "call", operation, "--input", json.dumps(arguments)]) == 0
     assert json.loads(capsys.readouterr().out) == expected
+
+
+def test_a_cancelled_preview_ends_before_the_next_question_to_plex(
+    playlist_fixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.9.9 review: the page's outdated preview kept asking Plex about every folder."""
+
+    service, plex, _, ids, _ = playlist_fixture
+    ops = PlexPlaylistRecipes(service)
+    data = {"name": "Folk picks", "track_ids": list(ids)}
+    recipe_id = ops.save(data)["recipe_id"]
+    stopped = threading.Event()
+    asked: list[tuple[str, ...]] = []
+    read = plex.list_tracks_for_paths
+
+    def answers_one(library: str, *, path_titles: dict[str, str], **more: Any) -> tuple:
+        assert more["is_cancelled"]() is False
+        asked.append(tuple(path_titles))
+        first = dict([next(iter(path_titles.items()))])
+        stopped.set()
+        assert more["is_cancelled"]() is True
+        return read(library, path_titles=first)
+
+    monkeypatch.setattr(plex, "list_tracks_for_paths", answers_one)
+    known = PlexTrackKeys()
+    look: dict[str, Any] = {"is_cancelled": stopped.is_set, "track_keys": known}
+    assert ops.preview(recipe=data, **look)["status"] == "cancelled"
+    stopped.clear()
+    # Never "no single match": the lookup ended early. A saved recipe's preview does the same.
+    assert ops.preview(recipe_id, is_cancelled=stopped.is_set)["status"] == "cancelled"
+    assert [len(paths) for paths in asked] == [2, 2]
+    # What was answered before the stop is not asked again; the page's answers are its own.
+    monkeypatch.setattr(
+        plex,
+        "list_tracks_for_paths",
+        lambda library, *, path_titles, **_: (
+            asked.append(tuple(path_titles)) or read(library, path_titles=path_titles)
+        ),
+    )
+    stopped.clear()
+    assert [row["id"] for row in ops.preview(recipe=data, **look)["after"]] == list(ids)
+    assert ops.preview(recipe=data, **look)["status"] == "ready"
+    assert [len(paths) for paths in asked[2:]] == [1]
+    assert ops.preview(recipe_id)["status"] == "ready"
+    assert len(asked[-1]) == 2
+    already = threading.Event()
+    already.set()
+    count = len(asked)
+    assert ops.preview(recipe=data, is_cancelled=already.is_set)["status"] == "cancelled"
+    assert len(asked) == count and plex.lists == {} and ops.listing()["changes"] == []
+
+
+def test_a_preview_run_can_be_cancelled_while_plex_is_asked(
+    playlist_fixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, plex, _, ids, _ = playlist_fixture
+    recipe = PlexPlaylistRecipes(service).save({"name": "Folk picks", "track_ids": list(ids)})
+    service.operation_runs.background = True
+    entered = threading.Event()
+
+    def asks_until_stopped(_library: str, *, is_cancelled: Any, progress: Any, **_: Any) -> tuple:
+        progress(1, None, "exact_path")
+        entered.set()
+        for _wait in range(1_500):
+            if is_cancelled():
+                return ()
+            threading.Event().wait(0.01)
+        raise TimeoutError("The run did not pass its Cancel on.")
+
+    monkeypatch.setattr(plex, "list_tracks_for_paths", asks_until_stopped)
+    operation = "plex.playlists.recipes.preview"
+    run_id = service.submit_operation_run(operation, {"recipe_id": recipe["recipe_id"]})["run_id"]
+    assert entered.wait(15)
+    running = service.get_operation_run(run_id)
+    assert running["progress"]["message"] == "Finding the songs in Plex."
+    service.cancel_operation_run(run_id)
+    assert service.get_operation_run(run_id, wait_seconds=15)["status"] == "cancelled"
+
+
+def test_the_list_can_hold_one_recipes_changes_only(playlist_fixture) -> None:
+    """0.9.9 review: 50 newer changes of other playlists hid the ones of the recipe shown."""
+
+    service, _, _, ids, _root = playlist_fixture
+    ops = PlexPlaylistRecipes(service)
+    mine, other = (
+        ops.save({"name": name, "track_ids": list(ids)})["recipe_id"]
+        for name in ("Folk picks", "Quiet picks")
+    )
+
+    def make(recipe_id: str) -> str:
+        change = ops.execute(recipe_id, ops.preview(recipe_id)["confirmation_id"])["change_id"]
+        ops.undo(change)
+        return change
+
+    own = [make(mine)]
+    others = [make(other), make(other)]
+    own.append(make(mine))
+    listed = service.invoke("plex.playlists.recipes.list", {"recipe_id": mine, "limit": 1})
+    assert [entry["id"] for entry in listed["changes"]] == own[-1:]
+    listed = service.invoke("plex.playlists.recipes.list", {"recipe_id": mine})
+    assert [entry["id"] for entry in listed["changes"]] == list(reversed(own))
+    assert {entry["started"]["recipe_id"] for entry in listed["changes"]} == {mine}
+    assert listed["changes"][0]["state"] == "UNDONE" and len(listed["recipes"]) == 2
+    everything = service.invoke("plex.playlists.recipes.list", {})["changes"]
+    assert {entry["id"] for entry in everything} == {*own, *others}
+    with pytest.raises(ValueError, match="playlist recipe ID"):
+        service.invoke("plex.playlists.recipes.list", {"recipe_id": "Folk picks"})
+
+
+def test_a_random_playlist_and_its_file_keep_their_order_when_songs_come_or_go(
+    playlist_fixture,
+) -> None:
+    """0.9.9: one song more used to draw a new order, so an update rewrote the whole playlist."""
+
+    service, plex, _settings, _ids, root = playlist_fixture
+    mapper = PlexPathMapper(str(root), "/synthetic/music")
+    rule = {"metadata": [{"field": "filename", "operator": "contains", "value": "Mixed"}]}
+    order = {"field": "random", "seed": 49}
+
+    def add(numbers: range) -> None:
+        for number in numbers:
+            path = root / f"Mixed {number:02d}.mp3"
+            shutil.copy2(root / "Other track.mp3", path)
+            key = mapper.to_plex(path)
+            plex.by_path[key] = PlexTrack(
+                str(300 + number), key, path.stem, "Wide Sky", None, None, False
+            )
+        service.scan(roots=[root])
+
+    add(range(12))
+    service.update_settings(
+        {
+            "media_server_navidrome": NavidromeConnection(
+                enabled=True,
+                url="https://navidrome.example.test",
+                username="listener",
+                mappings=(NavidromePathMapping(local_root=str(root), library_id=3),),
+            )
+        }
+    )
+    ops = PlexPlaylistRecipes(service)
+    listed = {"name": "Mixed", "rule": rule, "sort": order}
+    filed = {**listed, "name": "Mixed file", "file_path": str(root / "Mixed.m3u")}
+    in_plex, in_file = (ops.save(recipe)["recipe_id"] for recipe in (listed, filed))
+
+    def apply(recipe_id: str) -> dict[str, Any]:
+        preview = ops.preview(recipe_id)
+        assert preview["status"] == "ready"
+        ops.execute(recipe_id, preview["confirmation_id"])
+        assert ops.preview(recipe_id)["status"] == "unchanged"
+        return preview
+
+    def songs(preview: dict[str, Any]) -> list[str]:
+        return [Path(row["path"]).stem for row in preview["after"]]
+
+    first = apply(in_plex)
+    assert "new_random_order" not in first  # there was no playlist yet
+    drawn = songs(first)
+    assert songs(apply(in_file)) == drawn != sorted(drawn)
+
+    # Two songs more and one less: all others stay as they were, in Plex and in the file.
+    add(range(12, 14))
+    with service.session_factory.begin() as session:
+        leaves = session.query(InventoryRecordModel).filter_by(filename="Mixed 05.mp3").one()
+        leaves.status = "missing"
+    again = apply(in_plex)
+    assert len(again["after"]) == 13
+    kept = [song for song in drawn if song != "Mixed 05"]
+    assert again["new_random_order"] is False
+    assert [song for song in songs(again) if song in drawn] == kept
+    filed_again = apply(in_file)
+    assert filed_again["new_random_order"] is False
+    assert songs(filed_again) == songs(again)
+
+    # A playlist drawn before 0.9.9 (or by hand) takes the lasting order once, and says so.
+    name, items = plex.lists["7"]
+    plex.lists["7"] = (name, items[::-1])
+    look = service.invoke("plex.playlists.recipes.preview", {"recipe_id": in_plex})
+    assert look["new_random_order"] is True and look["status"] == "ready"
+    anew = {**filed, "sort": {**order, "seed": 50}}
+    look = ops.preview(in_file, recipe=anew)
+    assert look["new_random_order"] is True
+    # Another order says nothing of a random one.
+    assert "new_random_order" not in ops.preview(in_file, recipe={**filed, "sort": None})

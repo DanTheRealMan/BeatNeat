@@ -251,6 +251,12 @@ gets `single`. That leaves the row unchanged if no other field needs attention. 
 collaborations get the `id3v23` reason. Servers cannot reliably read a list in that tag
 version. These reasons alone do not raise `needs_research_count`.
 
+With `song_artists_id3v24` on and full backups, Fill changes these files to ID3v2.4 when it
+adds the list. Each one has a `tag_version` entry in `changes`, from `ID3v2.3` to `ID3v2.4`.
+`fields_changed.tag_version` and `tag_version_count` count them, and `tag_version_note` names
+the players that may not read them. With **Database history only** the list stays out with
+the `id3v23_backup` reason, because Undo could not restore the older tag.
+
 Use `library.tags.release.preview` with `{"whole_library":true}` or send `tracks` with the
 exact Library IDs and paths as in a large tag edit. The dedicated HTTP route is
 `POST /v1/library/tags/release/preview` and the MCP tool is `library_tags_release_preview`.
@@ -489,25 +495,45 @@ MusicBrainz id, Plex guid, note and the unification that recorded it.
 follow), `classes` (`auto`, `featured`, and `review` only with `identity_ids`; default auto and
 featured), `synchronize_plex`, `merge_plex_artists` and `merge_album_splits` (all default true). It
 needs a backup directory and, when Plex is enabled, a readable Plex. For each file it reads the tags
-again, plans the artist and album-artist values (`changes` per field with class and kinds) and keeps
-every other managed value as the file holds it (title, album, track and disc, date, genre, composer,
-producer, publisher); a file without a title or whose current values cannot be written back exactly
+again, plans the artist and album-artist values (`changes` per field with class and kinds; `album`
+names the file's album) and keeps every other managed value as the file holds it (title, album, track
+and disc, date, genre, composer, producer, publisher); a file without a title or whose current values cannot be written back exactly
 is refused (`refused`).
 
 The target path is rendered by the saved filename template and path update mode exactly as every
 metadata write renders it (a standardized name that another file holds keeps the current name). The
 confirmation binds every file's path, size, modification time, current and written values and
-target, the classes, the naming settings, the backup root, the canonical decisions and the Plex
-flags.
+target, the classes, the naming settings, the backup root, the canonical decisions, the Plex
+flags and the exact Plex artist merges (see **Plex artist merges** below).
 
-A unification does not update local M3U and M3U8 playlists. When it moves files, the preview
-lists the playlists that name a moved file as the playlist index's last check found them
-(`playlists_not_updated`, the first 100, `playlists_not_updated_count`, `playlists_checked_at`),
-the ones that check could not read (`playlists_not_checked`), and a `playlist_warning`: those
-lines stop working. It never lists a folder or reads a playlist: with no check yet, a check
-running, or the index off, `playlists_checked` is false and the warning says so. Keep current
-path and filename for the change, then the naming pattern again (`standardized`) and
-`library.rename`, keeps them current. This is not part of the confirmation.
+With `review`, a spelling that a named identity lists as its alias takes that identity's spelling.
+When only the spelling's own identity is named, its files take the canonical spelling of that one.
+
+**Local playlists.** The lines of M3U and M3U8 playlists that name a moved file change with it,
+in saved library folders and in the playlist folders of your Kodi devices (setting
+`playlist_files_follow_changes`). When files move, the preview has:
+
+- `playlist_changes`: each playlist's `path`, `line_count` and `lines` (`line`, `before`,
+  `after`; at most 2,000 lines in all), with `playlist_count` and `playlist_line_count`. A
+  playlist whose `line_count` is higher than its listed lines changes in more lines than shown;
+- `playlists_checked` and `playlists_checked_at`: whether the library's playlists were looked at,
+  and when the playlist check that found them began. The preview reads only the playlists that
+  check found. It never lists a library folder;
+- `playlists_not_updated` (the first 100) and `playlist_problems`: playlists that can't be
+  changed, for example one with file links or an encoding that can't hold the new name. It also
+  has the playlists of a library folder that isn't available now, and those the last check found
+  that are no longer there;
+- `playlist_warning`: what won't follow. It names those playlists, or says that the index is off,
+  no check has run yet, or one is running. The songs can still be written.
+
+The confirmation binds each playlist's exact bytes and lines, so an edited playlist refuses with
+"Preview again". A song in more playlists than one change can keep right gets its tags and keeps its
+file name. Its file then has `name_kept_for_playlists` (how many playlists name it), and
+`playlist_warning` says so. The limit is 64 playlists, and about 17 with paths of ordinary length,
+because the lines must fit the change's journal entry. Such a song is `refused`
+(`too_many_playlist_lines`) only when its present path is too long to keep. A playlist added since the last check isn't known yet. The next check
+lists it under **Playlists to catch up**. When a playlist check is running, the preview doesn't
+wait for it. The confirmed call waits up to 30 seconds and then refuses without writing.
 
 `library.artist_names.unify.execute` with the same arguments and `confirmation_id` re-plans and
 refuses on any difference. It then:
@@ -521,6 +547,14 @@ refuses on any difference. It then:
 4. writes one file through `MetadataMutationExecutor` or 2-256 through
    `BulkMetadataMutationExecutor` (all or compensated): intent, verified backup, staged copy,
    verification of every managed value and the audio payload, promotion, projection.
+
+The same transaction changes the moved files' playlist lines, from the playlist's current bytes.
+Only lines of files it really moves change, so a stopped run leaves every playlist right. A file
+whose playlist changed during the run is left out (`playlist_changed`). When a playlist can't be
+written, only the files it names are left out (`playlist_not_updated`), and the message names the
+playlist. The result's `playlists_updated`
+lists the playlists it changed. Each transaction holds at most 64 files in a run, and fewer when
+many playlist lines change. A direct call also writes in several transactions then.
 
 **The playlist carry.** Every committed move passes `AutomationService._artist_unify_move_scope`,
 which opens one playlist carry scope per batch (`operation_kind` `artist.unify`) for the files whose
@@ -583,16 +617,51 @@ round's size and SHA-256).
 
 The result then has `status` `partial` (some files written) or `failed` (none), `failed_files`
 (`path`, `reason` such as `not_writable_codec_mismatch`, `not_writable_staging`, `filesystem_error`
-or `source_changed`, `message`, `round`), `isolated_failures` (one per failed round: the failing
-`path`, `reason`, `files_in_round`, `files_restored`, `bulk_operation_id`, `isolated`, that round's
+or `source_changed`, `message`, `round`, `recovery_required`), `isolated_failures` (one per failed
+round: the failing `path`, `reason`, `files_in_round`, `files_restored`, `bulk_operation_id`, `isolated`, that round's
 `playlist_carry`), `isolation_rounds`, `not_written` (files left unwritten when isolation stopped:
 `isolation_limit` or `recovery_required`) and `recovery_required` (a restore failed: no further
-round runs; run recovery). The journal is `STARTED` → `WRITTEN` (with the failures) → `COMPLETED`,
-or `STARTED` → `FAILED` when nothing was written; the playlist carry, the Plex sync, the Plex artist
+round runs; run recovery).
+
+A file that was already written and could not be put back is in `failed_files` with the reason
+`recovery_required`. It is a changed file, so it is never in `not_written`.
+
+The journal is `STARTED` → `WRITTEN` (with the failures) → `COMPLETED`, or `STARTED` → `FAILED` when nothing was written; the playlist carry, the Plex sync, the Plex artist
 merges and Undo cover only the files written. `execute` never raises for a file's write failure:
 HTTP returns the result with 200, MCP as the tool result, the CLI prints it and exits 0.
 
-**Plex artist merges.** For each unified identity the artist catalog is read again. The canonical
+**Plex artist merges.** Plex can't undo an artist merge, so the confirmation covers exactly the
+merges the preview names:
+
+- `plex_artist_merges_planned` lists each one: `canonical_item` (the artist Plex keeps) and
+  `duplicate_items` (the artists that join it), each with its `rating_key`, `title` and
+  `track_count`. The confirmation binds these artists and every song they hold.
+- `plex_artist_merges_left_out` lists what isn't merged, with `reason` and `message`: Plex has no
+  artist of the chosen spelling yet (`no_canonical_plex_artist`), it couldn't list an artist's songs
+  (`unreadable`), or the run already has its 64 merges (`merge_limit`).
+
+Right before each merge, `execute` reads that merge's artists and songs from Plex and compares them
+with what was confirmed. So a change that came during an earlier merge counts too. A merge that
+differs is left out and the files are written all the same. The result's `plex_artist_merges` says
+why, for the whole artist (`reason`) or for one duplicate (`refused`). When no artist joined, the
+merge's `outcome` is `changed`, and the run's `status` is `attention`:
+
+- `not_confirmed`: the preview didn't name this artist, for example because Plex added it later;
+- `kept_artist_changed`: the artist to keep is another one, has another name or online match, or
+  holds a song that came after the preview;
+- `changed_since_preview`: the same for an artist that would join it.
+
+Two more outcomes have no difference to report:
+
+- `failed`: Plex didn't list the artist's items just before the merge, so nothing was merged.
+- `already_gone` lists an artist Plex no longer has, for example because its last song moved to the
+  artist to keep. Nothing was left to merge, and `outcome` is null when that holds for all.
+
+Songs that left an artist, and songs whose files this run wrote, never count as a difference. When
+another process than the preview's executes, Plex is read again first, and any difference refuses
+the whole call before a file is written.
+
+For each unified identity the artist catalog is read again. The canonical
 item is the agent match with the identity's guid, else the local item titled exactly the canonical
 spelling. A duplicate is a local item (or one with the same guid) of the identity, or a local
 featured-credit item of its primary act ("Missy Elliott feat.
@@ -620,9 +689,17 @@ track with its rating key (`VERIFIED`, else `UNVERIFIED`). Tracks keep their ite
 counts, ratings, history and playlist entries.
 
 **Undo.** `library.artist_names.unify.undo` takes the unification's `operation_id`: the bulk (or
-single-file) metadata Undo restores every file's bytes and path from its verified backup, the
+single-file) metadata Undo restores every file's bytes and path from its verified backup and puts
+back the playlist lines it changed, the
 spellings the unification recorded are forgotten, and Plex is synchronized for the restored files
 (with the files' own track credits written exactly again, `plex_sync.exact_credits`).
+
+A run in several transactions goes back newest first. If one refuses, for example because you edited
+a playlist, the Undo stops there: `status` is `partial`, `refusal` says why, and
+`files_not_undone` (the first of them, `files_not_undone_count` in all) and `chunks_not_undone` say
+what is left. The recorded spellings stay until every file is back. Call it again to go on; it skips
+what is already undone.
+
 A file moved since (by a Rename, for example) is refused ("the file is gone"): undo that move
 first. A Plex artist merge has no automatic Undo: Plex documents Split Apart for artists in Plex Web,
 which creates new items rather than restoring the merged one; the journal keeps every merged item's
@@ -785,8 +862,17 @@ artist-name unification and a lossless conversion manage no identifier.
 `<data>/reports/release-ids-<UTC>-<id>.jsonl`: a header, one `file` line each, every
 `conflict_group`, a `summary`). A file is audited when its current inventory path is the target of a
 committed `file_apply` of the tool that was not undone; when that write was transaction-only
-(`artist-names`, `release-ids`), the write before it in the file's lineage set its album. A file
-whose album tag is no longer the album that write wrote is `changed_since_write`.
+(`artist-names`, `release-ids`), the write before it in the file's lineage set its album.
+
+The album and the album artist are read from the file together with its identifiers (0.9.9), never
+taken from the last scan:
+
+- They differ from the last scan: another program changed the file, and it is `changed_since_scan`
+  until a scan reads it. Two spellings of one album or artist are not a difference.
+- They are as scanned, but the album is not the one that write wrote, or the album artist is none
+  the tool wrote for it: the file is of another album by now, `changed_since_write`.
+
+Neither is repaired.
 
 The context of the write is its decision's candidate (`provider_release_id`, `release_group_id`,
 `provider_recording_id` when they are MusicBrainz UUIDs) and the research payload of its recording
@@ -799,7 +885,8 @@ country). Statuses:
 | `remove_stale` | (b) No MusicBrainz release backed the written album (or the approval kept the album), and the file's release, by the research payloads of the file's recordings (each lists every release with its title), another write that chose that release, or the write's research run, is another album. | removes the release-scoped ids |
 | `unverified` | As `remove_stale`, but nothing names the file's release. | only with `include_unverified` |
 | `ok` | The identifiers describe what was written (the same release, or a release whose title is the written album), the approval kept the file's album (a lock or a confident-field approval: the candidate's album is not the written one, so the write left the release alone), or there are none. | — |
-| `changed_since_write`, `unreadable`, `not_album_write` | The album changed since the write; the file could not be read; the tool only unified its artist spelling. | — |
+| `changed_since_scan`, `changed_since_write` | The file names another album or album artist than the last scan read; than the write wrote. | — |
+| `unreadable`, `not_album_write` | The file could not be read; the tool only unified its artist spelling. | — |
 
 Each item: `path`, `record_id`, `format`, `status`, `reason`, `album`, `album_artist`, `artist`,
 `write` (operation, time, decision provider and origin, candidate, written album,
@@ -813,7 +900,10 @@ id on written files with two or more album titles; complete only with `report` o
 
 **Repair.** `library.release_ids.repair.preview` takes `paths` (1-256), `include_unverified` and
 `check_plex_albums` (default true). Each file is audited again, read again (a file that changes
-while it is read is refused `changing`) and checked with the shared write readiness.
+while it is read is refused `changing`) and checked with the shared write readiness. The execute
+looks into each file once more right before its write, after its checksum was taken: a file whose
+album, album artist or identifiers are no longer the plan's is left out (`changed_since_preview`),
+also when its size and time are unchanged.
 
 - The title, artist, album artist, album, positions, date and genre are written back as the file
   holds them (the values the tool wrote before).
@@ -821,7 +911,8 @@ while it is read is refused `changing`) and checked with the shared write readin
 - Only `musicbrainz` is new.
 - The path is kept (a hidden name is refused).
 
-`refused` names `not_written_by_the_tool`, `unverified`, `changed_since_write`, `unreadable` and the
+`refused` names `not_written_by_the_tool`, `unverified`, `changed_since_scan`,
+`changed_since_write`, `unreadable` and the
 write-readiness reasons; `skipped` the files that are `ok`. The confirmation binds every file's
 path, size, modification time, status, values and managed identifiers, the backup root and both
 flags.

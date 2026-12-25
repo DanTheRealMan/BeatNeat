@@ -8,7 +8,7 @@ import os
 import re
 import stat
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Final, Literal
@@ -225,12 +225,21 @@ def plan_plex_nfo(
     library_root: Path,
     backup_root: Path,
     kind: NfoKind,
+    *,
+    progress: Callable[[int, int, str], None] | None = None,
 ) -> PlexNfoPlan:
-    """Refuse layouts or identities that could give one sidecar more than one owner."""
+    """Refuse layouts or identities that could give one sidecar more than one owner.
+    ``progress`` hears how many of the folder's tracks are read."""
 
     intake_folders = saved_intake_folders(factory)
     owner, paths, digest, folder, payload = reviewed_sidecar_scope(
-        factory, path, library_root, backup_root, kind, intake_folders=intake_folders
+        factory,
+        path,
+        library_root,
+        backup_root,
+        kind,
+        intake_folders=intake_folders,
+        progress=progress,
     )
     try:
         existing = current_nfo_target(folder / payload.filename)
@@ -264,6 +273,7 @@ def reviewed_sidecar_scope(
     *,
     required_artist_id: str | None = None,
     intake_folders: Sequence[str],
+    progress: Callable[[int, int, str], None] | None = None,
 ) -> tuple[SourceIdentity, tuple[Path, ...], str, Path, ArtistNfo | AlbumNfo]:
     """Bind a scanned folder and every track carrying its album-artist identity."""
     if kind not in {"artist", "album"}:
@@ -291,7 +301,12 @@ def reviewed_sidecar_scope(
         owner = capture_source_identity(path)
         with factory() as session:
             inventory = InventoryRepository(session)
-            tracks = tuple(_read_track(inventory, item, kind) for item in paths)
+            read: list[_Track] = []
+            for item in paths:
+                if progress is not None:
+                    progress(len(read), len(paths), "")
+                read.append(_read_track(inventory, item, kind))
+            tracks = tuple(read)
         main = next(track for track in tracks if track.path == path)
         payload = _payload(main, tracks, folder, library_root, kind)
         if required_artist_id is not None and any(

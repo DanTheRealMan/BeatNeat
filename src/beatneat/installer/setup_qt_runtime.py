@@ -324,7 +324,7 @@ class DoneWindow(QDialog):
             )
             actions.addWidget(download)
         if installed and session.results.get("server_port") is not None:
-            open_server = button("Start the automation server")
+            open_server = button("Start the background server")
             open_server.clicked.connect(lambda: self._start("server"))
             actions.addWidget(open_server)
         if installed and session.results.get("open_desktop", False):

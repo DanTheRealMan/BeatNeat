@@ -160,7 +160,7 @@ class LibraryCallbacks:
     open_release_ids: Callable[[], None] = lambda: None
     # 0.7.55: Library > Credits (credits earlier writes dropped or joined).
     open_credits: Callable[[], None] = lambda: None
-    # 0.7.57: Library > Comment Frames (ID3v1 comments earlier writes copied into ID3v2).
+    # 0.7.57: Copied comments (ID3v1 comments earlier writes copied into ID3v2).
     open_comment_frames: Callable[[], None] = lambda: None
     # 0.7.61: Library > Duplicates (copies of one recording, the copy kept, confirmed removal).
     open_duplicate_copies: Callable[[], None] = lambda: None

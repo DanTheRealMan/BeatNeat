@@ -22,24 +22,34 @@ researches exactly those tracks.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
+from functools import partial
+from itertools import islice
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from PySide6.QtCore import QThread, QTimer, Slot
 
-from beatneat.application.fingerprint_service import has_unavailable_fingerprint_anchor
-from beatneat.application.marker_names import plain_summary
+from beatneat.application.content_classes import personal_recording_reasons
+from beatneat.application.home_overview import plural
+from beatneat.application.research_outcomes import (
+    CHUNK,
+    LEFT_OUT,
+    ResearchScope,
+    ResearchState,
+    read_filtered_scope,
+    read_scope,
+    read_tracks,
+)
 from beatneat.config import UserSettings
-from beatneat.db.engine import SessionFactory
-from beatneat.db.repositories import InventoryRepository
-from beatneat.db.review_repository import IdentificationReviewRepository
-from beatneat.domain.pipeline import FingerprintState
+from beatneat.domain.library import InventoryFilter
+from beatneat.domain.scope import ScanRoot
 from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
-from beatneat.ui.action_availability import report_blocker, set_action_blocker, waits_for
 from beatneat.ui.background_workers import IdentificationWorker, ScanCancellationToken
 from beatneat.ui.durable_job import DurableJob, checkpoint_store
+from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.job_choices import (
     confirm_cancel,
     confirm_job_cancel,
@@ -47,13 +57,17 @@ from beatneat.ui.job_choices import (
     paused_with_work,
 )
 from beatneat.ui.navigation_map import Workspace
-from beatneat.ui.rule_names import display_evidence, plain_rule_text
+from beatneat.ui.research_page import CHOSEN, FOLDER, MAX_TRACKS, NEW, SELECTED
+from beatneat.ui.research_results import ResearchResults, Waiting, error_sentence
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.window_jobs import ITEM_LOOP, JobController, JobState, WindowJob
-from beatneat.ui.window_text import batch_eta_label, format_confidence, safe_status_error
+from beatneat.ui.window_text import batch_eta_label, safe_status_error
 
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
+    from beatneat.ui.research_page import ResearchPage
+
+_SCOPE = "research_scope"
 
 
 class IdentificationController(JobController):
@@ -87,14 +101,33 @@ class IdentificationController(JobController):
         self._identification_elapsed_timer = QTimer(self._window)
         self._identification_elapsed_timer.setInterval(1_000)
         self._identification_elapsed_timer.timeout.connect(self._update_identification_elapsed)
-        self._results_runner = TaskRunner(self._window)
-        self._results_runner.succeeded.connect(self._on_research_results)
-        self._results_runner.failed.connect(self._on_research_results_failed)
-        self._results_wanted = False
+        self.results = ResearchResults(self._window, self._waiting_tracks)
+        self.results.settled.connect(self._go_on_with_deep_research)
         self._scope_runner = TaskRunner(self._window)
         self._scope_runner.succeeded.connect(self._research_scope_ready)
         self._scope_runner.failed.connect(self._research_scope_failed)
-        self._scope_runner.busy_changed.connect(self._refresh_research_scope_command)
+        # 0.9.9: which tracks the Research page would research (its drop-down), and whether
+        # they start as soon as they are counted.
+        self._scope_kind: str | None = None
+        self._scope_folder: Path | None = None
+        self._scope: ResearchScope | None = None
+        # The exact tracks the page was opened with (its "3 chosen tracks").
+        self._chosen_paths: tuple[Path, ...] = ()
+        # What the page's list leaves out (``ResearchPage.left_out``), with the list it is about.
+        self._left_out: tuple[tuple[Path, ...], tuple[int, int, int]] = ((), (0, 0, 0))
+        self._start_when_read = False
+        # Deep research on the tracks this run could not place, once it ended.
+        self._deep_afterwards = False
+        self._deep_waits = False
+        # A job of another part the page started and follows (the background server's run, or
+        # library processing).
+        self._followed: WindowJob[Any] | None = None
+        self._followed_paths: tuple[Path, ...] = ()
+        self._followed_operation = ""
+        # Every track of the running or paused research, the ones done before a Pause too.
+        self._run_paths: tuple[Path, ...] = ()
+        # This controller's run was started on the page (not by Review or the Assistant).
+        self._from_page = False
         # 0.8.62: the tracks a Pause left, on disk. The window's own list stays what Continue
         # and the research panel read; the checkpoint mirrors it and brings it back after a
         # restart (``restore_paused``).
@@ -127,6 +160,10 @@ class IdentificationController(JobController):
         if saved is None:
             return
         self._window._resumable_identification_paths = saved.paths()
+        # 0.9.9: the Research page lists the whole run: what it did and what is left.
+        listed = tuple(Path(path) for path in saved.details.get("listed", ()))
+        self._run_paths = self._window._research_paths = (*listed, *saved.paths())
+        self._from_page = True
         self._identification_mode = (
             "deep_research" if saved.details.get("mode") == "deep_research" else "identification"
         )
@@ -145,11 +182,19 @@ class IdentificationController(JobController):
         )
 
     def _keep_remaining(self) -> None:
-        """Mirror the window's list of the tracks left on disk (empty: nothing to continue)."""
+        """Mirror the window's list of the tracks left on disk (empty: nothing to continue),
+        with the run's other tracks: after a restart its results count them too (0.9.9)."""
 
+        remaining = self._window._resumable_identification_paths
+        left = frozenset(remaining)
         self.durable.keep(
-            self._window._resumable_identification_paths,
-            details={"mode": self._identification_mode},
+            remaining,
+            details={
+                "mode": self._identification_mode,
+                "listed": [str(path) for path in self._run_paths if path not in left],
+            }
+            if remaining
+            else None,
         )
 
     def _stop_after_current_file(self) -> None:
@@ -211,148 +256,447 @@ class IdentificationController(JobController):
         """The window is closing: the job's once-a-second elapsed timer stops."""
 
         self._identification_elapsed_timer.stop()
-        self._results_runner.discard()
+        self.results.shutdown()
         self._scope_runner.discard()
 
-    def _research_scope_blocker(self) -> str:
-        return waits_for("reading the selected tracks") if self._scope_runner.busy else ""
+    # The Research page (0.9.9: ``ui/research_page.py``) --------------------------------------
 
-    @Slot(bool)
-    def _refresh_research_scope_command(self, _busy: bool) -> None:
-        workspace = self._window.research_workspace
-        workspace.refresh_job()
-        set_action_blocker(
-            workspace.research_button,
-            self._research_scope_blocker(),
-            enabled=workspace.research_button.isEnabled(),
+    def connect_research_page(self, page: ResearchPage) -> None:
+        """What the page asks for."""
+
+        page.scope_requested.connect(self._scope_chosen)
+        page.research_requested.connect(self.start_research_workspace)
+        page.deep_research_requested.connect(self.start_deep_research)
+        page.fingerprint_requested.connect(self.fingerprint_and_research)
+        page.library_requested.connect(self._show_in_library)
+        page.review_requested.connect(self._show_in_review)
+        page.proposal_requested.connect(self.open_research_proposal)
+        page.settings_requested.connect(
+            lambda: self._window.navigation_controller.setup_open_settings("musicbrainz_enabled")
+        )
+        page.results_requested.connect(self._read_followed)
+        page.came_back.connect(self._page_came_back)
+        page.job_ended.connect(self._page_job_ended)
+
+    def research_jobs(self) -> list[WindowJob[Any]]:
+        """The jobs the page follows: this controller's and one it started elsewhere. The one
+        that runs comes first: the page shows it, and its Pause and Cancel act on it."""
+
+        followed = self._following()
+        jobs = [self.job] if followed is None else [followed, self.job]
+        return sorted(jobs, key=lambda job: not job.active())
+
+    def _following(self) -> WindowJob[Any] | None:
+        """The other part's job the page started, while it runs or is paused."""
+
+        job = self._followed
+        return job if job is not None and (job.active() or job.can_continue()) else None
+
+    def research_page_shown(self) -> None:
+        """The page opened: count the tracks it would research again (the Library's selection may
+        have changed), and read the results."""
+
+        if self._start_when_read:
+            return  # the start reads them
+        self.refresh_research_results()
+        if self.job.active():
+            return
+        kind = self._scope_kind
+        if kind is None or kind == SELECTED:
+            selected = self._window.library_actions_controller.inventory_selection_count()
+            # Library selects its first row by itself: one row alone is no choice to start from.
+            kind = SELECTED if selected > (0 if kind else 1) else NEW
+        self.choose_research_scope(kind, self._scope_folder)
+
+    @Slot()
+    def _page_came_back(self) -> None:
+        """In view again without being opened (Tools was left and chosen again): tracks may have
+        been researched, approved or selected meanwhile. An opening counts by itself."""
+
+        if self._scope is not None:
+            self.research_page_shown()
+
+    @Slot(str, object)
+    def _scope_chosen(self, kind: str, folder: Path | None) -> None:
+        """The drop-down: tracks that got no fingerprint may be tried again."""
+
+        self._window.research_workspace.print_tried.clear()
+        self.choose_research_scope(kind, folder)
+
+    @Slot(str, object)
+    def choose_research_scope(self, kind: str, folder: Path | None = None) -> None:
+        """Count the tracks of one choice of the page's drop-down."""
+
+        self._scope_kind, self._scope_folder, self._scope = kind, folder, None
+        self._start_when_read = False
+        self._read_research_scope()
+
+    def _read_research_scope(self, counted: ResearchScope | None = None) -> None:
+        """Count the choice's tracks. ``counted``: the selected tracks as they were counted
+        before, not the Library's selection now."""
+
+        window = self._window
+        kind, folder = self._scope_kind or SELECTED, self._scope_folder
+        window.research_workspace.set_scope(kind, None, folder=folder)
+        factory = window._session_factory
+        read: Callable[[], ResearchScope]
+        if kind in {CHOSEN, SELECTED}:
+            paths = (
+                self._chosen_paths
+                if kind == CHOSEN
+                else counted.paths
+                if counted is not None
+                else window.library_actions_controller.selected_inventory_paths()
+            )
+            read = partial(read_scope, factory, paths)
+        else:
+            read = partial(
+                read_filtered_scope,
+                factory,
+                self._scope_filter(folder if kind == FOLDER else None),
+                only_new=kind == NEW,
+                leave_out=personal_recording_reasons(window._user_settings),
+            )
+        if not window._defer_startup_work:
+            self._research_scope_ready(_SCOPE, (kind, read()))
+            return
+
+        def count(_report: object) -> tuple[str, ResearchScope]:
+            with long_lived_build():
+                return kind, read()
+
+        def start() -> None:
+            self._scope_runner.start(_SCOPE, count)
+
+        self._scope_runner.replace_when_idle(start)
+
+    def _scope_filter(self, folder: Path | None) -> InventoryFilter:
+        """The Library's folders and files, or one folder."""
+
+        scan = self._window.scan_controller
+        roots = tuple(scan.roots_from_model()) if folder is None else (ScanRoot(folder),)
+        files = tuple(scan._selected_scope_files) if folder is None else ()
+        return InventoryFilter(
+            scope_roots=roots,
+            scope_files=files,
+            scope_required=bool(roots or files),
+            include_unavailable=False,
+        )
+
+    @Slot(str, object)
+    def _research_scope_ready(self, _phase: str, result: tuple[str, ResearchScope]) -> None:
+        kind, scope = result
+        if kind != self._scope_kind:
+            return
+        window = self._window
+        self._scope = scope
+        if scope.moved:
+            moved = dict(scope.moved)  # BeatNeat renamed these since they were chosen
+            chosen = (moved.get(path, path) for path in self._chosen_paths)
+            self._chosen_paths = tuple(dict.fromkeys(chosen))
+        window.research_workspace.set_scope(
+            kind,
+            scope,
+            folder=self._scope_folder,
+            seconds_each=window._historical_eta_seconds_per_item("identify"),
+            limit=self._run_limit(),
+        )
+        start, self._start_when_read = self._start_when_read, False
+        if start:
+            self._start_research(scope)
+
+    def _run_limit(self) -> int | None:
+        """How many tracks one run takes: the background server's limit while it writes."""
+
+        return None if self._window.database_writer_state == "ready" else MAX_TRACKS
+
+    @Slot(str, str)
+    def _research_scope_failed(self, _phase: str, message: str) -> None:
+        self._start_when_read = False
+        self._window.research_workspace.tell(
+            words.RESEARCH_UNCOUNTED(error=error_sentence(message)),
+            "danger",
+            ((words.MATCHES_TRY_AGAIN(), self._read_research_scope),),
         )
 
     def start_research_workspace(self) -> None:
-        """Run the normal durable identification pipeline from the Research workspace (0.8.61:
-        a paused research asks first: Continue from where it paused, or Start over)."""
+        """Research the tracks the page shows (0.8.61: a paused research asks first: Continue
+        from where it paused, or Start over). Tracks without a fingerprint are left out and
+        listed (0.9.9: one of them kept all the others from starting)."""
 
-        if (
-            report_blocker(
-                self._research_scope_blocker(), self._window.research_workspace.set_status
+        self._start_when_read = False
+        if not self._may_start():
+            if self._scope is None:
+                self._read_research_scope()  # the page still says what is chosen
+            self.refresh_research_results()
+            return
+        if self._scope is None or self._scope_kind == SELECTED:
+            # Not counted yet; selected tracks may have got their fingerprints since.
+            if self._scope_kind is None:
+                self._chosen_paths = self._window._research_paths
+                self._scope_kind = CHOSEN if self._chosen_paths else SELECTED
+            self._start_when_read = True
+            self._read_research_scope(self._scope)
+            return
+        self._start_research(self._scope)
+
+    def _may_start(self) -> bool:
+        """Nothing else runs, and a paused research of this window may be replaced."""
+
+        window = self._window
+        if window._reject_start_while_busy():
+            window.research_workspace.tell(window.status_label.text())
+            return False
+        paused = self._following()
+        # A run paused on the background server asks by itself (``TrackServerRuns.start``).
+        if paused is not None and not paused.key.startswith("track_server_run"):
+            return guard_start(window, paused) and guard_start(window, self.job)
+        return guard_start(window, self.job)
+
+    def _start_research(self, scope: ResearchScope) -> None:
+        window, page = self._window, self._window.research_workspace
+        if window._reject_start_while_busy():
+            page.tell(window.status_label.text())
+            return
+        page.tell("")
+        if not scope.ready:
+            # The page's own words say why (nothing is chosen, or no track has a fingerprint).
+            self._show_scope_results(scope)
+            return
+        if not window._provider_settings_ready():
+            page.tell_settings(words.RESEARCH_OFF())
+            self._show_scope_results(scope)
+            return
+        paths = scope.ready
+        limit = self._run_limit()
+        if limit is not None and len(paths) > limit:
+            # Never researched first, so a second click goes on with the rest; answered ones last.
+            again, unsettled = scope.again, scope.unsettled
+            paths = tuple(
+                sorted(paths, key=lambda path: (path in again, path not in unsettled))[:limit]
             )
-            or self._window._reject_start_while_busy()
-        ):
-            return
-        if not guard_start(self._window, self.job):
-            return
-        actions = self._window.library_actions_controller
-        selected = actions.selected_inventory_paths()
-        paths = self._window._research_paths or selected
+        self._list_scope(scope, self._listed_paths(scope, paths))
+        window._resumable_identification_paths = ()
+        self._deep_afterwards = page.deep_afterwards
+        # What this run finds may be new to deep research.
+        page.deep_tried.difference_update(paths)
+        self.start_identification_paths(paths, window._user_settings, from_research_page=True)
+        self.refresh_research_results()
+
+    def _listed_paths(self, scope: ResearchScope, started: tuple[Path, ...]) -> tuple[Path, ...]:
+        """The tracks the page lists results for: every chosen or selected one, else the ones
+        that start and the ones without a usable fingerprint."""
+
+        if self._scope_kind == CHOSEN:
+            return self._chosen_paths
+        if self._scope_kind == SELECTED:
+            return scope.paths
+        return (*started, *scope.without, *scope.tags_only)
+
+    def _list_scope(self, scope: ResearchScope, paths: tuple[Path, ...]) -> None:
+        """The page's results are about these tracks of ``scope`` now."""
+
         self._window._research_paths = paths
-        if not paths:
-            self._window.research_workspace.set_status(
-                "No Library tracks are selected. Choose fingerprinted tracks in Library, keep "
-                "them selected, then return here to research them."
-            )
-            self._window.navigation.setCurrentRow(Workspace.LIBRARY)
-            return
-        if paths == selected:
-            self._research_scope_ready(
-                "research_scope", (paths, actions.inventory_selection_fingerprinted())
-            )
-            return
-        factory = self._window._session_factory
+        self._left_out = (paths, (scope.missing, scope.personal, scope.not_listed(paths)))
 
-        def check(_report: object) -> tuple[tuple[Path, ...], bool]:
-            with factory() as session:
-                inventory = InventoryRepository(session)
-                for path in paths:
-                    record = inventory.get_by_path(path)
-                    if record is None or record.fingerprint_state is not FingerprintState.READY:
-                        return paths, False
-            return paths, True
-
-        self._scope_runner.start("research_scope", check)
-
-    @Slot(str, object)
-    def _research_scope_ready(self, _phase: str, result: tuple[tuple[Path, ...], bool]) -> None:
-        paths, fingerprinted = result
-        if paths != self._window._research_paths or self._window._reject_start_while_busy():
-            return
-        if not fingerprinted:
-            self._research_scope_failed(
-                "", "Fingerprint every selected file before identification."
-            )
-            return
-        if not self._window._provider_settings_ready():
-            self._research_scope_failed("", "Configure online providers before identification.")
-            return
-        self._window.research_workspace.set_status(
-            f"Researching {len(paths)} selected track(s). Provider requests "
-            "and results will be recorded in Activity."
-        )
-        self._window._resumable_identification_paths = ()
-        self.start_identification_paths(paths, self._window._user_settings, from_research_page=True)
-
-    @Slot(str, str)
-    def _research_scope_failed(self, phase: str, message: str) -> None:
-        text = "Could not check the selected tracks' fingerprints." if phase else message
-        self._window.status_label.setText(text)
-        self._window.research_workspace.set_status(text)
+    def _show_scope_results(self, scope: ResearchScope) -> None:
+        if self._scope_kind in {CHOSEN, SELECTED} and scope.paths:
+            self._list_scope(scope, self._listed_paths(scope, ()))
+        self.refresh_research_results()
 
     @Slot()
     def start_deep_research_workspace(self) -> None:
-        """Resolve selected unresolved tracks from text cues, duration, and chronology."""
+        """Deep research on every track the page was opened with."""
 
-        self._scope_runner.discard()
-        if self._window._reject_start_while_busy():
-            return
+        self.start_deep_research(self._window._research_paths)
+
+    @Slot(object)
+    def start_deep_research(self, paths: tuple[Path, ...]) -> None:
+        """Deep research on ``paths`` (at most :data:`MAX_TRACKS`): their names, tags, lengths
+        and release dates."""
+
+        window, page = self._window, self._window.research_workspace
         # 0.8.62: a paused research asks first: Continue from where it paused, or Start over.
-        if not guard_start(self._window, self.job):
+        if not paths or not self._may_start():
             return
-        if not self._window._research_paths:
-            self._window._research_paths = (
-                self._window.library_actions_controller.selected_inventory_paths()
-            )
-        if not self._window._research_paths:
-            self._window.research_workspace.set_status(
-                "No Library tracks are selected. Choose unresolved fingerprinted tracks first."
-            )
-            self._window.navigation.setCurrentRow(Workspace.LIBRARY)
+        page.tell("")
+        if not window._deep_research_settings_ready():
+            page.tell_settings(words.RESEARCH_OFF_DEEP())
             return
-        records_by_path = {
-            self._window.inventory_model.record_at(
-                row
-            ).path: self._window.inventory_model.record_at(row)
-            for row in range(self._window.inventory_model.rowCount())
-        }
-        records = [
-            records_by_path[path]
-            for path in self._window._research_paths
-            if path in records_by_path
-        ]
-        if len(records) != len(self._window._research_paths) or any(
-            record.fingerprint_state is not FingerprintState.READY
-            and not has_unavailable_fingerprint_anchor(record)
-            for record in records
-        ):
-            self._window.research_workspace.set_status(
-                "Deep Research requires a current fingerprint for every selected track so "
-                "duration evidence can be checked."
-            )
+        if not set(paths) <= set(window._research_paths):
+            # A folder's tracks, none with audio that could be fingerprinted.
+            self._list_scope(self._scope or ResearchScope(), paths)
+        # A track without a fingerprint has no length to compare: it is left out and listed.
+        # One whose audio could not be fingerprinted has its length on record.
+        scope = read_scope(window._session_factory, paths[:MAX_TRACKS])
+        ready = scope.ready + scope.tags_only
+        page.deep_tried.update(set(paths[:MAX_TRACKS]).difference(ready))
+        if not ready:
+            self.refresh_research_results()
             return
-        if not self._window._deep_research_settings_ready():
-            self._window.research_workspace.set_status(
-                "Enable Online lookup and MusicBrainz in Provider Settings before Deep Research."
-            )
-            return
-        count = len(self._window._research_paths)
-        self._window.research_workspace.set_status(
-            f"Deep Research is resolving {count} track(s) from filenames, "
-            "current tags, known versions, duration, and release chronology."
-        )
-        self._window._resumable_identification_paths = ()
+        window._resumable_identification_paths = ()
+        self._deep_afterwards = False
         self.start_identification_paths(
-            self._window._research_paths,
-            self._window._user_settings,
-            mode="deep_research",
-            from_research_page=True,
+            ready, window._user_settings, mode="deep_research", from_research_page=True
         )
+        self.refresh_research_results()
+
+    @Slot(object)
+    def fingerprint_and_research(self, paths: tuple[Path, ...]) -> None:
+        """Process the page's tracks without a fingerprint: fingerprint, then research."""
+
+        window = self._window
+        if not paths or not self._may_start():
+            return
+        page = window.research_workspace
+        page.tell("")
+        if not (window._provider_settings_ready() and window._deep_research_settings_ready()):
+            page.tell_settings(words.RESEARCH_OFF())
+            return
+        self._deep_afterwards = False
+        if not set(paths) <= set(window._research_paths):
+            # A folder's tracks, none with a fingerprint yet.
+            self._list_scope(self._scope or ResearchScope(), paths)
+        again = partial(self.fingerprint_and_research, paths)
+        if self._server_takes("library.process", paths, again, follow=True):
+            return
+        processing = window.library_processing_controller
+        processing.start_automatic_processing_from_inventory(paths, selected_scope=True)
+        self._follow(processing.job, "library.process", paths)
+
+    def _follow(self, job: WindowJob[Any], operation: str, paths: tuple[Path, ...]) -> None:
+        if job.active():
+            self._followed, self._followed_paths = job, paths
+            self._followed_operation = operation
+            self._window.research_workspace.set_finished(0, 0.0)
+            job.bar = self._window.research_workspace.run_line
+        self.refresh_research_results()
+        self._window.research_workspace.refresh_job()
+
+    def _followed_done(self, job: WindowJob[Any]) -> int:
+        """How many of the followed job's tracks are done: a server names no track, only how
+        many, in their order. Library processing counts steps, not tracks."""
+
+        return job.progress.done if job.unit == "tracks" else 0
+
+    @Slot()
+    def _read_followed(self) -> None:
+        """Read what the followed job did so far."""
+
+        if (followed := self._following()) is not None:
+            self._followed_finished(self._followed_paths[: self._followed_done(followed)])
+        self.results.read_finished()
+
+    def _followed_finished(self, paths: tuple[Path, ...]) -> None:
+        page = self._window.research_workspace
+        self.results.finished(paths)
+        if self._followed_operation == "library.deep_research":
+            page.deep_tried.update(paths)
+        elif self._followed_operation == "library.process":
+            page.print_tried.update(paths)
+
+    def _server_takes(
+        self,
+        operation: str,
+        paths: tuple[Path, ...],
+        again: Callable[[], None],
+        *,
+        follow: bool,
+    ) -> bool:
+        """While this window only reads: the background server runs it, or the click asks
+        whether to switch. ``follow``: the Research page shows the server's run."""
+
+        menu = self._window.track_menu_controller
+        runs = menu.server_runs
+        busy = runs is not None and runs.job.active()
+        if busy and menu.server_change_blocker("records") is not None:
+            busy = False  # the server let go of the writer: the click asks instead
+        if not menu.run_selected_on_server(
+            operation, paths, action=words.RESEARCH_ACTION(), retry=again
+        ):
+            return False
+        runs = menu.server_runs
+        if follow and busy:
+            self._window.research_workspace.tell(words.RESEARCH_SERVER_BUSY())
+        elif follow and runs is not None:
+            self._follow(runs.job, operation, paths)
+        return True
+
+    @Slot()
+    def _page_job_ended(self) -> None:
+        """The page's job ended or paused: its tracks are counted again (a second click would
+        have researched the same ones), and what another part's job found is read."""
+
+        self._followed_job_ended()
+        counted = self._scope
+        if counted is not None and not self._start_when_read:
+            self._scope = None
+            self._read_research_scope(counted)
+
+    def _tell_server_end(self) -> bool:
+        """Say on the page that the background server's run failed or was cancelled."""
+
+        runs = self._window.track_menu_controller.server_runs
+        if runs is None or runs.job is not self._followed:
+            return True
+        page = self._window.research_workspace
+        if runs.failure:
+            failure = words.RESEARCH_SERVER_FAILED(error=error_sentence(runs.failure))
+            page.tell(failure, "danger", stopped=True)
+        elif runs.was_cancelled:
+            page.tell(words.RESEARCH_CANCELLED())
+        return not (runs.failure or runs.was_cancelled)
+
+    def _followed_job_ended(self) -> None:
+        """Read what the followed job found. This controller's own job does so itself."""
+
+        followed = self._followed
+        if followed is None or followed.active():
+            return
+        page, paths = self._window.research_workspace, self._followed_paths
+        went_through = self._tell_server_end()
+        progress = followed.progress
+        done = progress.done if followed.unit == "tracks" else len(paths)
+        # Library processing counts steps: a run that ended early did not go through each track.
+        counted = followed.unit == "tracks" or (
+            went_through and progress.done >= (progress.total or 0)
+        )
+        if followed.can_continue():
+            self._read_followed()
+            return
+        if done and counted:
+            page.set_finished(done, progress.elapsed_seconds())
+        self._followed = None
+        self._deep_waits = went_through and self._deep_afterwards and done >= len(paths)
+        self._followed_finished(paths[:done])
+        self.results.finished(paths)  # the others wait no longer
+        self.results.read_finished()
+
+    @Slot()
+    def _go_on_with_deep_research(self) -> None:
+        """Deep research on what the run could not place, when the page asked for it."""
+
+        if not self._deep_waits or any(job.active() for job in self.research_jobs()):
+            return
+        self._deep_waits = self._deep_afterwards = False
+        report = self._window.research_workspace.report
+        unplaced = report.paths(
+            ResearchState.UNPLACED, ResearchState.PARTLY, ResearchState.TAGS_ONLY
+        )
+        if unplaced:
+            QTimer.singleShot(0, self, partial(self.start_deep_research, unplaced))
+
+    @Slot(object)
+    def _show_in_library(self, paths: tuple[Path, ...]) -> None:
+        self._window.library_page.show_tracks_in_library(
+            paths,
+            words.RESEARCH_FACT_TRACKS(n=len(paths)),
+            source=words.TOOLS_CATALOG_RESEARCH_NAME(),
+        )
+
+    @Slot(object)
+    def _show_in_review(self, paths: tuple[Path, ...]) -> None:
+        self._window.library_page.show_paths_in_review(paths, proposals_wait=True)
 
     @Slot()
     def open_research_selected(self) -> None:
@@ -366,12 +710,8 @@ class IdentificationController(JobController):
 
         if not paths:
             return
-        self._window._research_paths = tuple(paths)
-        self._window.research_workspace.set_pending_tracks(self._window._research_paths)
-        count = len(self._window._research_paths)
-        self._window.research_workspace.set_status(
-            f"Preparing detailed research for {count} selected track(s)."
-        )
+        self._open_with(tuple(paths))
+        self._start_when_read = True  # the start below counts the tracks
         self._window.tools_wiring.show_research_page(self._research_origin())
         QTimer.singleShot(0, self.start_research_workspace)
 
@@ -387,175 +727,54 @@ class IdentificationController(JobController):
 
         if not paths:
             return
-        self._window._research_paths = tuple(paths[:256])
-        self._window.research_workspace.set_pending_tracks(self._window._research_paths)
-        self._window.research_workspace.set_status(
-            f"Preparing Deep Research for {len(self._window._research_paths)} selected track(s)."
-        )
+        self._open_with(tuple(paths[:MAX_TRACKS]))
         self._window.tools_wiring.show_research_page(self._research_origin())
         QTimer.singleShot(0, self.start_deep_research_workspace)
+
+    def _open_with(self, paths: tuple[Path, ...]) -> None:
+        """The page is about these tracks now."""
+
+        self._window._research_paths = self._chosen_paths = paths
+        self._scope_kind, self._scope_folder, self._scope = CHOSEN, None, None
+        page = self._window.research_workspace
+        page.tell("")
+        page.deep_tried.clear()
+        page.print_tried.clear()
+        page.set_pending_tracks(paths)
 
     def _research_origin(self) -> Workspace:
         if self._window.workspace_stack.currentIndex() == Workspace.REVIEW:
             return Workspace.REVIEW
         return Workspace.LIBRARY
 
-    def _waiting_research_paths(self) -> frozenset[Path]:
+    def _waiting_tracks(self) -> Waiting:
         """0.9.8: the tracks research has not reached yet (running or paused): they read
-        Pending, not Unresolved, until it does."""
+        Pending, not Unresolved, until it does. What says so is taken now; the set (it can be a
+        whole library) is made by the thread that reads the tracks."""
 
-        waiting = set(self._window._resumable_identification_paths)
-        if self.job.active():
-            waiting.update(set(self._identification_paths) - self._identification_completed_paths)
-        return frozenset(waiting)
+        left = self._window._resumable_identification_paths
+        running = self._identification_paths if self.job.active() else ()
+        done = frozenset(self._identification_completed_paths)
+        if (followed := self._following()) is not None:
+            left += self._followed_paths[self._followed_done(followed) :]
+
+        def waiting() -> frozenset[Path]:
+            return frozenset(left).union(path for path in running if path not in done)
+
+        return waiting
 
     def refresh_research_results(self) -> None:
-        paths = self._window._research_paths
-        factory = self._window._session_factory
-        waiting = self._waiting_research_paths()
-        pending = (
-            words.RESEARCH_PENDING(),
-            words.TOOLS_RESEARCH_WAITING(),
-            words.TOOLS_RESEARCH_WAITING_DETAIL(),
-        )
-        if not self._window._defer_startup_work:
-            self._window.research_workspace.set_results(
-                self._read_results(factory, paths, waiting, pending)
-            )
-            return
-        if not paths:
-            return
-        if self._results_runner.busy:
-            self._results_wanted = True
-            return
-        self._results_runner.start(
-            "research_results",
-            lambda _report: (paths, self._read_results(factory, paths, waiting, pending)),
-        )
+        """Read how all the page's tracks stand (off the GUI thread)."""
 
-    @Slot(str, object)
-    def _on_research_results(
-        self, _phase: str, result: tuple[tuple[Path, ...], tuple[tuple[str, ...], ...]]
-    ) -> None:
-        if self._results_wanted:
-            self._results_wanted = False
-            self.refresh_research_results()
-        elif result[0] == self._window._research_paths:
-            self._window.research_workspace.set_results(result[1])
+        paths, left_out = self._left_out
+        ours = paths is self._window._research_paths
+        self._window.research_workspace.left_out = left_out if ours else (0, 0, 0)
+        self.results.refresh()
 
-    @Slot(str, str)
-    def _on_research_results_failed(self, _phase: str, _message: str) -> None:
-        if self._results_wanted:
-            self._results_wanted = False
-            self.refresh_research_results()
-        else:
-            self._window.research_workspace.set_status(
-                "Could not read saved research results. Reopen Research to refresh them."
-            )
+    def read_finished_tracks(self) -> None:
+        """Read how the tracks this window's research finished stand (0.9.9)."""
 
-    @staticmethod
-    def _read_results(
-        factory: SessionFactory,
-        paths: tuple[Path, ...],
-        waiting: frozenset[Path] = frozenset(),
-        pending: tuple[str, str, str] = ("Research pending", "Pending", ""),
-    ) -> tuple[tuple[str, ...], ...]:
-        rows: list[tuple[str, ...]] = []
-        with factory() as session:
-            repository = IdentificationReviewRepository(session)
-            for path in paths:
-                try:
-                    candidates = repository.list_current_candidates(path, limit=256)
-                except ValueError as exc:
-                    rows.append(
-                        (
-                            str(path),
-                            "Unresolved",
-                            "—",
-                            "—",
-                            "—",
-                            "—",
-                            "No cover art identified",
-                            "No current proposal",
-                            "Not checked",
-                            safe_status_error(str(exc)),
-                        )
-                    )
-                    continue
-                if not candidates and path in waiting:
-                    status, waits, detail = pending
-                    rows.append(
-                        (str(path), status, "—", "—", "—", "—", waits, detail, waits, detail)
-                    )
-                    continue
-                if not candidates:
-                    rows.append(
-                        (
-                            str(path),
-                            "Unresolved",
-                            "—",
-                            "—",
-                            "—",
-                            "—",
-                            "No cover art identified",
-                            "No accepted provider proposal",
-                            "No reliable match",
-                            "Research completed without enough sourced evidence for a proposal.",
-                        )
-                    )
-                    continue
-                candidate = candidates[0]
-                dossier = repository.get_dossier(candidate.id)
-                evidence = () if dossier is None else dossier.evidence
-                # Rules are named by their setting label, never their internal code.
-                evidence_summary = "; ".join(
-                    plain_rule_text(item.summary) for item in evidence[:3]
-                ) or (plain_summary(candidate.query_summary) or "")
-                duration_evidence = next(
-                    (item for item in evidence if item.kind == "duration_integrity"), None
-                )
-                duration_summary = (
-                    "Not available"
-                    if duration_evidence is None
-                    else "Consistent"
-                    if duration_evidence.supports
-                    else "Check mismatch"
-                )
-                evidence_detail = "\n".join(
-                    (
-                        f"Proposal rank {candidate.rank} from {candidate.provider}",
-                        f"Recording: {candidate.artist} — {candidate.title}",
-                        f"Original album: {candidate.album or 'Unknown'}",
-                        "Release date: "
-                        f"{candidate.original_release_date or candidate.release_date or 'Unknown'}",
-                        f"Cover-art release: {candidate.provider_release_id or 'Not identified'}",
-                        "",
-                        *(
-                            f"• {item.source}: {plain_rule_text(item.summary)}"
-                            for item in map(display_evidence, evidence)
-                        ),
-                    )
-                )
-                artwork = (
-                    "Release-linked · open proposal to load ranked artwork"
-                    if candidate.provider_release_id
-                    else "No edition-specific cover art identified"
-                )
-                rows.append(
-                    (
-                        str(path),
-                        candidate.title,
-                        candidate.artist,
-                        candidate.album or "Unknown album",
-                        candidate.original_release_date or candidate.release_date or "Unknown",
-                        format_confidence(candidate.confidence_score),
-                        artwork,
-                        evidence_summary,
-                        duration_summary,
-                        evidence_detail,
-                    )
-                )
-        return tuple(rows)
+        self.results.read_finished()
 
     @Slot(str)
     def open_research_proposal(self, path_text: str) -> None:
@@ -617,17 +836,17 @@ class IdentificationController(JobController):
                 paths, settings_snapshot, mode=mode, from_research_page=from_research_page
             )
 
-        if self._window.track_menu_controller.run_selected_on_server(
-            operation, paths, action="research the selected tracks", retry=again
-        ):
-            if from_research_page and self._window.writer_lease_controller.tool_server_connected():
-                # 0.9.8: the page said it researched here and never that the server took it.
-                self._window.research_workspace.set_status(words.TOOLS_RESEARCH_ON_SERVER())
+        if self._server_takes(operation, paths, again, follow=from_research_page):
             return
+        if from_research_page and (followed := self._following()) and not followed.active():
+            # The page is about this run now; the paused one stays on Home and in the track menu.
+            self._followed, self._followed_paths = None, ()
         if not carried:
-            self.job.bar = (
-                self._window.research_workspace.job_controls if from_research_page else None
-            )
+            self._run_paths = self._window._research_paths if from_research_page else paths
+            self.job.bar = self._window.research_workspace.run_line if from_research_page else None
+            self._from_page = from_research_page
+            self.results.left_out = {}
+            self._window.research_workspace.set_finished(0, 0.0)
         self._identification_mode = mode
         activity_name = "Deep Research" if mode == "deep_research" else "Identification"
         self._identification_paths = paths
@@ -637,7 +856,7 @@ class IdentificationController(JobController):
             operation_kind="research",
             event_type="STARTED",
             source_path=self._identification_activity_scope(),
-            message=f"{activity_name} started for {len(paths)} selected Library file(s).",
+            message=f"{activity_name} started for {plural(len(paths), 'selected Library file')}.",
             operation_id=self._identification_workflow_operation_id,
         )
         self._window._identification_pause_requested = False
@@ -669,6 +888,7 @@ class IdentificationController(JobController):
         self.job.worker.moveToThread(self.job.thread)
         self.job.worker.file_started.connect(self._on_identification_file_started)
         self.job.worker.stage.connect(self._on_identification_stage)
+        self.job.worker.left_out.connect(self._on_track_left_out)
         self.job.worker.progress.connect(self._on_identification_progress)
         self.job.worker.finished.connect(self._on_identification_finished)
         self.job.worker.failed.connect(self._on_identification_failed)
@@ -696,7 +916,7 @@ class IdentificationController(JobController):
             f"{activity_name} 0 of {len(paths)} selected files · {initial_eta}"
         )
         self._window.library_workspace.set_identification_activity(
-            f"Preparing {len(paths)} selected file(s) for provider research...",
+            f"Preparing {plural(len(paths), 'selected file')} for provider research...",
             active=True,
         )
         self._identification_elapsed_timer.start()
@@ -731,6 +951,12 @@ class IdentificationController(JobController):
             )
         self._update_identification_elapsed()
 
+    @Slot(str, str)
+    def _on_track_left_out(self, path_text: str, reason: str) -> None:
+        """Research could not go through this track: its row on the page says why."""
+
+        self.results.left_out[Path(path_text)] = error_sentence(reason)
+
     @Slot(int, int, str)
     def _on_identification_progress(self, completed: int, total: int, path_text: str) -> None:
         self._window.progress_bar.setValue(completed)
@@ -738,6 +964,9 @@ class IdentificationController(JobController):
         path = Path(path_text)
         self._window._identification_active_paths.discard(path.absolute())
         self._identification_completed_paths.add(path)
+        self.results.finished((path,))
+        if self._identification_mode == "deep_research":
+            self._window.research_workspace.deep_tried.add(path)
         self._identification_completed_elapsed = max(
             0.0, time.monotonic() - self._identification_started_at
         )
@@ -779,7 +1008,7 @@ class IdentificationController(JobController):
             "stopped": f"{activity_name} cancelled" if cancelled else f"{activity_name} paused",
         }.get(termination, f"{activity_name} complete")
         message = (
-            f"{prefix}: {review_candidates} review candidate(s), "
+            f"{prefix}: {plural(review_candidates, 'review candidate')}, "
             f"{current_matches} already current, {unresolved} unresolved, "
             f"{blocked} blocked, {failed} failed"
         )
@@ -787,8 +1016,10 @@ class IdentificationController(JobController):
         self._window._review_research_purpose = None
         self._window.status_label.setText(message)
         self._window.status_label.setToolTip("")
-        self._window.research_workspace.set_status(message)
         self._identification_elapsed_timer.stop()
+        self._tell_research_end(
+            cancelled=cancelled, failed=failed + blocked, termination=termination
+        )
         # 0.8.61: a Cancel leaves nothing to continue; a Pause keeps the files left.
         self._window._resumable_identification_paths = (
             ()
@@ -814,7 +1045,6 @@ class IdentificationController(JobController):
         self._identification_workflow_operation_id = None
         self._window.inventory_model.reload()
         self._window.review_queue_controller.reload_review_queue()
-        self.refresh_research_results()
         if review_research_completed:
             self._window.review_page.review_action_status.setText(
                 f"{message} · Review the refreshed proposal before approval."
@@ -826,13 +1056,43 @@ class IdentificationController(JobController):
         remaining = len(self._window._resumable_identification_paths)
         self._window.library_workspace.set_identification_activity(
             (
-                f"{remaining} file(s) remain; completed results are saved."
+                f"{plural(remaining, 'file')} {'remains' if remaining == 1 else 'remain'}; "
+                "completed results are saved."
                 if self._window._resumable_identification_paths
                 else message
             ),
             active=False,
             resumable=bool(self._window._resumable_identification_paths),
         )
+
+    def _tell_research_end(self, *, cancelled: bool, failed: int, termination: str) -> None:
+        """What the Research page says about its run that ended or paused."""
+
+        if not self._from_page:
+            return
+        page = self._window.research_workspace
+        done = len(self._identification_completed_paths)
+        if progress := self.job.progress.done:
+            page.set_finished(progress, self.job.progress.elapsed_seconds())
+        self._deep_waits = (
+            termination == "completed"
+            and self._deep_afterwards
+            and self._identification_mode == "identification"
+        )
+        if cancelled:
+            self._deep_afterwards = False
+            page.tell(words.RESEARCH_CANCELLED())
+        elif failed and failed == done:
+            # Not one track got an answer: the source is off or unreachable. A track that lost its
+            # fingerprint or its file meanwhile says nothing about the sources; the list has it.
+            first = tuple(islice(self._identification_completed_paths, CHUNK))
+            tracks = read_tracks(
+                self._window._session_factory, first, left_out=self.results.left_out
+            )
+            reason = next((track.detail for track in tracks if track.state not in LEFT_OUT), None)
+            if reason is not None:
+                failure = words.RESEARCH_ALL_FAILED(error=error_sentence(reason))
+                page.tell_settings(failure, "danger", stopped=True)
 
     @Slot(str)
     def _on_identification_failed(self, message: str) -> None:
@@ -844,7 +1104,11 @@ class IdentificationController(JobController):
         self._window._review_research_purpose = None
         self._window.status_label.setText(f"{activity_name} job failed")
         self._window.status_label.setToolTip(detail)
-        self._window.research_workspace.set_status(f"Research failed: {detail}")
+        self._deep_afterwards = False
+        if self._from_page:
+            self._window.research_workspace.tell(
+                words.RESEARCH_FAILED(error=error_sentence(detail)), "danger", stopped=True
+            )
         self._identification_elapsed_timer.stop()
         self._window._resumable_identification_paths = tuple(
             path
@@ -862,7 +1126,6 @@ class IdentificationController(JobController):
         self._identification_workflow_operation_id = None
         self._window.inventory_model.reload()
         self._window.review_queue_controller.reload_review_queue()
-        self.refresh_research_results()
         if review_research_failed:
             self._window.review_page.review_action_status.setText(
                 "Album recheck failed · current tags remain unchanged; use the error details "
@@ -874,7 +1137,7 @@ class IdentificationController(JobController):
         self._window.cancel_button.setEnabled(False)
         self._window.library_workspace.set_identification_activity(
             f"{activity_name} failed; "
-            f"{len(self._window._resumable_identification_paths)} file(s) may resume.",
+            f"{plural(len(self._window._resumable_identification_paths), 'file')} may resume.",
             active=False,
             resumable=bool(self._window._resumable_identification_paths),
         )
@@ -980,20 +1243,26 @@ class IdentificationController(JobController):
         )
         if not settings_ready:
             self._window.status_label.setText("Configure online providers before resuming research")
+            if self._from_page:
+                self._window.research_workspace.tell_settings(words.RESEARCH_OFF())
             return
         paths = self._window._resumable_identification_paths
         self._window._resumable_identification_paths = ()
-        if self._identification_mode == "deep_research":
-            self.start_identification_paths(
-                paths, self._window._user_settings, mode="deep_research", carried=True
-            )
-        else:
-            self.start_identification_paths(paths, self._window._user_settings, carried=True)
+        other_list = self._from_page and self._window._research_paths is not self._run_paths
+        if other_list:
+            self._window._research_paths = self._run_paths  # the page is about this run again
+        self.start_identification_paths(
+            paths,
+            self._window._user_settings,
+            mode=self._identification_mode,
+            carried=True,
+            from_research_page=self._from_page,
+        )
+        if other_list:
+            self.refresh_research_results()
 
     @Slot()
     def _update_identification_elapsed(self) -> None:
-        if self._window.research_workspace.isVisible():
-            self._window.research_workspace.refresh_job()
         if self.job.thread is None or self._identification_current_path is None:
             return
         elapsed = max(0, round(time.monotonic() - self._identification_started_at))
@@ -1028,7 +1297,12 @@ class IdentificationController(JobController):
             self._window.assistant_hooks._assistant_research_paths,
             (),
         )
+        cancelled = self.job.cancel_requested
         self.job.release()
+        if cancelled:
+            self.refresh_research_results()  # the tracks left wait no longer
+        else:
+            self.read_finished_tracks()
         self._window.research_workspace.refresh_job()
         self._window._identification_pause_requested = False
         self._identification_current_path = None

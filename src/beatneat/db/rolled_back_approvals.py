@@ -50,6 +50,7 @@ from beatneat.application.mutation_plan import MutationManifest, deserialize_mut
 from beatneat.db.compressed_text import compression_enabled
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.later_intent import ApprovalMoment, authority_stamp, later_intent, utc
+from beatneat.db.left_out_files import GONE, UNREACHABLE, LeftOut
 from beatneat.db.models import (
     FileTransactionEventModel,
     FingerprintModel,
@@ -727,7 +728,12 @@ def approval_facts(session: Session, put_back: PutBack) -> ApprovalFacts | Block
     if record is None:
         return Blocked("record_gone", gone=True)
     if record.status == "unavailable":
-        return Blocked("unavailable", gone=True)
+        # 0.9.9: a file the last scan could not reach can be back. One that somebody deleted or
+        # moved, or that BeatNeat took out of the Library, cannot.
+        missed = LeftOut.of(session).reason(record.path, record.status, record.error_message)
+        if missed == UNREACHABLE:
+            return Blocked("not_at_scan")
+        return Blocked("gone" if missed == GONE else "unavailable", gone=True)
     if put_back.approval_kept:
         return Blocked("kept_by_checkpoint")
     if candidate is None:

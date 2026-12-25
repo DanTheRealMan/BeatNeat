@@ -24,11 +24,39 @@ En caso contrario, la deja en el estado **Recuperación necesaria**.
   sigue apareciendo pero ya no se puede abrir el archivo, la eliminación está en curso.
   La escritura se registra como completada y se añade una nota. Solo se considera
   que el archivo no se ha eliminado si sigue ahí y se puede abrir.
+- **Conversiones y nivelaciones de volumen cuya unidad dejó de estar disponible** (0.9.9).
+  Conecta la unidad y vuelve a iniciar BeatNeat. Entonces termina la canción o restaura el
+  original. Hasta ese momento, la fila de Actividad indica el original que está en la carpeta
+  de recuperación. Si otro archivo ocupa el lugar de la canción, se queda como está. Muévelo
+  a otro sitio y la operación seguirá al deshacer o en el siguiente arranque. Si falta la
+  carpeta de recuperación, la fila indica cuál es.
+- **Una canción convertida que cambiaste después** (0.9.9), por ejemplo en sus etiquetas, se
+  queda como está cuando intentas deshacer la conversión. La fila indica el original que está
+  en la carpeta de recuperación.
+  - Si eliminaste la canción convertida, Deshacer restaura el original.
+  - Si la canción convertida tiene ahora otro nombre, Deshacer no cambia nada e indica dónde
+    está. La fila indica también la copia del original.
+  - Si tiene ahora otro nombre y además la cambiaste, BeatNeat no puede distinguirla de otra
+    canción. Deshacer restaura el original y los dos archivos se quedan.
+  - Si la conversión conservó el original y después lo eliminaste, Deshacer no cambia nada.
+    La canción convertida es la última que te queda. La fila indica la copia que está en la
+    carpeta de recuperación.
 - **Lotes detenidos** (0.8.65). Un lote solo queda en espera mientras alguno de sus
   archivos necesite recuperación. Una vez resueltos todos los archivos, el lote se
   cierra en el siguiente arranque o al elegir **Conciliar inventario**. Selecciona el
   lote junto con sus archivos para cerrarlos todos a la vez. El lote cerrado indica
   cuántos archivos se escribieron, cuántos se restauraron y cuántos quedaron sin empezar.
+- **Canciones movidas cuya lista de reproducción no se actualizó** (0.9.9). BeatNeat cambia
+  las líneas de una lista junto con la última canción del lote. Si BeatNeat se cerró antes,
+  en el siguiente arranque devuelve a las canciones sus nombres anteriores para que la lista
+  vuelva a funcionar.
+  - Si una canción no puede volver a su nombre anterior o si cambiaste después las líneas de
+    la lista, no se mueve nada. El aviso sigue en **Pendiente** e indica de qué lista se trata.
+  - Si Plex o Navidrome está conectado, el aviso también se queda y eres tú quien deshace el
+    lote mientras ese servidor está en marcha. Así, las canciones conservan allí sus
+    reproducciones, sus valoraciones y sus posiciones en las listas.
+  - Elige **Deshacer todo lo escrito por este lote…** en la fila del lote en Actividad o corrige
+    la lista tú mismo. El aviso se cierra cuando ninguna línea indica ya una ubicación anterior.
 - **Deshacer todo lo escrito por este lote** (0.8.65). Si la aplicación de un lote se
   detuvo y se conservaron los archivos escritos, su fila ofrece **Deshacer todo lo escrito por este lote…**.
   Durante la comprobación de archivos, la línea de estado lleva la cuenta. Si se

@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 from uuid import uuid4
 
 from beatneat.application.dropped_plex_history import PLAYLIST_NOT_MOVED_MESSAGE
+from beatneat.application.home_overview import plural
 from beatneat.application.plex_integration import (
     PlexClient,
     PlexIntegrationError,
@@ -320,7 +321,7 @@ class CarryScope:
         self.status = "captured" if carries or chained else "no_entries"
         self.message = (
             f"{sum(len(ids) for ids in carries.values())} playlist entr(y/ies) recorded in "
-            f"{len(playlists)} playlist(s) before the files moved."
+            f"{plural(len(playlists), 'playlist')} before the files moved."
             if carries
             else "None of the files is in a static Plex playlist."
         )

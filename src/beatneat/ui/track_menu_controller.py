@@ -61,6 +61,7 @@ if TYPE_CHECKING:
     from beatneat.ui.activity_workspace import ActivityRow
     from beatneat.ui.duplicates_workspace import CopyCard
     from beatneat.ui.main_window import MainWindow
+    from beatneat.ui.tool_model import ToolRow
     from beatneat.ui.tool_run import ToolRunPage
     from beatneat.ui.track_server_runs import TrackServerRuns
     from beatneat.ui.window_jobs import WindowJob
@@ -330,6 +331,12 @@ class TrackMenuController(WindowController):
         self._server_runs.start(operation, paths)
         return True
 
+    @property
+    def server_runs(self) -> TrackServerRuns | None:
+        """The track jobs this window started on the background server, once there was one."""
+
+        return self._server_runs
+
     def restore_paused_server_run(self) -> None:
         """0.8.62: a track-menu server job an earlier session paused (kept on disk) shows
         paused again, in the track menu and the activity strip (a file stat when none is)."""
@@ -350,12 +357,12 @@ class TrackMenuController(WindowController):
         if len(paused) == 1:
             job, saved = paused[0]
             self._status(
-                f"{job.label} paused on the automation server · "
+                f"{job.label} paused on the background server · "
                 f"{saved.done:,} of {saved.total:,} tracks done · the track menu continues it"
             )
         elif paused:
             self._status(
-                f"{len(paused):,} track-menu jobs paused on the automation server · the track "
+                f"{len(paused):,} track-menu jobs paused on the background server · the track "
                 "menu continues them"
             )
 
@@ -1673,6 +1680,8 @@ class TrackMenuController(WindowController):
     def attach_tool_run(self, page: ToolRunPage) -> None:
         """A tool's results: the row's file (tools whose rows are files) and its values."""
 
+        from beatneat.ui.tool_inspector import InspectorAction
+
         table = page.table
         # The choices menu the table showed by itself is now part of this menu.
         with suppress(RuntimeError, TypeError):
@@ -1710,6 +1719,27 @@ class TrackMenuController(WindowController):
             return TrackMenuSpec("toolRun", 1, items)
 
         self._install("toolRun", table, provider)
+
+        def pane(row: ToolRow) -> list[InspectorAction]:
+            """0.9.9: Play and Show in Library in the detail pane of a redesigned page."""
+
+            row_paths = getattr(page.adapter, "row_paths", None)
+            if callable(row_paths):
+                paths = tuple(row_paths(row))
+            else:
+                rows_are_files = bool(getattr(page.adapter, "rows_are_files", False))
+                paths = (Path(row.key),) if rows_are_files and row.key else ()
+            if not paths:
+                return []
+            offered = [self.show_in_library_item(paths, source="Tools")]
+            if len(paths) == 1:
+                offered.insert(0, self.play_item(paths))
+            return [
+                InspectorAction(item.text, item.trigger, item.tooltip, item.enabled)
+                for item in offered
+            ]
+
+        page.row_actions = pane
 
     # -- Activity ------------------------------------------------------------------------------
 

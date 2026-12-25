@@ -101,6 +101,6 @@ def test_a_reading_desktop_says_that_a_confirmed_cover_is_still_waiting(
         notice = reopened.banners.banner("confirmed-cover-waiting")
         assert notice is not None
         assert notice.spec.title == "1 confirmed cover is waiting to be written"
-        assert "automation server" in notice.spec.text
+        assert "background server" in notice.spec.text
     finally:
         reopened.close()

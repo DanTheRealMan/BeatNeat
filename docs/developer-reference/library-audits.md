@@ -70,19 +70,64 @@ The MP3 audit reads a bounded audio-start sample, not a fixed physical prefix.
 
 `application/release_id_audit.py` is the read-only audit: `load_write_index` (committed, not
 undone `file_apply` events with their decisions and candidates), `written_files` (current
-inventory files; lineage through transaction-only writes: `album_write_of`), `read_identifiers`
+inventory files; lineage through transaction-only writes: `album_write_of`), `read_albums`
 (8 lanes), `classify`, `release_title_evidence`, `mark_conflict_groups` and `summarize`.
+
+**The album comes from the file (0.9.9).** `audio/release_identity.read_album_tags` returns the
+album, the album artist and the identifiers of one read, as `inspect_media` reads them. The album of
+the inventory row (`WrittenFile.album`) only tells whether another program changed the file since
+the scan. It is compared three times:
+
+1. `classify`: a file that differs from the row is `changed_since_scan`; one that differs from what
+   the album's write wrote (`written_album_artists` holds the later spellings too) is
+   `changed_since_write`.
+2. `_plan_file`: the plan keeps the tags it read (`RepairPlan.album_tags`).
+3. `IsolatedMetadataWriter(still_as_planned=...)`: after the file's checksum was taken and before
+   the transaction, which accepts only those bytes.
 
 `automation/release_id_operations.py` (`ReleaseIdOperations`; thin delegates on
 `AutomationService`) implements the audit, the repair plan (`RepairPlan`), execute and Undo, and
 the Plex check (`_plex_album_groups`). Writes go through `IsolatedMetadataWriter` with
-`record_release_ids_decision` and `no_move_scope`. The desktop runs it on the Tools page
-(`ui/tool_catalog.ReleaseIdsTool`; its words in `ui/tool_details.py`); 0.8.36 retired its own
-window.
+`record_release_ids_decision` and `no_move_scope`. The desktop runs it on the redesigned Tools page
+(`ui/release_ids_tool.ReleaseIdsTool`, the example for the other tools; its words in
+`ui/messages_tools_tags.py`). `ui/whole_check_tool.WholeCheckTool` holds what it shares with Credits
+and Copied comments: the check, the rows that wait for a tick without Undo, and the result with
+every file that was not written. After Apply and Undo its `recheck` runs the same audit with
+`paths`, for the written files only.
+
+**What a check could not check (0.9.9).** `db/left_out_files.LeftOut` counts the written files the
+last scan left out, and names the first 1,000
+([one rule for files that are gone](scanning-inventory-and-paths.md#files-no-check-opens)).
+`written_files` and `credit_files` fill it from the rows they read anyway. The result's `left_out`
+holds `count` and `by_reason`, `gone`, and `files` with `whole`; `written_files_total` stays the
+number of files to read. A file whose identity can't be read is `unreadable`, never
+`changed_since_write`.
+
+`credits_audit.AuditedFile.changed_status` tells the two kinds of a changed file apart, for Credits
+and Copied comments: it compares the file's size and time with the inventory row. Only a file that
+is not what the last write produced is asked (`stat`, no read).
+
+On the page `WholeCheckTool._outcome` turns these, the unreadable, the ones changed since the scan
+and the unproven files into `AuditOutcome.unread_reasons`, and what a repair can't put right into
+`unsolved_reasons`: either takes the all-clear away. Test: `tests/ui/test_v099_honest_b.py` (each
+way a file can go unchecked, in each scope) and `tests/unit/automation/test_v099b_left_out.py`.
+
+Three arguments of `audit` are internal to the desktop (0.9.9):
+
+- `is_cancelled`: files are read in chunks of `CHECK_CHUNK` and the page can stop between two of
+  them (`credits_operations.read_page`). `next_offset` is then the first file not read.
+- `whole`: the whole scope in one call. The write journal is loaded once, `summary` counts the
+  scope (`summary_scope` "scope") and `limit` bounds only the files that are already right.
+  `undo.available` says whether a repair could be undone (`credits_operations.undo_kept`), as a
+  plan's does.
+- `known_scope`: the `scope_id` of the check that stopped. `place_in` goes on at `offset` only when
+  the list of files is still the same one; else the check starts over, and the result's `offset` is
+  0. `progress` counts from the first file of the scope.
 
 Tests: `tests/unit/automation/test_v0750_release_identity.py` (write routes, Undo, audit, repair,
 isolation, the Plex merge afterwards), `tests/unit/automation/test_v0750_release_ids_interfaces.py`,
-`tests/ui/test_v0836rd_tool_pages.py`.
+`tests/unit/automation/test_v099_release_ids_in_file.py` (a file retagged by another program),
+`tests/ui/test_v099a_release_ids.py`.
 
 </details>
 
@@ -110,11 +155,26 @@ isolation, the Plex merge afterwards), `tests/unit/automation/test_v0750_release
 
 `automation/credits_operations.py` (`CreditsOperations`; `_scope`, `_plan_classes`) mirrors the
 release-ID repair: `IsolatedMetadataWriter` with `db/credits_repository.record_credits_decision`
-(provider `credits`) and `no_move_scope`. The desktop tool is `CreditsTool` on the five-step
-page (`ui/tool_catalog.py`; its words in `ui/credit_details.py`).
+(provider `credits`) and `no_move_scope`. The desktop tool is `CreditsTool` on the redesigned page
+(`ui/earlier_writes_tools.py`; its words in `ui/messages_tools_tags.py`).
+
+Three arguments of `audit` are internal to the desktop (0.9.9), here and in
+`CommentFrameOperations.audit`; they are not in the HTTP API, MCP or the command line:
+
+- `folder`: only the written files below it. It may be named by its share when the Library knows
+  it by a mapped drive's letter (`path_key`).
+- `whole` and `known_scope`: the whole scope in one call and where to go on, as for the Release IDs.
+  `summary` counts the scope, its `beyond_repair` the files that hold every credit but lost
+  something the repair can't write back, and `limit` bounds only the files that are already right.
+
+`inventory_records.size_bytes` has no index, so a call looks up the possible byte-identical copies
+once for all its files (`copy_candidates`) and hands them to each part of `audit_files`.
 
 Tests: `tests/unit/automation/test_v0753_credits_repair.py`,
-`tests/unit/automation/test_v0755_credits_repair_staging.py`.
+`tests/unit/automation/test_v0755_credits_repair_staging.py`,
+`tests/unit/automation/test_v099b_whole_checks.py`,
+`tests/unit/automation/test_v099b_check_places.py`, `tests/ui/test_v099b_earlier_writes.py`,
+`tests/ui/test_v099b_write_results.py`.
 
 </details>
 
@@ -125,10 +185,12 @@ Tests: `tests/unit/automation/test_v0753_credits_repair.py`,
 tags are absence-only evidence: `FrameEvidence.trailer_merged`) finds ID3v2 comment frames an
 earlier write copied from the ID3v1 trailer. `db/comment_frames_repository` records the
 `comment-frames` decision; `automation/comment_frame_operations` (`CommentFrameOperations`) plans,
-executes and undoes the repair. Setting `comment_frames_restore_trailer`. The desktop dialog is
-`CommentFramesTool` on the five-step page (`ui/tool_catalog.py`; 0.8.37, its window retired).
+executes and undoes the repair. Setting `comment_frames_restore_trailer`. The desktop tool is
+`CommentFramesTool`, shown as Copied comments, on the redesigned page
+(`ui/earlier_writes_tools.py`). Its check takes `folder` and `whole`, as the credits audit does.
 
-Tests: `tests/unit/automation/test_v0757_comment_frames.py`.
+Tests: `tests/unit/automation/test_v0757_comment_frames.py`,
+`tests/unit/automation/test_v099b_whole_checks.py`, `tests/ui/test_v099b_earlier_writes.py`.
 
 </details>
 
@@ -140,6 +202,11 @@ model cache, pages, JSONL report), overrides, the unify plan, preview and execut
 execution snapshots, single or bulk executor, projection, authority records, Plex sync, Plex artist
 merges with verification), Undo and the journal.
 
+- `audit(whole=True)` (0.9.9) is the desktop's check, not an operation argument: every identity in
+  one answer, each with `files_by_spelling` (`ArtistNameModel.files_by_spelling`): the distinct
+  files that have a spelling, and how many change if the artist uses it, without and with the
+  aliases. The page can so say what a pick changes before it is saved. The numbers equal
+  `files_to_change` after the override; the test compares them for every spelling.
 - Every move of a unification passes `AutomationService._artist_unify_move_scope`, the one seam: it
   opens `_plex_playlists().scope(moving_sources, operation_kind="artist.unify", moving=...,
   lazy=True)` once per batch, captures right before the write when a file moves, and
@@ -152,7 +219,48 @@ merges with verification), Undo and the journal.
 
 Tests: `tests/unit/automation/test_v0746_artist_names.py` (fake Plex),
 `tests/unit/automation/test_v0746_artist_name_formats.py` (every format),
-`tests/unit/automation/test_v0746_artist_names_interfaces.py`.
+`tests/unit/automation/test_v0746_artist_names_interfaces.py`,
+`tests/unit/automation/test_v099i_artist_names_check.py`.
+
+**The tool page (0.9.9).** `ui/artist_names_tool.py` is the adapter and `ui/artist_names_panel.py`
+its panel (`build_picture_panel`).
+
+- A row's `payload` is an `Artist`: the check's own item, its chip and the picked spelling.
+- `ArtistNamesTool.pick` changes the row only. `picks` keeps it through the next check and ends
+  with the page. `preview` saves the picks of the artists it plans with `.overrides.set` first,
+  because the plan follows the saved choices.
+- A row starts unticked when its change has no Undo: a merge in Plex (`Artist.merges`), or no kept
+  originals (`full_backups_are_on`).
+- `preview` compares the plan with each row (`as_shown`: spelling, files, names, Plex artists). An
+  artist that differs is left out and the others are planned again. The question lists every merge.
+- Through the background server the plan and the Undo are followed runs
+  (`tool_server_service._FOLLOWED_CALLS`). After each Apply and Undo the window drops its own
+  ten-minute model.
+- The service reads the whole library or nothing, so the tool has no `recheck`. A write names the
+  artists it finished (`finished_artists`: every file their row counts is written, and no merge
+  failed). Any other artist it took is left out until the next check. `ApplyOutcome.left_out` and
+  `not_reached` give its reason for the detail pane.
+- What a check left open is in `AuditOutcome`:
+  - `unread` counts the files that were not compared, from `sources` (`files_unread`,
+    `manual_lane_rows_excluded`, `files_with_several_artists`), and 1 when Plex gave no answer;
+  - `unsolved` counts the artists that nothing here changes, such as one whose name has to stay.
+    Different artists that are kept apart are neither.
+- An artist whose files agree while Plex lists it more than once has the group `ONLY_PLEX` and is
+  among the ready ones. Its plan holds merges and no file, so `_merge_question` names only those.
+- `Checked` words the heading: "Every artist has one spelling" needs a check of every file with
+  nothing left open. A check of a name or a kind, or of no file, is not saved (`whole_scope`), so
+  the Tools page never shows it as the check of the library.
+- After the write, a merge that was left out keeps its artist on the list without a tick
+  (`unmerged`). Every other cause of the result's status `attention`, such as a Plex sync that
+  broke off, is a problem too (`_plex_behind`), so the card is never green.
+- One write takes 64 artists, because the service merges the Plex artists of no more
+  (`MAX_PLEX_MERGES`).
+- `SpellingDelegate` paints the chips and picks on a click. The panel's event filter gives the
+  table Left, Right and Space. A pick replaces one row in place (`update_review_rows`): filling
+  10,000 rows again takes 2.5 s, one row 0.05 s.
+
+Tests: `tests/ui/test_v099i_artist_names.py`, `tests/ui/test_v099i_honest_end.py`,
+`tests/ui/test_artist_alphabet_tool.py`.
 
 </details>
 
@@ -252,11 +360,14 @@ Tests: `tests/unit/automation/test_v0746_artist_names.py` (fake Plex),
   `credits_audit.journal_index` for moves and writes, lossless conversions, the repair journals,
   truncated-frame receipts, managed removals and their restores). `LibraryHistory.chain` follows
   a path through moves to a present file; `removal_of` gives its latest unrestored removal;
-  `recovery_state` says where the removed copy is.
+  `recovery_state` says where the removed copy is. `known` holds each path's last recorded size and
+  whether a scan saw it changed outside BeatNeat; `writes` reads the journaled writes of one path.
 - `application/backup_comparison.py`: `list_audio` (folder listings only), `classify_missing`,
-  `classify_changed` and `compare` (the classes `unexpected`, `removed_by_app`,
+  `classify_changed` and `compare` (the classes `unexpected`, `not_compared`, `removed_by_app`,
   `poorer_duplicate`, `before_first_scan`; counted `unchanged`, `moved_by_app`,
-  `written_by_app`). A pair whose folder does not answer is skipped.
+  `written_by_app`). A pair whose folder does not answer is skipped. `list_audio` collects each
+  folder, file and link it could not look into (`Unread`). `_unaccounted` checks a written, moved or
+  kept file against the last recorded size and BeatNeat's own writes before it is counted as fine.
 - `application/manifest_check.py`: `run_check` (the incremental manifest, `diff` against the
   previous check, the report, pruning the check's own files) and `latest_report`.
 - `application/manifest_schedule.py`: `decide`, `latest_moment`, `next_moment`, the state file

@@ -78,6 +78,7 @@ from beatneat.application.filename_rename import (
     FilenameRenameService,
     extension_changes_plan,
 )
+from beatneat.application.home_overview import plural
 from beatneat.application.metadata_mutation import capture_source_identity
 from beatneat.application.mka_names import MKA_SUFFIX, is_renamed_name, mka_path
 from beatneat.application.mka_names import REASON as MKA_REASON
@@ -90,9 +91,16 @@ from beatneat.application.playlist_file_updates import (
 )
 from beatneat.audio.formats import WEBM, media_format_for_path
 from beatneat.audio.matroska_media import has_only_audio_tracks
-from beatneat.audio.media import content_mismatch, is_supported_media_path, sniff_container
+from beatneat.audio.media import (
+    content_mismatch,
+    is_supported_media_path,
+    read_container,
+    sniff_container,
+)
+from beatneat.db.left_out_files import UNUSABLE_STATES, LeftOut
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import InventoryRepository, normalize_path
+from beatneat.filesystem.path_identity import library_key
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -111,10 +119,12 @@ MAX_WORKERS: Final = 16
 _CHUNK: Final = 256
 # 0.8.62: the audit's saved position (see the module): its version, and how often it is saved while
 # the audit runs (it is always saved when the audit pauses).
-_CHECKPOINT_VERSION: Final = 1
+# 2 (0.9.9): it also holds the files nothing is known of. An older position starts over.
+_CHECKPOINT_VERSION: Final = 2
 _CHECKPOINT_SECONDS: Final = 1.0
 _QUERY_CHUNK: Final = 500
-_UNAVAILABLE: Final = ("unavailable", "error")
+# 0.9.9: so many of the files that nothing is known of are named; all are counted.
+_NAMED: Final = 1_000
 # 0.8.62: the two kinds of proposal (see the module).
 CONTENT_KIND: Final = "content_mismatch"
 MKA_KIND: Final = "mka_name"
@@ -133,11 +143,13 @@ class ContentMismatchAudit:
         self._service = service
 
     def _files(
-        self, paths: Sequence[Path] | None, roots: Sequence[Path] | None
+        self, paths: Sequence[Path] | None, roots: Sequence[Path] | None, left_out: LeftOut
     ) -> tuple[list[str], int]:
         """The current Library files of the scope (supported extensions), and how many named
-        paths are not current Library files."""
+        paths are not current Library files. ``left_out`` counts those of the scope that the last
+        scan left out (0.9.9, ``db/left_out_files``)."""
 
+        record = InventoryRecordModel
         found: list[str] = []
         unknown = 0
         with self._service.session_factory() as session:
@@ -146,16 +158,16 @@ class ContentMismatchAudit:
                 keys = list(wanted)
                 seen: set[str] = set()
                 for start in range(0, len(keys), _QUERY_CHUNK):
-                    rows = session.execute(
-                        select(InventoryRecordModel.path, InventoryRecordModel.normalized_path)
-                        .where(
-                            InventoryRecordModel.normalized_path.in_(
-                                keys[start : start + _QUERY_CHUNK]
-                            )
-                        )
-                        .where(InventoryRecordModel.status.not_in(_UNAVAILABLE))
+                    named = session.execute(
+                        select(
+                            record.path, record.normalized_path, record.status, record.error_message
+                        ).where(record.normalized_path.in_(keys[start : start + _QUERY_CHUNK]))
                     ).all()
-                    for path, normalized in rows:
+                    for path, normalized, status, message in named:
+                        if status in UNUSABLE_STATES:
+                            if is_supported_media_path(path):
+                                left_out.add(path, status, message)
+                            continue
                         seen.add(str(normalized))
                         found.append(str(path))
                 unknown = len(set(keys) - seen)
@@ -163,24 +175,37 @@ class ContentMismatchAudit:
                 prefixes = (
                     None
                     if roots is None
-                    else [normalize_path(Path(root)).rstrip("\\/") for root in roots]
+                    # 0.9.9: a mapped drive's folder may be named by its share.
+                    else [library_key(root).rstrip("\\/") for root in roots]
                 )
-                rows = session.execute(
-                    select(InventoryRecordModel.path, InventoryRecordModel.normalized_path).where(
-                        InventoryRecordModel.status.not_in(_UNAVAILABLE)
-                    )
-                ).all()
-                for path, normalized in rows:
-                    gui_yield.pause_for_gui()  # 0.8.35 (part QB): every library row
+
+                def in_scope(normalized: object) -> bool:
                     key = str(normalized)
-                    if prefixes is not None and not any(
+                    return prefixes is None or any(
                         key == prefix
                         or key.startswith(prefix + "\\")
                         or key.startswith(prefix + "/")
                         for prefix in prefixes
-                    ):
-                        continue
-                    found.append(str(path))
+                    )
+
+                rows = session.execute(
+                    select(record.path, record.normalized_path).where(
+                        record.status.not_in(UNUSABLE_STATES)
+                    )
+                ).all()
+                for path, normalized in rows:
+                    gui_yield.pause_for_gui()  # 0.8.35 (part QB): every library row
+                    if in_scope(normalized):
+                        found.append(str(path))
+                # The status has an index, so the few that are left out cost little.
+                for path, normalized, status, message in session.execute(
+                    select(
+                        record.path, record.normalized_path, record.status, record.error_message
+                    ).where(record.status.in_(UNUSABLE_STATES))
+                ):
+                    gui_yield.pause_for_gui()
+                    if in_scope(normalized) and is_supported_media_path(path):
+                        left_out.add(path, status, message)
         files = [path for path in found if is_supported_media_path(path)]
         gui_yield.sort_pausing(files)
         return files, unknown
@@ -212,20 +237,26 @@ class ContentMismatchAudit:
         if isinstance(workers, bool) or not 1 <= int(workers) <= MAX_WORKERS:
             raise ValueError(f"workers is 1-{MAX_WORKERS}.")
         started = time.monotonic()
-        files, unknown = self._files(paths, roots)
+        with self._service.session_factory() as session:
+            left_out = LeftOut.of(session)
+        files, unknown = self._files(paths, roots, left_out)
         # 0.8.62: audio-only .webm and .mkv files are proposed the .mka name.
         mka = bool(self._service._settings().matroska_rename_to_mka)
         scope = _scope_key(paths, roots, mka)
         position = _Position.restored(checkpoint, scope)
+        # 0.8.62: Continue reads on after the last file read (``files`` is in sorted order).
+        place = 0 if position is None else bisect.bisect_right(files, position.after or "")
+        if position is not None and place != position.checked:
+            position, place = None, 0  # 0.9.9: files came or went before the place it stopped at
         if checkpoint is not None and position is None and restart_count is not None:
-            restart_count()  # another scope or setting: the audit starts over
+            restart_count()  # another scope, setting or list of files: the audit starts over
         position = position or _Position()
         mismatched = position.mismatched
         pairs = position.pairs
         mka_left = position.mka_left
-        # 0.8.62: Continue reads on after the last file read (``files`` is in sorted order).
-        pending = files[bisect.bisect_right(files, position.after) :] if position.after else files
+        pending = files[place:]
         total = position.checked + len(pending)
+        left = left_out.unread  # 0.9.9: part of the scope, and gone through from the start
         stopped = False
         saved_at = time.monotonic()
 
@@ -240,8 +271,11 @@ class ContentMismatchAudit:
 
         def read(path: str) -> tuple[str, str | None, bool, bool | None]:
             gui_yield.pause_for_gui()  # each lane, before each file
-            readable = os.path.isfile(path)
-            content = sniff_container(path) if readable else None
+            try:
+                content = read_container(path)
+            except OSError:
+                # 0.9.9: not there, its drive away, or held open by another program.
+                return path, None, False, None
             # 0.8.62 (T0994): Matroska bytes under any name a rename could change.
             audio_only = (
                 has_only_audio_tracks(path)
@@ -252,7 +286,7 @@ class ContentMismatchAudit:
                 )
                 else None
             )
-            return path, content, readable, audio_only
+            return path, content, True, audio_only
 
         with ThreadPoolExecutor(
             max_workers=min(int(workers), max(1, len(pending))),
@@ -270,18 +304,20 @@ class ContentMismatchAudit:
                     gui_yield.pause_for_gui()
                     position.checked += 1
                     position.after = path
-                    if not readable:
-                        position.unreadable += 1
+                    if content is None:
+                        # 0.9.9: nothing is known of it, so it is no file with the right name.
+                        position.leave(path, "unrecognized" if readable else "unreadable")
                         continue
                     mismatch = content_mismatch(path, content=content)
                     if mismatch is None:
                         if mka and is_renamed_name(path):
                             if audio_only:
                                 mismatched.append(_mka_entry(path))
+                            elif audio_only is False:
+                                mka_left["not_audio_only"] += 1
                             else:
-                                mka_left[
-                                    "not_audio_only" if audio_only is False else "tracks_unreadable"
-                                ] += 1
+                                mka_left["tracks_unreadable"] += 1
+                                position.name(path, "tracks_unreadable")
                         continue
                     pairs[f"{mismatch.extension_format}->{mismatch.content}"] += 1
                     document = mismatch.document(path)
@@ -317,9 +353,10 @@ class ContentMismatchAudit:
                 if progress is not None:
                     found = sum(item["kind"] == CONTENT_KIND for item in mismatched)
                     progress(
-                        position.checked,
-                        total,
-                        f"Read {position.checked:,} of {total:,} file(s); {found:,} mismatched"
+                        left + position.checked,
+                        left + total,
+                        f"Read {position.checked:,} of {plural(total, 'file')}; "
+                        f"{found:,} mismatched"
                         + (f", {len(mismatched) - found:,} to name .mka." if mka else "."),
                     )
         checked, unreadable = position.checked, position.unreadable
@@ -340,7 +377,13 @@ class ContentMismatchAudit:
                 # 0.8.62: the .mka names proposed, and the .webm and .mkv files left out.
                 "mka_names": mka_names,
                 "mka_left_out": dict(mka_left),
+                # 0.9.9: the listed files a rename can be previewed for, listed here or not.
+                "to_rename": sum(_renames(item) for item in mismatched),
                 "unreadable": unreadable,
+                # 0.9.9: read, but it starts like no format BeatNeat knows.
+                "unrecognized": position.unrecognized,
+                # 0.9.9: in the scope, but the last scan did not find or could not read them.
+                "left_out": left_out.document(),
                 "not_current_inventory": unknown,
                 "by_pair": dict(sorted(pairs.items())),
             },
@@ -350,6 +393,8 @@ class ContentMismatchAudit:
             "limit": int(limit),
             "truncated": int(offset) + int(limit) < len(mismatched),
             "paths": [item["path"] for item in listed],
+            # 0.9.9: the first files that nothing is known of, and why.
+            "not_checked": [*left_out.files, *position.not_checked][:_NAMED],
             "elapsed_seconds": round(time.monotonic() - started, 3),
             "guidance": (
                 "Each listed file contains a different format from its extension. A "
@@ -379,7 +424,7 @@ class ContentMismatchAudit:
         for item in items:
             key = normalize_path(Path(str(item["suggested_path"])))
             item["suggested_path_claimed"] = keys[key] > 1 or (
-                _renames(item)
+                _proposed(item)
                 and _claiming_sibling(
                     self._service.session_factory,
                     Path(str(item["path"])),
@@ -389,7 +434,7 @@ class ContentMismatchAudit:
                 )
                 is not None
             )
-            if item["suggested_path_claimed"] and _renames(item):
+            if item["suggested_path_claimed"] and _proposed(item):
                 del item["next_step"]
 
     def _settle_inventory(self, items: list[dict[str, Any]]) -> None:
@@ -415,7 +460,7 @@ class ContentMismatchAudit:
                 )
         for key, item in keyed:
             item["suggested_path_in_inventory"] = key in held
-            if key in held and _renames(item):
+            if key in held and _proposed(item):
                 del item["next_step"]
 
 
@@ -435,11 +480,26 @@ class _Position:
     checked: int = 0
     after: str | None = None
     unreadable: int = 0
+    unrecognized: int = 0
+    not_checked: list[dict[str, str]] = field(default_factory=list)
     mismatched: list[dict[str, Any]] = field(default_factory=list)
     pairs: Counter[str] = field(default_factory=Counter)
     mka_left: Counter[str] = field(
         default_factory=lambda: Counter({"not_audio_only": 0, "tracks_unreadable": 0})
     )
+
+    def leave(self, path: str, reason: str) -> None:
+        """Count a file that nothing is known of (0.9.9)."""
+
+        if reason == "unreadable":
+            self.unreadable += 1
+        else:
+            self.unrecognized += 1
+        self.name(path, reason)
+
+    def name(self, path: str, reason: str) -> None:
+        if len(self.not_checked) < _NAMED:
+            self.not_checked.append({"path": path, "reason": reason})
 
     def document(self, scope: str, total: int) -> dict[str, Any]:
         return {
@@ -449,6 +509,8 @@ class _Position:
             "total": total,
             "after": self.after,
             "unreadable": self.unreadable,
+            "unrecognized": self.unrecognized,
+            "not_checked": [dict(item) for item in self.not_checked],
             "mismatched": json.loads(json.dumps(self.mismatched)),
             "pairs": dict(self.pairs),
             "mka_left": dict(self.mka_left),
@@ -463,7 +525,8 @@ class _Position:
         if document.get("scope") != scope:
             return None
         after, found = document.get("after"), document.get("mismatched")
-        counts = [document.get(name) for name in ("checked", "unreadable")]
+        counts = [document.get(name) for name in ("checked", "unreadable", "unrecognized")]
+        names = document.get("not_checked")
         pairs, left = document.get("pairs"), document.get("mka_left")
         if (
             not isinstance(after, str)
@@ -471,12 +534,15 @@ class _Position:
             or not all(isinstance(count, int) and count >= 0 for count in counts)
             or not isinstance(pairs, Mapping)
             or not isinstance(left, Mapping)
+            or not isinstance(names, list)
         ):
             return None
         return cls(
             checked=int(document["checked"]),
             after=after,
             unreadable=int(document["unreadable"]),
+            unrecognized=int(document["unrecognized"]),
+            not_checked=[dict(item) for item in names if isinstance(item, Mapping)],
             mismatched=[dict(item) for item in found if isinstance(item, Mapping)],
             pairs=Counter({str(key): int(value) for key, value in pairs.items()}),
             mka_left=Counter(
@@ -518,9 +584,16 @@ def matroska_hold(path: str | Path, content: str | None) -> _Hold | None:
     return _track_hold(content, has_only_audio_tracks(path))
 
 
-def _renames(item: dict[str, Any]) -> bool:
+def _proposed(item: dict[str, Any]) -> bool:
     step = item.get("next_step")
     return isinstance(step, dict) and step.get("operation") == RENAME_PREVIEW_OPERATION
+
+
+def _renames(item: dict[str, Any]) -> bool:
+    """Whether a rename can be previewed for a listed file now: also its new name is free on
+    disk, where a file may lie that the Library does not know yet (0.9.9)."""
+
+    return _proposed(item) and not item.get("suggested_path_exists")
 
 
 def name_taken(target: Path) -> bool:
@@ -990,7 +1063,7 @@ def _claiming_sibling(
             if normalize_path(sibling) in listed:
                 continue
             record = inventory.get_by_path(sibling)
-            if record is None or record.status in _UNAVAILABLE:
+            if record is None or record.status in UNUSABLE_STATES:
                 continue
             proposed = _proposed_name(sibling, mka=mka)
             if proposed is not None and normalize_path(proposed) == wanted:

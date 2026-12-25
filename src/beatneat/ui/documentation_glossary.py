@@ -146,7 +146,7 @@ GLOSSARY_GROUPS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
             ),
             (
                 "Operation run",
-                "A long operation running on the automation server as a resumable job, with "
+                "A long operation running on the background server as a resumable job, with "
                 "progress, pause, resume and stop.",
             ),
             (
@@ -227,7 +227,7 @@ GLOSSARY_GROUPS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
             ),
             (
                 "Tranche job",
-                "A reviewed decisions document written end to end by the automation server, with "
+                "A reviewed decisions document written end to end by the background server, with "
                 "hash checks and its state kept in the database.",
             ),
             (
@@ -248,7 +248,7 @@ GLOSSARY_GROUPS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
             (
                 "Writer lease",
                 "The single claim on the database that lets one BeatNeat process write at a "
-                "time: the desktop or the automation server. The other is read-only until it "
+                "time: the desktop or the background server. The other is read-only until it "
                 "takes over.",
             ),
         ),

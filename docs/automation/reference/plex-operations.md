@@ -704,7 +704,8 @@ artist, usually its track artist, is a split (Plex shows one same-named album pe
   a JSON Lines report).
 - **Result:** the splits by folder album with their Plex albums, artists and the folder's album
   already under Various Artists; the splits by album title; counts (split tracks, albums, titles,
-  folders, artists); `scope` and `needs_research`.
+  folders, artists; `compilation_flags_unread`: files left out by the limit or that could not be
+  read); `scope` and `needs_research`.
 - **Safety:** read-only; uses the network; the snapshot is kept ten minutes for the repair preview.
 - **Settings:** `plex_various_artists_split_repair_scope`, `plex_various_artists_convention_albums`.
 - **Effect:** read-only; uses the network.
@@ -1030,7 +1031,8 @@ keep-separate reason, and lists the tag disagreements a later tag write would fi
   *`offset`*, *`refresh`*, *`report`*, *`status`*. `artists`, `artist_rating_keys`, `status`,
   `limit`, `offset`, `details`, `max_tag_reads`, `refresh`, `report`.
 - **Result:** the groups with their cause, containers (tracks, folders, formats, agent match),
-  proposed primary or keep-separate reason and tag disagreements.
+  proposed primary or keep-separate reason and tag disagreements, and what was not compared:
+  `artists_not_found` (names in `artists` that no album's artist has) and `albums_without_artist`.
 - **Safety:** read-only; uses the network; media files never change.
 - **Effect:** read-only; uses the network.
 - **Interfaces:** MCP `plex_album_duplicates_audit` · HTTP `POST /v1/plex/album-duplicates/audit` ·
@@ -1116,7 +1118,8 @@ artists), `duplicate_items` (two or more items named for one artist), `unknown_t
 - **Result:** each item with its identities, how the title relates to them (`relation`), whether it
   is agent-matched with its guid, and its planned repair or why not; merge plans with
   `canonical_source` and `spelling_review` (`code`, `message`; refusals with the plan's `notes`);
-  the merge summary's `canonical_sources` and `spelling_review_reasons`.
+  the merge summary's `canonical_sources` and `spelling_review_reasons`; `partly_known_count`
+  (selected items with tracks that could not be compared).
 - **Safety:** read-only; uses the network.
 - **Effect:** read-only; uses the network.
 - **Interfaces:** MCP `plex_artists_audit` · HTTP `POST /v1/plex/artists/audit` · terminal
@@ -1636,7 +1639,8 @@ copy; `lossy`: the best retained lossy copy; `same_class`) and the action: `repl
 <details>
 <summary><code>plex.playlists.recipes.list</code>: List saved playlist recipes and recent change receipts.</summary>
 
-- **Arguments:** *`include_targets`*, *`limit`*. optional `limit` and `include_targets`.
+- **Arguments:** *`include_targets`*, *`limit`*, *`recipe_id`*. optional `limit`, `include_targets`
+  and `recipe_id` (the receipts of that recipe only).
 - **Result:** recipes, receipts and eligible Plex targets and mapped playlist file availability when
   requested.
 - **Safety:** read-only; Plex target listing uses the network.
@@ -1865,8 +1869,10 @@ copy; `lossy`: the best retained lossy copy; `same_class`) and the action: `repl
   tracks, unindexed count and a confirmation ID when a saved recipe is ready. Unsaved rules return
   `unsaved` and never a confirmation ID: save the recipe and preview it again to apply it.
   Key-and-energy order also shows musical key, BPM, eligible Energy, a transition summary, matches
-  left out beyond 500 tracks, and a tag read offer when key or BPM is unavailable. File previews
-  include the exact M3U path and expire after 20 minutes. Plex previews expire after one hour.
+  left out beyond 500 tracks, and a tag read offer when key or BPM is unavailable. For an existing
+  playlist in random order, `new_random_order` tells whether the songs that stay change places. File
+  previews include the exact M3U path and expire after 20 minutes. Plex previews expire after one
+  hour.
 - **Safety:** reads the target and stores the latest confirmation in the app database; a preview of
   unsaved rules stores nothing.
 - **Settings:** `plex_playlist_refresh_existing`, `mood_playlist_include_low_confidence`.
@@ -1912,12 +1918,14 @@ copy; `lossy`: the best retained lossy copy; `same_class`) and the action: `repl
 <summary><code>plex.playlists.tags.read</code>: Read current BPM, key and mood tags into the inventory.</summary>
 
 - **Arguments:** none. none.
-- **Result:** a resumable operation run that reports its percent, ETA and unavailable tags; while a
-  read is already queued or running, that run (a background read then goes on at full speed over
-  every waiting song). The program that writes also starts this read in the background when Library
-  songs wait for these tags: it reads two files at a time, waits while other work runs, pauses while
-  a Library folder does not answer and skips songs tried in the last week. A read started here reads
-  every waiting song.
+- **Result:** a resumable operation run that reports its percent, ETA and unavailable tags
+  (`unavailable`, `tried_before`), and the files it never opens because the last scan could not read
+  (`scan_errors`) or could not reach them (`not_found`), and those that are no longer there
+  (`gone`); while a read is already queued or running, that run (a background read then goes on at
+  full speed over every waiting song). The program that writes also starts this read in the
+  background when Library songs wait for these tags: it reads two files at a time, waits while other
+  work runs, pauses while a Library folder does not answer and skips songs tried in the last week. A
+  read started here reads every waiting song.
 - **Safety:** reads file tags and writes only verified inventory facts.
 - **Effect:** writes database.
 - **Interfaces:** MCP `plex_playlists_tags_read` · HTTP `POST /v1/plex/playlists/tags/read` ·

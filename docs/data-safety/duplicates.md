@@ -97,6 +97,17 @@ removal path above.
   (`duplicate_carry_held`). Determining the release type reads only stored data (the write's
   journaled MusicBrainz values, the stored recording result of the approved release); nothing is
   fetched.
+- **Files made from a lossy file** (0.9.9): a FLAC file made from an MP3 file counts as the MP3, so
+  it never takes a real lossless copy's place. Only BeatNeat's own conversion journal says so; a
+  measured cutoff is a hint.
+- **What waits for you** (0.9.9): a lossless copy never goes for a lossy one without your choice. A
+  group whose kept copy may come from a lossy file, or wins only by a bit depth or sample rate that
+  nothing measured proves, removes nothing until you choose the copy to keep or analyse the audio.
+  The same holds for two lossy copies when BeatNeat made one of them and only a measured cutoff
+  speaks for the one with the lower known bit rate.
+  Auto Deduplicate in Find look-alikes leaves out the same copies. The check reads the conversion
+  journal and the inventory; it opens only a FLAC file that may be one of these, for its header, and
+  writes nothing.
 - **The detailed quality model** changes only which proven copy of a format class is kept. The
   confirmation binds every copy's identity, the album decisions and the settings, including the
   quality and analysis settings. A preview never stores a profile; the execute ranks with the same
@@ -136,6 +147,9 @@ default `carry_or_refuse`):
 - Plex has no setter for a play count or a last-played time, so a carried or undone play count is
   reached by scrobbles, and the last-played time becomes that moment's (the journal keeps the
   original times).
+- Several carries are undone in the reverse order of the journal, never by their time: two can
+  begin at the same moment. Undone in the wrong order, the older rating would stay in Plex. The
+  Undo of renames, Plex playlist repairs and JRiver playlist repairs does the same.
 - Rating frames are written only through the metadata transaction (verified backup, staged copy,
   verification, journal) with a managed field (`user_frames`): the preservation check manages
   exactly the planned frame identities and keeps every other frame byte for byte; the APEv2 writer

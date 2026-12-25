@@ -20,6 +20,10 @@ matches are never merged). Every renamed path and every Plex rating-key change i
 The batch's file moves pass one seam, ``AutomationService._artist_unify_move_scope``, which opens
 the 0.7.45 Plex playlist carry (``operation_kind`` ``artist.unify``) for the files that move.
 
+0.9.9: the lines of local playlists (M3U, M3U8) that name a moved song follow it, in the same
+transaction (``application/run_playlists``). The preview reads the playlists the last playlist
+check found and lists no folder; the confirmation binds their exact bytes and lines.
+
 0.7.49: after its Plex sync (which merges the album containers it split itself) and the artist
 merges, ``.execute`` checks the albums of the files it wrote (``plex_album_splits``): a folder
 whose tracks of one album sit in two or more containers of one Plex artist is reported, and with
@@ -68,6 +72,25 @@ from beatneat.application.artist_alphabet import (
     names_from,
     restore_plans,
 )
+from beatneat.application.artist_name_merges import (
+    ALREADY_GONE,
+    CHANGED,
+    CHANGED_MESSAGE,
+    KEPT_CHANGED,
+    NO_KEPT_ARTIST,
+    NOT_CONFIRMED,
+    NOT_CONFIRMED_MESSAGE,
+    UNREAD_MESSAGE,
+    UNREADABLE,
+    BoundMerge,
+    BoundMerges,
+    ConfirmedMerges,
+    PlannedMerge,
+    RememberedMerges,
+    bind_merges,
+    read_merge_now,
+    refused_item,
+)
 from beatneat.application.artist_names import (
     ArtistNameModel,
     IdentityAnalysis,
@@ -75,6 +98,7 @@ from beatneat.application.artist_names import (
     build_model,
     canonical_plex_item,
     plan_file,
+    plex_items_by_key,
     read_alias_graph,
     read_library_spellings,
     read_research_evidence,
@@ -83,6 +107,7 @@ from beatneat.application.batch_reads import ordered_reads
 from beatneat.application.bulk_metadata_mutation import (
     BulkMetadataMutationError,
 )
+from beatneat.application.home_overview import plural
 from beatneat.application.library_boundaries import containing_mutation_root
 from beatneat.application.media_server_settings import navidrome_reads_first
 from beatneat.application.metadata_mutation import (
@@ -103,7 +128,14 @@ from beatneat.application.plex_integration import (
     PlexClient,
     PlexIntegrationError,
     PlexPathMapper,
+    PlexTrack,
     normalize_plex_path,
+)
+from beatneat.application.run_playlists import (
+    TOO_MANY_PLAYLIST_LINES,
+    RunPlaylistPlan,
+    RunPlaylists,
+    plan_run_playlists,
 )
 from beatneat.application.tool_run_activity import record_left_out
 from beatneat.application.write_readiness import (
@@ -115,6 +147,7 @@ from beatneat.audio.id3_writer import ManagedID3Values
 from beatneat.audio.media import inspect_media
 from beatneat.automation.chunked_runs import chunk_fields, chunked_write
 from beatneat.automation.isolated_writes import (
+    CHUNK_SIZE,
     IsolatedMetadataWriter,
     RoundFailed,
     WriteOutcome,
@@ -132,12 +165,15 @@ from beatneat.automation.plex_album_split_repair import (
 )
 from beatneat.config import UserSettings
 from beatneat.db import artist_alphabet as saved_alphabet
+from beatneat.db.activity_repository import ActivityRepository
 from beatneat.db.artist_name_repository import (
     ArtistNameAuthorityStore,
     ArtistNameEventStore,
     UnifyDecisionValues,
     record_unify_decision,
 )
+from beatneat.db.bulk_write_runs import BulkWriteRuns
+from beatneat.db.inventory_path_history import paths_left_since
 from beatneat.db.repositories import InventoryRepository, RootRepository, normalize_path
 from beatneat.domain.artist_names import (
     VARIANT_CLASSES,
@@ -153,6 +189,7 @@ from beatneat.domain.artist_names import (
 from beatneat.domain.curation_rules import preferred_spellings
 from beatneat.domain.genre_policy import genre_write_fields
 from beatneat.domain.naming import NamingMetadata, check_kept_path
+from beatneat.domain.playlist_files import playlist_path_key
 
 from .plex_post_write import failure_document
 from .serialization import jsonable
@@ -167,6 +204,8 @@ MAX_UNIFY_FILES: Final = 256
 MAX_PLAN_ATTEMPTS: Final = 1_024
 MAX_IDENTITIES: Final = 100
 MAX_PLEX_MERGES: Final = 64
+# Plex artists whose songs a preview reads at once.
+PLEX_MERGE_READ_WORKERS: Final = 8
 REPORT_CHUNK: Final = 256
 _MODEL_CACHE_SECONDS: Final = 600.0
 EXECUTABLE_CLASSES: Final = frozenset({"auto", "featured", "review"})
@@ -195,34 +234,42 @@ ORDER_NOTE: Final = (
     "(plex.album_duplicates.*): once the album artists agree, Plex files the albums of "
     "'Eagles' and 'The Eagles' under one artist, and the duplicate-album audit groups them."
 )
-# 0.9.8: Artist names moves files but does not update local playlists (M3U, M3U8).
-PLAYLISTS_NOT_UPDATED: Final = (
-    "Artist names does not update playlist files, so those lines will stop working."
-)
-PLAYLISTS_ADVICE: Final = (
-    "To keep them, choose Keep current path and filename before this change; afterwards "
-    "choose your naming pattern again (Standardize paths) and use Rename, which updates "
-    "playlists."
-)
+# 0.9.9: Artist names updates the local playlists (M3U, M3U8) of the songs it moves. It finds
+# them through the last playlist check and lists no folder; these say when that isn't possible.
+_FOLDER_NAME_SETTINGS: Final = "Settings > Tags and names > File and folder names"
 PLAYLISTS_NOT_CHECKED: Final = (
-    "Local playlists haven't been checked yet, so this preview can't say which of them name "
-    "the songs it moves. Artist names does not update playlist files. To see them, use Check "
-    "for new playlists now in Settings > Tags and names > File and folder names, then preview "
-    "again."
+    "Local playlists haven't been checked yet, so this change can't update the lines that name "
+    "the songs it moves. Use Check for new playlists now in "
+    f"{_FOLDER_NAME_SETTINGS}, then preview again."
 )
 PLAYLISTS_BUSY: Final = (
-    "A playlist check is running, so this preview doesn't say which local playlists name the "
-    "songs it moves. Artist names does not update playlist files. Preview again when the "
-    "check is done."
+    "A playlist check is running, so this change can't update the lines of local playlists that "
+    "name the songs it moves. Preview again when the check is done."
 )
 PLAYLISTS_INDEX_OFF: Final = (
-    "Use the playlist index is off, so this preview doesn't check local playlists. Artist "
-    "names does not update playlist files: lines naming the songs it moves will stop working."
+    "Use the playlist index is off, so this change can't update the lines of local playlists "
+    f"that name the songs it moves. Turn it on in {_FOLDER_NAME_SETTINGS}, use Check for new "
+    "playlists now there, then preview again."
 )
+PLAYLISTS_SETTING_OFF: Final = (
+    "Update playlist files when BeatNeat moves or removes files is off, so their lines will "
+    "stop working."
+)
+_PLAYLIST_STATES: Final[dict[str, str]] = {
+    "index_off": PLAYLISTS_INDEX_OFF,
+    "not_checked": PLAYLISTS_NOT_CHECKED,
+    "busy": PLAYLISTS_BUSY,
+}
+# A confirmed change waits this long for a running playlist check (it steps aside); the preview
+# never waits.
+PLAYLIST_WAIT_SECONDS: Final = 30.0
+# The most playlist lines a preview lists (each playlist's ``line_count`` counts them all).
+MAX_LISTED_PLAYLIST_LINES: Final = 2_000
 
 UNDO_NOTE: Final = (
     "Undo artist-name unification restores every file of a unification from its verified "
-    "backups and synchronizes Plex again. A Plex artist merge has no automatic Undo: Split "
+    "backups, puts back the playlist lines it changed and synchronizes Plex again. "
+    "A Plex artist merge has no automatic Undo: Split "
     "Apart for artists in Plex Web creates new items rather than restoring the merged one. "
     "The Plex artist journal keeps each merged item's Plex IDs, title, albums and tracks, so "
     "a merge can be checked or split by hand."
@@ -245,6 +292,8 @@ PLEX_EFFECTS: Final[dict[str, str]] = {
 # (database, settings digest) -> (expiry, model, sources)
 _MODEL_CACHE: dict[tuple[str, str], tuple[float, ArtistNameModel, dict[str, Any]]] = {}
 _MODEL_LOCK = Lock()
+# 0.9.9: the exact Plex merges of the last previews, for the write that follows.
+_CONFIRMED_MERGES = RememberedMerges()
 
 
 def invalidate_artist_name_model_cache() -> None:
@@ -295,6 +344,9 @@ class FilePlan:
     target_relative: PureWindowsPath
     # 0.8.67: the standard place a file waits for until Navidrome has read its new tags.
     place_after_navidrome: Path | None = None
+    # 0.9.9: a file that keeps its name, because this many local playlists name it: more than one
+    # change can keep right.
+    name_kept_for_playlists: int | None = None
 
     @property
     def target_path(self) -> Path:
@@ -322,6 +374,7 @@ class FilePlan:
             "place_after_navidrome": (
                 None if self.place_after_navidrome is None else str(self.place_after_navidrome)
             ),
+            "name_kept_for_playlists": self.name_kept_for_playlists,
             "path_change": (
                 "none"
                 if not self.renamed
@@ -334,6 +387,7 @@ class FilePlan:
                 "current": self.current_album_artist,
                 "written": self.values.album_artist,
             },
+            "album": self.values.album,
             "changes": [
                 {
                     "field": field_name,
@@ -592,6 +646,9 @@ class ArtistNameOperations:
             "library_rows": len(library.rows),
             "manual_lane_rows_excluded": library.manual_lane_rows,
             "multi_valued_values_skipped": library.multi_valued,
+            # 0.9.9: what the check did not compare, in files.
+            "files_unread": library.unread,
+            "files_with_several_artists": library.multi_valued_files,
             "distinct_spellings": {
                 field_name: len(counter) for field_name, counter in library.counts.items()
             },
@@ -635,8 +692,12 @@ class ArtistNameOperations:
         refresh: bool = False,
         progress: Callable[[int, int | None, str], None] | None = None,
         is_cancelled: Callable[[], bool] | None = None,
+        whole: bool = False,
     ) -> dict[str, Any]:
-        """Read-only: one page of identities (or every identity streamed to a report)."""
+        """Read-only: one page of identities (or every identity streamed to a report).
+
+        0.9.9, ``whole`` (the desktop's check, not an argument of the operation): every selected
+        identity in one answer, each with ``files_by_spelling``."""
 
         # 0.9.8: "alphabet" lists the artists written in another alphabet than yours.
         selected_classes = _classes(classes, allowed={*VARIANT_CLASSES, ALPHABET_CLASS})
@@ -656,14 +717,22 @@ class ArtistNameOperations:
             for identity in sorted(model.identities.values(), key=lambda item: item.key)
             if _pause_then(_selected(identity, classes=selected_classes, keys=keys, needle=needle))
         ]
-        page = selected[offset : offset + limit]
+        page = selected if whole else selected[offset : offset + limit]
         report_document = (
             self._write_report(selected, model, sources, selected_classes, needle)
             if report
             else None
         )
         items = [identity.document() for identity in (selected[:limit] if report else page)]
-        next_offset = offset + len(page)
+        if whole:
+            for identity, item in zip(page, items, strict=True):
+                gui_yield.pause_for_gui()
+                names = {str(spelling["value"]) for spelling in item["spellings"]}
+                names.update(str(name) for name in item["alternatives"].values() if name)
+                if item["canonical"]:
+                    names.add(str(item["canonical"]))
+                item["files_by_spelling"] = model.files_by_spelling(identity, ("", *sorted(names)))
+        next_offset = len(selected) if whole else offset + len(page)
         return {
             "summary": model.summary(),
             "filter": {
@@ -947,6 +1016,7 @@ class ArtistNameOperations:
         identity_ids: Sequence[str] | None,
         classes: Sequence[str] | None,
         refresh: bool = False,
+        playlist_wait_seconds: float = 0.0,
     ) -> dict[str, Any]:
         if (paths is None) == (identity_ids is None):
             raise ValueError("Choose either files or recording identities.")
@@ -1041,6 +1111,9 @@ class ArtistNameOperations:
                 )
                 continue
             clean_files.append(plan)
+        clean_files, playlists = self._plan_playlists(
+            clean_files, settings, backup_root, refused, wait_seconds=playlist_wait_seconds
+        )
         identities = sorted(
             {plan.identity_key for file_plan in clean_files for plan in file_plan.plans.values()}
             | set(keys or ())
@@ -1051,26 +1124,10 @@ class ArtistNameOperations:
             if key in model.identities and model.identities[key].decision.canonical
         ]
         merges = [
-            {
-                "identity_id": identity_id(key),
-                "canonical": model.identities[key].decision.canonical,
-                "canonical_item": next(
-                    (
-                        item.document()
-                        for item, role in model.identities[key].plex_items
-                        if role == "canonical"
-                    ),
-                    None,
-                ),
-                "duplicate_items": [
-                    item.document()
-                    for item, role in model.identities[key].plex_items
-                    if role == "duplicate"
-                ],
-            }
+            merge
             for key in identities
             if key in model.identities
-            and any(role == "duplicate" for _item, role in model.identities[key].plex_items)
+            and (merge := _planned_merge(model.identities[key])) is not None
         ]
         authority = {
             "operation": "library.artist_names.unify",
@@ -1081,8 +1138,12 @@ class ArtistNameOperations:
             "files": [plan.authority() for plan in clean_files],
             "decisions": decisions,
         }
+        # 0.9.9: the exact playlists and lines, only when there are any.
+        if playlists is not None and (bound := playlists.authority()):
+            authority["playlists"] = bound
         return {
             "files": clean_files,
+            "playlists": playlists,
             "authority": authority,
             "confirmation_id": _digest(authority) if clean_files or decisions else None,
             "refused": refused,
@@ -1095,6 +1156,66 @@ class ArtistNameOperations:
             "model": model,
             "sources": sources,
         }
+
+    def _plan_playlists(
+        self,
+        files: list[FilePlan],
+        settings: UserSettings,
+        backup_root: Path,
+        refused: list[dict[str, Any]],
+        *,
+        wait_seconds: float,
+    ) -> tuple[list[FilePlan], RunPlaylistPlan | None]:
+        """0.9.9: the local playlists that name a song this moves, and the files left to write.
+        A song in more playlists than one transaction can change keeps its place: its tags are
+        written and its lines stay right. It is ``refused`` only when its path can't be kept."""
+
+        factory = self._service.session_factory
+
+        def former(checked_ns: int) -> list[Path]:
+            # A playlist updated since the last check is known by the songs' names of then.
+            since = datetime.fromtimestamp(checked_ns / 1e9, UTC)
+            with factory() as session:
+                return paths_left_since(session, [plan.record_id for plan in files], since)
+
+        planned = plan_run_playlists(
+            factory, settings, files, backup_root, former=former, wait_seconds=wait_seconds
+        )
+        if planned is None or planned.playlists is None:
+            return files, planned
+        too_large = planned.playlists.too_large()
+        if not too_large:
+            return files, planned
+        kept: list[FilePlan] = []
+        for plan in files:
+            count = too_large.get(playlist_path_key(plan.path))
+            if count is None:
+                kept.append(plan)
+                continue
+            here = PureWindowsPath(*plan.path.relative_to(plan.library_root).parts)
+            stays = replace(plan, target_relative=here, name_kept_for_playlists=count)
+            refusal = planned_path_refusal(
+                plan.path,
+                target=plan.path,
+                backup_root=backup_root,
+                max_path=settings_max_path(settings),
+            )
+            limits = filename_limits(settings, plan.library_root)
+            if refusal is None and check_kept_path(here, limits).ok:
+                kept.append(stays)
+                continue
+            refused.append(
+                {
+                    "path": str(plan.path),
+                    "reason": TOO_MANY_PLAYLIST_LINES,
+                    "message": (
+                        f"{count:,} local {'playlist names' if count == 1 else 'playlists name'} "
+                        "this song in more lines than one change can keep right, and its present "
+                        "path is too long to keep, so it stays as it is."
+                    ),
+                }
+            )
+        return kept, replace(planned, playlists=planned.playlists.without(too_large))
 
     def _plan_file(
         self,
@@ -1129,7 +1250,9 @@ class ArtistNameOperations:
         metadata = inspection.metadata
         artist = clean_spelling("; ".join(metadata.artists)) or None
         album_artist = clean_spelling(metadata.album_artist) or None
-        plans = plan_file(model, artist=artist, album_artist=album_artist, classes=classes)
+        plans = plan_file(
+            model, artist=artist, album_artist=album_artist, classes=classes, keys=keys
+        )
         # 0.9.8: a file a confirmed conversion wrote goes back to its original name (the setting
         # off), only while its tag still holds the written name.
         current_values = {"artist": artist, "album_artist": album_artist}
@@ -1328,67 +1451,13 @@ class ArtistNameOperations:
             merge_album_splits=merge_album_splits,
         )
         if document["confirmation_id"] is not None:
+            _CONFIRMED_MERGES.remember(document["confirmation_id"], planned["bound_merges"])
             document.update(
-                self._playlists_left_behind(
-                    cast(list[FilePlan], planned["files"]), cast(UserSettings, planned["settings"])
+                _playlist_fields(
+                    cast(RunPlaylistPlan | None, planned["playlists"]),
+                    cast(list[FilePlan], planned["files"]),
                 )
             )
-        return document
-
-    def _playlists_left_behind(
-        self, files: Sequence[FilePlan], settings: UserSettings
-    ) -> dict[str, Any]:
-        """0.9.8: the local playlists (M3U, M3U8) that name a song this unification moves.
-        Artist names does not change playlist files, so their lines stop working; the preview
-        names them (not part of the confirmation). It reads what the playlist index's last check
-        found and never lists a folder or reads a playlist: without such a check it says so."""
-
-        moves = {plan.path: plan.target_path for plan in files if plan.renamed}
-        if not moves:
-            return {}
-        if not settings.playlist_index_enabled:
-            return {
-                "playlists_not_updated": [],
-                "playlists_checked": False,
-                "playlist_warning": PLAYLISTS_INDEX_OFF,
-            }
-        from beatneat.application.playlist_index import playlist_index_for
-
-        known = playlist_index_for(self._service.session_factory).known_playlists(moves)
-        if known.checked_ns is None:
-            return {
-                "playlists_not_updated": [],
-                "playlists_checked": False,
-                "playlist_warning": PLAYLISTS_BUSY if known.busy else PLAYLISTS_NOT_CHECKED,
-            }
-        when = datetime.fromtimestamp(known.checked_ns / 1e9).strftime("%Y-%m-%d %H:%M")
-        document: dict[str, Any] = {
-            "playlists_not_updated": list(known.naming[:100]),
-            "playlists_checked": True,
-            "playlists_checked_at": when,
-        }
-        lines: list[str] = []
-        if known.naming:
-            names = ", ".join(Path(path).name for path in known.naming[:5])
-            more = f" and {len(known.naming) - 5} more" if len(known.naming) > 5 else ""
-            document["playlists_not_updated_count"] = len(known.naming)
-            lines.append(
-                f"{len(known.naming)} local "
-                f"{'playlist names' if len(known.naming) == 1 else 'playlists name'} songs this "
-                f"moves (as of the last playlist check, {when}): {names}{more}. "
-                f"{PLAYLISTS_NOT_UPDATED} {PLAYLISTS_ADVICE}"
-            )
-        if known.unreadable:
-            names = ", ".join(Path(path).name for path in known.unreadable[:5])
-            more = f" and {len(known.unreadable) - 5} more" if len(known.unreadable) > 5 else ""
-            document["playlists_not_checked"] = list(known.unreadable[:100])
-            lines.append(
-                f"{len(known.unreadable)} local "
-                f"{'playlist' if len(known.unreadable) == 1 else 'playlists'} could not be "
-                f"checked: {names}{more}."
-            )
-        if lines:
-            document["playlist_warning"] = " ".join(lines)
         return document
 
     def _preview_document(
@@ -1398,12 +1467,16 @@ class ArtistNameOperations:
         synchronize_plex: bool,
         merge_plex_artists: bool,
         merge_album_splits: bool = True,
+        confirmed: BoundMerges | None = None,
     ) -> dict[str, Any]:
+        """The preview's answer; ``confirmed`` (an execute) stands in for a new read of Plex."""
+
         files = cast(list[FilePlan], planned["files"])
+        sizes = _backup_sizes(planned)
         capacity = self._service._recovery_capacity(
             cast(Path, planned["backup_root"]),
-            planned_file_count=len(files),
-            planned_bytes=sum(plan.size_bytes for plan in files),
+            planned_file_count=len(sizes),
+            planned_bytes=sum(sizes),
             reserve=False,
         )
         authority = dict(planned["authority"])
@@ -1414,6 +1487,18 @@ class ArtistNameOperations:
         plex_sync_fields = _plex_sync_fields(cast(UserSettings, planned["settings"]))
         if plex_sync_fields != list(_ARTIST_PLEX_FIELDS):
             authority["plex_sync_fields"] = plex_sync_fields
+        # 0.9.9: Plex can't undo an artist merge, so the exact artists and their songs are part of
+        # what is confirmed, only when there are any.
+        bound = BoundMerges()
+        if merge_plex_artists and planned["confirmation_id"] is not None:
+            bound = self._bind_merges(planned) if confirmed is None else confirmed
+        planned["bound_merges"] = bound
+        if bound.merges:
+            settings = cast(UserSettings, planned["settings"])
+            authority["plex_artist_merges"] = {
+                "library": [settings.plex_server_url, settings.plex_library_key],
+                "merges": [merge.authority() for merge in bound.merges],
+            }
         confirmation_id = _digest(authority) if planned["confirmation_id"] is not None else None
         renames = [plan for plan in files if plan.renamed]
         return {
@@ -1448,7 +1533,10 @@ class ArtistNameOperations:
             "skipped": planned["skipped"][:256],
             "skipped_count": len(planned["skipped"]),
             "canonical_decisions": planned["decisions"],
-            "plex_artist_merges_planned": planned["merges"] if merge_plex_artists else [],
+            # 0.9.9: exactly these are confirmed, each artist with its ``track_count``; the ones
+            # left out say why.
+            "plex_artist_merges_planned": [merge.document() for merge in bound.merges],
+            "plex_artist_merges_left_out": list(bound.left_out),
             "synchronize_plex": synchronize_plex,
             # 0.7.59: the Plex fields the sync changes for every written file.
             "plex_sync_fields": plex_sync_fields if synchronize_plex else [],
@@ -1470,6 +1558,29 @@ class ArtistNameOperations:
             "order_note": ORDER_NOTE,
             "sources": planned["sources"],
         }
+
+    def _bind_merges(self, planned: dict[str, Any]) -> BoundMerges:
+        """0.9.9: the planned Plex artist merges with the songs of each artist, read now."""
+
+        merges = cast(list[PlannedMerge], planned["merges"])
+        if not merges:
+            return BoundMerges()
+        try:
+            configured = self._plex()
+        except ValueError as exc:
+            message = str(exc)
+
+            def unavailable(_rating_key: str) -> Sequence[PlexTrack]:
+                raise ValueError(message)
+
+            list_tracks: Callable[[str], Sequence[PlexTrack]] = unavailable
+        else:
+            if configured is None:
+                return BoundMerges()
+            list_tracks = configured[1].list_artist_tracks
+        return bind_merges(
+            merges, list_tracks, limit=MAX_PLEX_MERGES, workers=PLEX_MERGE_READ_WORKERS
+        )
 
     def execute(
         self,
@@ -1500,31 +1611,47 @@ class ArtistNameOperations:
         """
 
         execute_started = time.monotonic()
-        planned = self._plan(paths=paths, identity_ids=identity_ids, classes=classes)
+        planned = self._plan(
+            paths=paths,
+            identity_ids=identity_ids,
+            classes=classes,
+            playlist_wait_seconds=PLAYLIST_WAIT_SECONDS,
+        )
         preview = self._preview_document(
             planned,
             synchronize_plex=synchronize_plex,
             merge_plex_artists=merge_plex_artists,
             merge_album_splits=merge_album_splits,
+            # The ID below proves it: any other merge gives another one.
+            confirmed=_CONFIRMED_MERGES.get(confirmation_id),
         )
         # 0.7.59: seconds per phase, in the result and the journal's COMPLETED event.
         timing: dict[str, float] = {"plan_seconds": _seconds_since(execute_started)}
         if preview["confirmation_id"] is None:
             raise ValueError("Nothing to unify; no file was written.")
+        run_playlists = cast(RunPlaylistPlan | None, planned["playlists"])
         if confirmation_id != preview["confirmation_id"]:
+            if run_playlists is not None and run_playlists.state == "busy":
+                raise ValueError(
+                    "A playlist check is running, so the local playlists could not be compared "
+                    "with the preview. Nothing was written. Preview again when the check is done."
+                )
             raise ValueError(
-                "The files, the canonical spellings, Plex or the 'Save each song artist "
-                "separately' option changed since the preview. Nothing was written. Preview again."
+                "The files, the canonical spellings, Plex, a local playlist or the 'Save each "
+                "song artist separately' option changed since the preview. Nothing was written. "
+                "Preview again."
             )
         files = cast(list[FilePlan], planned["files"])
         check_unread_moves(self._service, files)
+        sizes = _backup_sizes(planned)
         self._service._require_recovery_capacity(
             self._service._recovery_capacity(
                 cast(Path, planned["backup_root"]),
-                planned_file_count=len(files),
-                planned_bytes=sum(plan.size_bytes for plan in files),
+                planned_file_count=len(sizes),
+                planned_bytes=sum(sizes),
             )
         )
+        playlists = None if run_playlists is None else run_playlists.playlists
         settings = cast(UserSettings, planned["settings"])
         model = cast(ArtistNameModel, planned["model"])
         operation_id = uuid4().hex
@@ -1545,7 +1672,7 @@ class ArtistNameOperations:
             operation_kind="unify",
             event_type="STARTED",
             subject=subject,
-            message=f"Artist-name unification started: {len(files)} file(s).",
+            message=f"Artist-name unification started: {plural(len(files), 'file')}.",
             details={
                 "confirmation_id": confirmation_id,
                 "identities": planned["authority"]["identities"],
@@ -1564,22 +1691,25 @@ class ArtistNameOperations:
                     settings,
                     progress,
                     is_cancelled=is_cancelled,
+                    playlists=playlists,
                 )
             except Exception as exc:
                 # A refusal before anything was written (a file changed since it was planned)
-                # or an error outside a file's write: the batch's files were restored.
+                # or an error outside a file's write: the batch's files were restored, unless
+                # the error says that they were not.
+                stop = _stop_document(exc, recovery_required=False)
                 events.append(
                     operation_id=operation_id,
                     operation_kind="unify",
                     event_type="FAILED",
                     subject=subject,
-                    message=f"Unification stopped; no file was left half-written: {exc}",
+                    message=f"{_stopped_words(stop)}: {exc}",
                     details={"error": str(exc) or type(exc).__name__},
                 )
                 invalidate_artist_name_model_cache()
                 if not isinstance(exc, MetadataMutationError | BulkMetadataMutationError):
                     raise
-                outcome = _WriteOutcome(stop=_stop_document(exc, recovery_required=False))
+                outcome = _WriteOutcome(stop=stop)
                 return self._failed_result(operation_id, planned, outcome, journaled=True)
         written = outcome.written
         timing["write_seconds"] = _seconds_since(write_started)
@@ -1606,17 +1736,24 @@ class ArtistNameOperations:
         invalidate_artist_name_model_cache()
         failures = outcome.failure_details()
         unwritten = len(outcome.failed_files) + len(outcome.not_written)
+        stand = (
+            "one needs recovery, the others were left unchanged"
+            if failures["recovery_required"]
+            else "all left unchanged"
+        )
+        playlists_updated = [] if playlists is None else playlists.updated
         events.append(
             operation_id=operation_id,
             operation_kind="unify",
             event_type="WRITTEN",
             subject=subject,
             message=(
-                f"{len(written['files'])} file(s) written, {len(written['renames'])} renamed; "
-                f"{recorded} canonical spelling(s) recorded."
+                f"{plural(len(written['files']), 'file')} written, "
+                f"{len(written['renames'])} renamed; "
+                f"{plural(recorded, 'canonical spelling')} recorded."
                 + (
-                    f" {len(outcome.failed_files)} file(s) failed and "
-                    f"{len(outcome.not_written)} were not written; all left unchanged."
+                    f" {plural(len(outcome.failed_files), 'file')} failed and "
+                    f"{len(outcome.not_written)} were not written; {stand}."
                     if unwritten
                     else ""
                 )
@@ -1626,6 +1763,9 @@ class ArtistNameOperations:
                 "bulk_operation_id": written.get("bulk_operation_id"),
                 # 0.8.23: every chunk's receipt of a chunked run.
                 "bulk_operation_ids": written.get("bulk_operation_ids"),
+                # 0.9.9: every transaction of the run in order, a single file's included.
+                "transaction_ids": _transaction_ids(written),
+                "playlists_updated": playlists_updated[:100],
                 "renames": written["renames"],
                 "authority_recorded": recorded,
                 **failures,
@@ -1655,6 +1795,8 @@ class ArtistNameOperations:
                 model,
                 [cast(dict[str, Any], decision)["key"] for decision in planned["decisions"]],
                 batch_id=operation_id,
+                confirmed=cast(BoundMerges, planned["bound_merges"]),
+                written=targets,
                 renames={
                     normalize_path(Path(item["from"])): Path(item["to"])
                     for item in written["renames"]
@@ -1672,6 +1814,7 @@ class ArtistNameOperations:
                 new_items_after=track_watermark,
             )
             timing["album_splits_seconds"] = _seconds_since(phase_started)
+        left = _changed(merges)
         timing["total_seconds"] = _seconds_since(execute_started)
         events.append(
             operation_id=operation_id,
@@ -1679,10 +1822,17 @@ class ArtistNameOperations:
             event_type="COMPLETED",
             subject=subject,
             message=(
-                f"Unification completed: {len(written['files'])} file(s), "
-                f"{sum(item.get('outcome') == 'verified' for item in merges)} Plex artist "
-                "merge(s) verified."
-                + (f" {unwritten} planned file(s) not written (isolated)." if unwritten else "")
+                f"Unification completed: {plural(len(written['files']), 'file')}, "
+                + plural(
+                    sum(item.get("outcome") == "verified" for item in merges), "Plex artist merge"
+                )
+                + " verified"
+                + (f", {left} left out (changed since the confirmation)." if left else ".")
+                + (
+                    f" {plural(unwritten, 'planned file')} not written (isolated)."
+                    if unwritten
+                    else ""
+                )
             ),
             details={
                 "plex_album_splits": _album_split_journal(album_splits),
@@ -1718,6 +1868,8 @@ class ArtistNameOperations:
             # 0.7.45: the renamed files' Plex playlist entries, recorded before the write and
             # carried by the Plex sync below once Plex indexed the renamed files.
             "playlist_carry": written.get("playlist_carry"),
+            # 0.9.9: the local playlists whose lines this run changed.
+            "playlists_updated": playlists_updated,
             "file_operation_ids": written["file_operation_ids"],
             "bulk_operation_id": written.get("bulk_operation_id"),
             **chunk_fields(outcome),
@@ -1763,17 +1915,12 @@ class ArtistNameOperations:
         stop = outcome.stop or {}
         failures = outcome.failure_details()
         if not journaled:
-            recovery = bool(stop.get("recovery_required"))
             self._events().append(
                 operation_id=operation_id,
                 operation_kind="unify",
                 event_type="FAILED",
                 subject=_subject(planned["authority"]["identities"], len(planned["files"])),
-                message=(
-                    "Unification stopped; a file requires transaction recovery: "
-                    if recovery
-                    else "Unification stopped; no file was left half-written: "
-                )
+                message=f"{_stopped_words(stop)}: "
                 + str(stop.get("message") or "every planned file failed."),
                 details={"error": stop.get("message"), **failures},
             )
@@ -1788,6 +1935,7 @@ class ArtistNameOperations:
             "renamed_paths": [],
             "rename_count": 0,
             "playlist_carry": None,
+            "playlists_updated": [],
             "file_operation_ids": [],
             "bulk_operation_id": None,
             **failures,
@@ -1855,15 +2003,25 @@ class ArtistNameOperations:
         progress: Callable[[int, int, str], None] | None,
         *,
         is_cancelled: Callable[[], bool] | None = None,
+        playlists: RunPlaylists | None = None,
     ) -> _WriteOutcome:
         """Write the batch; on a file's failure write the rest again without it (bounded);
-        with ``is_cancelled``, in chunks (0.8.23)."""
+        with ``is_cancelled``, in chunks (0.8.23). 0.9.9: also in chunks when one transaction
+        can't hold the files' playlist lines."""
 
+        if (
+            is_cancelled is None
+            and playlists is not None
+            and playlists.transactions(files, MAX_UNIFY_FILES) > 1
+        ):
+            is_cancelled = _never
         return self._writer().write_isolating(
             files,
             backup_root,
             settings,
             progress,
+            chunk_size=CHUNK_SIZE,
+            playlists=playlists,
             **chunked_write(self._service, "artist-names", is_cancelled),
         )
 
@@ -1968,6 +2126,7 @@ class ArtistNameOperations:
                 # splits it left. 0.7.48 left these out, so a split was invisible here.
                 "album_consolidation_group_count",
                 "album_container_merge_count",
+                "held_split_albums",
                 "album_consolidation_skipped_count",
                 "album_consolidation_checked",
                 "album_consolidation_split_count",
@@ -2240,12 +2399,17 @@ class ArtistNameOperations:
         keys: Sequence[str],
         *,
         batch_id: str,
+        confirmed: BoundMerges,
+        written: Sequence[Path],
         renames: dict[str, Path] | None = None,
     ) -> list[dict[str, Any]]:
         """Merge each identity's duplicate Plex artist items into its canonical item.
 
         Runs after the files are written: any failure here is reported per identity and never
-        hides the committed writes.
+        hides the committed writes. 0.9.9: only the ``confirmed`` merges run, each compared with
+        Plex once more just before it (an artist merge has no Undo, and those before it can take
+        long). What differs or wasn't confirmed is left out and named; no confirmed merge ends
+        without an entry in the result.
         """
 
         try:
@@ -2264,17 +2428,26 @@ class ArtistNameOperations:
             for a in artists
             if a.title
         ]
+        own_items, featured_items = plex_items_by_key(items)
+        expected = ConfirmedMerges(
+            {merge.key: merge for merge in confirmed.merges},
+            frozenset(normalize_path(path) for path in written),
+            mapper.to_windows,
+        )
         outcomes: list[dict[str, Any]] = []
-        for key in list(dict.fromkeys(keys))[:MAX_PLEX_MERGES]:
+        for key in dict.fromkeys([*keys, *expected.merges]):
             identity = model.identities.get(key)
             if identity is None or identity.decision.status != "ok":
+                if (merge := expected.merge(key)) is not None:
+                    outcomes.append(_undecided_merge(merge))
                 continue
             try:
                 plan = plan_artist_merge(
                     client,
                     mapper,
                     identity,
-                    items,
+                    [*own_items.get(key, []), *featured_items.get(key, [])],
+                    confirmed=expected,
                     library_key=str(settings.plex_library_key),
                     current_album_artists=self._current_album_artists,
                     renames=renames or {},
@@ -2310,9 +2483,11 @@ class ArtistNameOperations:
             "empty_shells": [item["rating_key"] for item in eligible if item["shell"] == "empty"],
             "refused": plan["refused"],
         }
+        if plan.get("already_gone"):
+            outcome["already_gone"] = plan["already_gone"]
         if plan.get("reason"):
             return outcome | {
-                "outcome": "skipped",
+                "outcome": plan.get("outcome", "skipped"),
                 "reason": plan["reason"],
                 "message": plan.get("message"),
             }
@@ -2328,7 +2503,7 @@ class ArtistNameOperations:
                 event_type="STARTED",
                 subject=key,
                 message=(
-                    f"Merging {len(eligible)} duplicate Plex artist item(s) into "
+                    f"Merging {plural(len(eligible), 'duplicate Plex artist item')} into "
                     f"{canonical_item.rating_key} ({canonical})."
                 ),
                 details={
@@ -2385,8 +2560,8 @@ class ArtistNameOperations:
             event_type="VERIFIED" if verified else "UNVERIFIED",
             subject=key,
             message=(
-                f"One artist item ({canonical_item.rating_key}) holds all {len(expected)} "
-                "track(s) with unchanged rating keys."
+                f"One artist item ({canonical_item.rating_key}) holds all "
+                f"{plural(len(expected), 'track')} with unchanged rating keys."
                 if verified
                 else "Plex accepted the artist merge but it was not verified."
             ),
@@ -2425,7 +2600,11 @@ class ArtistNameOperations:
     # -- Undo and journal -----------------------------------------------------------------------
 
     def undo(self, operation_id: str, *, synchronize_plex: bool = True) -> dict[str, Any]:
-        """Restore every file of one unification from its backups; forget its recorded names."""
+        """Restore every file of one unification from its backups; forget its recorded names.
+
+        0.8.23: a run in chunks goes back chunk by chunk, newest first, up to the first one that
+        refuses. 0.9.9: the result then says why and names the files that stay as they are, and
+        a later Undo goes on there. The recorded names are forgotten once every file is back."""
 
         events = self._events()
         operation = events.operation(operation_id)
@@ -2433,8 +2612,25 @@ class ArtistNameOperations:
             raise ValueError("Undo names the operation id of an artist-name unification.")
         if operation.state not in {"WRITTEN", "COMPLETED"}:
             raise ValueError("Only a unification whose files were written can be undone.")
-        file_ids = [str(value) for value in operation.details.get("file_operation_ids", [])]
-        bulk_id = operation.details.get("bulk_operation_id")
+        details = operation.details
+        file_ids = [str(value) for value in details.get("file_operation_ids", [])]
+        # 0.9.9: every transaction in order, a single file's included. A record of 0.9.8 or
+        # older has its chunks, its one bulk transaction or its one file.
+        transactions = [
+            str(value)
+            for value in details.get("transaction_ids")
+            or details.get("bulk_operation_ids")
+            or [details.get("bulk_operation_id") or next(iter(file_ids), None)]
+            if value
+        ]
+        runs = BulkWriteRuns(self._service.session_factory)
+        already = runs.undone_operations(transactions)
+        waiting = [chunk for chunk in reversed(transactions) if chunk not in already]
+        forgotten = 0
+        if transactions and not waiting:
+            forgotten = self._authority().forget(operation_id)
+            if not forgotten:
+                raise ValueError("This unification was already undone.")
         undo_id = uuid4().hex
         settings = self._settings()
         # 0.7.59: the files the Undo renames back are new Plex items too (see execute).
@@ -2449,32 +2645,29 @@ class ArtistNameOperations:
             message=f"Undo of unification {operation_id} started.",
             details={"unify_operation_id": operation_id},
         )
-        # 0.8.23: a chunked run's Undo reverses every chunk, newest first, and stops at
-        # the first refusal (one action, one Undo).
-        chunk_ids = [
-            str(value) for value in operation.details.get("bulk_operation_ids") or [] if value
-        ]
         chunks_not_undone: list[str] = []
+        receipts: list[dict[str, Any]] = []
+        restored: dict[str, Any] = {}
+        refusal: str | None = None
         try:
-            if len(chunk_ids) > 1:
-                receipts: list[dict[str, Any]] = []
-                for position, chunk_id in enumerate(reversed(chunk_ids)):
-                    try:
-                        restored = self._service.undo_bulk_review_apply(chunk_id)
-                    except Exception:
-                        if not receipts:
-                            raise
-                        chunks_not_undone = list(reversed(chunk_ids))[position:]
-                        break
-                    receipts.extend(cast(list[dict[str, Any]], restored.get("member_receipts", [])))
-            elif isinstance(bulk_id, str) and bulk_id:
-                restored = self._service.undo_bulk_review_apply(bulk_id)
-                receipts = cast(list[dict[str, Any]], restored.get("member_receipts", []))
-            elif file_ids:
-                restored = self._service.undo_review_apply(file_ids[0])
-                receipts = [restored]
-            else:
+            if not transactions:
                 raise ValueError("The unification wrote no file.")
+            for position, chunk_id in enumerate(waiting):
+                try:
+                    if chunk_id in file_ids:
+                        restored = self._service.undo_review_apply(chunk_id)
+                        receipts.append(restored)
+                    else:
+                        restored = self._service.undo_bulk_review_apply(chunk_id)
+                        receipts.extend(
+                            cast(list[dict[str, Any]], restored.get("member_receipts", []))
+                        )
+                except Exception as exc:
+                    if not receipts:
+                        raise
+                    refusal = str(exc) or type(exc).__name__
+                    chunks_not_undone = waiting[position:]
+                    break
         except Exception as exc:
             events.append(
                 operation_id=undo_id,
@@ -2486,10 +2679,13 @@ class ArtistNameOperations:
             )
             raise
         restored_paths = _restored_paths(receipts)
-        forgotten = self._authority().forget(operation_id)
+        not_restored = self._still_written(runs, chunks_not_undone)
+        if not chunks_not_undone:
+            forgotten += self._authority().forget(operation_id)
         invalidate_artist_name_model_cache()
         plex_sync = None
         if synchronize_plex and settings.plex_enabled and restored_paths:
+            back = {normalize_path(Path(item["to"])) for item in restored_paths}
             plex_sync = self._synchronize_plex(
                 [Path(item["to"]) for item in restored_paths],
                 scan_required=any(item["from"] != item["to"] for item in restored_paths),
@@ -2497,32 +2693,57 @@ class ArtistNameOperations:
                 renamed=[Path(item["to"]) for item in restored_paths if item["from"] != item["to"]],
                 new_items_after=track_watermark,
             )
-            # Plex's track credit goes back to each file's own spelling too.
+            # Plex's track credit goes back to each restored file's own spelling too.
             plex_sync["exact_credits"] = self._exact_plex_credits(
                 [
                     {"target": item["path"], "artist": {"written": item["artist"][0]}}
-                    for item in operation.details.get("files", [])
+                    for item in details.get("files", [])
                     if isinstance(item, dict)
                     and isinstance(item.get("artist"), list)
                     and item["artist"]
                     and item["artist"][0]
+                    and normalize_path(Path(str(item["path"]))) in back
                 ]
+            )
+        message = f"Undo restored {plural(len(restored_paths), 'file')}."
+        if refusal is not None:
+            message += (
+                f" {plural(len(not_restored), 'file')} "
+                f"{'stays' if len(not_restored) == 1 else 'stay'} as the unification left "
+                f"{'it' if len(not_restored) == 1 else 'them'}, because the Undo refused: {refusal}"
             )
         events.append(
             operation_id=undo_id,
             operation_kind="unify_undo",
             event_type="COMPLETED",
             subject=operation.subject,
-            message=f"Undo restored {len(restored_paths)} file(s).",
-            details={"restored": restored_paths, "authority_forgotten": forgotten},
+            message=message[:4_000],
+            details={
+                "restored": restored_paths,
+                "authority_forgotten": forgotten,
+                **(
+                    {}
+                    if refusal is None
+                    else {
+                        "refusal": refusal[:4_000],
+                        "chunks_not_undone": chunks_not_undone,
+                        "files_not_undone_count": len(not_restored),
+                    }
+                ),
+            },
         )
         return {
             "operation_id": undo_id,
             "unify_operation_id": operation_id,
+            "status": "completed" if refusal is None else "partial",
             "restored": restored_paths,
             "restored_count": len(restored_paths),
-            # 0.8.23: a chunked run's chunks the Undo reversed and the ones it did not.
+            # 0.8.23: a chunked run's chunks the Undo did not reverse; 0.9.9: why, and the files
+            # that stay as they are. The next Undo of this unification goes on with them.
             "chunks_not_undone": chunks_not_undone,
+            "refusal": refusal,
+            "files_not_undone": not_restored,
+            "files_not_undone_count": len(not_restored),
             "authority_forgotten": forgotten,
             # The restored files' playlist entries (the Undo's own 0.7.45 carry scope).
             "playlist_carry": restored.get("playlist_carry"),
@@ -2530,6 +2751,22 @@ class ArtistNameOperations:
             "plex_artist_merges_undone": False,
             "undo_note": UNDO_NOTE,
         }
+
+    def _still_written(self, runs: BulkWriteRuns, transactions: list[str]) -> list[dict[str, str]]:
+        """0.9.9: the files of these transactions that no Undo put back."""
+
+        if not transactions:
+            return []
+        members = runs.member_operations(transactions)
+        undone = runs.undone_operations(members)
+        members = [member for member in members if member not in undone]
+        with self._service.session_factory() as session:
+            paths = ActivityRepository(session).member_paths(members)
+        files = []
+        for member in members:
+            source, target = paths.get(member, (None, None))
+            files.append({"path": target or source or "", "original_path": source or ""})
+        return files
 
     def journal(self, *, limit: int = 100, kinds: Sequence[str] | None = None) -> dict[str, Any]:
         operations = self._events().list_recent(limit=limit, kinds=kinds)
@@ -2544,6 +2781,113 @@ class ArtistNameOperations:
 
 
 # -- helpers --------------------------------------------------------------------------------------
+
+
+def _never() -> bool:
+    """The stop hook of a run in chunks that nothing stops."""
+
+    return False
+
+
+def _transaction_ids(written: Mapping[str, Any]) -> list[str]:
+    """Every transaction that wrote files, in order: a bulk one's id, or a single file's."""
+
+    return [
+        str(chunk.get("bulk_operation_id") or chunk["file_operation_ids"][0])
+        for chunk in written.get("chunks") or [written]
+        if chunk.get("file_operation_ids")
+    ]
+
+
+def _backup_sizes(planned: Mapping[str, Any]) -> list[int]:
+    """The size of every backup the write makes: the songs' and (0.9.9) the playlists'."""
+
+    files = cast(list[FilePlan], planned["files"])
+    plan = cast(RunPlaylistPlan | None, planned["playlists"])
+    sizes = [item.size_bytes for item in files]
+    if plan is not None and plan.playlists is not None:
+        sizes.extend(plan.playlists.backup_sizes(files, CHUNK_SIZE))
+    return sizes
+
+
+def _playlist_fields(plan: RunPlaylistPlan | None, files: Sequence[FilePlan]) -> dict[str, Any]:
+    """0.9.9: what the preview says about the local playlists (nothing when no song moves):
+    the lines the write changes, the playlists that stay as they are with why, and
+    ``playlist_warning`` for lines that will stop working or could not be looked for."""
+
+    if plan is None:
+        return {}
+    playlists = () if plan.playlists is None else plan.playlists.playlists
+    changes: list[dict[str, Any]] = []
+    room = MAX_LISTED_PLAYLIST_LINES
+    for playlist in playlists:
+        lines = [
+            {"line": entry.line, "before": entry.before, "after": entry.after}
+            for _song, entry in playlist.lines[:room]
+        ]
+        room -= len(lines)
+        changes.append(
+            {"path": str(playlist.path), "line_count": len(playlist.lines), "lines": lines}
+        )
+    fields: dict[str, Any] = {
+        "playlist_changes": changes,
+        "playlist_count": len(playlists),
+        "playlist_line_count": sum(len(playlist.lines) for playlist in playlists),
+        "playlists_checked": plan.state == "checked",
+        "playlists_not_updated": [
+            *plan.named,
+            *(str(problem.path) for problem in plan.problems if problem.path is not None),
+        ][:100],
+        "playlist_problems": [problem.display_document() for problem in plan.problems],
+        "playlist_notes": [note.display_document() for note in plan.notes],
+    }
+    if plan.checked_ns is not None:
+        fields["playlists_checked_at"] = datetime.fromtimestamp(plan.checked_ns / 1e9).strftime(
+            "%Y-%m-%d %H:%M"
+        )
+    warnings = []
+    if plan.state in _PLAYLIST_STATES:
+        warnings.append(_PLAYLIST_STATES[plan.state])
+    if plan.named:
+        count = len(plan.named)
+        warnings.append(
+            f"{count:,} local {'playlist names' if count == 1 else 'playlists name'} songs this "
+            f"moves: {_names(Path(name).name for name in plan.named)}. {PLAYLISTS_SETTING_OFF}"
+        )
+    if plan.problems:
+        count = len(plan.problems)
+        warnings.append(
+            f"{count:,} local {'playlist' if count == 1 else 'playlists'} can't be updated. "
+            "Lines there that name these songs will stop working: "
+            + _names(
+                problem.reason
+                if problem.path is None
+                else f"{problem.path.name} ({problem.reason.rstrip('.')})"
+                for problem in plan.problems
+            )
+            + "."
+        )
+    staying = [item for item in files if item.name_kept_for_playlists is not None]
+    if staying:
+        count = len(staying)
+        warnings.append(
+            f"{count:,} {'song gets its' if count == 1 else 'songs get their'} new tags but not a "
+            "new file name: more local playlists name "
+            f"{'it' if count == 1 else 'each of them'} than one change can keep right. "
+            + _names(
+                f"{item.path.name} ({item.name_kept_for_playlists:,} playlists)" for item in staying
+            )
+            + "."
+        )
+    if warnings:
+        fields["playlist_warning"] = " ".join(warnings)
+    return fields
+
+
+def _names(values: Iterable[str]) -> str:
+    listed = list(values)
+    more = f" and {len(listed) - 5:,} more" if len(listed) > 5 else ""
+    return ", ".join(listed[:5]) + more
 
 
 def _repair(value: str) -> str:
@@ -2632,12 +2976,38 @@ def _identity_decision(identity: IdentityAnalysis) -> dict[str, Any]:
     }
 
 
+def _undecided_merge(merge: BoundMerge) -> dict[str, Any]:
+    """The outcome of a confirmed merge whose artist has no spelling to keep any more."""
+
+    return {
+        "identity_id": identity_id(merge.key),
+        "canonical": merge.canonical,
+        "canonical_rating_key": merge.kept.item.rating_key,
+        "duplicate_rating_keys": [],
+        "refused": [refused_item(item.item, CHANGED, CHANGED_MESSAGE) for item in merge.joining],
+        "outcome": "changed",
+        "reason": CHANGED,
+        "message": CHANGED_MESSAGE,
+    }
+
+
+def _planned_merge(identity: IdentityAnalysis) -> PlannedMerge | None:
+    """The identity's Plex artists that would join another, or None."""
+
+    joining = tuple(item for item, role in identity.plex_items if role == "duplicate")
+    if not joining or not identity.decision.canonical:
+        return None
+    kept = next((item for item, role in identity.plex_items if role == "canonical"), None)
+    return PlannedMerge(identity.key, identity.decision.canonical, kept, joining)
+
+
 def plan_artist_merge(
     client: PlexClient,
     mapper: PlexPathMapper,
     identity: IdentityAnalysis,
     items: Sequence[PlexArtistItem],
     *,
+    confirmed: ConfirmedMerges,
     library_key: str,
     current_album_artists: Callable[[Sequence[Any]], Mapping[str, str | None]],
     renames: Mapping[str, Path] | None = None,
@@ -2663,6 +3033,12 @@ def plan_artist_merge(
     album is always listed unless Plex changed the item between the two reads, so such a duplicate
     is refused (``albums_not_in_catalog``) until a later unification reads it again. Returns
     ``None`` when the identity has no duplicate item.
+
+    0.9.9: only a merge of ``confirmed`` is planned: the same artist to keep, the same artists
+    that join it (by their rating keys: a preferred spelling joins one of another name) and no song
+    that came since, except those of files this run wrote. Exactly these artists are read again
+    here, so the plan belongs right before its merge. ``items`` are the identity's artists as they
+    were listed before the first merge; one that wasn't confirmed is named and stays.
     """
 
     key = identity.key
@@ -2677,6 +3053,20 @@ def plan_artist_merge(
         and artist_spelling_key(item.title) != key
     ]
     canonical_item = canonical_plex_item(own, identity.decision)
+    merge = confirmed.merge(key)
+    if merge is not None:
+        return _confirmed_merge_plan(
+            client,
+            mapper,
+            merge,
+            canonical_item,
+            [*own, *featured],
+            confirmed=confirmed,
+            library_key=library_key,
+            canonical=canonical,
+            current_album_artists=current_album_artists,
+            renames=renames or {},
+        )
     candidates = [
         item
         for item in [*own, *featured]
@@ -2691,7 +3081,7 @@ def plan_artist_merge(
             "canonical_item": None,
             "eligible": [],
             "refused": [],
-            "reason": "no_canonical_plex_artist",
+            "reason": NO_KEPT_ARTIST,
             "message": f"Plex has no artist item named {canonical!r} yet.",
         }
     duplicates = [
@@ -2699,28 +3089,106 @@ def plan_artist_merge(
         for item in candidates
         if item.agent_guid is None or item.agent_guid == canonical_item.agent_guid
     ]
-    distinct = [item for item in candidates if item not in duplicates]
     if not duplicates:
         return None
-    eligible: list[dict[str, Any]] = []
-    refused: list[dict[str, Any]] = [
-        {
-            "rating_key": item.rating_key,
-            "title": item.title,
-            "reason": "distinct_agent_match",
-            "message": "Plex matched this artist to another online artist; never merged.",
-        }
-        for item in distinct
+    return {
+        "key": key,
+        "canonical": canonical,
+        "canonical_item": canonical_item,
+        "eligible": [],
+        "refused": [
+            refused_item(item, NOT_CONFIRMED, NOT_CONFIRMED_MESSAGE) for item in duplicates
+        ],
+        "reason": NOT_CONFIRMED,
+        "message": NOT_CONFIRMED_MESSAGE,
+    }
+
+
+def _unconfirmed_items(merge: BoundMerge, items: Sequence[PlexArtistItem]) -> list[dict[str, Any]]:
+    """The identity's other artists in Plex: they stay, each with the reason."""
+
+    guid = merge.kept.item.agent_guid
+    others = [item for item in items if item.rating_key not in merge.rating_keys]
+    return [
+        refused_item(item, NOT_CONFIRMED, NOT_CONFIRMED_MESSAGE)
+        if item.agent_guid is None or item.agent_guid == guid
+        else refused_item(
+            item,
+            "distinct_agent_match",
+            "Plex matched this artist to another online artist; never merged.",
+        )
+        for item in others
     ]
-    moved = renames or {}
-    for item in duplicates:
-        try:
-            tracks = client.list_artist_tracks(item.rating_key)
-            albums = client.list_albums_of_artist(library_key, item.rating_key)
-        except (PlexIntegrationError, ValueError) as exc:
-            refused.append(
-                {"rating_key": item.rating_key, "reason": "unreadable", "message": str(exc)}
-            )
+
+
+def _confirmed_merge_plan(
+    client: PlexClient,
+    mapper: PlexPathMapper,
+    merge: BoundMerge,
+    listed_kept: PlexArtistItem | None,
+    items: Sequence[PlexArtistItem],
+    *,
+    confirmed: ConfirmedMerges,
+    library_key: str,
+    canonical: str | None,
+    current_album_artists: Callable[[Sequence[Any]], Mapping[str, str | None]],
+    renames: Mapping[str, Path],
+) -> dict[str, Any]:
+    """The confirmed merge as Plex shows its artists now; what differs is named and left out."""
+
+    kept_key = merge.kept.item.rating_key
+    plan: dict[str, Any] = {
+        "key": merge.key,
+        "canonical": canonical,
+        "canonical_item": merge.kept.item,
+        "eligible": [],
+        "refused": _unconfirmed_items(merge, items),
+    }
+
+    def left_out(outcome: str, reason: str, message: str, detail: str) -> dict[str, Any]:
+        named = [refused_item(item.item, reason, detail) for item in merge.joining]
+        return plan | {
+            "refused": [*plan["refused"], *named],
+            "outcome": outcome,
+            "reason": reason,
+            "message": message,
+        }
+
+    def unread(message: str) -> dict[str, Any]:
+        return left_out("failed", UNREADABLE, UNREAD_MESSAGE.format(message=message), message)
+
+    if listed_kept is None or listed_kept.rating_key != kept_key:
+        # Another entry is the one to keep now: nobody was asked about that.
+        why = confirmed.kept_difference(merge, None) or CHANGED_MESSAGE
+        return left_out("changed", KEPT_CHANGED, CHANGED_MESSAGE, why)
+    try:
+        now = read_merge_now(client, library_key, merge, workers=PLEX_MERGE_READ_WORKERS)
+    except (PlexIntegrationError, ValueError) as exc:
+        return unread(str(exc) or type(exc).__name__)
+    kept_tracks = now.tracks[kept_key]
+    if isinstance(kept_tracks, str):
+        if kept_key in now.items:
+            return unread(kept_tracks)
+        kept_tracks = ()
+    difference = confirmed.kept_difference(merge, now.items.get(kept_key), kept_tracks)
+    if difference is not None:
+        return left_out("changed", KEPT_CHANGED, CHANGED_MESSAGE, difference)
+    eligible, refused = plan["eligible"], plan["refused"]
+    gone: list[dict[str, Any]] = []
+    moved = renames
+    for bound in merge.joining:
+        item = now.items.get(bound.item.rating_key)
+        if item is None:
+            gone.append({"rating_key": bound.item.rating_key, "title": bound.item.title})
+            continue
+        tracks, albums = now.tracks[item.rating_key], now.albums[item.rating_key]
+        if isinstance(tracks, str) or isinstance(albums, str):
+            why = tracks if isinstance(tracks, str) else str(albums)
+            refused.append(refused_item(item, UNREADABLE, why))
+            continue
+        changed = confirmed.joining_difference(merge, bound, item, tracks)
+        if changed is not None:
+            refused.append(refused_item(item, CHANGED, changed))
             continue
         mapped = [mapper.to_windows(track.file_path) for track in tracks]
         local = [
@@ -2740,8 +3208,9 @@ def plan_artist_merge(
                     "title": item.title,
                     "reason": "tags_still_differ",
                     "message": (
-                        f"{len(differing)} track(s) of this Plex artist are files whose album "
-                        "artist is not the canonical spelling; Plex would split them again."
+                        f"{plural(len(differing), 'track')} of this Plex artist "
+                        f"{'has' if len(differing) == 1 else 'have'} an album artist in the file "
+                        "that is not the canonical spelling; Plex would split them again."
                     ),
                     "paths": differing[:20],
                 }
@@ -2763,8 +3232,9 @@ def plan_artist_merge(
                     "title": item.title,
                     "reason": "albums_not_in_catalog",
                     "message": (
-                        f"{len(unlisted)} album(s) of this Plex artist's tracks are not in the "
-                        "library catalog's albums of the artist; Plex changed it while it was "
+                        f"{plural(len(unlisted), 'album')} of this Plex artist's tracks "
+                        f"{'is' if len(unlisted) == 1 else 'are'} not in the library catalog's "
+                        "albums of the artist; Plex changed it while it was "
                         "read, so it is not merged now."
                     ),
                     "albums": [
@@ -2786,13 +3256,20 @@ def plan_artist_merge(
                 "track_rating_keys": sorted(track.rating_key for track in tracks),
             }
         )
-    return {
-        "key": key,
-        "canonical": canonical,
-        "canonical_item": canonical_item,
-        "eligible": eligible,
-        "refused": refused,
-    }
+    if gone:
+        plan["already_gone"] = gone
+    if eligible:
+        return plan
+    if len(gone) == len(merge.joining):
+        names = ", ".join(repr(item["title"]) for item in gone)
+        return plan | {
+            "outcome": None,
+            "reason": ALREADY_GONE,
+            "message": f"Plex no longer lists {names}, so nothing was left to merge.",
+        }
+    if any(item["reason"] == CHANGED for item in refused):
+        return plan | {"outcome": "changed", "reason": CHANGED, "message": CHANGED_MESSAGE}
+    return plan
 
 
 def _verify_artist_merge(
@@ -2857,10 +3334,19 @@ def _navidrome_note(files: Sequence[FilePlan]) -> str | None:
     )
 
 
+def _stopped_words(stop: Mapping[str, Any]) -> str:
+    """How the files stand after a unification that wrote nothing."""
+
+    if stop.get("recovery_required"):
+        return "Unification stopped; a file requires transaction recovery"
+    return "Unification stopped; no file was left half-written"
+
+
 def _subject(identities: Sequence[str], file_count: int) -> str:
     text = ", ".join(identities[:8])
     more = f" and {len(identities) - 8} more" if len(identities) > 8 else ""
-    return (f"{file_count} file(s): {text}{more}" if text else f"{file_count} file(s)")[:1100]
+    files = plural(file_count, "file")
+    return (f"{files}: {text}{more}" if text else files)[:1100]
 
 
 def _status(
@@ -2871,7 +3357,7 @@ def _status(
 ) -> str:
     if plex_sync is not None and plex_sync.get("status") not in {None, "accepted"}:
         return "attention"
-    if any(item.get("outcome") in {"failed", "unverified"} for item in merges):
+    if any(item.get("outcome") in {"failed", "unverified"} for item in merges) or _changed(merges):
         return "attention"
     if album_splits is not None and (
         album_splits.get("status") in {"failed", "unavailable"}
@@ -2881,6 +3367,16 @@ def _status(
     ):
         return "attention"
     return "completed"
+
+
+def _changed(merges: Sequence[dict[str, Any]]) -> int:
+    """How many merges left an artist out because Plex changed after the confirmation."""
+
+    return sum(
+        merge.get("outcome") == "changed"
+        or any(item.get("reason") == CHANGED for item in merge.get("refused", []))
+        for merge in merges
+    )
 
 
 def _album_split_journal(album_splits: dict[str, Any] | None) -> dict[str, Any] | None:

@@ -557,8 +557,10 @@ offset, dropouts, silent gaps, cut-off ends, decoder errors and the FLAC MD5 che
   `run_id`, `offset`, `limit` (1-256), `proposed_only` and `include_library` (default true; false
   skips the Library's counts, for a client that follows a running check).
 - **Result:** status, progress, controls, counts per outcome, a page of checked tracks with the
-  fields MusicBrainz changed, how many Library tracks are matched and due now, the match age setting
-  and where requests go.
+  fields MusicBrainz changed, how many Library tracks are matched and due now, how many it leaves
+  out because their file can't be found (`unavailable_count`, `unavailable_due_count`), how many
+  files somebody deleted or moved (`gone_count`: nothing is left to check), how many of the check's
+  tracks are gone since (`gone_since`), the match age setting and where requests go.
 - **Safety:** read-only.
 - **Effect:** read-only.
 - **Interfaces:** MCP `library_musicbrainz_recheck_status` · HTTP `POST
@@ -601,7 +603,8 @@ offset, dropouts, silent gaps, cut-off ends, decoder errors and the FLAC MD5 che
 <summary><code>library.tempo_key.batch.execute</code>: Write the tag changes in one exact BPM and key preview.</summary>
 
 - **Arguments:** `confirmation_id`. `confirmation_id`.
-- **Result:** resumable operation run with the per-track receipt or reason it was left out.
+- **Result:** resumable operation run with the per-track receipt or reason it was left out;
+  `recovery_required` marks a track that may have changed and could not be put back.
 - **Safety:** consumes the preview once, verifies each original and backup before writing, and
   returns one Undo operation ID per committed file for `review.undo`.
 - **Effect:** writes media and database; an execute echoes its preview's `preview_id`.
@@ -745,9 +748,11 @@ bulk ID (`review.bulk_undo`) for Undo.
   `include_failed` (also the files that could not be decoded before); `limit`; `count_only` (only
   counts; read-only).
 - **Result:** the files in scope, selected, processed and stored (only those have a result),
-  `scan_errors` for files the scan could not inspect, those that were not completed, kept their
-  earlier result, were not there or changed, the verdicts (`by_status`), the damaged paths, the
-  failures, the seconds per file and the next step.
+  `scan_errors` for files the scan could not inspect, `not_found` for files whose folder the last
+  scan could not reach (no check opens either), `gone` for files that are no longer there (nothing
+  to check), those that were not completed, kept their earlier result, were not there or changed,
+  the verdicts (`by_status`), the damaged paths, the failures, the seconds per file and the next
+  step.
 - **Safety:** writes the verification results only; files are only read; chunks of 64 files are each
   admitted to the research lane as a `library.decode_verify.check` of exactly their paths, so writes
   of other files run beside it; best as an operation run (`operations.runs.submit`): it reports its
@@ -782,10 +787,12 @@ bulk ID (`review.bulk_undo`) for Undo.
 - **Result:** each file's verdict, findings in plain words, measurement and verification time, for a
   damaged MP3 or FLAC the `audio.replace_from_backup.preview` next step; the `summary` (files in
   scope, verified: decoded to its end and checked whole, by verdict, damaged, can't be decoded,
-  changed since verified, never verified, the oldest and newest verification) and the verdicts'
-  labels. A result judged under another `decode_verify_sensitivity` is shown judged under it, in
-  memory from its stored measurement (`rejudged` counts them; no decode); a run of
-  `library.decode_verify.audit` saves the new verdicts.
+  changed since verified, never verified, `scan_errors` and `not_found`: files outside the scope
+  that the last scan could not read or could not reach, `gone`: files that are no longer there, the
+  oldest and newest verification) and the verdicts' labels. A result judged under another
+  `decode_verify_sensitivity` is shown judged under it, in memory from its stored measurement
+  (`rejudged` counts them; no decode); a run of `library.decode_verify.audit` saves the new
+  verdicts.
 - **Safety:** read-only: it writes nothing, so no read changes a verdict or puts a file on hold.
 - **Effect:** read-only.
 - **Interfaces:** MCP `library_decode_verify_findings` · HTTP `POST
@@ -1177,14 +1184,17 @@ II audio under `.mp3` is listed with content `mpeg_layer_2`, suggested `.mp2` an
   every file), `limit`, `offset`, `workers`.
 - **Result:** each mismatched file with the container its content is, `suggested_path` (the
   extension it needs, `.m4a` for MP4) and whether that name is taken; `counts.by_pair` counts
-  extension-to-content pairs. While `matroska_rename_to_mka` is on, each `.webm` and `.mkv` file
-  whose every track is audio is listed too (`kind` `mka_name`, `content` `matroska`), with its
-  `.mka` name, which Plex, Jellyfin, Emby and Navidrome add (they skip `.webm` and audio-only
-  `.mkv`); a file with a video or subtitle track or unreadable tracks is never proposed
-  (`counts.mka_left_out`); under another name it is listed with `matroska_tracks` and no rename
-  `next_step`. Every item has its `kind` (`content_mismatch` or `mka_name`); no item has a rename
-  `next_step` while its new name is taken (`suggested_path_exists`, `suggested_path_in_inventory`)
-  or another listed file would take it too (`suggested_path_claimed`).
+  extension-to-content pairs; `not_checked` names the first 1,000 files nothing is known of
+  (`counts.unreadable`, `counts.unrecognized` and `counts.left_out`, the files the last scan could
+  not reach or could not read; its `gone` counts those that are no longer there). While
+  `matroska_rename_to_mka` is on, each `.webm` and `.mkv` file whose every track is audio is listed
+  too (`kind` `mka_name`, `content` `matroska`), with its `.mka` name, which Plex, Jellyfin, Emby
+  and Navidrome add (they skip `.webm` and audio-only `.mkv`); a file with a video or subtitle track
+  or unreadable tracks is never proposed (`counts.mka_left_out`); under another name it is listed
+  with `matroska_tracks` and no rename `next_step`. Every item has its `kind` (`content_mismatch` or
+  `mka_name`); no item has a rename `next_step` while its new name is taken
+  (`suggested_path_exists`, `suggested_path_in_inventory`) or another listed file would take it too
+  (`suggested_path_claimed`).
 - **Safety:** read-only; best as an operation run: Pause (`operations.runs.pause`) holds it between
   two chunks of files and keeps its position, Continue (`operations.runs.resume`) reads on after the
   last file read, also after a restart, and Cancel discards the position.

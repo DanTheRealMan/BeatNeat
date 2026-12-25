@@ -575,6 +575,30 @@ class IdentificationWorkRepository:
         )
         return result.rowcount == 1
 
+    def link_stored_fingerprint(self, inventory_record_id: int) -> bool:
+        """Link the fingerprint a record holds without one of the ``fingerprints`` rows (0.9.9).
+
+        An audio repair stores the repaired file's fingerprint on the record. When the file had
+        none before, nothing linked it: the track counted as fingerprinted, so it never got
+        another one, and research refused it for good. Whether the record has a link now."""
+
+        inventory = self._session.get(InventoryRecordModel, inventory_record_id)
+        if (
+            inventory is None
+            or inventory.current_fingerprint_id is not None
+            or inventory.fingerprint_state != "ready"
+            or not inventory.fingerprint
+            or not inventory.fingerprint_duration_seconds
+        ):
+            return False
+        inventory.current_fingerprint_id = self.fingerprint_row(
+            fingerprint_payload=inventory.fingerprint,
+            duration_seconds=inventory.fingerprint_duration_seconds,
+            generated_at=_as_utc(inventory.fingerprinted_at or datetime.now(UTC)),
+        ).id
+        self._session.flush()
+        return True
+
     def attach_unavailable_fingerprint(
         self,
         *,
@@ -829,6 +853,8 @@ class IdentificationWorkRepository:
         inventory = self._session.get(InventoryRecordModel, inventory_record_id)
         if inventory is None:
             raise LookupError(f"Inventory record {inventory_record_id} does not exist.")
+        if inventory.current_fingerprint_id is None:
+            self.link_stored_fingerprint(inventory_record_id)
         if inventory.current_fingerprint_id is None:
             raise ValueError("Identification requires a current fingerprint.")
         resolver = _bounded_token(resolver_version, "Resolver version")

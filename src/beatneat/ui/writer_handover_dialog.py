@@ -58,8 +58,8 @@ def give_back_text() -> str:
     """What Give writing back's confirmation says before anything changes (0.9.7)."""
 
     return (
-        "This window took writing over from the background server (the automation API server), "
-        "which stopped. Give writing back to it?\n\n"
+        "This window took writing over from the background server, which stopped. Give writing "
+        "back to it?\n\n"
         "• BeatNeat starts the server again, as it does when this window closes.\n"
         "• Once it answers, this window waits until nothing runs here, then hands writing to it.\n"
         "• The server checks for interrupted work first, then writes. This window becomes "

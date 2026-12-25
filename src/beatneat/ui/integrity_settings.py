@@ -54,7 +54,7 @@ ROWS: Final[tuple[_Row, ...]] = (
         "library_manifest_check_schedule",
         "Library manifest check: schedule",
         "libraryManifestCheckScheduleComboBox",
-        "How often the API server checks the Library against its previous manifest",
+        "How often the background server checks the Library against its previous manifest",
         (("Weekly · Recommended", "weekly"), ("Daily", "daily"), ("Off", "off")),
         terms=("manifest", "schedule", "0 bytes", "empty files", "backup", "weekly"),
     ),

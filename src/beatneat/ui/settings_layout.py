@@ -63,12 +63,6 @@ class SettingsGroup:
                 return section
         raise KeyError(f"{self.key} has no section {key!r}")
 
-    def advanced_title(self, count: int) -> str:
-        """The Advanced fold's label: "Advanced · 34 rules"."""
-
-        singular, plural = self.advanced_noun
-        return f"Advanced · {count:,} {singular if count == 1 else plural}"
-
 
 @dataclass(frozen=True, slots=True)
 class SettingPlacement:
@@ -834,6 +828,7 @@ artist_name_canonical_source                     artists       E
 approved_credit_spelling                         artists       E
 fill_missing_sort_names                          artists       A
 fill_missing_song_artists                        artists       A
+song_artists_id3v24                              artists       A
 artist_names_alphabet                            artists       A
 artist_names_alphabet_languages                  artists       A
 artist_names_alphabet_scripts                    artists       A
@@ -1665,8 +1660,8 @@ folders | folder | Hidden folders and taken names
 spelling | people | Artist spelling
     : Where an artist's one spelling comes from.
     artist_name_canonical_source approved_credit_spelling fill_missing_sort_names
-    fill_missing_song_artists artist_names_alphabet artist_names_alphabet_languages
-    artist_names_alphabet_scripts
+    fill_missing_song_artists song_artists_id3v24 artist_names_alphabet
+    artist_names_alphabet_languages artist_names_alphabet_scripts
 special | tag | Spellings in special cases
     : Preferred spellings, billing and display-only names.
     artist_name_preferred_spellings artist_name_release_billing write_display_only_spelling
@@ -2584,7 +2579,7 @@ SECTION_REASONS: Final[Mapping[tuple[str, str, str], str]] = {
     ("safety", "restores", "A"): "Bulk restore batches.",
     ("safety", "database", "E"): "How big the database is, and making it smaller without loss.",
     ("safety", "database", "A"): "How the database stores its largest records.",
-    ("safety", "automation", "A"): "The automation API server's tokens and take-over waits.",
+    ("safety", "automation", "A"): "The background server's tokens and take-over waits.",
     ("plugins", "plugins", "E"): "Whether plugins may run at all, and who may install them.",
     ("plugins", "plugins", "A"): "Plugin evidence in research, developer mode and the folder.",
     ("plugins", "limits", "E"): "How many proposals a plugin may send; the defaults are cautious.",
@@ -2699,6 +2694,7 @@ REASONS: Final[Mapping[str, str]] = {
     "approved_credit_spelling": "Which spelling approved artist names are written in.",
     "fill_missing_sort_names": "Fill empty artist sort names from the approved release.",
     "fill_missing_song_artists": "Save each artist on a collaboration in a separate list.",
+    "song_artists_id3v24": "Move an ID3v2.3 tag to ID3v2.4 when it gets that list.",
     "artist_names_alphabet": "Write names from other alphabets in yours, from MusicBrainz.",
     "artist_names_alphabet_languages": "Language codes, your first choice first.",
     "artist_names_alphabet_scripts": "Names in these alphabets never change.",
@@ -2770,7 +2766,7 @@ REASONS: Final[Mapping[str, str]] = {
     "theme": "Midnight, Daylight or Follow Windows.",
     "startup_screen": "Show the startup checklist always, when startup is slow, or never.",
     "library_checkup": "Refresh saved Library check-up findings when idle or on request.",
-    "library_checkup_deep_schedule": "Schedule read-only audits through the automation server.",
+    "library_checkup_deep_schedule": "Schedule read-only audits through the background server.",
     "duplicates_menu_visibility": "Choose when Duplicates shows in the workspace menu.",
     "tools_write_pilot_first": "Offer a separate pilot for large BPM and key or conversion writes.",
     "navigation_history_scope": "Every place you open, or one step per workspace.",

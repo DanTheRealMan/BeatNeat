@@ -390,7 +390,7 @@ def test_the_buttons_count_and_level_follow_the_notices_on_several_pages(
 
 class _Writer:
     state = "read_only"
-    holder: str | None = "automation API server (process 4242)"
+    holder: str | None = "background server (process 4242)"
     recovery_error: str | None = None
 
 
@@ -429,7 +429,7 @@ def _every_notice(window: MainWindow, calls: list[str]) -> dict[str, tuple[str, 
         (Path("D:/Music/Artist/Album/01 - Song.mp3"),), {"verified": False, "status": "unavailable"}
     )
     banners.problem(
-        "The automation API server didn't restart",
+        "The background server didn't restart",
         "It could not start again.",
         tone="warning",
         key=SERVER_RESTART_FAILED_KEY,

@@ -357,7 +357,7 @@ def test_a_changed_api_token_ends_browser_sessions_while_the_server_runs(
         if getattr(record, "reason", None) == "credential_changed"
     ]
     assert warned and all(record.levelno == logging.WARNING for record in warned)
-    assert "Restart the automation server" in warned[0].getMessage()
+    assert "Restart the background server" in warned[0].getMessage()
 
 
 def test_the_broker_mints_no_launch_for_a_changed_token_until_a_restart(review: Review) -> None:

@@ -63,6 +63,7 @@ from beatneat.application.mutation_plan import (
     serialize_mutation_manifest,
 )
 from beatneat.application.path_readiness import settings_backup_root
+from beatneat.application.song_artists import tag_version_preview
 from beatneat.application.tool_run_activity import record_left_out
 from beatneat.audio.id3_writer import ID3WriteError
 from beatneat.config import TAG_EDITOR_BATCH_SIZE_MAX, UserSettings
@@ -537,6 +538,7 @@ class TagEditorBatches:
             "left_out_count": left_out,
             "unchanged_count": unchanged,
             "fields_changed": dict(sorted(fields.items())),
+            **tag_version_preview(fields["tag_version"]),
             "chunk_size": CHUNK_TRACKS,
             "chunk_count": len(summaries),
             "items": self._sample(plan, summaries, "writes"),

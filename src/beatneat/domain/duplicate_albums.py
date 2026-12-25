@@ -42,7 +42,7 @@ import hashlib
 import ntpath
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from itertools import pairwise
 from pathlib import PureWindowsPath
@@ -50,6 +50,7 @@ from typing import Any, Final, Literal
 
 from beatneat.domain import audio_quality as aq
 from beatneat.domain import duplicate_copies as rules
+from beatneat.domain.lossy_origin import cutoffs_decide
 
 DEFAULT_MIN_TRACKS: Final = 4
 MIN_TRACKS_RANGE: Final = (2, 99)
@@ -243,10 +244,12 @@ ALBUM_CRITERIA_LABELS: Final[Mapping[str, str]] = {
     "lossless_share": "a larger share of lossless tracks",
     "bitrate": "a higher mean effective bit rate",
     "integrity": "a better integrity verdict (its worst track, then the share passing)",
+    "origin": "a larger share of original files, not ones made from other files",
     "location": "the preferred location",
     "folder_fit": "a folder that fits its tags",
     "tags": "a larger share of reviewed tags",
     "standard_name": "more standard file names",
+    "reach": "audio that reaches a higher frequency",
     "path": "the shorter folder path (last tie-break)",
 }
 
@@ -261,6 +264,40 @@ def album_criteria(
     )
     fit = ("folder_fit",) if prefer_fitting_folders else ()
     return (*quality, "location", *fit, "tags", "standard_name", "path")
+
+
+def _made_from_others(albums: Sequence[AlbumFacts]) -> frozenset[str]:
+    """The whole albums made from another album compared here: no real lossless track, and most
+    of their tracks have their own source in it. Such an album never beats its source."""
+
+    everywhere = {copy.path: album.unit.unit_id for album in albums for copy in album.copies}
+
+    def from_another(album: AlbumFacts, copy: rules.CopyFacts) -> bool:
+        return copy.origin is not None and any(
+            everywhere.get(source, album.unit.unit_id) != album.unit.unit_id
+            for source in copy.origin.sources
+        )
+
+    return frozenset(
+        album.unit.unit_id
+        for album in albums
+        if album.copies
+        and not any(copy.lossless for copy in album.copies)
+        and sum(1 for copy in album.copies if from_another(album, copy)) * 2 > len(album.copies)
+    )
+
+
+def _original_share(copies: Sequence[rules.CopyFacts]) -> float:
+    return _share(sum(1 for copy in copies if copy.origin is None), len(copies))
+
+
+def _counted(albums: Sequence[AlbumFacts]) -> list[AlbumFacts]:
+    """Each album with its copies as every ranking counts them (``duplicate_copies.ranked_as``)."""
+
+    return [
+        replace(album, copies=tuple(rules.ranked_as(copy) for copy in album.copies))
+        for album in albums
+    ]
 
 
 def best_copies(
@@ -281,7 +318,7 @@ def best_copies(
         found = facts.get(path_key(path))
         position = unit.position(path)
         if found is not None and position is not None:
-            by_position[position].append(found)
+            by_position[position].append(rules.ranked_as(found))
     chosen: list[rules.CopyFacts] = []
     for position in sorted(by_position):
         if quality is not None and quality.detailed:
@@ -408,7 +445,7 @@ class AlbumRanking:
             return self.decide(winner, other)
         for name, mine, theirs in zip(self.names, self.keys[winner], self.keys[other], strict=True):
             if mine != theirs:
-                return name
+                return aq.factor_of(name)
         return "path"
 
     def rank(self, unit: str) -> int:
@@ -433,11 +470,21 @@ def rank_albums(
             priority=priority,
             prefer_fitting_folders=prefer_fitting_folders,
         )
+    albums = _counted(albums)
     names = album_criteria(order, prefer_fitting_folders=prefer_fitting_folders)
-    keys = {
-        album.unit.unit_id: tuple(_album_value(album, name, priority) for name in names)
-        for album in albums
-    }
+    made = _made_from_others(albums)
+    if any(copy.origin is not None for album in albums for copy in album.copies):
+        first, second = rules.ORIGIN_STEPS
+        names = (first, *names[:3], second, *names[3:])
+
+    def value(album: AlbumFacts, name: str) -> object:
+        if name == "origin.source":
+            return 0 if album.unit.unit_id in made else 1
+        if name == "origin.original":
+            return _original_share(album.copies)
+        return _album_value(album, name, priority)
+
+    keys = {album.unit.unit_id: tuple(value(album, name) for name in names) for album in albums}
     ordered = sorted(
         albums,
         key=lambda album: (keys[album.unit.unit_id], album.unit.unit_id),
@@ -474,6 +521,7 @@ _ALBUM_STAGE_LABELS: Final[Mapping[str, str]] = {
     "completeness": "a larger share of complete tracks (no missing audio, dropouts or gaps)",
     "authenticity": "a larger share of lossless tracks without transcode signs",
     "resolution": "a higher real resolution (bit depth, sample rate)",
+    "origin": "a larger share of original files, not ones made from other files",
     "encoding": "a larger share of VBR tracks and better encoders",
     "level": "a better audio level (loudness, fewer clipped tracks, more dynamic range)",
     "level.clipping": "a larger share of tracks without clipping",
@@ -520,10 +568,12 @@ def rank_albums_detailed(
     mean effective (MP3-equivalent) bit rate within the bit rate tie band, its share of VBR
     tracks and its encoders, its loudness against the other albums, its clipped tracks and its
     mean dynamic range within the margin; then the location, folder fit, reviewed tags, standard
-    names and the shorter folder path. A decoded measurement decides only when every track of
-    every album compared has one.
+    names, how high its lossless tracks reach on average and the shorter folder path. A decoded
+    measurement decides only when every track of every album compared has one.
     """
 
+    albums = _counted(albums)
+    made = _made_from_others(albums)
     views = [
         _AlbumView(album, tuple(rules.quality_view(copy) for copy in album.copies))
         for album in albums
@@ -569,6 +619,13 @@ def rank_albums_detailed(
             ),
         )
 
+    # How high each song of the album reaches in the album that holds the most of it.
+    at_position: dict[tuple[int, int] | None, list[aq.CopyQuality]] = defaultdict(list)
+    for view in views:
+        for track in view.tracks:
+            at_position[view.facts.unit.position(track.key)].append(track)
+    widest = {position: aq.widest_cutoff(tracks) for position, tracks in at_position.items()}
+
     def authentic(view: _AlbumView) -> float | None:
         if not any(track.header.lossless for track in view.tracks):
             return 1.0
@@ -578,23 +635,36 @@ def rank_albums_detailed(
             view,
             lambda track: (
                 track.header.lossless
-                and (found := transcoded(track)) is not None
-                and found.suspected
+                and aq.ends_early(transcoded(track), widest[view.facts.unit.position(track.key)])
             ),
         )
+
+    def reach(view: _AlbumView) -> float | None:
+        ends = [rules.audio_reach(track) for track in view.tracks if track.header.lossless]
+        measured = [end for end in ends if end is not None]
+        return _mean(measured) or 0.0 if len(measured) == len(ends) else None
 
     def depth(view: _AlbumView) -> float | None:
         values: list[float] = []
         for track in view.tracks:
             if not track.header.lossless:
                 continue
-            decoded = track.decoded if every_analysed else None
-            bits = aq.effective_bits(track.header, decoded)
-            rate = aq.effective_sample_rate(track.header, decoded)
+            bits = aq.effective_bits(track.header, track.decoded)
+            rate = aq.effective_sample_rate(track.header, track.decoded)
             if bits is None or rate is None:
                 return None
             values.append(float(bits * rate))
         return _mean(values) or 0.0
+
+    def padded(view: _AlbumView) -> float:
+        return share_without(
+            view,
+            lambda track: (
+                track.header.lossless
+                and track.decoded is not None
+                and aq.stores_padding(track.header, track.decoded)
+            ),
+        )
 
     def rate_class(view: _AlbumView) -> int | None:
         classes: list[int] = []
@@ -684,6 +754,7 @@ def rank_albums_detailed(
         "authenticity": [aq.Stage("authenticity", authentic, absolute=ALBUM_SHARE_BAND)],
         "resolution": [
             aq.Stage("resolution.depth", depth),
+            aq.Stage("resolution.padding", padded, absolute=ALBUM_SHARE_BAND),
             aq.Stage("resolution.sample_rate", rate_class),
         ],
         "bitrate": [aq.Stage("bitrate.lossy", lossy_rate, band=band)],
@@ -696,11 +767,25 @@ def rank_albums_detailed(
         "fingerprint": [],
     }
     tie_names = ["location", *(["folder_fit"] if prefer_fitting_folders else [])]
-    tie_names += ["tags", "standard_name", "path"]
+    tie_names += ["tags", "standard_name"]
     stages: list[aq.Stage] = [aq.Stage("drm", drm), aq.Stage("lossless_share", lossless_share)]
+    if made:
+        stages.append(aq.Stage("origin.source", lambda view: 0 if view.key in made else 1))
+    original = aq.Stage(
+        "origin.original",
+        lambda view: _original_share(view.facts.copies),
+        absolute=ALBUM_SHARE_BAND,
+    )
     for factor in quality.factors:
         stages.extend(factor_stages.get(factor, ()))
+        if factor == "bitrate":
+            stages.append(original)
+    if "bitrate" not in quality.factors:
+        stages.append(original)
     stages.extend(_album_tie_stage(name, priority) for name in tie_names)
+    if cutoffs_decide(quality):
+        stages.append(aq.Stage("reach", reach, absolute=rules.REACH_TIE_HZ))
+    stages.append(_album_tie_stage("path", priority))
 
     def key(view: _AlbumView) -> str:
         return view.key

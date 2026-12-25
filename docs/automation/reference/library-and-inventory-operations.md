@@ -67,7 +67,7 @@ The 61 operations of this area, generated from the code like the rest of the [op
 | [`library.manifest.check`](#op-library-manifest-check) | read-only |  | — | Check the Library against its previous manifest check: write an incremental manifest of the Library roots (only new and changed files are read; the previous check's entries are reused) and compare it with the previous one. |
 | [`library.intake.run`](#op-library-intake-run) | writes database | yes | — | Find settled audio files in the configured intake folders, scan and research them through Process to approval, and compare them with current Library fingerprint groups. |
 | [`library.intake.list`](#op-library-intake-list) | read-only |  | — | List inventoried intake files and their comparison with matching Library fingerprints. |
-| [`library.backup_compare.audit`](#op-library-backup_compare-audit) | read-only |  | — | Compare the Library with its backup copies (mirror folders holding each file at the same path relative to its Library root) and classify every missing, changed or emptied audio file: `unexpected`, `removed_by_app` (Library Delete or an unreadable file), `poorer_duplicate` (a duplicate removal whose kept copy is in the Library) or `before_first_scan` (gone or changed before the app first saw it); unchanged files and the app's moves and writes are counted. |
+| [`library.backup_compare.audit`](#op-library-backup_compare-audit) | read-only |  | — | Compare the Library with its backup copies (mirror folders holding each file at the same path relative to its Library root) and classify every missing, changed or emptied audio file: `unexpected`, `removed_by_app` (Library Delete or an unreadable file), `poorer_duplicate` (a duplicate removal whose kept copy is in the Library) or `before_first_scan` (gone or changed before the app first saw it); unchanged files and the app's moves and writes are counted while the file is still as they left it. |
 | [`library.paths.check`](#op-library-paths-check) | read-only |  | — | Find every current file whose path a write could not keep, by the same rules as the write: `path_too_long` (more than 240 characters below the library root, counted in UTF-16 units as Windows counts them, or the stricter limit `path_length_limit` leaves beside the root), `unsafe_name` or `unsafe_folder` (a forbidden character, a reserved name, a trailing dot or space, a part over 255 units) and `hidden_name` (a file name starting with '.'). |
 
 <a id="op-library-roots-list"></a>
@@ -143,7 +143,9 @@ not read, and records a `zero_length` audit for each 0-byte Library file.
 
 - **Arguments:** none.
 - **Result:** the latest check time, number of checks, total findings, the key and count of the
-  largest check, and the last run's scope, elapsed time and distinct file changes.
+  largest check, `clear` (every check of the whole library ran, read everything and found nothing,
+  and no file changed since), and the last run's scope, elapsed time and distinct file changes. No
+  findings without `clear` means that something was not checked.
 - **Safety:** read-only, with no file reads or new checks.
 - **Effect:** read-only.
 - **Interfaces:** MCP `library_checkup_summary` · HTTP `GET /v1/library/checkup/summary` · terminal
@@ -158,9 +160,11 @@ not read, and records a `zero_length` audit for each 0-byte Library file.
 - **Arguments:** *`checks`*, *`deep`*. optional `checks` (use tool keys returned by the full
   check-up; all by default).
 - **Result:** a count and original audit date where known, reuse, and current, stale, never run or
-  disabled status. Set `deep` to true to run the deeper read-only audits: cover facts, full decode,
-  backups, written tags, format mismatches, artist names, folder artwork and Plex catalog audits.
-  Submit as a run for Pause, Continue and Cancel.
+  disabled status. Each item also counts what the check leaves open: `unread` (no answer),
+  `unsolved` (not right, and its tool can't put it right) and `never` (no check looked at it yet).
+  Set `deep` to true to run the deeper read-only audits: cover facts, full decode, backups, written
+  tags, format mismatches, artist names, folder artwork and Plex catalog audits. Submit as a run for
+  Pause, Continue and Cancel.
 - **Safety:** The ordinary mode uses no audio probes or network requests. Deep mode may read media
   and backups and contact configured Plex, but makes no media or Plex changes. The writer saves
   observations.
@@ -458,7 +462,8 @@ Various Artists is refused.
   (`musicbrainz_id`, `musicbrainz_name`, `found_by`: `given`, `library` or `search`), `albums`
   (title, `release_type`, first release date, `release_group_id`, `musicbrainz_url`, `in_library`,
   `matched_by`: `release_group` or `title`, the Library's `library_albums` and `same_title_albums`),
-  `groups` (missing and in the Library per type), `counts`, `read`, `total`, `next_offset` when
+  `groups` (missing and in the Library per type), `counts`, `undated` (release groups of the chosen
+  types without a date while a year is set, so not compared), `read`, `total`, `next_offset` when
   stopped, `limited` past 5,000 release groups (with a `csv_note`), and `csv` only when the run read
   the whole discography from its first page (a stopped run never exports).
 - **Safety:** read-only. The discography's pages come from the MusicBrainz mirror when one is
@@ -549,9 +554,10 @@ track must be as previewed, else the album is refused and nothing of it is writt
   tied albums; a pick that differs from the one the preview bound is refused, and with `keys` they
   are previewed again with these picks).
 - **Result:** per album its outcome (`written`, `partly_written`, `refused`, `failed`) with its
-  written and failed paths and `operation_ids`; `tracks_written`, `receipts`, `backup_retained` and
-  `undo` (only operations whose confirmed backups were kept); `plex_sync`. Activity shows the write
-  as one row; the written tracks' cover facts are read again afterwards (`cover_facts_at_write`).
+  written and failed paths, `recovery_paths` (the failed ones that may have changed and could not be
+  put back) and `operation_ids`; `tracks_written`, `receipts`, `backup_retained` and `undo` (only
+  operations whose confirmed backups were kept); `plex_sync`. Activity shows the write as one row;
+  the written tracks' cover facts are read again afterwards (`cover_facts_at_write`).
 - **Safety:** writes media and database; tags and file names are unchanged; uses the network only to
   synchronize Plex; refuses a used, expired or unknown `confirmation_id` and changed write settings.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
@@ -1372,16 +1378,19 @@ The server schedules background runs with Pause, Continue and Cancel.
 
 <a id="op-library-backup_compare-audit"></a>
 <details>
-<summary><code>library.backup_compare.audit</code>: Compare the Library with its backup copies (mirror folders holding each file at the same path relative to its Library root) and classify every missing, changed or emptied audio file: <code>unexpected</code>, <code>removed_by_app</code> (Library Delete or an unreadable file), <code>poorer_duplicate</code> (a duplicate removal whose kept copy is in the Library) or <code>before_first_scan</code> (gone or changed before the app first saw it); unchanged files and the app's moves and writes are counted.</summary>
+<summary><code>library.backup_compare.audit</code>: Compare the Library with its backup copies (mirror folders holding each file at the same path relative to its Library root) and classify every missing, changed or emptied audio file: <code>unexpected</code>, <code>removed_by_app</code> (Library Delete or an unreadable file), <code>poorer_duplicate</code> (a duplicate removal whose kept copy is in the Library) or <code>before_first_scan</code> (gone or changed before the app first saw it); unchanged files and the app's moves and writes are counted while the file is still as they left it.</summary>
 
-The latest Library manifest check's findings join the report. A finding whose managed-recovery copy
-can come back names its removal (`restore_operation_id`) for `library.recovery.restore.preview`.
+`not_compared` names each backup folder, file or link that could not be looked into (`unread_path`,
+`problem`): nothing is known about it, so the Library is only complete without one, without a
+`skipped` mirror and with more than 0 `listed`. The latest Library manifest check's findings join
+the report. A finding whose managed-recovery copy can come back names its removal
+(`restore_operation_id`) for `library.recovery.restore.preview`.
 
 - **Arguments:** *`classes`*, *`fresh`*, *`kinds`*, *`limit`*, *`manifest_check`*, *`mirror_roots`*,
   *`offset`*, *`report_id`*. `mirror_roots` (lines `<library root>=<mirror folder>`; default the
   settings), `report_id` (page a kept report), `classes`, `kinds` (`missing`, `changed`,
-  `zero_length`), `limit`, `offset`, `fresh` (start over instead of going on from a stopped
-  comparison), `manifest_check` (run `library.manifest.check` first).
+  `zero_length`, `unreadable`), `limit`, `offset`, `fresh` (start over instead of going on from a
+  stopped comparison), `manifest_check` (run `library.manifest.check` first).
 - **Result:** `report_id`, `counts`, `by_class`, `rows`, `restorable`, `restore_operation_ids`,
   `mirrors`, `manifest_check`.
 - **Safety:** read-only (the mirrors and the Library are listed, and read for hashes under

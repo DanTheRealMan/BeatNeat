@@ -160,7 +160,7 @@ def test_a_window_that_cannot_write_is_refused(tmp_path: Path) -> None:
             ("library.evidence_confidence.refit.execute", {"confirmation_id": "a" * 32}),
             ("library.evidence_confidence.refit.undo", {"operation_id": "a" * 32}),
         ):
-            with pytest.raises(ValueError, match="automation server"):
+            with pytest.raises(ValueError, match="background server"):
                 service.invoke(name, arguments)
         # Reading needs no writer.
         assert service.invoke("library.accuracy_report.latest", {})["report"] is None

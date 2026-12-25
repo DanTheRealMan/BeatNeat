@@ -295,8 +295,8 @@ and Continue picks up there. An Undo it hits ends early ("Undo again to finish")
 Cancel. `_run` answers `status` `paused` for a Pause and for a send JRiver cut off (it
 didn't answer, or refused the sign-in twice in one entry); for the latter `_self_pause`
 adds `paused`, a `stop_reason` in `runs.SELF_PAUSE_REASONS` (`jriver_not_answering`,
-`jriver_sign_in_refused`) and a plain `message` ("JRiver refused the sign-in twice; Continue
-tries again."), reported as the run's current text too, so the operation run ends `paused`
+`jriver_sign_in_refused`, and since 0.9.9 `jriver_playlist_short`) and a plain `message` ("JRiver
+refused the sign-in twice; Continue tries again."), reported as the run's current text too, so the operation run ends `paused`
 and Activity's and Home's Continue send the same confirmation again. A Continue while JRiver
 still doesn't answer stays paused. The waiting preview (`_paused_offer`) offers the oldest
 paused batch first, with its unfinished lines and its own confirmation, before any other
@@ -660,9 +660,49 @@ holds exactly what that carry moved.
 | `media_servers.jriver.playlists.repair.undo` | `POST /v1/media-servers/jriver/playlists/repair/undo` | `media_servers_jriver_playlists_repair_undo` (destructive) |
 | `media_servers.jriver.playlists.journal` | `GET /v1/media-servers/jriver/playlists/journal` | `media_servers_jriver_playlists_journal` |
 
+**A playlist BeatNeat emptied (0.9.9).** A rebuild is `Playlist/Clear` and then
+`Playlist/AddFiles`, so a stop between the two leaves the playlist short. The journal tells it from
+an edit in JRiver: the line has its backup (`ENTRY_BACKUP`) and no end, and the playlist still
+holds nothing, or only the first part of the order BeatNeat was adding. Such a playlist counts as
+BeatNeat's own change. Continue and Undo both rebuild it, and neither a repair, a give-back nor
+an Undo closes its follow-up while one is still short: the run pauses itself with
+`jriver_playlist_short`. In the journal the playlist's `state` is `cut_off`, `undo` says whether
+Undo puts it back, and the repair's `continue` holds the confirmation to go on with (`null` when
+there is nothing to continue). The Undo's result lists such playlists in `unfinished`. A second
+Undo of a repair answers `already_undone`.
+
+A new change never plans a playlist that an earlier one left unfinished: it would keep the short
+list as the old order. `JRiverFollowUp.unfinished_playlists` reads them from the journal (a backup
+without an end, or an Undo's rebuild mark without one). The repair's preview names them in
+`unfinished_playlists`, and a waiting change reports them with `playlist_unfinished`. A repair that
+was cancelled doesn't count as finished, so the next check looks at the same removals again. In the
+repair journal such a playlist has `short`, and `media_servers.waiting` names them all in
+`unfinished_playlists`, so the Overview never says that nothing waits.
+
+**Another address (0.9.9).** The journal's scope is the server's address, but a short playlist is
+looked for under every address. The playlist's id and name, or the files that the journal names, say
+whether it is this one: a doubt holds new repairs of it. Continue and Undo ask for more, because they
+write: the playlist's id and name, and a file under the key that the journal has. The library's name
+and path prove nothing here, because two computers with the same Windows account name have the same
+ones. Without that proof Continue answers `library_changed` and Undo is refused, with the way out:
+nothing is journaled, so back at the former address the playlist is still named and can be filled.
+Only a repair that is short crosses over (`former_address` in the journal). An event with the new `address` marks that it went on or was undone there, so its
+Undo stays available under that address too. The hourly retry never goes on under another address,
+and everything else stays with its own.
+
+**What Home shows (0.9.9).** `JRiverFollowUp.saving_state` stands around each repair and Undo:
+`JRiverOperations` saves `waiting` before the first write, so it stays true when BeatNeat is killed,
+and what is left at the end (`save_left`), also after an error. A Cancel does the same in its run's
+transaction (`discard_send`). `items` and `unfinished_playlists` both count: `clear` is never saved
+while one of them is there, and the hourly retry ends a `waiting` that nothing stands for.
+
+**What the preview left open (0.9.9).** `unreadable_playlists`, `counts.removals_not_mapped`
+(removed copies outside JRiver's mappings: nobody looked for their places) and the action
+`too_many_changes` in `not_changed` (one repair can't take that playlist).
+
 The execute is a run (`media_server_send` hooks: Pause, Continue, Cancel; the discard hook keeps
-Undo for what was sent). The desktop route is `ui/jriver_playlists_tool.py` (Tools > JRiver
-playlists).
+Undo for what was sent). The desktop route is `ui/jriver_playlists_tool.py` (Tools > Media
+servers > JRiver > Playlist places).
 
 **Is an entry still listed?** On MC 34.0.71 `File/GetInfo` still answers for a key
 `File/Delete` removed (with its file name and media type), while `Files/Search` no longer
@@ -710,7 +750,9 @@ file.
 | `application/kodi_library.py` | The Test, the read-only Check, the history copy, the Clean on request and a folder's cover refresh. |
 | `automation/kodi_operations.py` | Kodi's operations and its health record for Home. |
 | `automation/media_server_programs.py` | The shared waiting, preview, send, Undo and history copy over JRiver and Kodi: one confirmation for both. |
-| `ui/kodi_settings.py`, `ui/kodi_library_tool.py` | The Kodi rows in Settings and Tools > Kodi library. |
+| `ui/kodi_settings.py` | The Kodi rows in Settings. |
+| `ui/media_servers_page.py` | Tools > Media servers: the tabs, their tasks and the overview. |
+| `ui/kodi_library_tool.py` | The tasks Clean library and Cached pictures. |
 | `application/album_cover_plan.py` | Finds one shared cover name, checks the mapped album and binds the selected track and saved picture to the destination. |
 | `automation/album_cover_operations.py`, `application/album_cover_transactions.py` | Share the local check, exact replacement preview and receipt with `ui/kodi_album_cover_tool.py`. |
 | `application/kodi_album_scan.py` | Binds a separate folder scan to verified receipts for new album pictures on one device. |
@@ -917,10 +959,11 @@ refusal but a refused password); `can_list` is `list_state == "listed"`.
 `KodiSource.library_address` its `musicdb://sources/<id>/`.
 
 **What this computer sees decides.** `kodi_library._SourceTally` counts each source folder's
-songs and whether any is on disk, from the songs the Check or the Clean reads anyway (no extra
+songs and how many are on disk, from the songs the Check or the Clean reads anyway (no extra
 request), and `rows` names each folder's `here`: `reachable`, `unmapped` (no mapping covers
-it), `not_reachable` (its folder isn't there from this computer) or `no_songs_on_disk` (it has
-songs and none is on disk: an empty mount, say). The last two look missing. The Check adds what
+it), `not_reachable` (its folder isn't there from this computer), `no_songs_on_disk` (it has
+songs and none is on disk: an empty mount, say) or `few_songs_on_disk` (0.9.9). The last three
+look missing. The Check adds what
 Kodi said of the folder (`kodi`) and of the source's library address (`library`), a note when
 Kodi refused to list its folders, a warning for each missing source and a note when the
 library address didn't answer. The Clean is refused while a mapping's local folder isn't
@@ -928,6 +971,88 @@ there, while a source looks missing, while a source with songs has a library add
 doesn't answer (bus 0124: Kodi's own library no longer knows it; on the real Kodi 22.0 RC2
 it answers), or while Kodi lists songs outside the mappings; a folder Kodi won't list no
 longer refuses it. The Check's `sources.unknown_to_library` names such sources.
+
+**A share that is off (0.9.9).** An empty mount point passes for a folder, and a source can name
+the same share in another way than the mapping (`smb://NAS.local/Music`, `smb://nas/music/`). So
+the songs are tallied for each mapping as well as for each source, and folders are compared without
+case, the server's domain, a user name, a port or a last slash. A mapping
+or a source looks missing when none of its songs is on disk, or when more than half **and** at
+least 20 (`_FEW_LEFT`) are gone. A person removes albums and keeps most of a folder; a share that
+is off takes everything but a few leftovers. Below 20 songs the list is short enough to read. The
+Clean checks the same just before it is sent.
+
+**One of two drives off (0.9.9).** The tally of a mapping or a source can't see one drive below it
+that is off: the songs of the other are still there. So folders below a mapped one are tallied too,
+at any depth, and the topmost with at least `_FEW_LEFT` songs and none on disk is a gone folder. It
+was deleted, or its drive is off; BeatNeat doesn't guess. The preview lists them in `gone_folders`
+(`folder`, `songs`; the largest first), and `media_servers.kodi.clean` takes exactly those names as
+`deleted_folders`. Any other list is refused with `reason: "confirm_folders"`. The names are bound
+to the preview by a digest, and the check before sending must find the same folders. The folders
+with fewer songs are counted in `small_folders` (`count`, `songs`, and `folders`: all of them with
+`every_song`, else the first 100); the message gives their sum, and says that every mapped folder is
+reachable only when no folder is gone.
+
+**There, gone or not known (0.9.9).** `kodi_follow_up.look_at` has three answers: the file or
+folder is there, it is clearly gone (Windows errors 2 and 3, `ENOENT`), or nobody knows (it raises:
+access denied, an I/O error, a timeout, a network name that isn't found, a path that is too long).
+The preview and the last look both use it. A song that isn't known is never listed for the Clean:
+the Clean is refused, and `reasons` names the folders with their songs and the error. The Check
+counts such songs in `files_not_read`, not in `files_gone`.
+
+**The last look (0.9.9).** Kodi ignores a Clean during a scan, so BeatNeat waits up to ten minutes
+for one. Right after that wait and right before the request, `_last_look` compares the mapped
+folders, the gone folders and the missing songs with the preview. Any difference sends nothing: the
+result is `refused`, the entry is closed as refused, and the preview is used up. The look lists each
+folder once and never asks for a single file, and it reads Kodi's song list in pages of 2,500.
+Measured on this computer's side: 0.3 s for 19,000 songs in 1,900 local folders, and 15 s for
+190,000 songs in 19,000 folders at 5 ms a folder (about 48 s at 20 ms), plus Kodi's 76 pages.
+
+**Every song by name (0.9.9).** `media_servers.kodi.clean.preview` takes `every_song`: a change
+without Undo is confirmed by name, so the window asks for it and `lines` then has every song and
+`more` is 0. Without it, `lines` has the first 100 songs and `more` counts the rest, whichever
+interface asks. A stopped preview answers `stopped` and leaves an earlier one as it was. The Clean
+itself compares a digest of every song. Above 500 songs (`_ASK_EACH_SONG`) the check after the
+Clean reads Kodi's whole song list, so its numbers hold for any size.
+
+**While the background server writes (0.9.9).** The previews of the Clean and of the cached pictures
+keep the list that is sent later, so they run where the change will run (`audit_uses_writer`).
+`ToolServerService` sends them, and the previews of both playlist repairs, as runs with progress;
+the page's Stop cancels such a run, never pauses it, because a stopped check starts over. The Clean,
+the cover refresh and JRiver's repair are submitted there as jobs; both playlist Undos are followed
+as runs. When neither this window nor the server can write, the page asks about it at the click.
+
+**What wasn't looked at (0.9.9).** `media_servers.kodi.covers.preview` lists the pictures of the
+devices it could read and names the rest in `not_checked`, each with `device`, `reason` and
+`message`: `not_answering`, `credential_rejected`, `version_not_tested`, `not_configured` or
+`not_mapped`. Without a device, `folder_unread` says that the folder can't be read here and
+`too_many_files` that only the first `limit` of `count` files were looked at. The status is
+`not_answering` when every device is off or refuses, `not_checked` when none could be read for
+other reasons, and `nothing_cached` with another headline when something was left out. The refresh
+goes on with the other devices when one goes off. The other checks count the same way:
+`not_mapped` (album covers), `unread_playlists` and `unlisted_problems` (playlists), `listed`
+(a refused Clean) and `in_other_folders` (a refresh of one folder).
+
+**What a check left open on the page (0.9.9).** `ServerTask.ended` gives these numbers to
+`AuditOutcome.unread` and `unsolved`, and `nothing_found` shows a task's clear heading only when
+both are 0. `tests/ui/test_v099h_honest_end.py` is the table of every way an item goes unchecked,
+for every task and scope. `application/server_checks.py` keeps one saved check per task and folds
+them into one for the Tools list. A task that wasn't checked for a server that is on counts there
+as `unread` and is named. A check of one device never answers for another, Cached pictures (one
+folder) never counts for the Library, and a refresh of one write or folder is saved apart
+(`media_servers_refresh_part`). A check is dropped once a job of its task used it, or once it is
+older than the time jobs are kept. Which servers a check was for is saved beside it by
+`save_check_servers` (the setting `media-server-check-servers-v1`, keys made from the addresses). A
+new or replaced server isn't among them, so it isn't checked yet; a check without that note proves
+nothing for any server.
+
+**Each Kodi has its own answer (0.9.9).** `media-server-health/kodi.json` keeps the last answer of
+each device in `devices`. `KodiFollowUp.take_answers` gives what the devices that a job asked have
+answered; the others keep theirs. `read_media_server_health` has one line for all of them (Home, and
+the refresh) with the worst state: a problem first, then a device that nobody asked, and it names
+which. With `each_device` (the Overview) every device has a line. A job that fails after its devices
+answered puts its problem on the devices it asked. The Overview counts a server without a saved
+answer as `never_checked` and one that didn't answer the last time as `unreachable`; both are
+`unread`.
 
 **What it can't prevent.** A share only Kodi can't reach (this computer sees its files) isn't
 stale in the preview, and Kodi 22 can't say so, so Kodi's Clean may still remove its songs. The

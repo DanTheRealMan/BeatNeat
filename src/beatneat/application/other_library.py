@@ -97,7 +97,7 @@ def home_notice(old: Path, new: Path) -> OtherLibrary | str | None:
         another_writer = True
         if holder.kind == API_SERVER_KIND:
             return (
-                f"{advice} The automation server is running. Your request is saved.\n"
+                f"{advice} The background server is running. Your request is saved.\n"
                 f"{SERVER_STOP_STEPS}"
             )
         if holder.kind == MCP_SERVER_KIND:

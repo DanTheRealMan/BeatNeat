@@ -63,23 +63,23 @@ _UNAVAILABLE = {
         "Choose Start in BeatNeat status, then check again.",
     ),
     "stopped": _Row(
-        "BeatNeat server",
+        "Background server",
         "Stopped. Choose Start in BeatNeat status to check it again.",
         checked=False,
     ),
     "starting": _Row(
-        "BeatNeat server",
+        "Background server",
         "Starting. Check again when the server is ready.",
         checked=False,
     ),
     "stopping": _Row(
-        "BeatNeat server",
+        "Background server",
         "Stopping safely. Check again after the next start.",
         checked=False,
     ),
 }
 _WRITER = {
-    "server": "The BeatNeat server",
+    "server": "The background server",
     "window": "The BeatNeat window",
     "another": "Another program",
     "unknown": "Waiting for permission to change files",
@@ -209,7 +209,7 @@ def _rows(view: View, now: int, requested: bool, mirror: Mirror | None) -> list[
     else:
         status = observed.status
         running = "Running" if not observed.since else f"Running since {_stamp(observed.since)}"
-        rows.append(_Row("BeatNeat server", running))
+        rows.append(_Row("Background server", running))
         rows.append(
             _Row("Who may change files", _WRITER[status.writer], checked=status.writer != "unknown")
         )

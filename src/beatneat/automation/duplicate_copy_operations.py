@@ -220,7 +220,7 @@ _DELETE_CHUNK: Final = 256
 EXCLUSION_PAGE_LIMIT: Final = 250
 # 0.8.64 (T1017g): a comparison this process cancelled whose progress was still in use.
 CANCELLED_IN_USE: Final = (
-    "The comparison was cancelled, but its progress is still in use (the automation server or "
+    "The comparison was cancelled, but its progress is still in use (the background server or "
     "another window is reading it). It is discarded as soon as it is free and can't be "
     "continued meanwhile."
 )
@@ -956,7 +956,7 @@ class DuplicateCopyOperations:
 
         if not store.acquire(identity=segment, plan=plan):
             raise ValueError(
-                "Another duplicates comparison is running (in the automation server or another "
+                "Another duplicates comparison is running (in the background server or another "
                 "window). Pause it, or wait for it to finish."
             )
         changed = False
@@ -2991,6 +2991,7 @@ class DuplicateCopyOperations:
                 "library_scan_fallback_count",
                 "item_refresh_count",
                 "tracks_repaired_count",
+                "held_split_albums",
                 "playlist_carry",
                 "elapsed_seconds",
             )

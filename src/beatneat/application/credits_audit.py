@@ -44,7 +44,7 @@ import json
 import os
 import threading
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -76,21 +76,30 @@ from beatneat.audio.id3_writer import (
 )
 from beatneat.audio.tag_preservation import CreditView, TagItem, TagSnapshot
 from beatneat.db.compressed_text import journal_document_sql
+from beatneat.db.left_out_files import UNUSABLE_STATES, LeftOut
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import normalize_path
 from beatneat.filesystem.path_identity import mapped_drive_roots
 from beatneat.filesystem.path_identity import path_key as shared_path_key
 
 CREDITS_AUDIT_VERSION: Final = "credits-audit-v2"
-type CreditStatus = Literal["lost", "ok", "unverifiable", "changed_since_write", "unreadable"]
+type CreditStatus = Literal[
+    "lost", "ok", "unverifiable", "changed_since_scan", "changed_since_write", "unreadable"
+]
 STATUSES: Final[tuple[str, ...]] = (
     "lost",
     "ok",
     "unverifiable",
+    "changed_since_scan",
     "changed_since_write",
     "unreadable",
 )
-DEFAULT_ITEM_STATUSES: Final[tuple[str, ...]] = ("lost", "unverifiable", "changed_since_write")
+DEFAULT_ITEM_STATUSES: Final[tuple[str, ...]] = (
+    "lost",
+    "unverifiable",
+    "changed_since_scan",
+    "changed_since_write",
+)
 STATUS_MESSAGES: Final[dict[str, str]] = {
     "lost": (
         "Evidence of the file's original credits shows credits an earlier write dropped or "
@@ -100,6 +109,10 @@ STATUS_MESSAGES: Final[dict[str, str]] = {
     "unverifiable": (
         "No evidence of the original credits remains (no retained backup, no byte-identical "
         "copy, no journaled tags); what an earlier write dropped cannot be known."
+    ),
+    "changed_since_scan": (
+        "The file changed after the last scan, so nobody knows its credits; it is not touched. "
+        "Scan its folder, then check again."
     ),
     "changed_since_write": (
         "The file is no longer exactly what the tool's last write produced; it is left alone."
@@ -1628,6 +1641,18 @@ class AuditedFile:
     record_id: int
     path: Path
     chain: list[JournalWrite]
+    # 0.9.9: the file as the last scan saw it.
+    size_bytes: int | None = None
+    modified_time_ns: int | None = None
+
+    def changed_status(self) -> Literal["changed_since_write", "changed_since_scan"]:
+        """What a file is that is not what the last write produced (0.9.9). When the last scan saw
+        it as it is, somebody changed it and the Library knows: nothing is left to check. Else
+        nobody has looked at it since. A file that is not there raises ``OSError``."""
+
+        info = self.path.stat()
+        known = (info.st_size, info.st_mtime_ns) == (self.size_bytes, self.modified_time_ns)
+        return "changed_since_write" if known else "changed_since_scan"
 
 
 def credit_files(
@@ -1635,30 +1660,51 @@ def credit_files(
     journal: WriteJournal,
     *,
     paths: Sequence[Path] | None = None,
+    folder: Path | None = None,
+    left_out: LeftOut | None = None,
 ) -> list[AuditedFile]:
-    """The current inventory files a committed write of the tool produced, sorted by path."""
+    """The current inventory files a committed write of the tool produced, sorted by path.
+
+    ``folder`` (0.9.9) keeps the files in that folder and its subfolders, also when it is named
+    by its share (``\\\\server\\music``) and the Library knows it by its drive letter.
+    ``left_out`` (0.9.9) counts those of the scope that the last scan left out
+    (``db/left_out_files``), from the same query."""
 
     wanted = None if paths is None else {normalize_path(path) for path in paths}
+    below = None if folder is None else path_key(folder, journal.roots).rstrip("\\/") + os.sep
     keys = list(journal.by_target)
     sort_pausing(keys)
     if wanted is not None:
         keys = [key for key in keys if key in wanted]
+    if below is not None:
+        keys = [key for key in keys if key.startswith(below)]
     table = InventoryRecordModel.__table__
     found: list[AuditedFile] = []
     with session_factory() as session:
         for start in range(0, len(keys), _BATCH):
             batch = keys[start : start + _BATCH]
             for row in session.execute(
-                select(table.c.id, table.c.path, table.c.normalized_path).where(
-                    table.c.normalized_path.in_(batch),
-                    table.c.status.not_in(("unavailable", "error")),
-                )
+                select(
+                    table.c.id,
+                    table.c.path,
+                    table.c.normalized_path,
+                    table.c.status,
+                    table.c.error_message,
+                    table.c.size_bytes,
+                    table.c.modified_time_ns,
+                ).where(table.c.normalized_path.in_(batch))
             ):
                 pause_for_gui()
+                if row.status in UNUSABLE_STATES:
+                    if left_out is not None:
+                        left_out.add(row.path, row.status, row.error_message)
+                    continue
                 path = Path(str(row.path))
                 chain = chain_of(journal, path)
                 if chain:
-                    found.append(AuditedFile(int(row.id), path, chain))
+                    found.append(
+                        AuditedFile(int(row.id), path, chain, row.size_bytes, row.modified_time_ns)
+                    )
     sort_pausing(found, lambda item: (str(item.path).casefold(), item.record_id))
     return found
 
@@ -1666,23 +1712,36 @@ def credit_files(
 def inventory_paths_by_size(
     session_factory: sessionmaker[Session], sizes: Iterable[int]
 ) -> dict[int, list[str]]:
-    """Current inventory files of the given sizes (byte-identical copy candidates)."""
+    """Current inventory files of the given sizes (byte-identical copy candidates).
 
-    wanted = sorted({size for size in sizes if size > 0})
+    The size has no index, so every query reads the whole table: more sizes than fit in one
+    query are looked for in one read (0.9.9)."""
+
+    wanted = {size for size in sizes if size > 0}
+    if not wanted:
+        return {}
     table = InventoryRecordModel.__table__
+    query = select(table.c.path, table.c.size_bytes).where(table.c.status.not_in(UNUSABLE_STATES))
+    if len(wanted) <= _BATCH:
+        query = query.where(table.c.size_bytes.in_(sorted(wanted)))
     found: dict[int, list[str]] = {}
     with session_factory() as session:
-        for start in range(0, len(wanted), _BATCH):
-            batch = wanted[start : start + _BATCH]
-            for row in session.execute(
-                select(table.c.path, table.c.size_bytes).where(
-                    table.c.size_bytes.in_(batch),
-                    table.c.status.not_in(("unavailable", "error")),
-                )
-            ):
-                pause_for_gui()
-                found.setdefault(int(row.size_bytes), []).append(str(row.path))
+        for path, size in session.execute(query):
+            pause_for_gui()
+            if size in wanted:
+                found.setdefault(int(size), []).append(str(path))
     return found
+
+
+def copy_candidates(
+    session_factory: sessionmaker[Session], files: Iterable[AuditedFile]
+) -> dict[int, list[str]]:
+    """The current inventory files that may be a byte-identical copy of one of ``files`` from
+    before a write, by size. An audit that reads its files in parts looks them up once (0.9.9)."""
+
+    return inventory_paths_by_size(
+        session_factory, {write.before_size for item in files for write in item.chain}
+    )
 
 
 def _id3_version(path: Path) -> int | None:
@@ -1695,10 +1754,10 @@ def _id3_version(path: Path) -> int | None:
 
 
 def _matches_last_write(path: Path, write: JournalWrite, hasher: Hasher) -> bool:
-    try:
-        info = path.stat()
-    except OSError:
-        return False
+    """Whether the file is what the write produced. A file that is not there, or that cannot be
+    read, raises ``OSError``: it did not change (0.9.9)."""
+
+    info = path.stat()
     if write.after_size is None or info.st_size != write.after_size:
         return False
     if write.after_modified_time_ns == info.st_mtime_ns:
@@ -1709,7 +1768,7 @@ def _matches_last_write(path: Path, write: JournalWrite, hasher: Hasher) -> bool
 def audit_file(
     item: AuditedFile,
     *,
-    copies_by_size: dict[int, list[str]],
+    copies_by_size: Mapping[int, list[str]],
     hasher: Hasher = sha256_file,
     scope: RepairScope = DEFAULT_REPAIR_SCOPE,
 ) -> CreditsAuditItem:
@@ -1718,13 +1777,8 @@ def audit_file(
     path = item.path
     chain = item.chain
     if not chain or not _matches_last_write(path, chain[0], hasher):
-        return CreditsAuditItem(
-            item.record_id,
-            path,
-            "changed_since_write",
-            STATUS_MESSAGES["changed_since_write"],
-            chain,
-        )
+        changed = item.changed_status()
+        return CreditsAuditItem(item.record_id, path, changed, STATUS_MESSAGES[changed], chain)
     current_snapshot = _snapshot(str(path), path.suffix)
     current = None if current_snapshot is None else tag_preservation.credit_view(current_snapshot)
     if current is None or current_snapshot is None:
@@ -1817,13 +1871,14 @@ def audit_files(
     hasher: Hasher = sha256_file,
     workers: int = MAX_READ_WORKERS,
     scope: RepairScope = DEFAULT_REPAIR_SCOPE,
+    copies_by_size: Mapping[int, list[str]] | None = None,
 ) -> list[CreditsAuditItem]:
-    """Audit ``files`` in bounded parallel lanes (read-only)."""
+    """Audit ``files`` in bounded parallel lanes (read-only). ``copies_by_size`` holds the
+    ``copy_candidates`` of an audit in parts; without it they are looked up for ``files``."""
 
     if not files:
         return []
-    sizes = {write.before_size for item in files for write in item.chain}
-    copies = inventory_paths_by_size(session_factory, sizes)
+    copies = copy_candidates(session_factory, files) if copies_by_size is None else copies_by_size
 
     def audit_one(item: AuditedFile) -> CreditsAuditItem:
         # One file the audit cannot classify is reported, never ends the whole audit.

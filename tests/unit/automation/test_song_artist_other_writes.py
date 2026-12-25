@@ -1,4 +1,4 @@
-"""Each confirmed write keeps an ID3v2.4 source when the option is on, list or not."""
+"""Each confirmed write keeps an ID3v2.4 source for its list, and for any song with the option."""
 
 from contextlib import closing
 from functools import partial
@@ -144,27 +144,54 @@ def test_other_writes_bind_list_version_and_undo_every_byte(
     result = execute()
     assert path.read_bytes() != before
     tags = ID3(path, translate=False)
-    # The legacy mood writer already chooses v2.4 for a v2.4 source.
-    assert tags.version[1] == (4 if enabled or operation == "mood" else 3)
+    # The legacy mood writer already chooses v2.4 for a v2.4 source. A song with the list was
+    # saved as v2.3 with the option off, and some servers then combine its names. It keeps v2.4.
+    version = 4 if enabled or existing_list or operation == "mood" else 3
+    assert tags.version[1] == version
     if operation == "editor" and not enabled:
-        # Legacy editor output, including the original padding and MPEG payload.
+        # Plain editor output, including the original padding and MPEG payload.
         reference = BytesIO(before)
         legacy = ID3(reference, translate=False, load_v1=False)
         legacy.delall("TCON")
         legacy.add(TCON(encoding=1, text=["Folk"]))
         reference.seek(0)
-        legacy.save(reference, v1=0, v2_version=3, v23_sep=None)
+        legacy.save(reference, v1=0, v2_version=version, v23_sep=None)
         assert path.read_bytes() == reference.getvalue()
     if existing_list:
         assert tags["TXXX:Artists"].text == NAMES
     else:
         assert "TXXX:Artists" not in tags and "TXXX:ARTISTS" not in tags
+    _undo(operation, undo, result)
+    assert path.read_bytes() == before
+
+
+def _undo(operation, undo, result):
     if operation == "genre":
         undo(result["batches"][0]["undo_operation_id"])
     elif operation == "loudness":
         undo(result["units"][0]["file_operation_ids"][0])
     else:
         undo(result["operation_id"])
+
+
+@pytest.mark.parametrize("operation", OPERATIONS)
+@pytest.mark.parametrize("existing_list", [True, False], ids=["list", "solo"], indirect=True)
+def test_the_tag_version_option_alone_changes_no_other_write(
+    library, monkeypatch, operation, existing_list
+):
+    """It belongs to an added list. Without that option, a song without a list goes on as before."""
+    app, seed = library
+    path = seed.source_path
+    before = path.read_bytes()
+    app.update_settings({"fill_missing_song_artists": False, "song_artists_id3v24": True})
+    execute, undo = _preview(library, operation, monkeypatch)
+    # It takes no part in this write, so turning it off needs no new preview.
+    app.update_settings({"song_artists_id3v24": False})
+    result = execute()
+    tags = ID3(path, translate=False)
+    assert tags.version[1] == (4 if existing_list or operation == "mood" else 3)
+    assert [frame.text for frame in tags.getall("TXXX:Artists")] == [NAMES] * existing_list
+    _undo(operation, undo, result)
     assert path.read_bytes() == before
 
 
@@ -208,6 +235,22 @@ def test_saved_cover_rechecks_the_option_before_writing_and_keeps_the_list(libra
     result = app.execute_saved_covers(app.preview_saved_covers()["confirmation_id"])
     tags = ID3(path, translate=False)
     assert tags.version[1] == 4 and tags["TXXX:Artists"].text == NAMES
+    app.undo_artwork(result["embedded"][0]["operation_id"])
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("existing_list", [True, False], ids=["list", "solo"], indirect=True)
+def test_saved_cover_keeps_the_version_for_the_list_with_both_options_off(library, existing_list):
+    app, seed = library
+    app.update_settings({"fill_missing_song_artists": True})
+    _, path = covers._apply_without_embedding(app, seed)
+    before = path.read_bytes()
+    assert ID3(path, translate=False).version[1] == 4
+    app.update_settings({"fill_missing_song_artists": False})
+    result = app.execute_saved_covers(app.preview_saved_covers()["confirmation_id"])
+    tags = ID3(path, translate=False)
+    assert tags.version[1] == (4 if existing_list else 3)
+    assert [frame.text for frame in tags.getall("TXXX:Artists")] == [NAMES] * existing_list
     app.undo_artwork(result["embedded"][0]["operation_id"])
     assert path.read_bytes() == before
 

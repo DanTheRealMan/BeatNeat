@@ -3252,9 +3252,9 @@ def library_steps(context: Context) -> list[Step]:
     steps.append(
         dialog_step(
             page,
-            "Read cover facts window (opened, coverage read, closed)",
+            "Read cover facts page (opened, coverage read, closed)",
             lambda c: c.window.open_cover_facts_dialog(),
-            dialog_named("CoverFactsDialog"),
+            dialog_named("CoverFactsPage"),
             keep_open=True,
             expect=lambda c: (
                 "Reading how many" not in " ".join(_widget_texts(c.open_dialog or c.window, 20))
@@ -4187,16 +4187,16 @@ def tools_steps(context: Context) -> list[Step]:
     page = "Tools"
     tools = on_page("TOOLS")
     steps: list[Step] = [
-        open_page("TOOLS", visible(named("toolsCatalogToggle")), timeout=120),
-        # 0.8.61: the catalog of tools is folded under the check-up; open it.
+        open_page("TOOLS", visible(named("toolsGroupHeader")), timeout=120),
+        # 0.9.9: one list; only the first group with something to do is open.
         Step(
             page,
-            "open the catalog of tools",
-            _open_tools_catalog,
+            "open every group of tools",
+            _open_tool_groups,
             expect=visible(named("toolOpen_artist_names")),
             timeout=60,
         ),
-        inventory_step(page, tools, "catalog"),
+        inventory_step(page, tools, "list"),
     ]
     chosen = TOOL_IDS[3:6] if context.quick else TOOL_IDS
     for tool in chosen:
@@ -4204,7 +4204,7 @@ def tools_steps(context: Context) -> list[Step]:
             Step(
                 page,
                 f"tool {tool}: back to the tools list",
-                _tools_catalog,
+                _tools_list,
                 expect=lambda c: (
                     shown("TOOLS")(c) and not _exists(c, "toolRunBackButton", visible_only=True)
                 ),
@@ -4219,7 +4219,7 @@ def tools_steps(context: Context) -> list[Step]:
         click(
             page,
             "Open Duplicates",
-            named("toolsDuplicatesButton", tools),
+            named("toolOpen_duplicates", tools),
             expect=shown("DUPLICATES"),
             timeout=180,
         )
@@ -4228,8 +4228,8 @@ def tools_steps(context: Context) -> list[Step]:
     return steps
 
 
-def _tools_catalog(context: Context) -> None:
-    """Show the Tools catalog (a tool's window may have opened another page)."""
+def _tools_list(context: Context) -> None:
+    """Show the list of tools (a tool's window may have opened another page)."""
 
     if context.window.help_panel.isVisible():
         context.window.help_panel.close_panel()
@@ -4237,17 +4237,16 @@ def _tools_catalog(context: Context) -> None:
         context.window.navigation_controller.go_to_workspace(_workspace("TOOLS"))
     if _exists(context, "toolRunBackButton", visible_only=True):
         named("toolRunBackButton")(context).click()
-    _open_tools_catalog(context)
+    _open_tool_groups(context)
 
 
-def _open_tools_catalog(context: Context) -> None:
-    """Unfold the Tools catalog (0.8.61: folded under the check-up since 0.8.58)."""
+def _open_tool_groups(context: Context) -> None:
+    """Unfold every group of the list."""
 
-    if _exists(context, "toolsCatalogToggle", visible_only=True):
-        toggle = named("toolsCatalogToggle")(context)
-        if toggle.isCheckable() and not toggle.isChecked():
-            _touch(context, toggle)
-            toggle.setChecked(True)
+    for group in context.window.tools_workspace.groups.values():
+        if group.isVisible() and not group.open:
+            _touch(context, group.header)
+            group.header.click()
 
 
 def _tool_steps(context: Context, tool: str) -> list[Step]:
@@ -4716,18 +4715,17 @@ def research_steps(context: Context) -> list[Step]:
     ]
 
     def choose_tracks(c: Context) -> None:
-        _core, widgets, _test = _qt()
-        for button in page_widget(c, "RESEARCH").findChildren(widgets.QPushButton):
-            if button.isVisible() and button.text() == "Choose Tracks in Library":
-                c.touched.add("Choose Tracks in Library")
-                button.click()
-                return
-        raise LookupError("no Choose Tracks in Library")
+        # 0.9.9: which tracks is a drop-down on the page.
+        box = c.window.research_workspace.tracks_box
+        c.touched.add(box.objectName())
+        box.setCurrentIndex(box.findData("new"))
+        box.activated.emit(box.currentIndex())
 
-    steps.append(
-        Step(page, "Choose Tracks in Library", choose_tracks, expect=shown("LIBRARY"), timeout=60)
-    )
-    steps.append(open_page("RESEARCH"))
+    def counted(c: Context) -> Any:
+        page_shown = c.window.research_workspace
+        return page_shown.kind == "new" and "·" in page_shown.tracks_box.currentText()
+
+    steps.append(Step(page, "Tracks not identified yet", choose_tracks, expect=counted, timeout=60))
     return steps
 
 

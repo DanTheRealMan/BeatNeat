@@ -276,6 +276,7 @@ _REAL_MIGRATION_MODULES = frozenset(
         "test_navidrome_album_moves_migration.py",
         "test_decode_generation_migration.py",
         "test_cover_facts_matroska_reread_migration.py",
+        "test_conversion_settled_later_migration.py",
     }
 )
 

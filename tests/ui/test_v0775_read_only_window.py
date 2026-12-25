@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -46,7 +47,7 @@ from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.write_dialog import WriteConfirmationDialog
 
-SERVER = "automation API server (process 4242, another-computer:4242:remote00)"
+SERVER = "background server (process 4242, another-computer:4242:remote00)"
 _WAIT_MS = 10_000
 
 
@@ -209,7 +210,7 @@ def test_a_read_only_window_opens_and_browses_without_attempting_a_write(
         assert chip.has_lock() and not chip.icon().isNull()
         # The lease identifies a local server, but it has not answered a status check.
         assert chip.toolTip() == (
-            "This window is read-only while the automation server writes. "
+            "This window is read-only while the background server writes. "
             "Check the server or keep reading here."
         )
         assert window.top_bar.check_server_action.isVisible()
@@ -335,7 +336,7 @@ def test_the_settings_rows_of_0778_and_0779_are_refused_by_the_lease(
 
         status = window.settings_save_status
         assert status.text().startswith("Not saved · read-only"), status.text()
-        assert "automation API server" in status.toolTip()
+        assert "background server" in status.toolTip()
         assert getattr(window._user_settings, field) == default  # nothing was applied
         with factory() as session:
             assert getattr(UserSettingsRepository(session).load(), field) == default
@@ -515,6 +516,19 @@ def test_a_change_that_takes_the_lease_later_recovers_before_writes_are_accepted
     writer, lease, threads = _read_only(window, recovery=recovery)
     assert window.windowTitle() == f"{APP_NAME} — Read-only"
 
+    # Activity's rows as they are drawn: what the Undo of a tool's write says at that moment.
+    row = SimpleNamespace(
+        source="artist_names",
+        undo_operation="library.artist_names.unify.undo",
+        batch_undo_operation_id=None,
+    )
+    drawn: list[str | None] = []
+    monkeypatch.setattr(
+        window.activity_controller.workspace,
+        "set_undo_state",
+        lambda state: drawn.append(state.entry_blocker(row)),
+    )
+
     # The holder stopped; a change's write retries the lease (the guard) and takes it.
     lease.free = True
     assert lease.acquire()
@@ -522,6 +536,8 @@ def test_a_change_that_takes_the_lease_later_recovers_before_writes_are_accepted
     with pytest.raises(WriterLeaseUnavailableError, match="startup recovery"):
         lease.admit()  # that change is refused: recovery runs first
     _flush(qtbot)
+    window.activity_controller.update_undo_state()
+    assert drawn[-1] is not None and "startup recovery is running" in drawn[-1]
     assert window.top_bar.writer_chip.text() == "Recovering"
     assert window.status_label.text().startswith("Took the database writer lease")
     assert recovery.calls == 0 and len(threads.targets) == 1
@@ -530,6 +546,7 @@ def test_a_change_that_takes_the_lease_later_recovers_before_writes_are_accepted
     _flush(qtbot)
 
     assert recovery.calls == 1 and writer.state == "ready"
+    assert drawn[-1] is None, "the rows' Undo works again by itself"
     lease.admit()  # accepted now
     assert not window.top_bar.writer_chip.isVisible()
     assert window.windowTitle() == APP_NAME

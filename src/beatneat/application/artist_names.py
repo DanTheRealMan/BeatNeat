@@ -31,7 +31,7 @@ from __future__ import annotations
 import time
 import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from os.path import dirname
@@ -131,6 +131,10 @@ class LibrarySpellings:
     rows_by_value: dict[tuple[ArtistField, str], list[int]]
     manual_lane_rows: int = 0
     multi_valued: int = 0
+    # 0.9.9: files that are not compared: the last scan could not read them, or a tag of theirs
+    # names several artists.
+    unread: int = 0
+    multi_valued_files: int = 0
 
     def paths_for(self, field_name: ArtistField, value: str) -> list[str]:
         return [self.rows[index].path for index in self.rows_by_value.get((field_name, value), [])]
@@ -142,12 +146,13 @@ def read_library_spellings(
     intake_folders: Sequence[str],
     is_cancelled: Callable[[], bool] | None = None,
 ) -> LibrarySpellings:
-    """One read of the inventory: every row's artist and album-artist spelling."""
+    """One read of the inventory: every row's artist and album-artist spelling. A file that the
+    last scan could not read is counted; one that is gone from the library is no part of it."""
 
     rows: list[LibraryRow] = []
     counts: dict[ArtistField, Counter[str]] = {"artist": Counter(), "album_artist": Counter()}
     by_value: dict[tuple[ArtistField, str], list[int]] = defaultdict(list)
-    manual = multi = 0
+    manual = multi = multi_files = unread = 0
 
     @lru_cache(maxsize=1024)
     def in_intake(folder: str) -> bool:
@@ -156,16 +161,19 @@ def read_library_spellings(
     with session_factory() as session:
         result = session.execute(
             text(
-                "SELECT id, path, artist, album_artist, current_identification_run_id "
-                "FROM inventory_records WHERE status NOT IN ('unavailable', 'error')"
+                "SELECT id, path, artist, album_artist, current_identification_run_id, status "
+                "FROM inventory_records WHERE status <> 'unavailable'"
             )
         )
-        for record_id, path, artist, album_artist, run_id in result:
+        for record_id, path, artist, album_artist, run_id, status in result:
             gui_yield.pause_for_gui()
             if is_cancelled is not None and len(rows) % 10_000 == 0 and is_cancelled():
                 break
             if in_intake(dirname(str(path))):
                 manual += 1
+                continue
+            if status == "error" or (status == "pending" and not (artist or album_artist)):
+                unread += 1
                 continue
             row = LibraryRow(
                 record_id=int(record_id),
@@ -176,6 +184,7 @@ def read_library_spellings(
             )
             index = len(rows)
             rows.append(row)
+            multi_files += is_multi_valued(row.artist) or is_multi_valued(row.album_artist)
             for field_name, value in (("artist", row.artist), ("album_artist", row.album_artist)):
                 if not value:
                     continue
@@ -190,6 +199,8 @@ def read_library_spellings(
         rows_by_value=dict(by_value),
         manual_lane_rows=manual,
         multi_valued=multi,
+        unread=unread,
+        multi_valued_files=multi_files,
     )
 
 
@@ -565,6 +576,20 @@ class ArtistNameModel:
     # 0.9.8: with artist names in your own alphabet off, the files a confirmed conversion wrote
     # whose original name goes back (record ID -> field -> plan); no other file is planned.
     restore: dict[int, dict[ArtistField, VariantPlan]] = field(default_factory=dict)
+    # 0.9.9: the rows of ``restore`` by identity (``files_by_spelling`` reads them once).
+    _restored_rows: dict[str, set[int]] | None = field(default=None, repr=False, compare=False)
+
+    def restored_rows(self, key: str) -> set[int]:
+        """The library rows whose original name, of the identity ``key``, goes back."""
+
+        if self._restored_rows is None:
+            found: dict[str, set[int]] = {}
+            if self.restore:
+                for index, row in enumerate(self.library.rows):
+                    for plan in self.restore.get(row.record_id, {}).values():
+                        found.setdefault(plan.identity_key, set()).add(index)
+            self._restored_rows = found
+        return self._restored_rows.get(key, set())
 
     def target_for(self, field_name: ArtistField, value: str | None) -> VariantPlan | None:
         clean = clean_spelling(value)
@@ -601,8 +626,79 @@ class ArtistNameModel:
             own_artist=False,
         )
 
-    def review_target_for(self, field_name: ArtistField, value: str | None) -> VariantPlan | None:
-        return self.review_targets.get((field_name, clean_spelling(value)))
+    def review_target_for(
+        self,
+        field_name: ArtistField,
+        value: str | None,
+        keys: Collection[str] | None = None,
+    ) -> VariantPlan | None:
+        """What another artist that lists ``value`` as its alias or typo makes of it. 0.9.9: only
+        an artist of ``keys`` counts, when they are given."""
+
+        clean = clean_spelling(value)
+        plan = self.review_targets.get((field_name, clean))
+        if plan is None or keys is None or plan.identity_key in keys:
+            return plan
+        named = (self.identities.get(key) for key in keys)
+        return next(
+            (
+                variant
+                for identity in named
+                if identity is not None
+                for variant in identity.variants
+                if variant.variant_class == "review"
+                and (variant.field, variant.value) == (field_name, clean)
+                and variant.target is not None
+            ),
+            None,
+        )
+
+    def files_by_spelling(
+        self, identity: IdentityAnalysis, spellings: Iterable[str]
+    ) -> dict[str, dict[str, int]]:
+        """0.9.9: for each of ``spellings`` ("" stands for one that no file has yet) how many
+        ``files`` have it, and how many a unification would change if the artist used it:
+        ``to_change`` without the aliases, typos and accents, ``to_change_with_review`` with
+        them. For the spelling in use ``to_change`` is the identity's own number."""
+
+        found = self.library.rows_by_value
+        own: dict[str, set[int]] = {}
+        for field_name in FIELDS:
+            for value in identity.field_counts[field_name]:
+                own.setdefault(value, set()).update(found.get((field_name, value), ()))
+        review: set[int] = set()
+        credits: list[tuple[VariantPlan, FeaturedCredit]] = []
+        for variant in identity.variants:
+            if variant.variant_class == "review":
+                review.update(found.get((variant.field, variant.value), ()))
+            elif "featured_credit_is_own_artist" in variant.reasons:
+                continue
+            elif (credit := split_featured_credit(variant.value)) is not None:
+                credits.append((variant, credit))
+        # 0.9.8: the files whose original name goes back change whatever the spelling is.
+        restored = self.restored_rows(identity.key)
+        result: dict[str, dict[str, int]] = {}
+        for spelling in spellings:
+            changed = set(restored)
+            for value, rows in own.items():
+                if value != spelling:
+                    changed |= rows
+            for variant, credit in credits:
+                target = featured_target(
+                    credit,
+                    spelling,
+                    field_name=variant.field,
+                    policy=self.featured_policy,
+                    join_style=self.join_style,
+                )
+                if target != variant.value:
+                    changed.update(found.get((variant.field, variant.value), ()))
+            result[spelling] = {
+                "files": len(own.get(spelling, ())),
+                "to_change": len(changed),
+                "to_change_with_review": len(changed | review),
+            }
+        return result
 
     def summary(self, identities: Iterable[IdentityAnalysis] | None = None) -> dict[str, Any]:
         selected = list(self.identities.values() if identities is None else identities)
@@ -739,7 +835,7 @@ def _featured_variant(
     )
 
 
-def _plex_items_by_key(
+def plex_items_by_key(
     items: Sequence[PlexArtistItem],
 ) -> tuple[dict[str, list[PlexArtistItem]], dict[str, list[PlexArtistItem]]]:
     """Plex items by their own spelling key, and featured-credit items by their primary key."""
@@ -792,7 +888,7 @@ def build_model(
         lambda: {"artist": Counter(), "album_artist": Counter()}
     )
     featured_values: list[tuple[ArtistField, str, int, FeaturedCredit]] = []
-    own_items, featured_items = _plex_items_by_key(plex_items)
+    own_items, featured_items = plex_items_by_key(plex_items)
     if preferred.remap:
         # 0.7.90 (ruling af): a Plex item titled as a listed variant joins the preferred identity.
         merged: dict[str, list[PlexArtistItem]] = defaultdict(list)
@@ -977,17 +1073,20 @@ def _decide(
 
     0.7.90 (ruling af): the band's ``preferred`` spelling wins like a user override. 0.9.8:
     ``alphabet`` says the preferred spelling is a name in your alphabet: its source is
-    ``alphabet`` and the most common other spelling is kept as the ``original`` alternative."""
+    ``alphabet`` and the most common other spelling is kept as the ``original`` alternative.
+    0.9.9: the person's own choice for this artist comes before both."""
 
     override = (
-        preferred
-        if preferred
-        else entry.canonical_name
+        entry.canonical_name
         if entry is not None
         and entry.is_override
         and artist_spelling_key(entry.canonical_name) == key
         else None
     )
+    if override is None:
+        override = preferred
+    else:
+        preferred, alphabet = None, False
     decision = choose_canonical(
         key=key,
         spellings=spellings,
@@ -1323,8 +1422,12 @@ def plan_file(
     artist: str | None,
     album_artist: str | None,
     classes: Iterable[str],
+    keys: Collection[str] | None = None,
 ) -> dict[ArtistField, VariantPlan]:
-    """What a unification writes for one file's current artist fields (selected classes only)."""
+    """What a unification writes for one file's current artist fields (selected classes only).
+
+    ``keys``: only these artists were named. An alias of an artist that was not named still takes
+    its own artist's spelling (until 0.9.9 it was left out without a word)."""
 
     selected = set(classes)
     plans: dict[ArtistField, VariantPlan] = {}
@@ -1334,10 +1437,15 @@ def plan_file(
     )
     for field_name, value in field_values:
         # A review relation (an alias, a typo, diacritics) is planned only when asked for.
-        plan = model.review_target_for(field_name, value) if "review" in selected else None
+        plan = model.review_target_for(field_name, value, keys) if "review" in selected else None
         if plan is None:
             plan = model.target_for(field_name, value)
-        if plan is not None and plan.changes and plan.variant_class in selected:
+        if (
+            plan is not None
+            and plan.changes
+            and plan.variant_class in selected
+            and (keys is None or plan.identity_key in keys)
+        ):
             plans[field_name] = plan
     return plans
 
@@ -1358,6 +1466,7 @@ __all__ = [
     "canonical_plex_item",
     "most_common_name",
     "plan_file",
+    "plex_items_by_key",
     "read_alias_graph",
     "read_library_spellings",
     "read_research_evidence",

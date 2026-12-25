@@ -142,9 +142,9 @@ without taking over writing:
 
 - The key goes straight to Windows Credential Manager, and its row shows the new state at once.
 - When a key also needs its reference saved in Settings (a first application API key, a Plex
-  token or a Discogs token), the window saves the reference through the automation server that
-  holds the lease. The row then says "Its reference was saved through the automation server."
-- With no automation server to ask, the row says so. Once this window can write, choose
+  token or a Discogs token), the window saves the reference through the background server that
+  holds the lease. The row then says "Its reference was saved through the background server."
+- With no background server to ask, the row says so. Once this window can write, choose
   **Save** again to save the reference.
 - The AcoustID user API key, the AI provider keys and the media server credentials need no
   reference, so they are ready to use at once.

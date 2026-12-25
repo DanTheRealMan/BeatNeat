@@ -114,6 +114,7 @@ def _record(path: Path) -> SimpleNamespace:
         date="2002",
         year=2002,
         artwork_count=0,
+        status="ok",
     )
 
 

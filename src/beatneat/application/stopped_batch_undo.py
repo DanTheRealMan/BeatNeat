@@ -33,6 +33,11 @@ Plex playlist entries back and updates the Library).
   reached, never as changed.
 * A batch that was fully written (its whole-batch Undo applies), was fully put back, never
   wrote a file, or did not stop keeping its files offers nothing.
+* 0.9.9: a batch that moved songs and stopped before it updated their playlists
+  (``unwritten_playlists``) offers its Undo too, although it did not mean to keep the files: the
+  playlists still name the old places, so its songs go back by themselves. It offers nothing
+  while a playlist names songs at their new places, or can't be read. A run that leaves such a
+  song keeps the batch in Needs you.
 
 Example: a batch of 48 stopped at file 37 and kept 36 written files. The owner changes one of
 them in another program, then runs this: 35 are put back, newest first, and the changed one is
@@ -70,6 +75,7 @@ from beatneat.application.batch_settlement import (
     BatchSettlement,
     settle_members,
     settle_stopped_batch,
+    waiting_playlists,
 )
 from beatneat.application.batch_undo_runs import (
     ALREADY_RUNNING,
@@ -94,7 +100,7 @@ from beatneat.db.bulk_file_transaction_repository import (
     BulkFileTransactionEventStore,
 )
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
-from beatneat.db.recovery_resolution_fields import MARKED_RESOLUTION_KEYS
+from beatneat.db.recovery_resolution_fields import MARKED_RESOLUTION_KEYS, is_closed
 
 FINISHED: Final = "finished"
 CANCELLED: Final = "cancelled"
@@ -455,6 +461,7 @@ def plan_batch_undo(
     bulk_store: BulkFileTransactionEventStore,
     file_store: FileTransactionEventStore,
     check_files: bool = True,
+    check_playlists: bool | None = None,
     continuing: tuple[str, ...] | None = None,
     count_repairs: Callable[[Mapping[str, tuple[str, str]]], Mapping[str, int]] | None = None,
     progress: Callable[[int, int, str], None] | None = None,
@@ -465,7 +472,8 @@ def plan_batch_undo(
     backup, its old path) the way its own Undo will, so a file changed since, or one without a
     backup to go back to, is named before anything is done; ``progress`` hears (checked, total,
     path) meanwhile. ``count_repairs`` (each file's own Apply id -> its source path and SHA-256)
-    answers how many repairs each sits on (``application/repair_chain``).
+    answers how many repairs each sits on (``application/repair_chain``). ``check_playlists``
+    (as ``check_files`` when None) reads the playlists of a batch that never updated them.
     """
 
     if operation_id.startswith("activity-"):
@@ -508,7 +516,17 @@ def plan_batch_undo(
     if head.event_type != "RECOVERY_REQUIRED":
         return _nothing(operation_id, STILL_RUNNING, len(member_ids))
     if not _stopped_keeping_written(head.payload):
-        return _nothing(operation_id, NOT_KEPT, len(member_ids))
+        waiting = waiting_playlists(head, file_store)
+        if waiting is None:
+            none_left = is_closed(head.payload, batch=True) and (
+                head.payload.get("written_member_count") == 0
+                and bool(head.payload.get("put_back_member_count"))
+            )
+            return _nothing(operation_id, ALL_PUT_BACK if none_left else NOT_KEPT, len(member_ids))
+        if check_files if check_playlists is None else check_playlists:
+            refusal = waiting.undo_refusal()
+            if refusal is not None:
+                return _nothing(operation_id, refusal, len(member_ids))
     return _plan_members(operation_id, member_ids, file_store, check_files, count_repairs, progress)
 
 
@@ -584,7 +602,7 @@ def _plan_members(
                     held.add(receipt.source_path)
             else:
                 # Only an offered song can account for a difference on disk.
-                _expect_restored(restored, receipt)
+                expect_restored(restored, receipt)
             if progress is not None:
                 progress(done, len(files), item.target)
     repairs = (
@@ -682,6 +700,7 @@ def _undo_claimed(
         bulk_store=bulk_store,
         file_store=file_store,
         check_files=False,
+        check_playlists=True,
         continuing=continuing,
     )
     if plan.confirmation_id is None:
@@ -705,7 +724,7 @@ def _undo_claimed(
     for item in plan.files:
         receipt = plan.receipts[item.member_operation_id]
         if item.member_index in confirmed:
-            _expect_restored(restored, receipt)
+            expect_restored(restored, receipt)
             continue
         # Not offered by the confirmed preview: never put back under it. Listed with the reason
         # it has now (still changed, no backup), else as not offered. The newer writes of the
@@ -918,17 +937,23 @@ _LOOKS_BEFORE_LISTING: Final = 32
 _LARGEST_LISTING: Final = 20_000
 
 
-def no_backup_left(backups: Iterable[Path]) -> bool:
+def no_backup_left(
+    backups: Iterable[Path], folders: dict[Path, _RecoveryFolder | None] | None = None
+) -> bool:
     """Whether every one of these backups was released. Ends at the first one still kept, or
-    when a recovery folder does not answer."""
+    when a recovery folder does not answer. ``folders``: what the recovery folders answered, for
+    the rows of one page, so that a share that is away is waited for only once."""
 
-    folders: dict[Path, _RecoveryFolder] = {}
+    folders = {} if folders is None else folders
     try:
         for recorded in backups:
             backup = platform_paths.managed_path(recorded)
             root = backup.parent.parent
             folder = folders.get(root)
             if folder is None:
+                if root in folders:
+                    return False
+                folders[root] = None
                 status = root.stat()
                 if not S_ISDIR(status.st_mode):
                     return False
@@ -1056,7 +1081,7 @@ def _name_of(event: object) -> str:
     return "a file of the batch"
 
 
-def _expect_restored(
+def expect_restored(
     restored: dict[Path, tuple[int, str] | None], receipt: MetadataMutationReceipt
 ) -> None:
     """What one Undo leaves: the old song, companions and playlists in place, the new names free."""
@@ -1140,17 +1165,20 @@ def _layout_refusal(
         return FileNote(
             item.member_index, item.member_operation_id, item.name, NO_BACKUP, NO_BACKUP_KIND
         )
+    shared_lines = file_store.shared_playlist_lines
     try:
         try:
             if restored:
-                MetadataMutationExecutor.check_undo_preview(receipt, restored)
+                MetadataMutationExecutor.check_undo_preview(
+                    receipt, restored, shared_lines=shared_lines
+                )
             else:
-                MetadataMutationExecutor.require_undo_layout(receipt)
+                MetadataMutationExecutor.require_undo_layout(receipt, shared_lines=shared_lines)
         except ChangedUndoTarget:
             layout = _before_saved_cover(receipt, file_store, restored or {})
             if layout is None:
                 raise
-            MetadataMutationExecutor.check_undo_preview(receipt, layout)
+            MetadataMutationExecutor.check_undo_preview(receipt, layout, shared_lines=shared_lines)
     except (ArtworkMutationError, MetadataMutationError, OSError) as exc:
         return FileNote(
             item.member_index,
@@ -1283,9 +1311,18 @@ def _settlement(
     file_store: FileTransactionEventStore,
     operation_id: str,
 ) -> BatchSettlement | None:
+    """The batch's counts once every file is settled, else None: the batch stays open. So does
+    one with songs left whose playlists still name the old places (0.9.9)."""
+
     try:
         head = bulk_store.load_transaction(operation_id)[-1]
-        return settle_members(_member_ids(head), file_store)
+        settlement = settle_members(_member_ids(head), file_store)
+        if settlement is None or not settlement.written:
+            return settlement
+        ended = replace(
+            head, payload={k: v for k, v in head.payload.items() if k != BATCH_UNDO_KEY}
+        )
+        return settlement if waiting_playlists(ended, file_store) is None else None
     except Exception:
         return None
 
@@ -1360,6 +1397,7 @@ __all__ = [
     "BatchUndoRowState",
     "FileNote",
     "close_interrupted_run",
+    "expect_restored",
     "is_batch_undo_running",
     "plan_batch_undo",
     "row_state",

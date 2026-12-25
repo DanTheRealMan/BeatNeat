@@ -38,6 +38,19 @@ def available_mutation_roots(
     return tuple(unique.values())
 
 
+def away_library_roots(roots: Iterable[RootRecord], available: Iterable[Path]) -> tuple[Path, ...]:
+    """The saved library folders that the last scan could not reach and that no ``available`` one
+    holds (0.9.9): what a check of the whole library leaves out."""
+
+    there = tuple(available)
+    away: dict[str, Path] = {}
+    for root in roots:
+        path = root.path.absolute()
+        if not root.available and not any(path.is_relative_to(other) for other in there):
+            away.setdefault(os.path.normcase(str(path)), path)
+    return tuple(away.values())
+
+
 def containing_mutation_root(
     source: Path,
     roots: Iterable[RootRecord],

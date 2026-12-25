@@ -899,10 +899,10 @@ DETAILS: dict[str, SettingDetails] = {
     "artist_name_preferred_spellings": SettingDetails(
         decides=(
             "The band's preferred spelling of its name, ahead of every other source of the "
-            "artist-name authority (an override, Plex's matched artist, MusicBrainz, the "
-            'majority). By default "98°", not "98 Degrees". Each pair names a variant and the '
-            "preferred spelling; every spelling of the variant (its identity: case, "
-            'punctuation, a leading "The" aside) joins the preferred spelling\'s identity, '
+            "artist-name authority (Plex's matched artist, MusicBrainz, the majority) except "
+            'your own choice for the artist. By default "98°", not "98 Degrees". Each pair names a '
+            "variant and the preferred spelling; every spelling of the variant (its identity: "
+            'case, punctuation, a leading "The" aside) joins the preferred spelling\'s identity, '
             "whose canonical spelling is the preferred one. Library > Artist Names (artist "
             "names check, unification preview, unification confirmation) writes it "
             "library-wide as an automatic variant; approvals, Apply and Full Auto converge to "
@@ -929,8 +929,8 @@ DETAILS: dict[str, SettingDetails] = {
             "separate artists."
         ),
         interactions=(
-            "An explicit override of the same identity (Library > Artist Names) gives way to "
-            "the preferred spelling; distinct MusicBrainz artists still keep two identities "
+            "Your own choice for the same artist (Tools > Artist names) comes before the "
+            "preferred spelling; distinct MusicBrainz artists still keep two identities "
             "apart. Artist name spelling decides every artist without a pair. Bound into the "
             "Full Auto preview when changed; the audit's model is rebuilt when it changes."
         ),

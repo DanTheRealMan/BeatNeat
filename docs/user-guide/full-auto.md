@@ -102,6 +102,9 @@ move. Tags can still change in place. Full Auto never edits the sheet.
 With [Save each song artist separately](review-and-apply.md#save-each-song-artist-separately)
 on, Full Auto can update a collaboration’s artist list when it writes other tags. Check
 Activity for the names. A personal list stays in place and the song can still go ahead.
+With [Change older MP3 tags for the list](review-and-apply.md#change-older-mp3-tags-for-the-list)
+on as well, an ID3v2.3 file that gets a list changes to ID3v2.4. Full Auto says so before it
+starts and keeps the original of each such file.
 
 Full Auto leaves the conductor, orchestra and soloist fields alone. Afterwards you can [preview missing conductors](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)
 for songs where the fingerprint or the position on the release confirms the exact recording.
@@ -225,7 +228,7 @@ whether to end the paused run first (Start over).
 
 **A run paused on the server comes back to the studio after a restart:**
 
-- The studio and the activity strip show it paused on the automation server ("2 of 5 tracks
+- The studio and the activity strip show it paused on the background server ("2 of 5 tracks
   done"), and the queue lists the tracks left. Home's Running and next lists it too.
 - **Continue** asks you to confirm the tracks left again (with the confirmation prompt on), then
   goes on with that same run.
@@ -394,7 +397,9 @@ decides, every option and the default:
   (`full_auto_album_folder_min_tracks`, 3 tracks) decide which held tracks Full Auto closes as they
   are.
 - **Settings > Plex and media servers > Sync > Album containers a sync split** (`plex_merge_sync_album_splits`, on)
-  decides whether a Plex sync merges the albums it split.
+  decides whether a Plex sync merges the parts of a split album. Full Auto merges an album that Plex
+  split inside one folder. It holds an album whose files are in different folders, and Activity names
+  it: merge it in **Tools > Plex > Duplicate albums**.
 
 ## Reviewed covers in Full Auto
 
@@ -465,7 +470,7 @@ preferred size** (`reviewed_cover_below_minimum`) decides:
   track (your decision stands, it is closed as "Verified correct as is", the provider will be
   retried, ...) and a cover was chosen for it, that cover is embedded on its own, exactly like Embed
   with scope exact: the tags, name and album stay and the track stays held. The summary counts these
-  tracks ("held track(s) got their reviewed cover"). It never happens for a damaged or changed file,
+  tracks ("2 held tracks got their reviewed cover"). It never happens for a damaged or changed file,
   a file the writer would refuse, a full recovery location, or a track whose release Full Auto kept
   whole.
 - **Covers without a candidate** (`full_auto_cover_only_without_candidate`, on). A track whose tags
@@ -563,7 +568,7 @@ copy. It restores nothing automatically.
 - **Settings > Backups and recovery > Writes > Isolate a refused class** (`isolate_failure_class`, on). When one file of a
   confirmed batch is refused because a value cannot be written exactly, every other file with the
   same planned value is left out with it, so the remaining files are still written.
-- Confirmed batches (Release IDs, Credits, Artist Names, Comment Frames) check each file without
+- Confirmed batches (Release IDs, Credits, Artist names, Copied comments) check each file without
   reading the whole transaction history, and their previews read several files at once, so they
   stay fast on a network share. Nothing is checked less.
 

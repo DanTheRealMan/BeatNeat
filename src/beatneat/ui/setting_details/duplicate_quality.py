@@ -99,9 +99,10 @@ DETAILS: dict[str, SettingDetails] = {
             "The order (and subset) of the detailed model's factors. Each factor holds fixed "
             "steps: integrity (the integrity verdict, then decoder errors and non-conformant "
             "frames by class and the FLAC MD5 check), completeness (missing audio, a cut-off "
-            "start or end, dropouts, silent gaps), authenticity (a lossless file transcoded from "
-            "lossy loses), resolution (real stereo, the real bit depth and sample rate, a full "
-            "lossy sample rate), bitrate (the MP3-equivalent bit rate within its tie band; for "
+            "start or end, dropouts, silent gaps), authenticity (a lossless file that ends "
+            "early loses to a lossless copy that reaches higher), resolution (real stereo, the "
+            "real bit depth and sample rate, a full lossy sample rate), "
+            "bitrate (the MP3-equivalent bit rate within its tie band; for "
             "lossless only an unusually low rate counts), encoding (VBR, the encoder and preset, "
             "no upconversion, a FLAC MD5 signature), level (a quiet rip, clipping, dynamic "
             "range, DC offset) and fingerprint (agreement with the group's recording)."
@@ -129,8 +130,9 @@ DETAILS: dict[str, SettingDetails] = {
         interactions=(
             "Only the detailed model (Duplicate quality: model) reads it; DRM and the "
             "format class always come first and the location priority, folder fit, "
-            "reviewed tags, standard name and path always last. The whole-album ranking "
-            "uses the same order with the track profiles aggregated per album."
+            "reviewed tags, standard name, the higher measured reach of lossless copies and "
+            "the path always last. The whole-album ranking uses the same order with the track "
+            "profiles aggregated per album."
         ),
         when_to_change=(
             "Move bitrate before integrity to prefer a higher bit rate over a clean decode, or "
@@ -148,8 +150,7 @@ DETAILS: dict[str, SettingDetails] = {
             "decides, while 128 against 192 kbps still decides; 0 % ties only identical rates. "
             "The effective rate counts the codec equivalence, the VBR credit and a suspected "
             "transcode's cap, and a copy more than this share below the best one drops out. The "
-            "same band ties the implied source bit rates of two transcoded lossless copies and "
-            "two albums' mean bit rates."
+            "same band ties two albums' mean bit rates."
         ),
         options=(
             level("0 %", "Only identical effective bit rates tie."),
@@ -280,10 +281,14 @@ DETAILS: dict[str, SettingDetails] = {
             off("Use the ordinary duplicate quality profiles."),
         ),
         default="Off. Running the audit alone keeps the existing ranking inputs.",
-        example="A lossless file with a sharp cutoff can rank below a copy with a fuller band.",
+        example=(
+            "A lossless file with a sharp cutoff can rank below another lossless copy with a "
+            "fuller band. A cutoff never puts it behind a lossy copy."
+        ),
         interactions=(
             "Works with the Detailed quality model and the chosen transcode sensitivity. "
-            "A file needs a current measurement for this setting to affect its ranking."
+            "A file needs a current measurement for this setting to affect its ranking. A file "
+            "that BeatNeat itself made from a lossy file always counts as that file."
         ),
         when_to_change="Enable after you have reviewed the library's audio origin findings.",
         safety=(
@@ -292,13 +297,17 @@ DETAILS: dict[str, SettingDetails] = {
     ),
     "duplicate_copies_transcode_sensitivity": SettingDetails(
         decides=(
-            "When a copy counts as a transcode. A lossless file keeps content to about 93 % of "
-            "its Nyquist frequency (20.5 kHz at 44.1 kHz); a lossy file to about its encoder's "
+            "Whether a file's audio stops early enough to hint at lossy compression. A lossless "
+            "file keeps content to about 93 % of its Nyquist frequency (20.5 kHz at 44.1 kHz); a "
+            "lossy file to about its encoder's "
             "lowpass at its claimed bit rate (the LAME tag names it; else LAME's defaults, 1 kHz "
             "less for other encoders). A brick-wall cutoff (25 dB or more across a few hundred "
-            "hertz, an encoder's lowpass, not a recording's gradual roll-off) this far below that "
-            "is a transcode: a lossless file loses to an authentic one (authenticity), and a "
-            "lossy file counts only the bit rate its cutoff points to (16 kHz: 128 kbps)."
+            "hertz, not a recording's gradual roll-off) this far below that counts. A lossy file "
+            "then counts only the bit rate its cutoff points to (16 kHz: 128 kbps). A lossless "
+            "file stays lossless, because an old recording can end there as well as a converted "
+            "MP3. It loses only to a lossless copy that reaches more than 1 kHz higher "
+            "(authenticity). If it would replace a copy that doesn't end there too, you choose "
+            "which stays."
         ),
         options=(
             choice("off", "Off", "Cutoffs are measured and shown but never decide."),
@@ -319,8 +328,8 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         example=(
             "Two FLACs of a song: one with content to 22 kHz, one cut sharply at 16 kHz. Any "
-            'sensitivity but off keeps the first and names the second "a 16.0 kHz cutoff '
-            '(transcoded from lossy, about 128 kbps)".'
+            'sensitivity but off keeps the first and says of the second "ends at about 16 kHz '
+            '(an old recording or a converted MP3)".'
         ),
         interactions=(
             "Needs decoded profiles; "

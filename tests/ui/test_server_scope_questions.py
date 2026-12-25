@@ -1,15 +1,16 @@
 """Exercise real desktop questions with synthetic previews and no server connections."""
 
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from PySide6.QtWidgets import QDialog, QLabel, QWidget
+from PySide6.QtWidgets import QLabel, QWidget
 from pytestqt.qtbot import QtBot
 
 from beatneat.messages import load_catalog, using_catalog
 from beatneat.ui import jriver_settings, library_delete_controller, plex_sync_controller
+from beatneat.ui.plex_sync_confirm import sync_confirmation
+from beatneat.ui.plex_sync_rows import sync_review
 
 
 def test_jriver_waiting_preview_cannot_include_kodi() -> None:
@@ -58,26 +59,13 @@ def test_check_now_warns_about_plex_updates(language: str) -> None:
 @pytest.mark.parametrize("scan", [False, True])
 @pytest.mark.parametrize("language", ["en", "de", "fr", "es"])
 def test_sync_discloses_album_merges_only_when_enabled(
-    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, mode: bool | None, scan: bool, language: str
+    mode: bool | None, scan: bool, language: str
 ) -> None:
-    window = QWidget()
-    qtbot.addWidget(window)
-    window._session_factory = None
-    scope = {"target_directories": ["Album"] if scan else []}
+    scope: dict[str, object] = {"target_directories": ["Album"] if scan else []}
     if mode is not None:
         scope["merge_album_splits"] = mode
-    shown = []
-
-    def reject(dialog: QDialog) -> int:
-        shown.append(dialog.findChild(QLabel, "plexComparisonExplanation").text())
-        return QDialog.DialogCode.Rejected
-
-    monkeypatch.setattr(QDialog, "exec", reject)
     with using_catalog(load_catalog(language)):
-        assert not plex_sync_controller.PlexSyncController._confirm_plex_sync_preview(
-            SimpleNamespace(_window=window), scope, track_count=2
-        )
-    (text,) = shown
+        text = sync_confirmation(sync_review({"preview": scope})).reversibility
     assert ("Various Artists" in text) == (mode is not False)
     if language == "en" and mode is not False:
         assert "merge" in text and "split" in text and "empty" in text

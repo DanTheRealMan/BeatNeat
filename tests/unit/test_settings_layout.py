@@ -15,6 +15,7 @@ import pytest
 from beatneat.config import UserSettings
 from beatneat.ui.documentation_business_logic import SETTINGS_BY_FIELD, SETTINGS_REFERENCE
 from beatneat.ui.documentation_rendering import ICON_DIRECTORY
+from beatneat.ui.settings_captions import advanced_caption
 from beatneat.ui.settings_layout import (
     ADVANCED,
     ESSENTIAL,
@@ -89,8 +90,9 @@ def test_rule_settings_of_the_wireframe_are_advanced_album_rules() -> None:
     for rule in ("title_repeat_suffix", "album_choice_duet_credit_order"):
         assert placement(rule).group == "albums"
         assert not placement(rule).essential
-    assert GROUPS_BY_KEY["albums"].advanced_title(34) == "Advanced · 34 rules"
-    assert GROUPS_BY_KEY["plex"].advanced_title(1) == "Advanced · 1 setting"
+    assert advanced_caption(GROUPS_BY_KEY["albums"], 34) == "Advanced · 34 rules"
+    assert advanced_caption(GROUPS_BY_KEY["plex"], 1) == "Advanced · 1 setting"
+    assert advanced_caption(GROUPS_BY_KEY["plex"]) == "Advanced"
 
 
 def test_an_unlisted_setting_still_shows_folded() -> None:

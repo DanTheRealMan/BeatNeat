@@ -309,7 +309,7 @@ def test_the_full_auto_panel_takes_back_a_run_paused_on_the_server_after_a_resta
     assert controller.job.can_cancel()
     assert "2 of 5 tracks done" in controller.job.line()
     assert panel.summary_label.text().startswith(
-        "Paused on the automation server · 2 of 5 tracks done"
+        "Paused on the background server · 2 of 5 tracks done"
     )
     assert panel.continue_button.isEnabled() and panel.cancel_button.isEnabled()
     server = controller._full_auto_server
@@ -330,10 +330,10 @@ def test_the_full_auto_panel_takes_back_a_run_paused_on_the_server_after_a_resta
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
-        ("completed", "it finished on the automation server meanwhile"),
-        ("cancelled", "it was cancelled on the automation server"),
+        ("completed", "it finished on the background server meanwhile"),
+        ("cancelled", "it was cancelled on the background server"),
         ("continued", "it was already continued elsewhere"),
-        ("not_writer", "the automation server no longer holds the database writer"),
+        ("not_writer", "the background server no longer holds the database writer"),
     ],
 )
 def test_a_restored_server_run_no_longer_paused_is_forgotten_with_a_plain_reason(

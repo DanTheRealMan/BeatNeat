@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.config import UserSettings
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import NO_ACTION_ICON
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.documentation_model import SettingsLink
@@ -47,7 +48,7 @@ class _Rows(QWidget):
         advanced = False
         for item in group.rows:
             if not item.place.essential and not advanced:
-                self._items.append(label("Advanced", "relatedSettingsAdvanced"))
+                self._items.append(label(words.SETTINGS_ADVANCED(), "relatedSettingsAdvanced"))
                 advanced = True
             self._items.append(make_row(item))
         self._columns = 0

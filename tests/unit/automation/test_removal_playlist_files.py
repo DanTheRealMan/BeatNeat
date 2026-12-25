@@ -321,3 +321,136 @@ def test_stopped_removal_only_updates_completed_tracks_and_group_undo_reverses_e
         assert playlist.read_bytes() == original
     finally:
         service.close()
+
+
+class PowerCut(BaseException):
+    """The program ends here: no handler runs."""
+
+
+def _cut_power(monkeypatch: pytest.MonkeyPatch, cut: str) -> None:
+    """End the program while a removal prepares its playlist copies, before it records them. The
+    copies of two playlists are written in turn: next, prior, next, prior."""
+
+    from beatneat.application import playlist_file_transactions as transactions
+    from beatneat.db.duplicate_recovery_repository import DuplicateRecoveryEventStore
+
+    if cut == "unrecorded":
+
+        def unrecorded(*_args: object, **_keywords: object) -> None:
+            raise PowerCut
+
+        monkeypatch.setattr(DuplicateRecoveryEventStore, "prepare_playlists", unrecorded)
+        return
+    whole = transactions._write_new
+    number, _, state = cut.partition(" ")
+    written = 0
+
+    def write(path: Path, data: bytes, *, attributes: int = 0) -> object:
+        nonlocal written
+        if path.suffix != ".part":
+            return whole(path, data, attributes=attributes)
+        written += 1
+        if written == int(number) and state:
+            half = data[: len(data) // 2]
+            path.write_bytes(half + bytes(len(data) - len(half)) if state == "zeros" else half)
+            raise PowerCut
+        result = whole(path, data, attributes=attributes)
+        if written == int(number):
+            raise PowerCut
+        return result
+
+    monkeypatch.setattr(transactions, "_write_new", write)
+
+
+@pytest.mark.parametrize("cut", ["1 short", "1", "2 zeros", "2", "3 short", "4", "unrecorded"])
+@pytest.mark.parametrize("undo", [False, True], ids=["removal", "restore"])
+def test_a_removal_cut_off_before_it_recorded_its_playlist_copies_is_settled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, undo: bool, cut: str
+) -> None:
+    from beatneat.application.transaction_recovery import recover_media_transactions
+    from beatneat.db.duplicate_recovery_repository import DuplicateRecoveryEventStore
+
+    seed = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-cut-removal")
+    source = seed.source_path
+    audio = source.read_bytes()
+    lists = [source.with_name("A.m3u8"), source.with_name("B.m3u8")]
+    before = {path: f"{source.name}\r\nOther {path.stem}.mp3\r\n".encode() for path in lists}
+    after = {path: f"Other {path.stem}.mp3\r\n".encode() for path in lists}
+    for path, data in before.items():
+        path.write_bytes(data)
+    service = AutomationService.open(seed.app_paths)
+
+    def remove() -> str:
+        preview = service.preview_library_delete([source])
+        done = service.execute_library_delete([source], confirmation_id=preview["confirmation_id"])
+        return str(done["completed"][0]["operation_id"])
+
+    try:
+        removal = remove() if undo else ""
+        with monkeypatch.context() as scoped:
+            _cut_power(scoped, cut)
+            with pytest.raises(PowerCut):
+                service.restore_duplicate(removal) if undo else remove()
+        assert list(source.parent.glob("*.part"))
+        held = after if undo else before
+        assert {path: path.read_bytes() for path in lists} == held
+        store = DuplicateRecoveryEventStore(service.session_factory)
+        (pending,) = store.pending_playlist_changes()
+        assert store.playlist_proof(pending.operation_id) is None
+
+        recover_media_transactions(service.session_factory)
+        assert store.pending_playlist_changes() == ()
+        assert store.load_operation(pending.operation_id)[-1].event_type == "FAILED"
+        assert not list(source.parent.glob("*.part"))
+        assert {path: path.read_bytes() for path in lists} == held
+        assert source.exists() is not undo
+
+        # Both ways work again.
+        if undo:
+            service.restore_duplicate(removal)
+        else:
+            removal = remove()
+            assert {path: path.read_bytes() for path in lists} == after
+            service.restore_duplicate(removal)
+        assert source.read_bytes() == audio
+        assert {path: path.read_bytes() for path in lists} == before
+    finally:
+        service.close()
+
+
+def test_recovery_of_a_cut_removal_keeps_a_file_that_is_not_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from beatneat.application.transaction_recovery import recover_media_transactions
+    from beatneat.db.duplicate_recovery_repository import DuplicateRecoveryEventStore
+
+    seed = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-foreign-stage")
+    source = seed.source_path
+    playlist = source.with_name("A.m3u8")
+    original = f"{source.name}\r\nOther.mp3\r\n".encode()
+    playlist.write_bytes(original)
+    service = AutomationService.open(seed.app_paths)
+    try:
+        preview = service.preview_library_delete([source])
+        with monkeypatch.context() as scoped:
+            _cut_power(scoped, "2")
+            with pytest.raises(PowerCut):
+                service.execute_library_delete([source], confirmation_id=preview["confirmation_id"])
+        copies = sorted(source.parent.glob("*.part"))
+        assert len(copies) == 2
+        copies[0].write_bytes(b"Somebody else's text\r\n")
+        held = {path: path.read_bytes() for path in copies}
+        recover_media_transactions(service.session_factory)
+        store = DuplicateRecoveryEventStore(service.session_factory)
+        assert len(store.pending_playlist_changes()) == 1
+        assert {path: path.read_bytes() for path in copies} == held
+        assert source.exists() and playlist.read_bytes() == original
+
+        copies[0].unlink()  # the user looked at it
+        playlist.write_bytes(original + b"Added later.mp3\r\n")  # nothing had touched the playlist
+        recover_media_transactions(service.session_factory)
+        assert store.pending_playlist_changes() == ()
+        assert not copies[1].exists()
+        assert playlist.read_bytes() == original + b"Added later.mp3\r\n"
+    finally:
+        service.close()

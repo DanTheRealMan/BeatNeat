@@ -36,7 +36,7 @@ def test_owned_and_played_shows_the_servers_full_read_and_its_controls(qtbot: An
         )
     )
     view = _owned(qtbot, control)
-    assert "automation server is reading all plays from Plex again" in view.freshness.text()
+    assert "background server is reading all plays from Plex again" in view.freshness.text()
     for button in (view.read_button, view.again_button):
         assert not button.isEnabled()
         assert "current Plex plays read" in button.toolTip()

@@ -121,6 +121,7 @@ from beatneat.application.mutation_plan import (
     MutationAuthorization,
     MutationManifest,
     keep_artist_list_version,
+    keeps_id3v24,
     matroska_choices,
     mutation_path_change_kind,
     wav_info_choices,
@@ -1878,6 +1879,7 @@ class ReviewApplyController(JobController):
                     musicbrainz=release_identity.tags,
                     album_kept=album_locked,
                     artist_kept=lock_artist or settings.field_policy_artist == "never_change",
+                    id3v24=settings.song_artists_id3v24,
                 )
         sort_names = None
         if settings.fill_missing_sort_names:
@@ -2207,7 +2209,8 @@ class ReviewApplyController(JobController):
                     if all(queued.target != target for queued in self._queued_review_applies):
                         self._queued_review_applies.append(QueuedReviewApply(target=target))
                     page.review_action_status.setText(
-                        f"Apply queued · {len(self._queued_review_applies)} file(s) waiting; "
+                        "Apply queued · "
+                        f"{plural(len(self._queued_review_applies), 'file')} waiting; "
                         "continue reviewing"
                     )
                     return
@@ -2624,7 +2627,7 @@ class ReviewApplyController(JobController):
                     payload=payload,
                     provenance=provenance,
                     backup_directory=Path(settings.backup_directory),
-                    keep_artist_list_version=settings.fill_missing_song_artists,
+                    keep_artist_list_version=keeps_id3v24(settings),
                 ),
                 False,
             )
@@ -5014,8 +5017,9 @@ class ReviewApplyController(JobController):
                 words.APPLY_BATCH_STATUS(count=len(result.member_receipts)) + backup_note
             )
             page.review_action_status.setToolTip(
-                f"Approved changes were applied. Rename skipped for {len(skipped_destinations)} "
-                "occupied destination(s); existing files were left unchanged."
+                "Approved changes were applied. Rename skipped for "
+                f"{plural(len(skipped_destinations), 'occupied destination')}; "
+                "existing files were left unchanged."
                 if skipped_destinations
                 else "Every approved metadata transaction completed and its backup was verified."
             )
@@ -5567,7 +5571,7 @@ class ReviewApplyController(JobController):
                     provider_url=image.provider_url,
                 ),
                 backup,
-                keep_artist_list_version=settings.fill_missing_song_artists,
+                keep_artist_list_version=keeps_id3v24(settings),
             )
 
         return load

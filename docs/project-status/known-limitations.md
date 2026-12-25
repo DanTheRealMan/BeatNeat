@@ -36,6 +36,10 @@ two recordings with identical first 120 seconds and matching lengths.
 - **An extra copy after a stopped Apply.** If BeatNeat cannot verify the private
   folder or the identity of a file during cleanup, it leaves the copy in place.
   Activity tells you where to find it.
+- **Files out of reach in five tools.** Audio leveling, BPM and key, Mood, Genres and Artist names
+  don't say how many files the last scan could not reach. When they find nothing, that covers only
+  the files the scan could read. The other tools with the
+  [new page](../user-guide/tools.md#the-new-tool-page) say it.
 - **Full decode check on a coarse clock.** A decode result stays current while the file's size
   and modification time are the ones it measured. On a volume that keeps times to 2 seconds, a
   change that keeps the size within the same 2 seconds looks unchanged, so the earlier result is
@@ -48,6 +52,10 @@ two recordings with identical first 120 seconds and matching lengths.
 - **Undo after a saved cover.** Use the batch's **Undo** in Activity after a Bulk Apply that
   wrote covers. Activity also offers Undo for a single Apply after restarting. An Apply Undo
   can still refuse when a cover written before this fix lacks the link to its Apply.
+- **Older changes in Activity.** Activity reads the newest 1,000 changes of each kind: tag writes,
+  Apply batches, covers, new names and removals. Of the changes that a tool notes for itself, such as
+  conversions, Plex artist repairs and playlist repairs, it reads the newest 200 of each. Older ones
+  have no row and no Undo there.
 - **Undo and modification times.** The in-place Undo fast check can trust a file identifier,
   size and modification time already verified in that invocation. A same-size outside edit
   that restores the modification time can escape that check.
@@ -594,13 +602,6 @@ drops, check the original request in Activity before starting a new one.
     you approved it. The approved tags then go onto the new recording. Undo takes them off again.
     - Scan the folder after you replaced songs, before you apply: the scan ends the approval.
     - Full Auto refuses a song that changed since its scan.
-23. Library > Artist names moves and renames songs by your file and folder names, but it doesn't
-    update local M3U and M3U8 playlists yet: their lines to the moved songs stop working. The
-    preview names those playlists as the last playlist check found them
-    (`playlists_not_updated`); it never searches the folders itself, so without a check, or with
-    **Use the playlist index** off, it only says they weren't checked. To keep them, choose
-    **Keep current path and filename** before the change; afterwards choose your naming pattern
-    again (Standardize paths) and use Rename, which updates playlists.
 
 ## Artwork limits
 
@@ -745,9 +746,20 @@ in place while the matching subset can be undone.
 18. An original whose fingerprint must be checked waits while its print isn't measured: each pass
     measures up to 256 prints, and none without fpcalc. An original fpcalc can't read waits until
     the file changes, with no proposal.
-19. A restored original keeps its older tags until research proposes new ones in Review. Your
+19. A lossless file made from a lossy one is known only from BeatNeat's own conversions. A file that
+    another program made counts as lossless. An early end of its audio is a hint: it can be an old
+    recording too, so the group may wait for your choice.
+20. A converted file that another program changed isn't known for certain when it was converted
+    before 0.9.9, or when it isn't a FLAC file. Then the group waits for your choice.
+21. A lossless copy that was never analysed doesn't beat another one by its bit depth or sample
+    rate alone. Analyse the audio, or choose the copy to keep. The *Basic* quality model doesn't
+    compare bit depth or sample rate: between two lossless copies, the check for damage, the folder
+    order and the tags decide.
+22. A restored original keeps its older tags until research proposes new ones in Review. Your
     ratings and playlist entries follow it from the copy it replaces; that copy's reviewed tags
     don't.
+23. After you remove duplicates or delete songs, run a scan before you remove more. Without it, a
+    playlist file in a subfolder can keep naming a song that is gone.
 
 ## Plex limits
 

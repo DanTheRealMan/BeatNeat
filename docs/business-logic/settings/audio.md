@@ -241,7 +241,7 @@ A complete attempt that cannot measure a track waits for a file or rule change. 
 
 **Example.** With 02:00 to 06:30, a Library of 150,000 tracks is measured a few nights at a time; Home shows how many are measured and when the next night starts.
 
-**Works with other settings.** Whichever program writes to the database runs it: the desktop or the automation server. A night the computer is asleep or the program is closed is not made up in the day: the next night continues. Activity lists the measurement with Pause, Continue and Cancel. A measurement you pause waits for your Continue: no night continues it.
+**Works with other settings.** Whichever program writes to the database runs it: the desktop or the background server. A night the computer is asleep or the program is closed is not made up in the day: the next night continues. Activity lists the measurement with Pause, Continue and Cancel. A measurement you pause waits for your Continue: no night continues it.
 
 **When to change it.** Choose Every night to measure the whole Library without starting it yourself.
 
@@ -1374,7 +1374,7 @@ A file with a video track stays out of Duplicates either way. Backups go to the 
 
 **Example.** A copy left a few hundred files empty in a library and then in every backup made after it. A weekly check reports such a file as Empty before the next backup copies it.
 
-**Works with other settings.** Runs in the API server (`beatneat automation api`) as an operation run with Pause, Continue and Cancel; a draining server defers it. Its findings join Compare with backup copies. The manifest follows Library manifest: files and Library manifest: decoded audio.
+**Works with other settings.** Runs in the background server (`beatneat automation api`) as an operation run with Pause, Continue and Cancel; a draining server defers it. Its findings join Compare with backup copies. The manifest follows Library manifest: files and Library manifest: decoded audio.
 
 **When to change it.** Choose Daily for a library that changes every day, Off on a laptop.
 

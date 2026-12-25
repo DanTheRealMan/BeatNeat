@@ -169,7 +169,7 @@ def test_writer_handoff_cannot_leave_the_old_writer_on_screen(tray, qtbot):
     status.panel.health.click()
     qtbot.waitUntil(lambda: not status.pending)
     window = status.health
-    assert "The BeatNeat server" in words(window)
+    assert "The background server" in words(window)
     observed = control.observed.observation
     status.display(
         replace(
@@ -178,7 +178,7 @@ def test_writer_handoff_cannot_leave_the_old_writer_on_screen(tray, qtbot):
         )
     )
     assert "The BeatNeat window" in words(window)
-    assert "The BeatNeat server" not in words(window)
+    assert "The background server" not in words(window)
     assert calls == [False]
 
 
@@ -208,7 +208,7 @@ def test_normal_width_has_room_for_both_the_name_and_value(tray, qtbot, qapp):
         assert window.width() == width
         labels = {label.text(): label for label in window.findChildren(QLabel)}
         title = labels["Who may change files"]
-        value = labels["The BeatNeat server"]
+        value = labels["The background server"]
         assert title.width() >= title.fontMetrics().horizontalAdvance(title.text())
         assert not title.geometry().intersects(value.geometry())
 

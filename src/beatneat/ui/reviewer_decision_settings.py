@@ -31,6 +31,7 @@ from beatneat.ui.logic_settings import (
     SETTING_DETAILS,
     STALE_ROUTE_ROW,
 )
+from beatneat.ui.settings_captions import field_caption
 from beatneat.ui.settings_workspace import set_search_terms
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 
@@ -106,7 +107,9 @@ class ReviewerDecisionSettingsGroup:
 
     def add_rows(self, form: QFormLayout) -> None:
         form.addRow("Reviewer decisions", self.in_full_auto)
-        form.addRow(STALE_ROUTE_ROW, self.stale_route)
+        form.addRow(
+            field_caption("reviewer_decision_stale_route", STALE_ROUTE_ROW), self.stale_route
+        )
         form.addRow(PENDING_ATTENTION_ROW, self.pending_attention)
         form.addRow("Cover decisions", self.covers)
         form.addRow("Research after a decision", self.close_research)

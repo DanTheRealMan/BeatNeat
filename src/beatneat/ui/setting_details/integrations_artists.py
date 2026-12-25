@@ -461,12 +461,13 @@ DETAILS: dict[str, SettingDetails] = {
     ),
     "automation_token_file_enabled": SettingDetails(
         decides=(
-            "Whether the automation API server (`beatneat automation api`) writes its "
+            "Whether the background server (`beatneat automation api`) writes its "
             "full-access bearer token to a file when it starts, so other programs on this PC can "
             "find and call the running server. Only that process reads the setting, once at start: "
-            "a change takes effect the next time the API server starts, and the desktop and the "
-            "MCP server publish no token files. The token itself does not depend on it: `--token`, "
-            "else `BEATNEAT_API_TOKEN`, else a stable token kept in Windows Credential Manager."
+            "a change takes effect the next time the background server starts, and the desktop and "
+            "the MCP server publish no token files. The token itself does not depend on it: "
+            "`--token`, else `BEATNEAT_API_TOKEN`, else a stable token kept in Windows Credential "
+            "Manager."
         ),
         options=(
             on(
@@ -515,7 +516,7 @@ DETAILS: dict[str, SettingDetails] = {
     ),
     "automation_token_file": SettingDetails(
         decides=(
-            "Where the automation API server (`beatneat automation api`) publishes its "
+            "Where the background server (`beatneat automation api`) publishes its "
             "full-access token while API token file is on. Only that process reads it, when "
             "it starts, so a change takes effect at its next start. A machine path: settings "
             "profiles do not carry it, and importing one keeps this computer's value."
@@ -562,7 +563,7 @@ DETAILS: dict[str, SettingDetails] = {
     ),
     "automation_playback_token_enabled": SettingDetails(
         decides=(
-            "Whether the automation API server (`beatneat automation api`) issues a second, "
+            "Whether the background server (`beatneat automation api`) issues a second, "
             "playback-only bearer token beside the full-access one and publishes it to its own "
             "user-only file. Only that process reads the setting, at start, so a change takes "
             "effect at its next start. The playback bridge (`beatneat automation mcp --client`, "
@@ -613,7 +614,7 @@ DETAILS: dict[str, SettingDetails] = {
     ),
     "automation_playback_token_file": SettingDetails(
         decides=(
-            "Where the automation API server (`beatneat automation api`) publishes the "
+            "Where the background server (`beatneat automation api`) publishes the "
             "playback-only token while Playback token is on, and with it the folder of the "
             "connection file `automation-api.json`. Only that process reads it, at start, so "
             "a change takes effect at its next start. A machine path: settings profiles do "
@@ -668,10 +669,10 @@ DETAILS: dict[str, SettingDetails] = {
             "fails with 'retried for N s' after the window; 0 reports it at once. A call made "
             "before the connection or token file exists, as while the server restarts or a deploy "
             "replaces it, is retried the same way. The bridge never reads the saved settings: the "
-            "API server writes the value into the connection file `automation-api.json` when it "
-            "starts and the bridge reads it there, so a change takes effect at the server's next "
-            "start. A bridge started with `--retry-seconds` uses that instead; without a "
-            "connection file it waits 45 s."
+            "background server writes the value into the connection file `automation-api.json` "
+            "when it starts and the bridge reads it there, so a change takes effect at the "
+            "server's next start. A bridge started with `--retry-seconds` uses that instead; "
+            "without a connection file it waits 45 s."
         ),
         options=(
             level(
@@ -741,7 +742,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         interactions=(
             "Applies only to Wait until idle; the exit wait that follows the drain is "
-            "Take-over exit wait. Only an automation API server on this computer holding the "
+            "Take-over exit wait. Only a background server on this computer holding the "
             "database writer lease is ever asked. Machine-local: it times this computer's "
             "server, so settings profiles neither export nor import it."
         ),
@@ -821,7 +822,7 @@ DETAILS: dict[str, SettingDetails] = {
     "server_job_on_window_close": SettingDetails(
         decides=(
             "What closing the window does to a long job this window started or continued on "
-            "the automation server (while the server holds the database writer): a fingerprint "
+            "the background server (while the server holds the database writer): a fingerprint "
             "or identification run from a track's menu, a Full Auto run, a removal, a Plex sync, "
             "a tool's run, or a run you continued from Home. It is read when the window closes. "
             "Jobs that run in the window itself (a scan, fingerprinting or identification while "
@@ -871,15 +872,15 @@ DETAILS: dict[str, SettingDetails] = {
             "running there."
         ),
         example=(
-            "You start identifying 2,000 tracks from Library's track menu while the automation "
+            "You start identifying 2,000 tracks from Library's track menu while the background "
             "server writes, and close the window after 600. With Pause it the job pauses at 600 "
             "of 2,000; the next day Home offers Continue, and it goes on from track 601."
         ),
     ),
     "desktop_takeover_wait_minutes": SettingDetails(
         decides=(
-            "How long a read-only window's Take over writing… waits, after asking the automation "
-            "API server to drain and exit, for that server's process to end. When it has, the "
+            "How long a read-only window's Take over writing… waits, after asking the background "
+            "server to drain and exit, for that server's process to end. When it has, the "
             "window takes the database writer lease (startup recovery first). When it has not "
             "by then, the window stays read-only and says so: the server keeps draining (new "
             "writes refused) and exits when its running batch has finished, and the notice offers "

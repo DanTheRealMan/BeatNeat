@@ -1,13 +1,16 @@
-"""Append-only format conversion journal matching migration 0110."""
+"""Append-only format conversion journal matching migrations 0110 and 0201."""
 
 from __future__ import annotations
 
 import json
+import socket
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from beatneat.db.engine import SessionFactory
 from beatneat.db.inventory_scope import normalize_path
@@ -18,6 +21,7 @@ from beatneat.db.plex_repair_journal import (
     RepairJournal,
     validate_hex_id,
 )
+from beatneat.process_alive import program_still_runs
 
 if TYPE_CHECKING:
     from beatneat.application.playlist_file_transactions import PlaylistSwap
@@ -52,11 +56,59 @@ FORMAT_CONVERSION_SPEC: Final = JournalSpec(
             ("UNDO_STARTED", "UNDONE"),
             ("UNDO_STARTED", "UNDO_FAILED"),
             ("UNDO_FAILED", "UNDO_STARTED"),
+            # 0.9.9 (migration 0201): a later start looks at what an earlier one could not settle.
+            # It goes on, says that the original is back, or says once more why it can't.
+            ("RECOVERY_REQUIRED", "STAGED"),
+            ("RECOVERY_REQUIRED", "FAILED"),
+            ("RECOVERY_REQUIRED", "RECOVERY_REQUIRED"),
+            ("UNDO_FAILED", "UNDO_FAILED"),
         }
     ),
-    terminal=frozenset({"FAILED", "RECOVERY_REQUIRED", "UNDONE"}),
+    terminal=frozenset({"FAILED", "UNDONE"}),
     label="format conversion",
 )
+
+
+def active_runs(factory: SessionFactory, run_ids: Iterable[str]) -> frozenset[str]:
+    """The conversion runs of these that a program still works on, or is about to. One whose program
+    ended, and that nobody has marked as interrupted yet, is not one of them."""
+
+    wanted = sorted(set(run_ids))
+    if not wanted:
+        return frozenset()
+    names = {f"r{index}": run_id for index, run_id in enumerate(wanted)}
+    with factory() as session:
+        rows = session.execute(
+            text(
+                "SELECT run_id, owner, owner_process_id FROM operation_runs "
+                "WHERE status IN ('queued', 'running') "
+                f"AND run_id IN ({','.join(f':{name}' for name in names)})"  # nosec B608
+            ),
+            names,
+        ).all()
+    host = socket.gethostname().casefold()
+    return frozenset(
+        str(run_id)
+        for run_id, owner, process_id in rows
+        # A program on another computer can't be asked.
+        if not (process_id and owner and owner.partition(":")[0].casefold() == host)
+        or program_still_runs(owner, int(process_id))
+    )
+
+
+def has_twin(session: Session, conversion_id: str, sha256: str) -> bool:
+    """0.9.9: whether another conversion wrote exactly these bytes. Two copies of a song give the
+    same new file twice."""
+
+    rows = session.execute(
+        text(
+            "SELECT 1 FROM format_conversion_events "
+            "WHERE event_type = 'STAGED' AND conversion_id != :id "
+            "AND json_extract(payload_document, '$.details.sha256') = :sha256 LIMIT 1"
+        ),
+        {"id": conversion_id, "sha256": sha256},
+    )
+    return rows.first() is not None
 
 
 class FormatConversionPlaylistStore:

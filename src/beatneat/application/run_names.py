@@ -16,7 +16,7 @@ Each entry is ``RunKind``:
   the capability catalog's ``mutates_media`` (a test checks every entry).
 
 Every operation of ``automation.runs.RUN_SPECS`` has an entry (a test checks it); an unknown
-operation is "A job on the automation server", never its id. Qt-free and import-light.
+operation is "A job on the background server", never its id. Qt-free and import-light.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ class RunKind:
         return self.title or self.name
 
 
-UNKNOWN_RUN: Final = RunKind("A job on the automation server", "items", "sync")
+UNKNOWN_RUN: Final = RunKind("A job on the background server", "items", "sync")
 
 RUN_KINDS: Final[dict[str, RunKind]] = {
     "maintenance.interrupted_stage.clear": RunKind(
@@ -60,6 +60,8 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
     "library.duplicates.plex_facts.refresh": RunKind(
         "Reading Plex ratings and plays", "files", "plex", False
     ),
+    "plex.nfo.preview": RunKind("Checking a folder for a Plex sidecar", "tracks", "plex"),
+    "plex.nfo.execute": RunKind("Writing a Plex sidecar", "tracks", "plex", True),
     "plex.playlists.m3u.preview": RunKind("Checking songs in an M3U file", "tracks", "plex"),
     "plex.playlists.m3u.execute": RunKind("Creating a Plex playlist from M3U", "tracks", "plex"),
     "plex.playlists.m3u.undo": RunKind("Undoing a Plex playlist from M3U", "tracks", "undo"),
@@ -163,7 +165,14 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
     ),
     "library.genres.loss_audit": RunKind("Finding lost genres", "files", "search", False),
     "library.credits.repair.execute": RunKind("Repairing credits", "files", "apply", True),
+    "library.comment_frames.repair.execute": RunKind(
+        "Removing copied comments", "files", "apply", True
+    ),
     "plex.artists.merge.execute": RunKind("Merging Plex artists", "artists", "plex", False),
+    "plex.artists.repair.execute": RunKind("Repairing Plex artists", "items", "plex", False),
+    "plex.album_duplicates.consolidate.execute": RunKind(
+        "Merging duplicate Plex albums", "albums", "plex", False
+    ),
     "plex.regroup.execute": RunKind("Regrouping Plex albums", "albums", "plex", False),
     "library.albums.mixed_covers.preview": RunKind(
         "Previewing album covers", "albums", "artwork", False
@@ -172,6 +181,22 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
         "Writing album covers", "albums", "artwork", True
     ),
     "library.delete.execute": RunKind("Moving files to recovery", "files", "delete", True),
+    "artwork.cover_only.preview": RunKind("Planning a cover", "tracks", "artwork", False),
+    "library.folder_art.quarantine.preview": RunKind(
+        "Reading shared folder images", "folders", "artwork", False
+    ),
+    "library.folder_art.quarantine.execute": RunKind(
+        "Moving shared folder images", "images", "artwork", True
+    ),
+    "library.folder_art.restore": RunKind(
+        "Bringing shared folder images back", "folders", "artwork", True
+    ),
+    "plex.folder_art.repair.preview": RunKind(
+        "Reading Plex album posters", "folders", "plex", False
+    ),
+    "plex.folder_art.repair.execute": RunKind(
+        "Repairing Plex album posters", "albums", "plex", False
+    ),
     "plex.artists.various.consolidate.execute": RunKind(
         "Merging Various Artists in Plex", "items", "plex", False
     ),
@@ -222,6 +247,13 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
         False,
         title="JRiver playlists repaired",
     ),
+    "media_servers.jriver.playlists.repair.undo": RunKind(
+        "Putting JRiver playlists back",
+        "playlists",
+        "undo",
+        False,
+        title="JRiver playlists put back",
+    ),
     # 0.8.63: Kodi.
     "media_servers.kodi.check": RunKind(
         "Checking Kodi", "songs", "check", False, title="Kodi check"
@@ -249,8 +281,34 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
         True,
         title="Kodi album cover Undo",
     ),
+    "media_servers.kodi.clean.preview": RunKind(
+        "Looking for songs that are gone", "songs", "check", False, title="Kodi songs checked"
+    ),
+    "media_servers.kodi.covers.preview": RunKind(
+        "Looking for Kodi's cached pictures",
+        "files",
+        "check",
+        False,
+        title="Kodi cached pictures checked",
+    ),
     "media_servers.kodi.clean": RunKind(
         "Cleaning Kodi's library", "songs", "sync", False, title="Kodi library clean"
+    ),
+    "media_servers.refresh": RunKind(
+        "Asking your media servers to refresh", "writes", "sync", False, title="Servers refreshed"
+    ),
+    "media_servers.kodi.playlists.repair.preview": RunKind(
+        "Looking for old paths in Kodi playlists",
+        "playlists",
+        "check",
+        False,
+        title="Kodi playlists checked",
+    ),
+    "media_servers.kodi.playlists.repair.execute": RunKind(
+        "Repairing Kodi playlists", "playlists", "sync", True, title="Kodi playlists repaired"
+    ),
+    "library.playlists.catch_up.undo": RunKind(
+        "Putting playlists back", "playlists", "undo", True, title="Playlists put back"
     ),
     "media_servers.kodi.covers.refresh": RunKind(
         "Refreshing Kodi's covers", "covers", "sync", False, title="Kodi covers refreshed"
@@ -316,6 +374,38 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
     "audio.rebuild_flac.execute": RunKind("Rebuilding FLAC files", "files", "apply", True),
     "audio.replace_from_backup.execute": RunKind(
         "Replacing files from backup", "files", "apply", True
+    ),
+    "audio.replace_from_backup.preview": RunKind(
+        "Comparing files with backup copies", "files", "scan", False
+    ),
+    "audio.lossless_repairs.undo": RunKind(
+        "Undoing audio repairs", "files", "undo", True, title="Audio repairs undone"
+    ),
+    # 0.9.9: Activity's Undo of one change, sent to the server as a run.
+    "audio.repair.undo": RunKind(
+        "Undoing an audio repair", "files", "undo", True, title="Audio repair undone"
+    ),
+    "audio.trim.undo": RunKind("Undoing a trim", "songs", "undo", True, title="Trim undone"),
+    "plex.nfo.undo": RunKind(
+        "Undoing an NFO change", "files", "undo", True, title="NFO change undone"
+    ),
+    "media_servers.kodi.album_covers.undo": RunKind(
+        "Undoing an album cover", "covers", "undo", True, title="Album cover undone"
+    ),
+    "history.sidecar_settlement.preview": RunKind(
+        "Comparing the files of an interrupted change", "files", "check", False
+    ),
+    "history.sidecar_settlement.execute": RunKind(
+        "Settling an interrupted change", "files", "undo", True
+    ),
+    "history.sidecar_settlement.undo": RunKind(
+        "Undoing a settled change", "files", "undo", True, title="Settled change undone"
+    ),
+    "library.rename.undo.preview": RunKind(
+        "Checking an album rename before Undo", "files", "check", False
+    ),
+    "library.rename.undo": RunKind(
+        "Undoing an album rename", "files", "undo", True, title="Album rename undone"
     ),
     "audio.repair_mp4_container.execute": RunKind(
         "Repairing MP4 containers", "files", "apply", True

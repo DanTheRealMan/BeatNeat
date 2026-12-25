@@ -165,7 +165,7 @@ PLEX_NOTE: Final = (
 )
 
 
-def _keeps_genre_backups(settings: UserSettings) -> bool:
+def keeps_genre_backups(settings: UserSettings) -> bool:
     return settings.frames_only_backup == "retain" or settings.backup_strategy == "full_file"
 
 
@@ -465,11 +465,19 @@ class GenreRepairOperations:
         compare_hierarchy: bool = False,
         is_cancelled: Callable[[], bool] | None = None,
         progress: Callable[[int, int, str], None] | None = None,
+        groups: bool = False,
+        group: str | None = None,
     ) -> dict[str, Any]:
-        """``library.genres.repair.plan`` (read-only; see the module)."""
+        """``library.genres.repair.plan`` (read-only; see the module).
+
+        0.9.9, for the desktop's page only: ``groups`` adds what each group of the plan holds,
+        and ``group`` reads one group's page of a kept plan (without measuring the recovery
+        folder again)."""
 
         if not 1 <= limit <= MAX_PAGE or offset < 0:
             raise ValueError(f"A genre repair page holds 1-{MAX_PAGE} rows.")
+        if group is not None and plan_id is None:
+            raise ValueError("Name the plan whose group to read.")
         if plan_id is not None:
             document = self._load("plan", plan_id)
         elif compare_hierarchy:
@@ -487,7 +495,7 @@ class GenreRepairOperations:
             )
         rows = cast(list[dict[str, Any]], document["rows"])
         total, page = genre_repair.page(
-            rows, reasons=reasons, sources=sources, limit=limit, offset=offset
+            rows, reasons=reasons, sources=sources, group=group, limit=limit, offset=offset
         )
         writable = [row for row in rows if row.get("proposed") and not row.get("held")]
         labels = {"sources": SOURCE_LABELS, "reasons": REASON_LABELS}
@@ -495,7 +503,8 @@ class GenreRepairOperations:
             labels = {"sources": HIERARCHY_SOURCE, "reasons": HIERARCHY_REASON}
         return {
             **({"kind": "hierarchy"} if document.get("kind") == "hierarchy" else {}),
-            "recovery": self._recovery(writable),
+            **({"groups": genre_repair.groups(rows)} if groups else {}),
+            "recovery": None if group is not None else self._recovery(writable),
             "plan_id": document["plan_id"],
             "created_at": document["created_at"],
             "status": "stopped" if document.get("stopped") else "planned",
@@ -582,6 +591,9 @@ class GenreRepairOperations:
             raise ValueError("Enable the genre order setting before running this audit.")
         with service.session_factory() as session:
             policy = genre_policy(session, settings)
+            files_unread = genre_repair.unread_files(
+                session, None if paths is None else [str(_absolute(path)) for path in paths]
+            )
         audit = audit_genre_hierarchy(
             service.session_factory,
             policy,
@@ -619,6 +631,8 @@ class GenreRepairOperations:
                 "examined": audit.examined,
                 "total": audit.total,
                 "read_required": audit.unread,
+                "unwritable": audit.unwritable,
+                "files_unread": files_unread,
                 "taxonomy_snapshot": audit.snapshot,
                 "taxonomy_sha256": audit.taxonomy_sha256,
             },
@@ -721,11 +735,14 @@ class GenreRepairOperations:
         is_cancelled: Callable[[], bool] | None = None,
         progress: Callable[[int, int, str], None] | None = None,
         records_only: bool = False,
+        every_row: bool = False,
     ) -> dict[str, Any]:
         """``library.genres.repair.preview`` (changes no file; see the module).
 
         ``genre_choices`` (0.8.36 part LM, the pre-review's picks): per record id, the genres
         to write instead of the row's own, in order: each one of the row's values or choices.
+        ``every_row`` (0.9.9, desktop only): ``samples`` and ``renamed_to_fit`` name every file,
+        for a question about changes that nothing can undo.
         """
 
         if limit is not None and limit < 1:
@@ -874,7 +891,7 @@ class GenreRepairOperations:
         samples: dict[str, list[dict[str, Any]]] = {}
         for row in bound:
             bucket = samples.setdefault(str(row["source"]), [])
-            if records_only or len(bucket) < SAMPLE_PER_SOURCE:
+            if every_row or records_only or len(bucket) < SAMPLE_PER_SOURCE:
                 bucket.append(row)
         return {
             **(
@@ -921,13 +938,13 @@ class GenreRepairOperations:
                     else REASON_LABELS
                 ),
             },
-            "undo": {"available": _keeps_genre_backups(settings), "note": UNDO_NOTE},
+            "undo": {"available": keeps_genre_backups(settings), "note": UNDO_NOTE},
             "plex_note": PLEX_NOTE,
             # 0.8.x (unreleased; over_long_paths): the files whose path is too long to keep,
             # renamed to fit as part of their genre write (shorten) or left out (skip), and the
             # files left out for an unsafe or hidden path; none of them is found mid-run.
             "over_long_paths": over_long_policy(settings),
-            "renamed_to_fit": renamed_to_fit[:500],
+            "renamed_to_fit": renamed_to_fit if every_row else renamed_to_fit[:500],
             "renamed_to_fit_count": len(renamed_to_fit),
             "path_skipped": path_skipped[:500],
             "path_skipped_count": len(path_skipped),
@@ -1145,7 +1162,7 @@ class GenreRepairOperations:
         document: dict[str, Any] = {
             "files": len(rows),
             "backup_bytes_needed": needed,
-            "backups_kept": _keeps_genre_backups(settings),
+            "backups_kept": keeps_genre_backups(settings),
             "folder": None if root is None else str(root),
             "make_room": (
                 "Preview pruning older backups to see what would be removed for the "
@@ -1279,6 +1296,7 @@ class GenreRepairOperations:
         failed: list[dict[str, Any]] = []
         batches: list[dict[str, Any]] = []
         stop_reason: str | None = None
+        recovery_required = False
         message: str | None = None
         done = 0
         started = time.perf_counter()
@@ -1352,6 +1370,7 @@ class GenreRepairOperations:
                 outcome = WriteOutcome(stop=stop_document(exc, recovery_required=False))
             written = outcome.written
             details = outcome.failure_details()
+            recovery_required = recovery_required or bool(details["recovery_required"])
             batch_failed = cast(list[dict[str, Any]], details.get("failed_files", []) or [])
             for item in batch_failed:
                 failed.append(item)
@@ -1434,7 +1453,11 @@ class GenreRepairOperations:
             "refused_count": len(refused),
             # 0.8.x (unreleased): refused earlier in this run and unchanged since, not retried.
             "refused_previously": sum(1 for item in refused if item.get("previously")),
-            "failed_files": failed[:500],
+            # 0.9.9: first the files of a batch that broke off which could not be put back.
+            "failed_files": sorted(failed, key=lambda item: not item.get("recovery_required"))[
+                :500
+            ],
+            "recovery_required": recovery_required,
             # 0.8.x (unreleased; over_long_paths): the files renamed to fit by their genre write,
             # and the Activity row of the files this segment left out (migration 0086).
             "renamed_to_fit": renamed_to_fit[:500],
@@ -1448,9 +1471,9 @@ class GenreRepairOperations:
                 if remaining
                 else None
             ),
-            "backup_retained": _keeps_genre_backups(settings),
+            "backup_retained": keeps_genre_backups(settings),
             "undo": {
-                "available": bool(written_total) and _keeps_genre_backups(settings),
+                "available": bool(written_total) and keeps_genre_backups(settings),
                 "operation_ids": [
                     batch["undo_operation_id"] for batch in batches if batch["undo_operation_id"]
                 ],

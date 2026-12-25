@@ -268,7 +268,7 @@ def pending_restore_document(database_path: Path, data_dir: Path) -> dict[str, A
         "size_bytes": pending.size_bytes,
         "schema_revision": pending.schema_revision,
         "applies": (
-            "at the next start of the desktop or an automation server (automation api / mcp) "
+            "at the next start of the desktop or a background server (automation api / mcp) "
             "while no other BeatNeat process holds the writer lease, or with `beatneat "
             "automation restore-apply` while none runs"
         ),

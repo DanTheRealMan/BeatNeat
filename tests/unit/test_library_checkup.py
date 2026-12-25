@@ -9,7 +9,12 @@ import pytest
 from sqlalchemy import event, text
 
 from beatneat.application import library_checkup
-from beatneat.application.library_checkup import CheckupSummary, read_checkup_summary
+from beatneat.application.library_checkup import (
+    WHOLE_CHECKUP_TOOLS,
+    CheckupSummary,
+    read_checkup_summary,
+)
+from beatneat.application.page_check_counts import PageCounts
 from beatneat.application.tool_states import read_tool_states
 from beatneat.automation import checkup_operations
 from beatneat.automation.service import AutomationService
@@ -43,11 +48,11 @@ def test_late_deep_checkup_cannot_replace_another_save_in_the_same_tick(
         def now(cls, tz: Any = None) -> datetime:
             return tick
 
-    def count(*_args: object, **_kwargs: object) -> tuple[int, str]:
+    def count(*_args: object, **_kwargs: object) -> PageCounts:
         with factory.begin() as session:
             key = "credits" if intervening == "another_tool" else "artist_names"
             ToolAuditRepository(session).save(key, fresh)
-        return 1, "Late result"
+        return PageCounts(1, "Late result")
 
     try:
         if intervening != "insert":
@@ -125,6 +130,23 @@ def test_a_new_exact_audit_takes_priority_over_a_projection_in_the_same_tick(
         assert library_checkup.read_checkup_audits(session)[key].summary == "Exact"
 
 
+def _add_track(factory: Any, folder: Path) -> None:
+    path = folder / "Song.mp3"
+    with factory.begin() as session:
+        session.add(
+            InventoryRecordModel(
+                path=str(path),
+                normalized_path=str(path).casefold(),
+                filename=path.name,
+                size_bytes=100,
+                modified_time_ns=100,
+                status="ok",
+                metadata_state="read",
+                discovered_at=datetime(2026, 11, 25, tzinfo=UTC),
+            )
+        )
+
+
 def test_checkup_summary_distinguishes_unchecked_clear_and_found(tmp_path: Path) -> None:
     factory = create_session_factory(create_database(tmp_path / "checkup.sqlite3"))
     checked = datetime(2026, 11, 25, tzinfo=UTC)
@@ -132,7 +154,26 @@ def test_checkup_summary_distinguishes_unchecked_clear_and_found(tmp_path: Path)
 
     with factory.begin() as session:
         ToolAuditRepository(session).save("credits", ToolAuditRecord(checked, 0, "No findings."))
+    # An empty Library was not checked. Then a file changed since, then nothing is open.
+    assert read_checkup_summary(factory) == CheckupSummary()
+    _add_track(factory, tmp_path)
     assert read_checkup_summary(factory) == CheckupSummary(checked_at=checked, checks=1)
+    # Every other check was clear since, and one repair of BeatNeat's own keeps its result.
+    later = datetime.now(UTC) + timedelta(hours=1)
+    others = [key for key in WHOLE_CHECKUP_TOOLS if key not in {"credits", "backup_compare"}]
+    with factory.begin() as session:
+        audits = ToolAuditRepository(session)
+        audits.save("credits", ToolAuditRecord(checked, 0, "No findings.", holds=later))
+        for key in others:
+            audits.save(key, ToolAuditRecord(later, 0, "No findings."))
+    assert read_checkup_summary(factory).clear
+    with factory.begin() as session:
+        audits = ToolAuditRepository(session)
+        audits.save("credits", ToolAuditRecord(later, 0, "Nothing here.", whole=False))
+    assert not read_checkup_summary(factory).clear
+    with factory.begin() as session:
+        session.execute(text("DELETE FROM app_settings WHERE key = 'ui-tool-audits-v1'"))
+        ToolAuditRepository(session).save("credits", ToolAuditRecord(checked, 0, "No findings."))
 
     with factory.begin() as session:
         audits = ToolAuditRepository(session)
@@ -187,8 +228,12 @@ def test_checkup_rejects_measurement_and_accepts_read_only_mode(tmp_path: Path) 
     factory = create_session_factory(create_database(tmp_path / "checkup.sqlite3"))
     with pytest.raises(ValueError, match="Choose a Library check-up check"):
         library_checkup.run_checkup(factory, checks=["audio_leveling"])
+    empty = library_checkup.run_checkup(factory, checks=["look_alikes"], may_save=lambda: False)
+    assert (empty["items"][0]["found"], empty["items"][0]["status"]) == (None, "never_run")
+    _add_track(factory, tmp_path)
     result = library_checkup.run_checkup(factory, checks=["look_alikes"], may_save=lambda: False)
-    assert result["items"][0]["found"] == 0
+    item = result["items"][0]
+    assert (item["found"], item["unread"], item["unsolved"], item["never"]) == (0, 0, 0, 1)
     assert read_checkup_summary(factory) == CheckupSummary()
 
 
@@ -466,13 +511,18 @@ def test_deep_checkup_keeps_checked_pages_when_a_tag_audit_stops(
     offsets: list[int] = []
     stop = False
 
-    def credits(*, offset: int, **_arguments: object) -> dict[str, Any]:
+    def credits(*, offset: int, progress: Any, **_arguments: object) -> dict[str, Any]:
+        """The first of two files needs a repair and the person stops there; the second is right."""
+
         offsets.append(offset)
+        progress(offset + 1, 2, "")
         return {
+            "offset": offset,
             "scanned": 1,
             "written_files_total": 2,
-            "next_offset": 1 if offset == 0 else None,
-            "items": [{"repairable": offset == 0}],
+            "cancelled": offset == 0,
+            "scope_id": "scope",
+            "summary": {"by_status": {"lost": 1} if offset == 0 else {"ok": 1}},
         }
 
     def progress(_done: int, _total: int, line: str) -> None:
@@ -499,6 +549,7 @@ def test_deep_checkup_keeps_checked_pages_when_a_tag_audit_stops(
         )
         assert not resumed["cancelled"]
         assert resumed["items"][0]["found"] == 1
+        assert resumed["items"][0]["summary"] == "1 file to repair"
         assert offsets == [0, 1]
     finally:
         service.close()

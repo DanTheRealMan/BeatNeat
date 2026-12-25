@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.application.format_conversion_transactions import NEW_STAYS, UNDOABLE
 from beatneat.application.move_warnings import warning_lines
 from beatneat.automation.format_conversion_operations import (
     CONVERSION_PILOT_LOCATIONS,
@@ -51,6 +52,7 @@ from beatneat.messages import (
     viewing_draft,
 )
 from beatneat.ui import review_messages as words
+from beatneat.ui.action_availability import set_action_blocker
 from beatneat.ui.audio_progress import run_line, time_left_text
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
 from beatneat.ui.job_controls import OperationRunJob
@@ -72,6 +74,7 @@ from beatneat.ui.tool_run import (
 from beatneat.ui.tool_server_service import ToolServerService, ToolService
 from beatneat.ui.write_access_question import SameClick, WriteBlocked
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
+from beatneat.ui.write_results import IN_DOUBT, LEFT_OUT, WRITTEN, conversion_ends
 
 _PREFIX: Final = "library.convert_formats."
 # 0.9.8: the quality box's lowest value, shown as "Default quality", by target format.
@@ -100,7 +103,10 @@ _LOCATIONS: Final = (
 _STATE_TEXT: Final = {
     "COMMITTED": words.AUDIO_CONVERT_CONVERTED,
     "FAILED": words.AUDIO_CONVERT_FAILED,
-    "RECOVERY_REQUIRED": words.AUDIO_LEVEL_RECOVERY,
+    # 0.9.9: a file that stopped in the middle, or whose Undo did. Its sentence says where it is.
+    **dict.fromkeys(
+        ("STAGED", "RECOVERY_REQUIRED", "UNDO_STARTED", "UNDO_FAILED"), words.AUDIO_LEVEL_RECOVERY
+    ),
     "UNDONE": words.AUDIO_LEVEL_UNDONE,
 }
 _RUN_TEXT: Final = {
@@ -741,7 +747,10 @@ class FormatConversionPage(QWidget):
             + playlist_removal_rows(preview),
             (words.AUDIO_CONVERT_BACKUP(), words.AUDIO_CONVERT_VERIFY()),
             confirm_label=words.AUDIO_CONVERT_APPLY(),
+            # Beside the originals nothing else is touched; a replacement also fixes playlists.
+            unchanged=() if replace else (words.DUP_RESTORE_OTHER(),),
             reversibility=undo,
+            can_undo=True,
             **playlist_exception_dialog_fields(
                 preview.get("playlist_problems", ()),
                 warning_lines(preview),
@@ -847,8 +856,12 @@ class FormatConversionPage(QWidget):
             )
         elif phase == "undo":
             self.status.setText(result["message"])
-            if result.get("state") == "UNDONE":
-                row = result["undo_row"]
+            row = result["undo_row"]
+            receipts = list(self.receipt_rows.rows)
+            receipts[row] = _receipt_row(result)
+            self.receipt_rows.replace(tuple(receipts))
+            self.receipts.selectRow(row)
+            if result.get("state") in {"UNDONE", "FAILED"}:  # the original is at its place
                 self._undo_ids = tuple(
                     None if i == row else value for i, value in enumerate(self._undo_ids)
                 )
@@ -880,16 +893,13 @@ class FormatConversionPage(QWidget):
                 self.receipt_rows.replace(rows)
                 output = result.get("result") or {}
                 self._undo_ids = tuple(
-                    item["id"] if item["state"] == "COMMITTED" else None
+                    item["id"] if item["state"] in UNDOABLE else None
                     for item in output.get("items", ())
                 )
                 if rows:
-                    written = sum(operation is not None for operation in self._undo_ids)
                     remaining = max(0, int(output.get("total", len(rows))) - len(rows))
-                    left_out = len(rows) - written + self._left_out
                     self.status.setText(
-                        words.AUDIO_CONVERT_REPORT(note=note, written=written, omitted=left_out)
-                        + (words.AUDIO_CONVERT_REMAINING(n=remaining) if remaining else "")
+                        report_text(note, output.get("items", ()), self._left_out, remaining)
                     )
                     self.receipts.selectRow(0)
                 if was_active and rows:
@@ -958,6 +968,7 @@ class FormatConversionPage(QWidget):
                 words.AUDIO_CONVERT_UNDO_RECOVERY(),
                 (),
                 (words.AUDIO_CONVERT_UNDO_RESTORE(),),
+                scope=self.receipt_rows.rows[row][0],
                 # 0.9.8: the button says what it does (it read "Undo conversion?").
                 confirm_label=words.AUDIO_CONVERT_UNDO_LABEL(),
                 reversibility=words.AUDIO_CONVERT_UNDO_SAME(),
@@ -1024,20 +1035,24 @@ class FormatConversionPage(QWidget):
         controls = self._run.get("controls") or {}
         control = self._run.get("control")
         active = state in {"running", "queued"}
-        self.pause_button.setEnabled(not busy and not control and controls.get("pause", active))
-        self.cancel_button.setEnabled(
-            not busy and control != "cancel" and controls.get("cancel", active or state == "paused")
-        )
-        self.continue_button.setEnabled(not busy and controls.get("resume", state in _RESUMABLE))
         row = self.receipts.currentIndex().row()
         self.undo_button.setVisible(step == STEP_UNDO)
-        self.undo_button.setEnabled(
-            not busy
-            and step == STEP_UNDO
-            and 0 <= row < len(self._undo_ids)
-            and self._undo_ids[row] is not None
+        there = 0 <= row < len(self._undo_ids) and self._undo_ids[row] is not None
+        set_action_blocker(
+            self.undo_button,
+            "" if there else words.TOOL_RUN_NO_UNDO(),
+            enabled=not busy and step == STEP_UNDO,
         )
         self.job.update(self._run)
+        self.job.show_buttons(
+            pause=bool(not busy and not control and controls.get("pause", active)),
+            continue_=bool(not busy and controls.get("resume", state in _RESUMABLE)),
+            cancel=bool(
+                not busy
+                and control != "cancel"
+                and controls.get("cancel", active or state == "paused")
+            ),
+        )
 
     def shutdown(self) -> None:
         self._closed = True
@@ -1125,9 +1140,26 @@ def _preview_row(item: dict[str, Any], images: tuple[str, ...]) -> tuple[str, ..
     return item["source"], item.get("target") or "", " ".join(note for note in notes if note)
 
 
+def report_text(
+    note: str, items: Sequence[Mapping[str, Any]], left_out: int, remaining: int
+) -> str:
+    """What a run converted. A file whose conversion broke off is not one that was left out."""
+
+    ends = conversion_ends(items)
+    doubt = ends.count(IN_DOUBT)
+    said = words.AUDIO_CONVERT_REPORT(
+        note=note, written=ends.count(WRITTEN), omitted=ends.count(LEFT_OUT) + left_out
+    )
+    if remaining:
+        said += words.AUDIO_CONVERT_REMAINING(n=remaining)
+    return f"{said} · {words.TOOL_FILES_IN_DOUBT(n=doubt)}" if doubt else said
+
+
 def _receipt_row(item: dict[str, Any]) -> tuple[str, ...]:
+    # 0.9.9: a refused Undo whose new version is there needs no recovery.
+    state = "COMMITTED" if (item.get("outcome") or {}).get(NEW_STAYS) else item["state"]
     return (
         item["scope"],
-        _STATE_TEXT.get(item["state"], words.AUDIO_CONVERT_CHECK)(),
+        _STATE_TEXT.get(state, words.AUDIO_CONVERT_CHECK)(),
         item["message"],
     )

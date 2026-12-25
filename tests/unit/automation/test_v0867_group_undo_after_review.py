@@ -140,6 +140,16 @@ def test_activity_looks_at_the_recovery_folder_once(
     assert not batch.no_backup_left(backups)
     # A recovery folder that does not answer says nothing about its originals.
     assert not batch.no_backup_left([tmp_path / "away" / "operation" / "song.mp3"])
+    # 0.9.9: and the rows of one page ask it once between them.
+    away = tmp_path / "away"
+    asked: list[Path] = []
+    monkeypatch.setattr(
+        Path, "stat", lambda path, **options: asked.append(path) or original(path, **options)
+    )
+    folders: dict[Path, Any] = {}
+    for number in range(9):
+        assert not batch.no_backup_left([away / f"{number}" / "song.mp3"], folders)
+    assert asked.count(away) == 1
 
 
 def test_a_refused_preview_keeps_the_paused_undo_unless_nothing_is_left() -> None:

@@ -90,7 +90,7 @@ def test_a_port_in_use_refuses_with_a_plain_message() -> None:
         with pytest.raises(ReviewPortInUse) as refused:
             bind_review_listener(port)
         assert f"port {port} is in use" in str(refused.value)
-        assert "restart the automation server" in str(refused.value)
+        assert "restart the background server" in str(refused.value)
     finally:
         holder.close()
 

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from PySide6.QtWidgets import QWidget
 
+from beatneat.automation.plex_playlist_repeats import UNVERIFIED
 from beatneat.ui.tool_catalog import ADAPTERS
 from beatneat.ui.tool_run import ToolRunPage
 from beatneat.ui.write_confirmation import WriteConfirmationSpec
@@ -25,6 +26,8 @@ class FakeRepeatService:
             return {"playlists": [playlist, {**playlist, "rating_key": "20"}]}
         if operation == "plex.playlists.repeats.history":
             return {"changes": []}
+        if operation == "plex.playlists.repeats.preview" and arguments["playlist_key"] == "20":
+            return {"before": [], "after": [], "decisions": [], "remove_count": 0}
         assert arguments["playlist_key"] == "10"
         if operation == "plex.playlists.repeats.preview":
             items = [
@@ -43,7 +46,7 @@ class FakeRepeatService:
                 "after": items[:2],
                 "remove_count": 1,
                 "removal_available": False,
-                "reason": "This Plex server needs a restoration check.",
+                "reason": UNVERIFIED,
                 "decisions": [{"rating_key": "40", "kept": items[0], "removed": [items[2]]}],
             }
         if operation == "plex.playlists.repeats.verify.preview":
@@ -92,15 +95,14 @@ def test_unverified_preview_names_songs_and_verification_asks_separately(qtbot: 
     qtbot.waitUntil(lambda: not page.busy)
     assert not page.checked_rows()
     page.set_checked(["10"])
-    page.preview()
+    page.apply_checked()
     qtbot.waitUntil(lambda: not page.busy)
-    assert not page.apply_button.isEnabled()
-    assert "needs a restoration check" in page.message_label.text()
-    assert page._preview is not None
-    lines = "\n".join(page._preview.lines)
+    assert "Removing waits for a test on this Plex server." in page.message_label.text()
+    assert page.adapter is not None
+    lines = page.adapter.preview(service, page.checked_rows()).lines
     assert "Sample artist · First song · Keep Position 1 of 3" in lines
     assert "Sample artist · First song · Remove Position 3 of 3" in lines
-    assert "Plex entry" not in lines
+    assert "Plex entry" not in "".join(lines)
     assert not asked
 
     assert page.select_key("10")

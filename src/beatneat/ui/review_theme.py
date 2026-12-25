@@ -491,7 +491,7 @@ _RULES: Final = Template(
     /* 0.8.65 (the Apply Changes window, design A "Summary first"): the title and its chip on one
        line, the writing time on the right, the write band with its figures, the summary's cards
        (charts in indigo, pink and lime: never amber), the list's filters. */
-    QLabel#writeConfirmationChip {
+    QLabel#writeConfirmationChip, QLabel#writeConfirmationUndo {
         color: $write_text;
         background: $write_soft;
         border-radius: 10px;
@@ -501,6 +501,11 @@ _RULES: Final = Template(
         font-weight: 600;
         min-height: 20px;
         max-height: 20px;
+    }
+    QLabel#writeConfirmationUndo {
+        color: $text2;
+        background: transparent;
+        border: 1px solid $line_strong;
     }
     QLabel#writeConfirmationChip[confirmKind="remove"] {
         color: $danger;

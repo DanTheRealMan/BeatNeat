@@ -7,6 +7,7 @@ from datetime import datetime
 from beatneat.application.tool_states import ToolState
 from beatneat.messages import Message, viewing_draft
 from beatneat.ui import review_messages as m
+from beatneat.ui.tool_texts import tool_text
 
 _CATALOG: dict[str, tuple[Message, Message]] = {
     "plex": (m.TOOLS_CATALOG_PLEX_NAME, m.TOOLS_CATALOG_PLEX_DESCRIPTION),
@@ -28,23 +29,7 @@ _CATALOG: dict[str, tuple[Message, Message]] = {
         m.TOOLS_CATALOG_PLEX_SIDECARS_NAME,
         m.TOOLS_CATALOG_PLEX_SIDECARS_DESCRIPTION,
     ),
-    "media_servers": (
-        m.TOOLS_CATALOG_MEDIA_SERVERS_NAME,
-        m.TOOLS_CATALOG_MEDIA_SERVERS_DESCRIPTION,
-    ),
-    "kodi_library": (m.TOOLS_CATALOG_KODI_LIBRARY_NAME, m.TOOLS_CATALOG_KODI_LIBRARY_DESCRIPTION),
-    "kodi_album_covers": (
-        m.TOOLS_CATALOG_KODI_ALBUM_COVERS_NAME,
-        m.TOOLS_CATALOG_KODI_ALBUM_COVERS_DESCRIPTION,
-    ),
-    "kodi_playlists": (
-        m.TOOLS_CATALOG_KODI_PLAYLISTS_NAME,
-        m.TOOLS_CATALOG_KODI_PLAYLISTS_DESCRIPTION,
-    ),
-    "jriver_playlists": (
-        m.TOOLS_CATALOG_JRIVER_PLAYLISTS_NAME,
-        m.TOOLS_CATALOG_JRIVER_PLAYLISTS_DESCRIPTION,
-    ),
+    "media_servers": (m.SERVERS_NAME, m.SERVERS_ENTRY),
     "tags": (m.TOOLS_CATALOG_TAGS_NAME, m.TOOLS_CATALOG_TAGS_DESCRIPTION),
     "artist_names": (m.TOOLS_CATALOG_ARTIST_NAMES_NAME, m.TOOLS_CATALOG_ARTIST_NAMES_DESCRIPTION),
     "release_ids": (m.TOOLS_CATALOG_RELEASE_IDS_NAME, m.TOOLS_CATALOG_RELEASE_IDS_DESCRIPTION),
@@ -113,14 +98,14 @@ _CATALOG: dict[str, tuple[Message, Message]] = {
 
 def tool_name(key: str, original: str) -> str:
     labels = _CATALOG.get(key)
-    return labels[0]() if labels and original == labels[0].text else original
+    return labels[0]() if labels and original == labels[0].text else tool_text(original)
 
 
 def tool_description(key: str, original: str) -> str:
     labels = _CATALOG.get(key)
     if key == "mood" and original == m.TOOLS_HUB_MOOD_AVAILABLE.text:
         return m.TOOLS_HUB_MOOD_AVAILABLE()
-    return labels[1]() if labels and original == labels[1].text else original
+    return labels[1]() if labels and original == labels[1].text else tool_text(original)
 
 
 _INITIAL = {
@@ -161,7 +146,6 @@ _INITIAL = {
         m.TOOLS_BADGE_LAST_REPAIR,
         m.TOOLS_BADGE_LAST_MERGE,
         m.TOOLS_BADGE_LAST_CHANGE,
-        m.TOOLS_BADGE_IN_SYNC,
         m.TOOLS_BADGE_SYNC_FAILED,
         m.TOOLS_BADGE_STOPPED,
     )
@@ -188,6 +172,16 @@ def tool_age(moment: datetime, now: datetime) -> str:
     return m.TOOLS_CHECK_WEEKS(n=days // 7)
 
 
+def open_words(unread: int, unsolved: int, never: int) -> str:
+    """What a check without findings leaves open, in a badge's few words; "" for nothing."""
+
+    if unread:
+        return m.TOOL_PAGE_UNREAD(n=unread + never)
+    if unsolved:
+        return m.TOOL_PAGE_UNSOLVED(n=unsolved)
+    return m.DECODE_NEVER(n=never) if never else ""
+
+
 def badge_words(state: ToolState) -> tuple[str, str]:
     """Format only our badges. Preserve audit summaries and original server messages."""
     if not viewing_draft():
@@ -202,8 +196,14 @@ def badge_words(state: ToolState) -> tuple[str, str]:
     when = tool_age(facts.moment, facts.now) if facts.moment and facts.now else ""
     suffix = f" · {when}" if when else ""
     number = facts.count
-    if facts.kind == "audit":
-        label = m.TOOLS_BADGE_TO_FIX(count=number) if number else f"OK{suffix}"
+    left_open = open_words(facts.unread, facts.unsolved, facts.never)
+    if facts.kind in {"audit", "again"}:
+        if number:
+            label = m.TOOLS_BADGE_TO_FIX(count=number)
+        elif facts.kind == "again":
+            label = m.TOOLS_CHECK_AGAIN()
+        else:
+            label = left_open or f"OK{suffix}"
         if state.audit is not None:
             tip = m.TOOLS_BADGE_AUDIT(summary=state.audit.summary, when=when)
     elif facts.kind == "integrity":
@@ -211,17 +211,25 @@ def badge_words(state: ToolState) -> tuple[str, str]:
             label = m.TOOLS_BADGE_DAMAGED(count=number)
             tip = m.TOOLS_BADGE_DAMAGED_COUNT(count=number, total=facts.total, age=suffix)
         else:
-            label = f"OK{suffix}"
+            label = left_open or f"OK{suffix}"
             tip = m.TOOLS_BADGE_INTACT(total=facts.total)
     elif facts.kind == "outdated":
-        label = m.TOOLS_BADGE_TO_CHECK(count=number)
-        tip = m.TOOLS_BADGE_EARLIER(n=number)
+        label = (
+            m.TOOLS_BADGE_TO_CHECK(count=number) if number else m.TOOL_PAGE_UNREAD(n=facts.unread)
+        )
+        tip = m.TOOLS_BADGE_EARLIER(n=number or facts.unread)
     elif facts.kind == "covers":
-        label = m.TOOLS_BADGE_TO_READ(count=number) if number else f"OK{suffix}"
+        if number:
+            label = m.TOOLS_BADGE_TO_READ(count=number)
+        elif facts.unread:
+            label = m.TOOL_PAGE_UNREAD(n=facts.unread)
+        else:
+            label = f"OK{suffix}"
         tip = m.TOOLS_BADGE_READ(count=facts.total - number, total=facts.total)
         if facts.stale:
             tip += ", " + m.TOOLS_BADGE_STALE(n=facts.stale)
-        tip += (suffix if number else "") + "."
+        # The time stands in the label only beside OK.
+        tip += (suffix if number or facts.unread else "") + "."
     else:
         label = state_text(state.text.partition(" · ")[0]) + suffix
         if facts.kind == "conversion":
@@ -229,5 +237,5 @@ def badge_words(state: ToolState) -> tuple[str, str]:
         elif facts.kind == "preset":
             tip = m.TOOLS_BADGE_PRESET(label=label)
         else:
-            tip = state.tooltip or label
+            tip = tool_text(state.tooltip) if state.tooltip else label
     return label, tip

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -17,6 +17,12 @@ from beatneat.application.library_checkup_sources import (
     PROJECTED_AUDIT_TOOLS,
     STORED_AUDIT_TOOLS,
     read_projected_audit,
+)
+from beatneat.application.server_checks import fold_server_checks
+from beatneat.application.unchecked_files import (
+    library_is_empty,
+    read_unchecked_counts,
+    unchecked_by_tool,
 )
 from beatneat.db.audit_currency_sql import current_audit_expression
 from beatneat.db.engine import SessionFactory
@@ -37,6 +43,15 @@ if TYPE_CHECKING:
 
 RANGED_CHECKUP_TOOLS = ("look_alikes", "integrity", "genres", "cover_facts")
 CHECKUP_TOOLS = (*RANGED_CHECKUP_TOOLS, *STORED_AUDIT_TOOLS, *PROJECTED_AUDIT_TOOLS)
+# 0.9.9: the checks of the whole Library, and of the whole Plex library. Only when each of them
+# is clear does nothing need the person. The others speak of the last sync, a server or a folder.
+WHOLE_CHECKUP_TOOLS = tuple(
+    key for key in CHECKUP_TOOLS if key not in {"plex_sync", "plex_sidecars", "media_servers"}
+)
+# These have nothing to check until Plex is set up.
+PLEX_CHECKUP_TOOLS = frozenset({"plex_artists", "album_duplicates", "plex_sync"})
+# It compares with copies whose folder the person has to name: it counts once it ran.
+_AFTER_SETUP = "backup_compare"
 _SUMMARIES = {
     "look_alikes": "Groups that share a saved fingerprint.",
     "integrity": "Tracks whose saved integrity audit found damage.",
@@ -52,6 +67,9 @@ class CheckupSummary:
     findings: int = 0
     largest_tool: str | None = None
     largest_count: int = 0
+    # 0.9.9: every check of the whole Library ran, covered everything and found nothing. Without
+    # a finding and without this, something was not checked.
+    clear: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,12 +81,60 @@ class CheckupRunOverview:
     files_changed: int | None = None
 
 
-def read_checkup_summary(session_factory: SessionFactory) -> CheckupSummary:
-    """Summarize recorded audits without reading files, starting tools or opening Qt."""
+def covering_tools(offered: Collection[str], checked: Collection[str]) -> tuple[str, ...]:
+    """The tools whose checks have to be clear before nothing needs the person. ``offered``: the
+    tools that are on; ``checked``: the ones with a result."""
+
+    return tuple(
+        key
+        for key in WHOLE_CHECKUP_TOOLS
+        if key in offered and (key != _AFTER_SETUP or key in checked)
+    )
+
+
+def read_checkup_summary(
+    session_factory: SessionFactory, settings: UserSettings | None = None
+) -> CheckupSummary:
+    """Summarize recorded audits without reading files, starting tools or opening Qt.
+    ``settings``: whether the checks of Plex belong to them; without it they do."""
 
     with session_factory() as session:
-        audits = read_checkup_audits(session)
-        return summarize_audits({key: audits[key] for key in CHECKUP_TOOLS if key in audits})
+        session.connection().exec_driver_sql("BEGIN")
+        saved = read_saved_audits(session)
+        audits = {key: saved.audits[key] for key in CHECKUP_TOOLS if key in saved.audits}
+        if any(audit.found for audit in audits.values()):
+            return summarize_audits(audits)
+        # Only an all-clear needs the inventory: a file that nobody checked takes it away.
+        audits = saved.checked(_whole_counts(session)) if audits else {}
+        summary = summarize_audits({key: audits[key] for key in CHECKUP_TOOLS if key in audits})
+        plex = settings is None or settings.plex_enabled
+        offered = [key for key in CHECKUP_TOOLS if plex or key not in PLEX_CHECKUP_TOOLS]
+        clear = (
+            summary.clear
+            and audits.keys() >= set(covering_tools(offered, audits))
+            and not stale_checkup_audits(session, saved.audits)
+        )
+        return replace(summary, clear=clear)
+
+
+def _whole_counts(session: Session) -> dict[str, int]:
+    """Everything that the saved results say nothing about."""
+
+    counts = read_unchecked_counts(session)
+    counts["covers_never"] = _without_cover_facts(session)
+    return counts
+
+
+def _without_cover_facts(session: Session) -> int:
+    """The tracks whose covers nobody read: the finding of Read cover facts."""
+
+    repository = CheckupRepository(session)
+    saved = repository.load(("cover_facts",)).get("cover_facts")
+    if saved is not None and _current(
+        "cover_facts", saved, repository.generations()["cover_facts"]
+    ):
+        return saved.audit.found
+    return sum(_count_ranges(session, "cover_facts", ()).values())
 
 
 def _scope_tracks(session: Session) -> int:
@@ -105,14 +171,19 @@ def read_checkup_run_overview(
 class _CheckupStart:
     generation: int
     scope_generation: int
-    scope_tracks: int
     started: float
+    # What the saved facts say nothing about (``unchecked_files``), and the Library's tracks.
+    counts: dict[str, int]
 
 
-def _start_checkup(session_factory: SessionFactory) -> _CheckupStart:
+def _start_checkup(session_factory: SessionFactory, *, every: bool) -> _CheckupStart:
+    """``every``: all checks run, so the check-up is saved with the files' clock as of now."""
+
     started = time.monotonic()
     with session_factory() as session:
         session.connection().exec_driver_sql("BEGIN")
+        if not every:
+            return _CheckupStart(0, 0, started, read_unchecked_counts(session))
         repository = CheckupRepository(session)
         clock = repository.file_clock()
         scope = repository.generations()["cover_facts"].scope_generation
@@ -121,25 +192,63 @@ def _start_checkup(session_factory: SessionFactory) -> _CheckupStart:
             clock.scope_tracks
             if clock.generation == clock.checked_generation
             and scope == clock.checked_scope_generation
-            else _scope_tracks(session)
+            else None
         )
-        return _CheckupStart(clock.generation, scope, tracks, started)
+        counts = read_unchecked_counts(session, tracks=tracks)
+        return _CheckupStart(clock.generation, scope, started, counts)
+
+
+@dataclass(frozen=True, slots=True)
+class SavedAudits:
+    """The newest saved result of each tool. ``quick``: the results of the quick check-up. It
+    counts what other checks saved and does not know which files they left out."""
+
+    audits: dict[str, ToolAuditRecord]
+    quick: frozenset[str] = frozenset()
+
+    def checked(self, counts: Mapping[str, Any]) -> dict[str, ToolAuditRecord]:
+        """The results with the files that nobody checked, from ``unchecked_files``. In an empty
+        Library no result says that all is well."""
+
+        if library_is_empty(counts):
+            return {key: audit for key, audit in self.audits.items() if audit.attention}
+        unchecked = unchecked_by_tool(counts)
+        return {
+            key: replace(audit, unread=unchecked[key].unread, never=unchecked[key].never)
+            if key in self.quick and key in unchecked
+            else audit
+            for key, audit in self.audits.items()
+        }
 
 
 def read_checkup_audits(session: Session) -> dict[str, ToolAuditRecord]:
-    audits = ToolAuditRepository(session).load_all()
+    """Each tool's newest saved result, with the files that nobody checked."""
+
+    return read_saved_audits(session).checked(_whole_counts(session))
+
+
+def read_saved_audits(session: Session) -> SavedAudits:
+    # 0.9.9: the tasks of Media servers have a check each, and the tool has one result.
+    audits = fold_server_checks(session, ToolAuditRepository(session).load_all())
     checks = CheckupRepository(session).load(CHECKUP_TOOLS)
+    quick: set[str] = set()
     for key, record in checks.items():
+        if key == "plex_sync" and not record.audit.attention:
+            continue  # Older versions saved a finished update as a clean check of the Library.
         previous = audits.get(key)
         # An exact audit takes precedence over a projection at the same tick.
         if previous is not None and key in PROJECTED_AUDIT_TOOLS and previous.at == record.audit.at:
             continue
         if previous is None or previous.at <= record.audit.at:
             audits[key] = record.audit
-    return audits
+            quick.add(key)
+    return SavedAudits(audits, frozenset(quick))
 
 
 def stale_checkup_audits(session: Session, audits: Mapping[str, ToolAuditRecord]) -> frozenset[str]:
+    """The tools whose saved result (:func:`read_saved_audits`) is older than changes in the
+    Library."""
+
     repository = CheckupRepository(session)
     clock = repository.file_clock()
     ranges = repository.load(RANGED_CHECKUP_TOOLS)
@@ -150,7 +259,7 @@ def stale_checkup_audits(session: Session, audits: Mapping[str, ToolAuditRecord]
         if ranged is not None and audit == ranged.audit:
             if not _current(key, ranged, generations[key]):
                 stale.add(key)
-        elif clock.changed_at is not None and audit.at < clock.changed_at:
+        elif audit.older_than(clock.changed_at):
             stale.add(key)
     return frozenset(stale)
 
@@ -166,6 +275,7 @@ def summarize_audits(audits: Mapping[str, ToolAuditRecord]) -> CheckupSummary:
         findings=sum(audit.found for audit in audits.values()),
         largest_tool=largest_tool if largest_audit.found else None,
         largest_count=largest_audit.found,
+        clear=all(audit.clear for audit in audits.values()),
     )
 
 
@@ -211,7 +321,8 @@ def run_checkup(
     if not selected or any(key not in CHECKUP_TOOLS for key in selected):
         raise ValueError("Choose a Library check-up check listed by the operation.")
 
-    started = _start_checkup(session_factory) if checks is None else None
+    started = _start_checkup(session_factory, every=checks is None)
+    counts = started.counts
     items: list[dict[str, Any]] = []
     if progress is not None:
         progress(0, len(selected), "Checking the library")
@@ -219,15 +330,28 @@ def run_checkup(
         if is_cancelled is not None and is_cancelled():
             break
         audit: ToolAuditRecord | None
+        if key == "cover_only":
+            with session_factory() as session:
+                counts["covers_never"] = _without_cover_facts(session)
         if key in RANGED_CHECKUP_TOOLS:
             audit, reused = _refresh(session_factory, key, may_save)
-            status = "current"
+            status, exact = "current", False
         else:
-            audit, reused, status = _extended_check(session_factory, key, settings, may_save)
+            audit, reused, status, exact = _extended_check(
+                session_factory, key, settings, may_save, counts
+            )
+        if audit is not None:
+            quick = frozenset(() if exact else (key,))
+            audit = SavedAudits({key: audit}, quick).checked(counts).get(key)
+            status = "never_run" if audit is None else status
         items.append(
             {
                 "tool": key,
                 "found": None if audit is None else audit.found,
+                # 0.9.9: what the check says nothing about, or can't put right.
+                "unread": None if audit is None else audit.unread,
+                "unsolved": None if audit is None else audit.unsolved,
+                "never": None if audit is None else audit.never,
                 "summary": None if audit is None else audit.summary,
                 "checked_at": None if audit is None else audit.at.isoformat(),
                 "reused": reused,
@@ -236,14 +360,14 @@ def run_checkup(
         )
         if progress is not None:
             progress(len(items), len(selected), "Checking the library")
-    if started is not None and len(items) == len(selected) and (may_save is None or may_save()):
+    if checks is None and len(items) == len(selected) and (may_save is None or may_save()):
         with session_factory.begin() as session:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             CheckupRepository(session).complete_checkup(
                 generation=started.generation,
                 scope_generation=started.scope_generation,
                 checked_at=datetime.now(UTC),
-                scope_tracks=started.scope_tracks,
+                scope_tracks=counts["tracks"],
                 checks=sum(item["checked_at"] is not None for item in items),
                 elapsed_seconds=int(time.monotonic() - started.started),
             )
@@ -255,7 +379,10 @@ def _extended_check(
     key: str,
     settings: UserSettings | None,
     may_save: Callable[[], bool] | None,
-) -> tuple[ToolAuditRecord | None, bool, str]:
+    counts: Mapping[str, int],
+) -> tuple[ToolAuditRecord | None, bool, str, bool]:
+    """The result, whether it was reused, its status and whether it is the tool's own check."""
+
     # A present exact audit retains its own scope, timestamp and count, even if a later
     # inventory change calls for another explicit audit.
     if settings is not None:
@@ -263,7 +390,7 @@ def _extended_check(
             key in {"plex_artists", "album_duplicates", "plex_sync"} and not settings.plex_enabled
         ) or (key == "plex_sidecars" and not settings.plex_music_nfo_enabled)
         if disabled:
-            return None, True, "disabled"
+            return None, True, "disabled", False
     with factory() as session:
         session.connection().exec_driver_sql("BEGIN")
         repository = CheckupRepository(session)
@@ -273,13 +400,11 @@ def _extended_check(
         saved = repository.load((key,)).get(key)
         scope = repository.generations()["cover_facts"].scope_generation if key == "lossless" else 0
     if exact is not None:
-        return (
-            exact,
-            True,
-            "stale" if changed_at is not None and exact.at < changed_at else "current",
-        )
+        # 0.9.9: a result that may come from one folder asks for a new check too.
+        old = exact.older_than(changed_at) or not (exact.whole or exact.found)
+        return exact, True, "stale" if old else "current", True
     if key in STORED_AUDIT_TOOLS:
-        return None, True, "never_run"
+        return None, True, "never_run", False
     # Conversion eligibility is tied only to file names, availability and saved roots.
     marker = f"conversion:{scope}" if key == "lossless" else ""
     if (
@@ -288,21 +413,28 @@ def _extended_check(
         and saved.scope == marker
         and saved.generation == clock.generation
     ):
-        return saved.audit, True, "current"
-    audit = read_projected_audit(factory, key, settings)
+        return saved.audit, True, "current", False
+    audit = read_projected_audit(factory, key, settings, counts)
     if audit is None:
         if saved is None:
-            return None, True, "never_run"
-        return saved.audit, True, "stale"
-    stale = changed_at is not None and audit.at < changed_at
+            return None, True, "never_run", False
+        if key != "plex_sync":
+            return saved.audit, True, "stale", False
+        # 0.9.9: the update that failed is not the last one any more.
+        if may_save is None or may_save():
+            with factory.begin() as session:
+                CheckupRepository(session).forget(key)
+        return None, True, "never_run", False
+    stale = audit.older_than(changed_at)
     if (
         saved is not None
-        and saved.audit.found == audit.found
+        and (saved.audit.found, saved.audit.unread, saved.audit.never)
+        == (audit.found, audit.unread, audit.never)
         and saved.audit.summary == audit.summary
         and not marker
         and (changed_at is None or saved.audit.at >= changed_at or stale)
     ):
-        return saved.audit, True, "stale" if stale else "current"
+        return saved.audit, True, "stale" if stale else "current", False
     if may_save is None or may_save():
         with factory.begin() as session:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
@@ -321,7 +453,7 @@ def _extended_check(
                 and (saved is None or saved.audit.at <= audit.at)
             ):
                 repository.save(key, CheckupRecord(clock.generation, audit, marker))
-    return audit, False, "stale" if stale else "current"
+    return audit, False, "stale" if stale else "current", False
 
 
 def _refresh(

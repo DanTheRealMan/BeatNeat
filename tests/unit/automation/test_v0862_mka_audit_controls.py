@@ -60,7 +60,7 @@ class _Reads:
         self.released = threading.Event()
         if not hold:
             self.released.set()
-        real = cm.sniff_container
+        real = cm.read_container
         lock = threading.Lock()
 
         def sniff(path: Any) -> Any:
@@ -73,7 +73,7 @@ class _Reads:
             return real(path)
 
         monkeypatch.setattr(cm, "_CHUNK", 1)
-        monkeypatch.setattr(cm, "sniff_container", sniff)
+        monkeypatch.setattr(cm, "read_container", sniff)
 
 
 def _found(result: dict[str, Any]) -> list[tuple[str, str, str]]:
@@ -213,7 +213,8 @@ def test_the_tool_pauses_and_continues_from_the_same_place(
     assert sorted(reads.paths) == sorted(str(path) for path in files)
     # A Continue returns the whole list so far: the rows are the uninterrupted audit's.
     assert [row.key for row in following.rows] == [row.key for row in whole.rows]
-    assert following.headline == whole.headline
+    assert following.headline == whole.headline and following.counts == whole.counts
+    assert whole.counts["rename"] == whole.found == sum(row.selectable for row in whole.rows)
     # A fresh audit (offset 0) starts over.
     reads.paths.clear()
     tool.audit(service, lambda *_a: None, lambda: False)

@@ -42,6 +42,7 @@ from PySide6.QtCore import QPersistentModelIndex, Qt, QThread, Slot
 from PySide6.QtGui import QStandardItem
 from PySide6.QtWidgets import QMessageBox, QWidget
 
+from beatneat.application.audio_quality import quality_settings
 from beatneat.application.duplicate_recycle import (
     DuplicateRecycleReceipt,
     DuplicateRecycleService,
@@ -54,6 +55,7 @@ from beatneat.application.duplicate_service import (
     DuplicateCandidateGroup,
     DuplicateCandidateMember,
     fingerprint_keeper,
+    unproven_keeper,
 )
 from beatneat.application.exact_duplicate_service import (
     ExactDuplicateAnalysis,
@@ -61,11 +63,13 @@ from beatneat.application.exact_duplicate_service import (
 )
 from beatneat.application.job_checkpoints import JobCheckpoint
 from beatneat.application.recovery_reservation import BatchReservation
+from beatneat.config import UserSettings
 from beatneat.db.duplicate_recovery_repository import (
     DuplicateRecoveryEventStore,
     DuplicateRecoveryEventType,
     DuplicateRecoveryKind,
 )
+from beatneat.domain.audio_quality import QualitySettings
 from beatneat.messages import display_number, viewing_draft
 from beatneat.ui import review_messages as msg
 from beatneat.ui import thread_lifetime
@@ -195,13 +199,14 @@ def read_look_alikes(
     *,
     anchor: DuplicateCandidateMember | None = None,
     video_tracks: str = "leave_out",
+    quality: QualitySettings | None = None,
 ) -> tuple[int, tuple[DuplicateCandidateGroup, ...]]:
     """The first page of fingerprint look-alike groups in ``sort``, with their total.
 
     ``video_tracks`` (0.8.61): *Files with a video track in Duplicates*; under ``leave_out`` a
     file with a video track is never a member of a group."""
 
-    service = DuplicateAnalysisService(session_factory, video_tracks=video_tracks)
+    service = DuplicateAnalysisService(session_factory, video_tracks=video_tracks, quality=quality)
     column, descending = sort
     groups = service.list_groups(
         limit=100,
@@ -528,7 +533,7 @@ class LookAlikesController(JobController):
         holder = holder_provider() if callable(holder_provider) else None
         database = database_path_of(window._session_factory)
         if holder is None or database is None:
-            raise ValueError("A verified local automation server is required for this read.")
+            raise ValueError("A verified local background server is required for this read.")
         transport = import_module("beatneat.automation.desktop_server")
         server = transport.DesktopServer.connect(database, holder, window._user_settings)
 
@@ -754,9 +759,12 @@ class LookAlikesController(JobController):
         videos = str(
             getattr(self._window._user_settings, "duplicate_copies_video_tracks", "leave_out")
         )
-        if anchor is None:
-            return partial(read_look_alikes, factory, sort, video_tracks=videos)
-        return partial(read_look_alikes, factory, sort, anchor=anchor, video_tracks=videos)
+        options: dict[str, Any] = {"video_tracks": videos}
+        if isinstance(self._window._user_settings, UserSettings):
+            options["quality"] = quality_settings(self._window._user_settings)
+        if anchor is not None:
+            options["anchor"] = anchor
+        return partial(read_look_alikes, factory, sort, **options)
 
     def _start_look_alikes_read(self) -> None:
         runner = self._look_alikes_runner
@@ -993,19 +1001,30 @@ class LookAlikesController(JobController):
             return
 
         plans: list[AutoDeduplicateGroupPlan] = []
+        held = 0
         for group in groups:
             keeper, highest, tied = fingerprint_keeper(group, self._window._user_settings)
+            others = [member for member in group.members if member.path != keeper.path]
+            remove = [it.path for it in others if unproven_keeper(keeper, it) is None]
+            held += len(others) - len(remove)
+            if not remove:
+                continue
             plans.append(
                 AutoDeduplicateGroupPlan(
                     fingerprint_digest=group.fingerprint_digest,
                     keep_path=keeper.path,
                     keep_score=highest,
-                    remove_paths=tuple(
-                        member.path for member in group.members if member.path != keeper.path
-                    ),
+                    remove_paths=tuple(remove),
                     tied_choice=tied,
                 )
             )
+        if not plans and held:
+            self._record_blocked_duplicate_operation(
+                source_path=f"Auto Deduplicate {scope_label}",
+                message=msg.LOOK_PLAN_HELD(n=held),
+                title="Auto Deduplicate has nothing to remove",
+            )
+            return
         removal_count = sum(len(plan.remove_paths) for plan in plans)
         if removal_count > 256:
             self._record_blocked_duplicate_operation(
@@ -1023,7 +1042,7 @@ class LookAlikesController(JobController):
         ]
 
         def confirm() -> None:
-            self._confirm_auto_deduplicate(plans, destinations, scope_label)
+            self._confirm_auto_deduplicate(plans, destinations, scope_label, held=held)
 
         if managed:
             # 0.7.74: without walking the folder on the GUI thread; execute() measures it.
@@ -1037,10 +1056,17 @@ class LookAlikesController(JobController):
         plans: Sequence[AutoDeduplicateGroupPlan],
         destinations: dict[Path, RemovalDestination],
         scope_label: str,
+        *,
+        held: int = 0,
     ) -> None:
-        """Auto Deduplicate's confirmation, once the recovery folder has room."""
+        """Auto Deduplicate's confirmation, once the recovery folder has room. ``held``: the
+        copies that stay because nothing proves the kept one to be better (0.9.9)."""
 
-        message = self._dedupe_preview_message(plans, destinations)
+        message = self._dedupe_preview_message(
+            plans,
+            destinations,
+            intro=msg.LOOK_PLAN_HELD(n=held) + "\n\n" if held else "",
+        )
 
         def declined() -> None:
             self._record_duplicate_operation_event(
@@ -1329,7 +1355,7 @@ class LookAlikesController(JobController):
             self._dedupe_groups_left = ()
             self.dedupe_durable.finished()
             message = (
-                f"Auto Deduplicate cancelled · {len(result.receipts)} file(s) moved; "
+                f"Auto Deduplicate cancelled · {plural(len(result.receipts), 'file')} moved; "
                 f"{plural(len(result.groups_left), 'group')} not started."
             )
             self.set_duplicate_operation_status(message)
@@ -1351,7 +1377,7 @@ class LookAlikesController(JobController):
                 },
             )
             message = (
-                f"Auto Deduplicate paused · {len(result.receipts)} file(s) moved; "
+                f"Auto Deduplicate paused · {plural(len(result.receipts), 'file')} moved; "
                 f"{plural(len(result.groups_left), 'group')} left. Continue shows them again "
                 "for you to confirm."
             )
@@ -1359,7 +1385,7 @@ class LookAlikesController(JobController):
         elif result.failure_message is not None:
             self.dedupe_durable.finished()
             message = (
-                f"Auto Deduplicate moved {len(result.receipts)} file(s), then stopped at "
+                f"Auto Deduplicate moved {plural(len(result.receipts), 'file')}, then stopped at "
                 f"{result.failed_path}: {safe_status_error(result.failure_message)}"
             )
             self.set_duplicate_operation_status(message)

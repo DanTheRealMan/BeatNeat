@@ -34,7 +34,7 @@ def test_local_lyrics_explanation_in_the_language_trial():
         "Turn this on to save the lyrics in a song as an .lrc or .txt file, or to fill "
         "an empty lyrics tag from such a file."
     )
-    for language, start in (("de", "Aktivieren Sie"), ("fr", "Activez"), ("es", "Active")):
+    for language, start in (("de", "Aktivieren Sie"), ("fr", "Activez"), ("es", "Activa")):
         with using_catalog(load_catalog(language)):
             for render in (details_html, details_plain):
                 text = render(reference, details)

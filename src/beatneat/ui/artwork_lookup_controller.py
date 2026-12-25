@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
 from beatneat.application.album_artwork_cohort import AlbumArtworkCohort
 from beatneat.application.artwork_mutation import ArtworkProvenance
 from beatneat.application.artwork_service import ArtworkCandidate, ArtworkDiscovery
+from beatneat.application.home_overview import plural
 from beatneat.application.metadata_comparison import metadata_values_differ
 from beatneat.application.review_rows import FACT_APPROVED_PENDING, FACT_SAVED_COVER
 from beatneat.application.saved_covers import (
@@ -841,7 +842,8 @@ class ArtworkLookupController(JobController):
             f"approved front covers and resolution ranked first{outcome_suffix}"
         )
         page.cover_art_search_progress.set_detail(
-            f"Search complete · {len(result.candidates)} ranked candidate(s) from {sources}."
+            f"Search complete · {plural(len(result.candidates), 'ranked candidate')} "
+            f"from {sources}."
         )
         provenance_urls = [
             candidate.image.provider_url

@@ -46,7 +46,7 @@ class _Server(DesktopServerStub):
 
     def connect(self, *_args: object) -> _Server:
         if not self.up:
-            raise DesktopServerUnavailable("The automation server did not answer.")
+            raise DesktopServerUnavailable("The background server did not answer.")
         return self
 
     def call(self, _operation: str, _arguments: Mapping[str, Any]) -> dict[str, Any]:

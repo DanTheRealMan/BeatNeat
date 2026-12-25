@@ -69,7 +69,7 @@ DETAILS: dict[str, SettingDetails] = {
     # Runs a drain paused, resumed by the next API server so a deploy need not wait for them.
     "operation_runs_resume_after_restart": SettingDetails(
         decides=(
-            "What the restarted automation API server does with the operation runs a drain "
+            "What the restarted background server does with the operation runs a drain "
             "paused. A deploy drains the server with `automation drain --stop-runs` (the "
             "writer handover with `stop_runs`): every run stops at its next safe boundary as "
             "`paused` with `stop_reason` `drain` (a tranche job between two tracks of a Full "
@@ -115,8 +115,8 @@ DETAILS: dict[str, SettingDetails] = {
             "the run waits until `automation runs resume <run_id>`."
         ),
         interactions=(
-            "Only the API server resumes runs on its own; the MCP server (a stdio MCP server "
-            "lives only as long as its client) and a one-shot `automation call` never do. "
+            "Only the background server resumes runs on its own; the MCP server (a stdio MCP "
+            "server lives only as long as its client) and a one-shot `automation call` never do. "
             "Runs an operator paused (Pause, also when requested before the drain), "
             "interrupted runs (a process that ended without a drain: resume them as new runs "
             "with Continue) and cancelled runs are never resumed on their own. Research "

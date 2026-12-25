@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import shutil
 import socket
+import uuid
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from dataclasses import dataclass, field, replace
@@ -19,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from beatneat.application.musicbrainz_recheck import RECHECK_EVIDENCE_KIND, RECHECK_PROVIDER
 from beatneat.application.provider_runtime import (
@@ -37,13 +38,17 @@ from beatneat.automation.musicbrainz_recheck_runs import (
 )
 from beatneat.automation.service import AutomationService
 from beatneat.config import UserSettings
+from beatneat.db.inventory_scope import MISSING_FROM_SCAN_REASON, UNREACHABLE_AT_SCAN_REASON
 from beatneat.db.models import (
     CandidateEvidenceModel,
+    FingerprintModel,
     IdentificationCandidateModel,
+    IdentificationRunModel,
     InventoryRecordModel,
     ProviderCacheEntryModel,
 )
 from beatneat.db.operation_run_repository import OperationRunRepository
+from beatneat.db.repositories import normalize_path
 from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.domain.identification import CandidateProposal
 from beatneat.domain.musicbrainz_recheck import RECHECK_MARKER
@@ -313,6 +318,29 @@ def test_changed_title_artist_and_date_become_exactly_those_proposals(matched) -
     (item,) = status["items"]
     assert {change["field"] for change in item["changes"]} == {"title", "artist", "date"}
     assert item["compared_with"] == "match_run"
+    # 0.9.9: what the proposals change, by field, with one example each.
+    assert {field["field"]: field["tracks"] for field in status["changed_fields"]} == {
+        "title": 1,
+        "artist": 1,
+        "date": 1,
+    }
+    title = next(field for field in status["changed_fields"] if field["field"] == "title")
+    assert title["example"] == {
+        "path": str(seeded.source_path),
+        "current": _TITLE,
+        "proposed": "Synthetic Corrected Title",
+    }
+    assert status["replaced_recordings"] == {"count": 0, "paths": []}
+    assert status["waiting_count"] == 1
+    # A client that follows a running check asks for neither the Library's counts nor these.
+    follow = MusicBrainzRecheckRuns(service).status("a" * 32, include_library=False)
+    assert follow["changed_fields"] is None and follow["replaced_recordings"] is None
+    assert follow["waiting_count"] is None
+    # A decided proposal no longer waits; the check still says it proposed one.
+    _reject_proposal(service)
+    decided_status = MusicBrainzRecheckRuns(service).status("a" * 32)
+    assert decided_status["waiting_count"] == 0
+    assert decided_status["counts"]["proposed_count"] == 1
 
 
 def test_an_unchanged_track_proposes_nothing_and_its_check_is_remembered(matched) -> None:
@@ -353,6 +381,46 @@ def test_a_match_younger_than_the_setting_is_skipped(matched) -> None:
     every, _ = _run(service, fake, decided + timedelta(days=10), run_id="c" * 32)
     assert every["due_count"] == 1 and every["proposed_count"] == 1
     assert every["match_age"] == "every_match"
+
+
+def test_the_matched_tracks_a_check_can_t_reach_are_counted_apart(matched) -> None:  # type: ignore[no-untyped-def]
+    """0.9.9: a matched track whose drive is away was missing from the total without a word."""
+
+    seeded, service, decided = matched
+    away, _decided = _match_copy(service, seeded, "away.mp3")
+    deleted, _decided = _match_copy(service, seeded, "deleted.mp3")
+    removed, _decided = _match_copy(service, seeded, "removed.mp3")
+
+    def counts(age: str = "every_match") -> tuple[int, ...]:
+        service.update_settings({"musicbrainz_recheck_age": age})
+        runs = MusicBrainzRecheckRuns(service, now=lambda: decided + timedelta(days=1))
+        library = runs.status()["library"]
+        names = ("matched_count", "due_count", "unavailable_count", "unavailable_due_count")
+        return tuple(library[name] for name in (*names, "gone_count"))
+
+    assert counts() == (4, 4, 0, 0, 0)
+    with service.session_factory.begin() as session:
+        for path, reason in (
+            (away, UNREACHABLE_AT_SCAN_REASON),
+            (deleted, MISSING_FROM_SCAN_REASON),
+            # A file BeatNeat removed itself is no track of the Library any more.
+            (removed, "Moved to the Recycle Bin from reviewed duplicate evidence."),
+        ):
+            record = session.scalar(
+                select(InventoryRecordModel).where(
+                    InventoryRecordModel.normalized_path == normalize_path(path)
+                )
+            )
+            assert record is not None
+            record.status, record.error_message = "unavailable", reason
+    assert counts() == (1, 1, 1, 1, 1)
+    # Younger than the chosen age: matched, but not due.
+    assert counts("90_days") == (1, 0, 1, 0, 1)
+
+    # The Library folder itself is not available: nobody knows what is still in it.
+    with service.session_factory.begin() as session:
+        session.execute(text("UPDATE scan_roots SET available = 0"))
+    assert counts() == (0, 0, 3, 3, 0)
 
 
 def test_a_track_waiting_in_review_or_a_field_changed_since_is_never_proposed_over(
@@ -409,6 +477,43 @@ def test_pause_and_continue_resume_at_the_next_chunk(
     page = runs.status("a" * 32, limit=10)
     assert [item["outcome"] for item in page["items"]] == ["proposed"] * 4
     assert len({item["track_id"] for item in page["items"]}) == 4
+
+
+def test_a_track_deleted_during_a_check_is_not_left_open_for_good(
+    matched, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.9.9: it is not due any more, so no later check could take "1 not checked" away."""
+
+    seeded, service, _decided = matched
+    monkeypatch.setattr(musicbrainz_recheck_runs, "CHUNK_TRACKS", 1)
+    names = ("z away", "z deleted", "a here")  # the check goes through them by name
+    copies = [_match_copy(service, seeded, f"{name}.mp3") for name in names]
+    now = max(decided for _path, decided in copies) + timedelta(days=100)
+    fake = FakeMusicBrainz(_recording())
+    first, controls = _run(service, fake, now, stop_after=1)
+    assert first["checked_count"] == 1 and first["remaining_count"] == 3
+    runs = MusicBrainzRecheckRuns(service, gateway_factory=lambda _settings: fake, now=lambda: now)
+    assert runs.status()["gone_since"] == {}
+
+    reasons = (UNREACHABLE_AT_SCAN_REASON, MISSING_FROM_SCAN_REASON)
+    with service.session_factory.begin() as session:
+        for (path, _), reason in zip(copies, reasons, strict=False):
+            record = session.scalar(
+                select(InventoryRecordModel).where(
+                    InventoryRecordModel.normalized_path == normalize_path(path)
+                )
+            )
+            assert record is not None
+            record.status, record.error_message = "unavailable", reason
+    # The check had not reached them yet.
+    assert runs.status()["gone_since"] == {"remaining": 1}
+    resumed = runs.start(RecheckScope(library=True), replace(controls, stop_after=None))
+    assert resumed["outcomes"] == {"unavailable": 2, "unchanged": 2}
+    status = runs.status()
+    assert status["gone_since"] == {"unavailable": 1}
+    assert status["library"]["unavailable_due_count"] == status["library"]["gone_count"] == 1
+    # A client that follows a running check does not ask for it.
+    assert runs.status(include_library=False)["gone_since"] is None
 
 
 def test_the_run_pauses_and_continues_through_the_operation_runs(
@@ -688,11 +793,123 @@ def test_a_correction_of_capitals_is_proposed(matched) -> None:
 def test_a_merged_recording_is_listed_not_proposed(matched) -> None:
     from beatneat.providers.musicbrainz import RecordingIdentityChangedError
 
-    _seeded, service, decided = matched
+    seeded, service, decided = matched
     fake = FakeMusicBrainz(RecordingIdentityChangedError("merged"))
     result, _ = _run(service, fake, decided + timedelta(days=100))
     assert result["outcomes"] == {"recording_merged": 1}
     assert result["proposed_count"] == 0
+    status = MusicBrainzRecheckRuns(service).status("a" * 32)
+    assert status["replaced_recordings"] == {"count": 1, "paths": [str(seeded.source_path)]}
+    assert status["changed_fields"] == []
+
+
+def _research(service: AutomationService, track_id: int, at: datetime) -> None:
+    """Research of the track at ``at`` that found nothing sure: a run, and no proposal."""
+
+    with service.session_factory.begin() as session:
+        record = session.get(InventoryRecordModel, track_id)
+        assert record is not None
+        session.add(
+            IdentificationRunModel(
+                id=str(uuid.uuid4()),
+                inventory_record_id=track_id,
+                fingerprint_id=session.scalar(select(FingerprintModel.id).limit(1)),
+                source_size_bytes=record.size_bytes,
+                source_modified_time_ns=record.modified_time_ns,
+                resolver_version="test",
+                scoring_policy_version="test",
+                status="completed",
+                created_at=at,
+            )
+        )
+
+
+@pytest.mark.parametrize("older_version", [False, True])
+def test_a_replaced_recording_leaves_the_list_once_its_track_is_researched(
+    matched, older_version: bool
+) -> None:
+    """0.9.9: the button offered the same first 256 tracks after every research of them."""
+
+    seeded, service, decided = matched
+    decided = max(decided, *(_match_copy(service, seeded, f"Copy {n}.mp3")[1] for n in range(2)))
+    gone = FakeMusicBrainz(ProviderHttpError("Not found", status=404, retryable=False))
+    now = decided + timedelta(days=100)
+    result, _ = _run(service, gone, now)
+    assert result["outcomes"] == {"not_found": 3}
+    if older_version:
+        # A check stored by 0.9.8 has no time per track; research after it was asked for counts.
+        with service.session_factory.begin() as session:
+            session.execute(
+                text(
+                    "UPDATE tempo_key_batch_tracks SET measurement_document = "
+                    "json_remove(measurement_document, '$.checked_at')"
+                )
+            )
+    runs = MusicBrainzRecheckRuns(service)
+    tracks = [item["track_id"] for item in runs.status("a" * 32)["items"]]
+    assert runs.status("a" * 32)["replaced_recordings"]["count"] == 3
+
+    # Research before the check says nothing about it; research since then does.
+    _research(service, tracks[0], decided - timedelta(days=1))
+    assert runs.status("a" * 32)["replaced_recordings"]["count"] == 3
+    _research(service, tracks[0], now + timedelta(hours=1))
+    left = runs.status("a" * 32)["replaced_recordings"]
+    assert left["count"] == len(left["paths"]) == 2
+    with service.session_factory() as session:
+        researched = session.get(InventoryRecordModel, tracks[0])
+        assert researched is not None and researched.path not in left["paths"]
+
+    # One whose file is gone can't be researched, and a renamed one keeps its place.
+    with service.session_factory.begin() as session:
+        gone_file = session.get(InventoryRecordModel, tracks[1])
+        renamed = session.get(InventoryRecordModel, tracks[2])
+        assert gone_file is not None and renamed is not None
+        gone_file.status = "unavailable"
+        renamed.path = str(Path(renamed.path).with_name("Renamed.mp3"))
+        renamed.normalized_path = normalize_path(Path(renamed.path))
+        path = renamed.path
+    assert runs.status("a" * 32)["replaced_recordings"] == {"count": 1, "paths": [path]}
+
+
+def test_the_waiting_proposals_are_the_ones_review_shows(matched) -> None:
+    """0.9.9: "Open N in Review" and what the card sums up name the same tracks as Review:
+    a decided proposal, one whose file is away and one research replaced do not wait."""
+
+    seeded, service, _decided = matched
+    times = [_match_copy(service, seeded, f"Copy {n}.mp3")[1] for n in range(5)]
+    fake = FakeMusicBrainz(_recording(title="Synthetic Corrected Title"))
+    result, _ = _run(service, fake, max(times) + timedelta(days=100))
+    assert result["proposed_count"] == 6
+    runs = MusicBrainzRecheckRuns(service)
+
+    def in_review() -> set[str]:
+        with service.session_factory() as session:
+            found = IdentificationReviewRepository(session).list_queue(limit=50, offset=0)
+            return {item.path for item in found if item.review_state == "required"}
+
+    def check(count: int) -> None:
+        status = runs.status("a" * 32, proposed_only=True)
+        waiting = {item["path"] for item in status["items"] if item["waiting"]}
+        assert waiting == in_review() and len(waiting) == status["waiting_count"] == count
+        assert {field["tracks"] for field in status["changed_fields"]} == {count}
+        assert status["changed_fields"][0]["example"]["path"] in waiting
+        assert status["total"] == len(status["items"]) == 6
+
+    check(6)
+    with service.session_factory() as session:
+        queue = IdentificationReviewRepository(session).list_queue(limit=50, offset=0)
+    service.approve(Path(queue[0].path), queue[0].top_candidate_id)
+    service.reject(Path(queue[1].path), queue[1].top_candidate_id, reason="synthetic")
+    check(4)
+    with service.session_factory.begin() as session:
+        renamed, away = session.scalars(
+            select(InventoryRecordModel).where(InventoryRecordModel.review_state == "required")
+        ).all()[:2]
+        renamed.path = str(Path(renamed.path).with_name("Renamed.mp3"))
+        renamed.normalized_path = normalize_path(Path(renamed.path))
+        away.status = "unavailable"
+    check(3)
+    assert any(path.endswith("Renamed.mp3") for path in in_review())
 
 
 def _stamps(service: AutomationService) -> list[str]:

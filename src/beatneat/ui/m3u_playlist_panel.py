@@ -163,6 +163,7 @@ class _LineTable(QTableWidget):
     """Keep at least half of a narrow viewport for the song path."""
 
     _compact = False
+    _NARROW = 560
 
     def __init__(self) -> None:
         super().__init__(0, 4)
@@ -185,6 +186,7 @@ class _LineTable(QTableWidget):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
+        self.set_compact(self.width() < self._NARROW)
         self._fit_match()
 
     def _fit_match(self) -> None:
@@ -196,14 +198,17 @@ class _LineTable(QTableWidget):
 
 class M3uPanel(QObject):
     edited = Signal()
+    # A file was chosen (its suggested name is entered already).
+    chosen = Signal()
     requested = Signal(int)
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self._report: dict[str, Any] = {}
         self.editor = QWidget(parent)
+        self.editor.setProperty("settingsTransparent", True)
         fields = QVBoxLayout(self.editor)
-        fields.setContentsMargins(10, 8, 10, 8)
+        fields.setContentsMargins(0, 0, 0, 0)
         fields.setSpacing(5)
         fields.addWidget(_label(words.M3U_FILE(), "heading"))
         self.path = QLineEdit()
@@ -241,7 +246,7 @@ class M3uPanel(QObject):
 
         self.review = QWidget(parent)
         column = QVBoxLayout(self.review)
-        column.setContentsMargins(12, 8, 12, 8)
+        column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(6)
         top = QHBoxLayout()
         self.summary = _label(words.M3U_REVIEW(), "heading")
@@ -269,6 +274,7 @@ class M3uPanel(QObject):
             [words.M3U_LINE(), words.M3U_POSITION(), words.M3U_SONG(), words.M3U_MATCH()]
         )
         self.table.setWordWrap(False)
+        self.table.setMinimumHeight(280)
         self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.table.currentCellChanged.connect(self._describe)
         column.addWidget(self.table, 1)
@@ -309,9 +315,9 @@ class M3uPanel(QObject):
         self.path.setText(str(source))
         self.path.setToolTip(str(source))
         self.name.setText(source.stem)
-        self.edited.emit()
         self.name.setFocus()
         self.name.selectAll()
+        self.chosen.emit()
 
     def _use_suggestion(self) -> None:
         self.name.setText(self._report["suggested_name"])

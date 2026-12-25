@@ -154,7 +154,7 @@ def review_apply_hint(lease: WriterLeaseController) -> str:
     if hint and lease.tool_server_connected():
         return (
             lease.review_request_blocker()
-            or "The automation server applies the changes you confirm."
+            or "The background server applies the changes you confirm."
         )
     return hint
 

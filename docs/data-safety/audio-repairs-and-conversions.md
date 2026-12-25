@@ -146,13 +146,75 @@ append-only, with a transition trigger):
    managed recovery as Library Delete (byte-verified copy first, then removal), whether the file is
    local or on a share. It is never deleted permanently; a refused move keeps it.
 6. Undo needs the FLAC to still have its converted SHA-256 and the original's path to be free; it
-   restores the original (verified) and moves the FLAC to recovery.
+   restores the original (verified) and then moves the FLAC to recovery. Since 0.9.9 the FLAC never
+   goes while the original is not back. Undo then says that the FLAC is the only file of the song.
+   When more than one file in the recovery folder can be the original, Undo takes none and names
+   them.
 7. Startup recovery finishes an interrupted conversion from the journal and the files without
    guessing: a staging copy is removed, a promotion or a recovery move that happened is recorded, an
    interrupted Undo becomes retryable; anything else stays for attention.
+8. A step that fails while a drive doesn't answer ends nothing (0.9.9). The journal stays at that
+   step, and the next start with the drive looks where the files are.
 
 Sidecar files (.txt, .md5, .ffp, .cue ...) are reported and never touched. ffmpeg runs locally; no
 audio leaves the machine.
+
+## A conversion that stopped in the middle
+
+This is about Format conversion and Audio leveling (`format_conversion_events`). With **Replace**,
+the original moves to the recovery folder before the new file gets its name. A drive that goes away
+between the two steps leaves the folder without the song. Since 0.9.9:
+
+- **While the drive is away, nothing is decided.** The conversion stays unfinished. Its row in
+  Activity gives the full path of the original in the recovery folder.
+- **The next start settles it.** It finishes the conversion if the checked new file is at its place,
+  also when the copy of the original is gone. Otherwise it puts the original back from its verified
+  copy. Undo does the same at once.
+- **A start tries again.** That includes conversions and Undos that 0.9.8 left as "Recovery needed".
+- **Another file at the place of the song stays.** BeatNeat never replaces it. The row names that
+  file and the copy of the original. Move the file away, and Undo or the next start goes on.
+- **If the song was there again and has gone since,** BeatNeat leaves it so. You may have moved it.
+  Undo still brings the original back.
+- **If the copy of the original is gone or damaged,** the checked new file may be the only whole one.
+  BeatNeat then gives it its place and finishes the conversion, and the row says that Undo can't
+  bring the original back. It does so only if the recovery folder can be read and has no whole copy,
+  and the places of the original and of the new file are both empty.
+- **If the recovery folder itself is missing,** nobody knows what is in it. The conversion stays
+  open, and the row names the folder. Bring it back, and Undo or the next start goes on.
+- **A run whose program ended** is shown as interrupted, not as running. Undo works as soon as the
+  drive is back. No other start is needed.
+
+The unfinished files of a conversion go to the recovery folder. If a file that BeatNeat didn't write
+is among them, none of them is moved, and the row names it.
+
+Undo first makes a copy of the original beside its place, and only then takes the new file away. On
+a full disk the converted song stays where it is. Try Undo again when there is room.
+
+What the row says is what BeatNeat finds there at that moment:
+
+- **You changed the song since the conversion** (its tags, for example): Undo changes nothing, and
+  the song stays. The row gives the path of the original. Copy it to another name or folder if you
+  want it.
+- **The new version has another name or folder now.** BeatNeat looks at the files that it renamed
+  itself and at those that a scan found since. It names one of them as the new version only when that
+  file holds exactly what the conversion wrote. Undo then changes nothing and says where the new
+  version and the copy of the original are. Copy the original to another name or folder if you want
+  it. If another conversion wrote the same content, a copy may belong to that one, so the row names
+  no copy.
+- **You deleted the converted song,** or another program renamed it and no scan has found it yet:
+  Undo puts the original back. The row says that the new version was not at its place. A new version
+  that has another name and that you changed since (its tags, for example) can't be told from another
+  song: there, too, the original comes back, and both files stay.
+- **The conversion kept the original, and you deleted that original since.** The new version is then
+  the last one in the Library, so Undo changes nothing. The row names the copy of the original in the
+  recovery folder. Copy it back first, then choose Undo again. An original that BeatNeat renamed since
+  counts as there, and so does one with other tags, as long as the copy in the recovery folder is
+  whole: the audio has to be the same.
+- **The conversion kept the original, and another file is at its place now.** That file stays, and
+  Undo changes nothing here either. If you want the original, copy it from the recovery folder to
+  another name or folder.
+- **A file can't be read,** because another program uses it: the row names that file. The next start
+  or Undo looks again and corrects the row.
 
 ## MPEG Layer II under an .mp3 name
 
@@ -205,6 +267,9 @@ The duration header repair (`audio.repair_duration_header.execute`), the FLAC re
     same PCM with no error and passes the structure audit, every Vorbis comment (order and vendor),
     picture, application and cue sheet block is carried (only the seek table is new). Samples the
     decoder already dropped are reported in the preview, never invented.
+    - A FLAC needs no repair only when its audio is proven: it matches the MD5 in the file, or the
+      checksum of every frame fits. A clean decode alone proves nothing. A damaged frame refuses
+      the file (`damaged_audio_frames`).
     - A block whose size does not fit its content gets the right size: a stray byte after the
       comments, bytes after a picture, a picture that was cut short. Copied as it is, it would hide
       every tag after it from most programs.

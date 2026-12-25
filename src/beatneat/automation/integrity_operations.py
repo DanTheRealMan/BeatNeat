@@ -8,7 +8,8 @@ the Library; each restore goes through an existing, separately confirmed path.
   ``lost``, setting ``genre_loss_restore``) proposes restoring them; this audit never writes.
 * ``library.backup_compare.audit`` compares the Library with its mirror folders
   (``backup_compare_mirror_roots``, else ``genre_restore_mirror_roots``) and classifies each
-  missing, changed or emptied file (``application/backup_comparison``). The report is kept under
+  missing, changed or emptied file (``application/backup_comparison``), and names what it could
+  not look into (``not_compared``): only without one is nothing missing. The report is kept under
   the data folder (``backup-compare/report-<id>.json.gz``): ``report_id`` pages through it again.
   A stopped comparison is kept too and the next run with the same mirrors goes on where it
   stopped (``fresh`` starts over). Each finding a managed-recovery copy can bring back names its
@@ -318,7 +319,9 @@ class IntegrityOperations:
         (self._folder() / f"{partial_name}.json.gz").unlink(missing_ok=True)
         # The kept report (a check run here returned only its first findings).
         latest = manifest_check.latest_report(Path(service.paths.data_dir))
-        joined = _join_check(findings, latest, pairs, start=comparison.listed)
+        joined = _join_check(
+            findings, latest, pairs, start=comparison.listed + comparison.unread_places
+        )
         counts["manifest_check_findings"] = joined
         body = {
             "schema": SCHEMA,

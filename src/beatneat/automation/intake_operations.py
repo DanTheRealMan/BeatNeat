@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from itertools import batched
 from pathlib import Path
@@ -14,12 +14,14 @@ from typing import TYPE_CHECKING, Any, Final
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from beatneat.application.audio_origins import AudioOrigins, ScannedFile
 from beatneat.application.duplicate_copies import AuditSettings
 from beatneat.application.intake_inbox import IntakeFile, discover_intake_files, settled_file
 from beatneat.config import UserSettings
 from beatneat.db.intake_repository import IntakeRepository, IntakeVerdict, intake_membership
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.models import InventoryRecordModel
+from beatneat.domain.audio_quality import LossyOrigin
 from beatneat.domain.audit_currency import effective_verdict
 from beatneat.domain.duplicate_copies import (
     TIE_BREAK_CRITERIA,
@@ -120,6 +122,7 @@ def run_intake(
         progress(0, total, "Preparing intake files for Review")
     roots = _roots(settings)
     ranking = AuditSettings.from_user_settings(settings)
+    origins = AudioOrigins(service.session_factory)
     interrupted = False
     for offset, block in enumerate(batched(remaining, _BATCH), start=1):
         if stop.is_cancelled():
@@ -146,7 +149,7 @@ def run_intake(
                 interrupted = True
                 break
             current = [item for item in ready if settled_file(item.path, time.time_ns()) == item]
-            counts.update(_comparisons(service, current, roots, ranking))
+            counts.update(_comparisons(service, current, roots, ranking, origins))
         if progress is not None:
             progress(min(offset * _BATCH, total), total, "Preparing intake files for Review")
     return {
@@ -187,9 +190,12 @@ def _comparisons(
     sources: Sequence[IntakeFile],
     roots: tuple[Path, ...],
     ranking: AuditSettings,
+    origins: AudioOrigins,
 ) -> Counter[str]:
     table = InventoryRecordModel
     counts: Counter[str] = Counter()
+    # What a file may have been made from when that isn't certain (0.9.9).
+    doubtful: dict[str, LossyOrigin] = {}
     with service.session_factory.begin() as session:
         inventory = _current_sources(session, sources)
         fingerprints = {
@@ -212,7 +218,7 @@ def _comparisons(
             for candidate in rows:
                 fingerprint_id = candidate.current_fingerprint_id
                 if fingerprint_id is not None and not _under_roots(candidate.path, roots):
-                    copies[fingerprint_id].append(_copy_facts(candidate))
+                    copies[fingerprint_id].append(_copy_facts(candidate, origins, doubtful))
         repository = IntakeRepository(session)
         for item in sources:
             row = inventory.get(normalize_path(item.path))
@@ -222,16 +228,39 @@ def _comparisons(
             match: str | None = None
             if row.fingerprint_state == "ready" and row.current_fingerprint_id is not None:
                 existing = copies.get(row.current_fingerprint_id, [])
-                verdict, match = _assess(_copy_facts(row), existing, ranking)
+                source = _copy_facts(row, origins, doubtful)
+                verdict, match = _assess(source, existing, ranking)
+                counted = [
+                    replace(copy, origin=doubtful.get(copy.path, copy.origin))
+                    for copy in (source, *existing)
+                ]
+                if _assess(counted[0], counted[1:], ranking)[0] != verdict:
+                    verdict = "uncertain"
             repository.assess(item.path, item.size_bytes, item.modified_time_ns, verdict, match)
             counts[verdict] += 1
     return counts
 
 
-def _copy_facts(row: InventoryRecordModel) -> CopyFacts:
+def _copy_facts(
+    row: InventoryRecordModel, origins: AudioOrigins, doubtful: dict[str, LossyOrigin]
+) -> CopyFacts:
+    lossless = lossless_suffix(Path(row.path).suffix)
+    # 0.9.9: a file made from a lossy one counts as that file.
+    made = (
+        origins.of(
+            ScannedFile(
+                row.id, row.path, row.size_bytes, row.modified_time_ns, row.duration_seconds
+            )
+        )
+        if lossless
+        else None
+    )
+    if made is not None and not made.certain:
+        doubtful[row.path] = made.origin
     return CopyFacts(
         path=row.path,
-        lossless=lossless_suffix(Path(row.path).suffix),
+        lossless=lossless,
+        origin=None if made is None or not made.certain else made.origin,
         bitrate=row.bitrate,
         # 0.8.63: an outdated saved verdict ranks as unknown.
         integrity=classify_source_integrity(*effective_verdict(row)).classification,

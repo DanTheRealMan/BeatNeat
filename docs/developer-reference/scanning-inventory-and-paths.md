@@ -48,6 +48,55 @@ using it. `application/stale_inventory.py`:
 
 </details>
 
+<a id="files-no-check-opens"></a>
+<details>
+<summary><strong>Files no check opens</strong></summary>
+
+A check of the Library opens the files the last scan could read. `db/left_out_files.py` (0.9.9) is
+the one rule for the others. The checks on the Tools page, the Tools list, Research
+(`application/research_outcomes`) and the MusicBrainz check (`automation/musicbrainz_recheck_runs`)
+count with it.
+
+| Kind | What the scan found | On a page |
+|---|---|---|
+| `gone` | It could look into the folder, and the file was not there. | A quiet note. Never "not checked", and it takes no all-clear away. |
+| `unreachable` | The drive, the share or the folder did not answer. | Not checked. |
+| `scan_failed` | The file is there and could not be read. | Not checked. |
+
+A file BeatNeat itself removed, renamed or converted has its own message and is none of them.
+
+**What the scan writes down.** `InventoryRepository.reconcile_completed_scan_scope` runs at the end
+of a completed scan. It looks for each file it did not see (`_absence_reasons`):
+
+- `MISSING_FROM_SCAN_REASON`: the file is not there, and its folder answered. When the folder was
+  deleted too, the nearest folder above it has to answer, up to the scanned one.
+- `UNREACHABLE_AT_SCAN_REASON`: anything else. A link whose target is away, a folder that may not
+  be looked into, and a scanned folder that is away. On Linux and macOS also a scanned folder without
+  any entry, because the folder a drive is mounted on stays and is then empty.
+- An unreachable file is looked for again by every completed scan. A scan that was stopped changes
+  nothing.
+- Older versions wrote the first reason for both. Such a row counts as unreachable while its saved
+  folder is away (`scan_roots.available`). When that folder answers again, `RootRepository` gives
+  the row the second reason, so nothing is called gone before a scan has looked.
+- Code that asks whether the scan missed a file accepts both (`ABSENT_AT_SCAN_REASONS`).
+
+**How to count.** No file is opened and no drive is asked: only the inventory, by its index on
+`status`, and the saved folders are read.
+
+- `left_out_files(session, folder=, tracks=, where=)` returns `LeftOutFiles(gone, unreachable,
+  scan_failed)` for the whole Library, a folder or a list of tracks. `unread` is the last two.
+- `left_out_sql(session)` gives the three as conditions, for a query that reads the inventory anyway.
+  Use it with `left_out_scope(session)`: the saved folders, without hidden files.
+- `LeftOut.of(session)` is for a check that goes through the rows itself. It names the first files.
+
+The results of the operations call the second kind `not_found`, because `unreachable` names the
+folders a paused run waits for.
+
+Test: `tests/unit/automation/test_v099_files_gone.py` (real scans; every counter has to agree). Add
+a new counter to its table `_COUNTERS`.
+
+</details>
+
 <details>
 <summary><strong>Path limits</strong></summary>
 

@@ -61,7 +61,7 @@ class _Beside:
 
     def _connect(self, database: Path, holder: LeaseHolder, _settings: object) -> object:
         if live_holder_record(database) != holder or not self.answers:
-            raise DesktopServerUnavailable("The automation server did not answer.")
+            raise DesktopServerUnavailable("The background server did not answer.")
         return DesktopServerStub()
 
     def start_server(self, kind: str = API_SERVER_KIND) -> WriterLease:

@@ -134,3 +134,72 @@ def test_recording_legacy_text_cannot_excuse_a_translated_decision(tmp_path) -> 
     page.write_text('name = words.APPROVE().strip()\nif name == "OK": save()', encoding="utf-8")
     with pytest.raises(ValueError, match="translated"):
         check_inventory(tmp_path, record=True)
+
+
+def test_the_tool_files_declare_each_text_once_and_name_their_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from scripts import message_catalog as checker
+
+    from beatneat.messages import Message
+    from beatneat.ui import messages_tools_plex, messages_tools_shared, review_messages
+
+    entries = checker.extract(everything=True)
+    name, _message = entries["tools.page.scope"]
+    assert name == "TOOL_PAGE_SCOPE"
+    assert "#: src/beatneat/ui/messages_tools_shared.py:TOOL_PAGE_SCOPE\n" in checker.template(
+        entries
+    )
+    assert review_messages.TOOL_PAGE_SCOPE is messages_tools_shared.TOOL_PAGE_SCOPE
+
+    # The same name in two files would silently hide one of them.
+    monkeypatch.setattr(
+        messages_tools_plex,
+        "TOOL_PAGE_SCOPE",
+        Message("tools.page.other", "Other", "A second text with the same name."),
+        raising=False,
+    )
+    with pytest.raises(ValueError, match="TOOL_PAGE_SCOPE"):
+        checker.extract()
+
+
+def test_a_new_tool_text_waits_for_its_translation_and_any_other_text_does_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from scripts import message_catalog as checker
+
+    from beatneat.messages import Message
+    from beatneat.ui import messages_tools_tags, review_messages
+
+    new = Message("tools.example.new", "New words", "A tool text nobody translated yet.")
+    monkeypatch.setattr(messages_tools_tags, "EXAMPLE_NEW", new, raising=False)
+    monkeypatch.setattr(review_messages, "EXAMPLE_NEW", new, raising=False)
+    assert "tools.example.new" in checker.waiting()
+    assert "tools.example.new" not in checker.extract()
+    assert "tools.example.new" in checker.extract(everything=True)
+    checker.check_catalogs(checker.extract())
+
+    # A text of review_messages.py itself never waits: its drafts are incomplete.
+    monkeypatch.setattr(messages_tools_tags, "EXAMPLE_NEW", None)
+    assert "tools.example.new" not in checker.waiting()
+    with pytest.raises(ValueError, match="incomplete"):
+        checker.check_catalogs(checker.extract())
+
+
+def test_no_tool_text_waits_for_its_translation() -> None:
+    """The release gate. A branch that adds tool texts in English only fails here, and only here,
+    until the join has added the German, French and Spanish drafts."""
+
+    from scripts import message_catalog as checker
+
+    assert checker.waiting() == ()
+
+
+def test_the_tool_files_are_message_files_for_the_inventory() -> None:
+    from scripts.message_inventory import findings
+
+    code = "from beatneat.ui import messages_tools_tags as texts\nif texts.APPLY() == x: save()"
+    assert any(item.kind == "choice" for item in findings(code))
+    assert not findings(
+        "from beatneat.ui import messages_tools_audio as texts\nlabel.setText(texts.TRIM())"
+    )

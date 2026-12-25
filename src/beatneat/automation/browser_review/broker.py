@@ -184,7 +184,7 @@ def _launch_of(document: dict[str, Any]) -> Launch:
         or not url.startswith(origin + "/review#launch=")
         or _AUTHORITY.match(origin.removeprefix("http://")) is None
     ):
-        raise DesktopServerUnavailable("The automation server did not return a usable launch.")
+        raise DesktopServerUnavailable("The background server did not return a usable launch.")
     permissions = document.get("permissions")
     return Launch(
         url=url,

@@ -23,10 +23,11 @@ from beatneat.automation.writer_readiness import WriterReadiness
 from beatneat.config import AppPaths
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.writer_lease import WriterLease
-from beatneat.ui.decode_verify_dialog import DecodeVerifyDialog
+from beatneat.ui.decode_verify_dialog import DecodeVerifyPage
 from beatneat.ui.desktop_writer import DESKTOP_WRITER_KIND, DesktopWriter
 from beatneat.ui.job_choices import answer_with
 from beatneat.ui.main_window import MainWindow
+from beatneat.ui.navigation_map import Workspace
 
 _ACCESS = "synthetic-decode-writer-test"
 _AUDIT = "library.decode_verify.audit"
@@ -43,9 +44,9 @@ class _DecodeDesktop:
     writes: list[str]
     findings: list[int]
 
-    def open_tool(self, qtbot: Any) -> DecodeVerifyDialog:
+    def open_tool(self, qtbot: Any) -> DecodeVerifyPage:
         self.window.tools_wiring.open_tool_window("decode_verify")
-        dialog = self.window.shell._decode_dialog
+        dialog = self.window.shell._decode_page
         assert dialog is not None, self.window.status_label.text()
         qtbot.waitUntil(lambda: not dialog._reader.busy, timeout=8000)
         return dialog
@@ -54,7 +55,7 @@ class _DecodeDesktop:
         runs = self.service.list_operation_runs(operation=_AUDIT, limit=1)["runs"]
         return runs[0] if runs else {}
 
-    def pause_after_first(self, qtbot: Any, dialog: DecodeVerifyDialog) -> dict[str, Any]:
+    def pause_after_first(self, qtbot: Any, dialog: DecodeVerifyPage) -> dict[str, Any]:
         assert dialog.start()
         qtbot.waitUntil(self.entered[0].is_set, timeout=8000)
         dialog.toggle_pause()
@@ -212,17 +213,21 @@ def test_tools_checks_with_the_held_writer_and_controls_the_same_durable_run(
     original = [path.read_bytes() for path in held_decode.files]
     assert held_decode.findings == [1]
     assert dialog.table.rowCount() == 1
-    assert dialog.table.item(0, 0).text() == str(held_decode.files[1])
+    assert dialog.table.item(0, 0).text() == held_decode.files[1].name
+    assert str(held_decode.files[1]) in dialog.table.item(0, 0).toolTip()
     assert not dialog.replace_button.isEnabled()
     dialog.table.selectRow(0)
     assert dialog.replace_button.isEnabled()
-    dialog.mode.setCurrentIndex(dialog.mode.findData("all"))
+    # The window only reads; the server that writes takes the check, so nothing asks to switch.
+    assert not dialog.notice.isVisible()
+    assert "background server" in dialog.summary.note_label.text()
+    dialog.mode.set_value("all")
 
     run = held_decode.pause_after_first(qtbot, dialog)
-    assert dialog.pause_button.isEnabled() and dialog.pause_button.text() == "Continue"
+    assert dialog.continue_button.isVisible() and not dialog.pause_button.isVisible()
     assert held_decode.decoder.calls == [str(held_decode.files[0])]
 
-    dialog.toggle_pause()
+    dialog.continue_button.click()
     qtbot.waitUntil(held_decode.entered[1].is_set, timeout=8000)
     assert held_decode.decoder.calls == [str(path) for path in held_decode.files[:2]]
     resumed = held_decode.run()
@@ -235,7 +240,7 @@ def test_tools_checks_with_the_held_writer_and_controls_the_same_durable_run(
     held_decode.release[1].set()
     qtbot.waitUntil(lambda: not dialog.running, timeout=10000)
     assert held_decode.run()["status"] == "cancelled"
-    assert "Cancelled" in dialog.status_label.text()
+    assert "Cancelled" in dialog.outcome.message_label.text()
     assert held_decode.decoder.calls == [str(path) for path in held_decode.files[:2]]
     assert [path.read_bytes() for path in held_decode.files] == original
     assert not held_decode.writes
@@ -249,25 +254,25 @@ def test_home_refuses_unverified_writer_and_continue_never_falls_back(
     with monkeypatch.context() as unavailable:
         unavailable.setattr(window.writer_lease_controller, "tool_server_holder", lambda: None)
         window.tools_wiring.open_tool_window("decode_verify")
-        assert window.shell._decode_dialog is None
+        assert window.shell._decode_page is None
         assert "Check the server" in window.status_label.text()
         assert "Take over writing" not in window.status_label.text()
         window.shell.open_decode_verify()
-        dialog = window.shell._decode_dialog
+        dialog = window.shell._decode_page
         assert dialog is not None
         qtbot.waitUntil(lambda: not dialog._reader.busy, timeout=8000)
-        assert "Check the server" in dialog.summary_label.text()
-        assert "Take over writing" not in dialog.summary_label.text()
+        assert "Check the server" in dialog.coverage.text()
+        assert "Take over writing" not in dialog.coverage.text()
         assert dialog.start() is False
         assert not held_decode.decoder.calls and not held_decode.findings
     with monkeypatch.context() as invalid_connection:
         invalid_connection.setattr(desktop_server, "live_holder_record", lambda _database: None)
         dialog.refresh()
         qtbot.waitUntil(lambda: not dialog._reader.busy, timeout=8000)
-        assert "no longer holds" in dialog.summary_label.text()
+        assert "no longer holds" in dialog.coverage.text()
         assert dialog.start()
         qtbot.waitUntil(lambda: not dialog.running, timeout=8000)
-        assert "no longer holds" in dialog.status_label.text()
+        assert "no longer holds" in dialog.status_text
         qtbot.waitUntil(lambda: not dialog._reader.busy, timeout=8000)
         assert not held_decode.findings and not held_decode.run()
 
@@ -280,9 +285,9 @@ def test_home_refuses_unverified_writer_and_continue_never_falls_back(
         writer_changed.setattr(desktop_server, "live_holder_record", lambda _database: None)
         dialog.toggle_pause()
         qtbot.waitUntil(lambda: not dialog.running, timeout=8000)
-        assert "writer" in dialog.status_label.text().lower()
-        assert "changed" in dialog.status_label.text().lower() or "no longer holds" in (
-            dialog.status_label.text().lower()
+        assert "writer" in dialog.status_text.lower()
+        assert "changed" in dialog.status_text.lower() or "no longer holds" in (
+            dialog.status_text.lower()
         )
     assert held_decode.run()["run_id"] == paused["run_id"]
     assert held_decode.run()["status"] == "paused" and held_decode.run()["segment"] == 1
@@ -296,10 +301,10 @@ def test_home_reopens_a_paused_tool_and_cancel_ends_it_without_resubmitting(
 ) -> None:
     dialog = held_decode.open_tool(qtbot)
     paused = held_decode.pause_after_first(qtbot, dialog)
-    dialog.close()
+    held_decode.window.navigation.setCurrentRow(Workspace.HOME)
     held_decode.window.shell.open_decode_verify()
-    assert held_decode.window.shell._decode_dialog is dialog
-    assert dialog.pause_button.text() == "Continue"
+    assert held_decode.window.shell._decode_page is dialog
+    assert dialog.isVisible() and dialog.continue_button.isVisible()
     assert dialog.cancel_button.isEnabled() and not dialog.start_button.isEnabled()
     assert not hasattr(dialog, "stop_button")
     with answer_with(cancel=False):
@@ -312,7 +317,7 @@ def test_home_reopens_a_paused_tool_and_cancel_ends_it_without_resubmitting(
     run = held_decode.run()
     assert run["run_id"] == paused["run_id"] and run["segment"] == 1
     assert run["status"] == "cancelled"
-    assert dialog.status_label.text().startswith("Cancelled after 1 file;")
+    assert dialog.status_text.startswith("Cancelled after 1 file;")
     assert dialog.start_button.isEnabled()
     assert held_decode.decoder.calls == [str(held_decode.files[0])]
     assert not held_decode.writes

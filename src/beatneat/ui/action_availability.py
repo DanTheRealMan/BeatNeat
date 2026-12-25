@@ -79,7 +79,7 @@ def read_only_reason(action: str = "", *, offer: WriterOffer = WriterOffer.PROCE
     """Use a complete translated explanation when the caller's verb is English."""
     if offer is WriterOffer.TAKE_OVER and action and not viewing_draft():
         return (
-            "This window is read-only while the automation server writes. "
+            "This window is read-only while the background server writes. "
             f"Take over writing to {action}."
         )
     return _WRITER_REASONS[offer]()
@@ -96,6 +96,11 @@ def display_writer_reason(message: str) -> str:
 def server_read_only_reason(action: str) -> str:
     """An established server connection cannot perform this particular operation."""
     return read_only_reason(action, offer=WriterOffer.TAKE_OVER)
+
+
+class ShownAction(str):
+    """0.9.9: an action named in the window's language ("make changes with this tool"). Any other
+    action is an English phrase, which a translated sentence leaves out."""
 
 
 class ReadOnlyReason(str):

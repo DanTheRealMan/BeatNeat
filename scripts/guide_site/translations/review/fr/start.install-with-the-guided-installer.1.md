@@ -79,7 +79,7 @@ Les invites en texte simple proposent les mêmes choix.
    | Choix | Éléments installés | Recommandé |
    |---|---|---|
    | Application de bureau | La fenêtre de BeatNeat (Qt) | Oui |
-   | Ligne de commande et, séparément, Utiliser BeatNeat avec des applications d’IA, des scripts ou « Vérification » dans le navigateur. | La première option donne accès aux commandes `beatneat`. La seconde active le serveur d’automatisation en arrière-plan. | Oui pour la ligne de commande, non pour le serveur |
+   | Ligne de commande et, séparément, Utiliser BeatNeat avec des applications d’IA, des scripts ou « Vérification » dans le navigateur. | La première option donne accès aux commandes `beatneat`. La seconde active le serveur en arrière-plan. | Oui pour la ligne de commande, non pour le serveur |
    | Ajouter `beatneat` au PATH | Une entrée dans la variable PATH de votre compte sous Windows ou un petit lanceur dans `~/.local/bin` | Oui |
    | Raccourcis du menu Démarrer | **BeatNeat** et **BeatNeat setup (Installation de BeatNeat)** dans un dossier du menu Démarrer (une entrée dans le menu des applications sous Linux) | Oui |
    | Raccourci sur le bureau | Une icône BeatNeat | Oui |

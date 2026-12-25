@@ -25,7 +25,7 @@ from beatneat.domain.duplicate_copies import compilation_reasons, criterion_labe
 from beatneat.messages import Message, display_number, load_catalog, using_catalog, viewing_draft
 from beatneat.ui import review_messages as msg
 from beatneat.ui.duplicate_explanations import chosen_sentence, comparison_reason, loss_reason
-from beatneat.ui.duplicate_ranking_text import decision_fact
+from beatneat.ui.duplicate_ranking_text import decision_fact, origin_text
 
 KEEP_RANKED: Final = "Keep · best copy"
 KEEP_CHOSEN: Final = "Keep · your choice"
@@ -97,7 +97,9 @@ def quality_text(member: Mapping[str, Any]) -> str:
 
     fmt = str(member.get("format") or "?").casefold()
     parts = [fmt.upper()]
-    if member.get("lossless") or fmt in _LOSSLESS_FORMATS:
+    if made := _made_from(member):
+        parts = [f"{fmt.upper()} {made}"]
+    elif member.get("lossless") or fmt in _LOSSLESS_FORMATS:
         parts.append(msg.DUP_PROOF_LOSSLESS())
     elif member.get("bitrate_kbps"):
         measured = member["bitrate_kbps"]
@@ -117,21 +119,36 @@ def _profile(member: Mapping[str, Any]) -> Mapping[str, Any]:
     return _mapping(_mapping(member.get("quality")).get("profile"))
 
 
+def _made_from(member: Mapping[str, Any]) -> str:
+    """The lossy file a lossless copy was made from, in words ("" when none is known)."""
+
+    return origin_text(str(_mapping(member.get("made_from")).get("description") or ""))
+
+
 def _lossless(member: Mapping[str, Any]) -> bool:
+    """Whether a copy counts as lossless: one made from a lossy file counts as that file."""
+
+    if member.get("made_from"):
+        return False
     return (
         bool(member.get("lossless")) or str(member.get("format") or "").lower() in _LOSSLESS_FORMATS
     )
 
 
 def _bitrate(member: Mapping[str, Any]) -> int:
-    rate = member.get("bitrate_kbps")
+    made = _mapping(member.get("made_from"))
+    rate = made.get("bitrate_kbps") if made else member.get("bitrate_kbps")
+    if isinstance(rate, float) and isfinite(rate):
+        rate = round(rate)
     return rate if type(rate) is int and rate > 0 else 0
 
 
 def _format_line(member: Mapping[str, Any], header: Mapping[str, Any]) -> str:
     name = str(member.get("format") or msg.DUP_PROOF_UNKNOWN()).upper()
     bits = header.get("bits_per_sample")
-    if _lossless(member):
+    if made := _made_from(member):
+        parts = [f"{name} {made}"]
+    elif _lossless(member):
         parts = [msg.DUP_PROOF_LOSSLESS_FORMAT(name=name)]
         if type(bits) is int and bits > 0:
             parts.append(msg.DUP_PROOF_BITS(depth=bits))
@@ -194,7 +211,9 @@ def _deciding_fact(
             and _bitrate(winner) != _bitrate(runner_up)
         ):
             return "Quality", reason
-        case "lossless" | "format_class" if _lossless(winner) != _lossless(runner_up):
+        case "lossless" | "format_class" | "authenticity" if _lossless(winner) != _lossless(
+            runner_up
+        ):
             return "Quality", reason
         case "integrity" if stage == "integrity.errors":
             left = _mapping(_profile(winner).get("decoded")).get("decode_errors")

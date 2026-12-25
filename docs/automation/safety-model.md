@@ -202,7 +202,7 @@ pictures and values over 2,048 characters by SHA-256, at most 16 KB), `omitted`,
 
 **`library.credits.audit`** takes `paths` (1-1,000) or `limit`/`offset` pages (or `report: true` for
 every written file, streamed to `<data>/reports/credits-<UTC>-<id>.jsonl`) and `statuses` (default
-`lost`, `unverifiable`, `changed_since_write`). Items:
+`lost`, `unverifiable`, `changed_since_scan`, `changed_since_write`). Items:
 
 - `path`, `format`, `status`, `reason` and `writes` (the lineage);
 - `evidence` (`kind` `journal_before_state` / `retained_backup` / `byte_identical_copy`, `path`, the
@@ -213,6 +213,20 @@ every written file, streamed to `<data>/reports/credits-<UTC>-<id>.jsonl`) and `
 - `probable_collapse`, `not_repaired` and `not_repaired_reasons` (`[{"code", "message"}]`: what each
   code means and what to do);
 - `planned` (`involved_people`, `exact_credits`, `changes`) and `repairable`.
+
+`left_out` (0.9.9; `library.release_ids.audit` and `library.comment_frames.audit` have it too) counts
+the written files of the scope the last scan left out: `count` and `by_reason` (`not_found`: their
+drive, share or folder did not answer; `scan_failed`). They are not part of `written_files_total`, so
+an audit without findings proves nothing about them. `left_out.gone` counts the files that are no
+longer there, although a complete scan could look into their folder: they are not part of `count`,
+and nothing is left to check.
+
+A file that is not what the last write produced is one of two (0.9.9, also in
+`library.comment_frames.audit`):
+
+- `changed_since_scan`: it differs from the last scan too, so nobody knows it. Scan its folder.
+- `changed_since_write`: the last scan has seen it as it is. Somebody changed it, and it is left
+  alone.
 
 `summary` counts, including `genres_restored` and `id3v1_comments_restored`. `not_repaired` codes:
 
@@ -422,8 +436,28 @@ a retry of the decision apply these rules:
   between folders, and Continue binds a fresh confirmation to the remaining scope. A copy whose
   operation still needs recovery attention is kept. The outcome's payload records it
   (`interrupted_stage`: `staged`, `recovery_path`, `receipt_path`, `size_bytes`, `sha256_hex`,
-  `reason` `not_larger_than_source` or `not_a_verified_result`, `set_aside_at`). A larger staged
-  copy that verifies completely is left for attention.
+  `reason` `not_larger_than_source`, `not_a_verified_result` or `finished_but_not_recorded`,
+  `set_aside_at`). A larger staged copy that verifies completely is left for attention.
+- **Not promoted, with playlist lines.** Such an Apply never touched a playlist, even if you edited
+  one since. Recovery removes the playlist copies it had prepared beside the playlists, but only
+  when each has the operation's own name and holds the bytes that change writes, made again from the
+  verified playlist backup (or the start of them, when the write was cut off). Any other file at
+  such a name stays, and the record keeps needing attention. A finished staged copy of the song is
+  set aside too (`finished_but_not_recorded`): the playlist lines have to change in the same step,
+  so the decision is applied again. The Undo of one song follows the same rule. So do a removal and
+  its restore (recorded as failed) and a Rename (recorded as rolled back): each can be done again.
+- **A playlist saved since the interruption.** An Apply or an Undo changes its playlists only after
+  the journal's `SOURCE_REMOVAL_INTENT`. If it ended before that, a playlist that you saved or
+  removed since doesn't hold the song back: the song returns to where it was and the playlist stays
+  as you left it. After that step, the playlist must hold exactly one of the two versions.
+- **Songs moved, playlists not updated.** A batch updates its playlists with its last song. When it
+  stopped before that, the next start puts its songs back to where the playlists' lines name them,
+  if every song can go back. If one can't, or a line was changed since, no song moves. The batch
+  keeps its entry in the recovery list, with the reason, and `review.stopped_batch_undo.*` puts back
+  what can go back. The entry closes once no playlist names an old place. With Plex or Navidrome
+  connected, the start leaves the songs to that Undo: the server may know them by their new names by
+  now, the Undo takes their plays, ratings and playlist places along, and a start never waits for a
+  server.
 - **Superseded.** A recovery-required Apply that never got past its intent and whose staged copy is
   gone is closed with the append-only `superseded` resolution when a later committed, not undone
   metadata write of the same file started from its recorded bytes on its path, or from bytes the
@@ -563,6 +597,9 @@ rest; nothing is rolled back for it.
       "strerror": "Invalid argument", "path_role": "staged_copy", "path": "...",
       "name_utf8_bytes": 262, "name_utf16_units": 248, "path_utf16_units": 278}}}]
 ```
+
+`recovery_required` is true for each file that may have changed and could not be put back: the file
+that failed, or one that the same batch had written before it (`reason` `recovery_required`).
 
 `isolated_failures[]` carries the same `detail`. The HTTP 409 body of a refused or rolled-back
 write adds `failure` (the same document) and, for a batch refused before it started,

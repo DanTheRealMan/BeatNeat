@@ -168,9 +168,15 @@ class AudioTrimOperations:
             raise StageError(f"The trim failed. {words(error)}", code="trim_failed") from error
 
     def undo(
-        self, *, repair_ids: Sequence[str] | None = None, run_id: str | None = None
+        self,
+        *,
+        repair_ids: Sequence[str] | None = None,
+        run_id: str | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
     ) -> dict[str, Any]:
-        """Put trimmed songs back to their original bytes. Other repairs are not touched."""
+        """Put trimmed songs back to their original bytes. Other repairs are not touched. A stop
+        comes between songs, and another Undo takes the rest."""
 
         if (not repair_ids) == (run_id is None):
             raise ValueError("Name repair_ids or a run_id.")
@@ -186,7 +192,9 @@ class AudioTrimOperations:
                     entries.append(found)
         if not entries or any(entry.started.get("kind") != audio_trim.KIND for entry in entries):
             raise ValueError("No such trim in the journal.")
-        return self._repairs.undo(repair_ids=repair_ids, run_id=run_id)
+        return self._repairs.undo(
+            repair_ids=repair_ids, run_id=run_id, is_cancelled=is_cancelled, progress=progress
+        )
 
 
 class _Finished:

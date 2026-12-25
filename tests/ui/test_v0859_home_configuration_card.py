@@ -202,7 +202,7 @@ def test_configuration_settles_with_an_as_needed_scrollbar(qtbot, height_quarter
 
 
 @pytest.mark.parametrize(
-    ("version", "older"), [("0.7.1", "automation server"), ("99.0.1", "desktop")]
+    ("version", "older"), [("0.7.1", "background server"), ("99.0.1", "desktop")]
 )
 def test_the_writing_need_keeps_the_version_refusal(version: str, older: str) -> None:
     from beatneat.application.upgrade_reservation import API_SERVER_KIND

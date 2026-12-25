@@ -53,7 +53,9 @@ from beatneat.ui.song_artists import (
     fill_artist_note,
     recorded_artist_plan,
     song_artist_note,
+    tag_version_warning,
 )
+from beatneat.ui.table_fit import explain_cut_titles
 from beatneat.ui.tag_editor_dialog import _PageRows
 from beatneat.ui.tool_server_service import ToolServerService
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
@@ -78,13 +80,18 @@ _CREDITS = ("orchestra", "soloists")
 
 
 def _fields(
-    *, artists: bool = True, conductor: bool = True, credits: Iterable[str] = _CREDITS
+    *,
+    artists: bool = True,
+    version: bool = True,
+    conductor: bool = True,
+    credits: Iterable[str] = _CREDITS,
 ) -> dict[str, str]:
     return {
         "disc_title": words.FIELD_WRITTEN_DISC_TITLE(),
         "artist_sort": words.FIELD_ARTIST_SORT(),
         "album_artist_sort": words.FIELD_ALBUM_ARTIST_SORT(),
         **({"song_artists": words.FIELD_SONG_ARTISTS()} if artists else {}),
+        **({"tag_version": words.FIELD_TAG_VERSION()} if version else {}),
         **({"conductor": words.FIELD_CONDUCTOR()} if conductor else {}),
         **{role: credit_label(role) for role in _CREDITS if role in credits},
     }
@@ -205,6 +212,8 @@ def _change_tooltip(row: Document, field: str) -> str:
     parts = [row["path"]]
     if field == "song_artists":
         parts.append(_artist_detail(row))
+    elif field == "tag_version":
+        parts.append(words.TAG_VERSION_NOTE())
     elif field == "conductor" and (plan := recorded_conductor(row.get("conductor"))):
         parts.append(conductor_note(plan))
     elif field in _CREDITS and (credit := recorded_credit(row.get(field))):
@@ -283,7 +292,7 @@ class ReleaseFillDialog(QDialog):
         fields = [
             label
             for key, label in _fields(
-                artists=artists, conductor=conductor, credits=self._credits
+                artists=artists, version=False, conductor=conductor, credits=self._credits
             ).items()
             if {
                 "disc_title": disc,
@@ -360,6 +369,7 @@ class ReleaseFillDialog(QDialog):
         layout.addLayout(filters)
         self.table = QTableView()
         self.table.setObjectName("releaseFillResults")
+        explain_cut_titles(self.table.horizontalHeader())
         self.table.setAccessibleName(words.FILL_RESULTS())
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -842,7 +852,8 @@ class ReleaseFillDialog(QDialog):
                 )
             )
             self.status.setText(str(report.get("navidrome_wait_note") or ""))
-            counts = _all_counts(report)
+            version = tag_version_warning(report.get("tag_version_count", 0))
+            counts = "\n".join(filter(None, (version, _all_counts(report))))
             self.conductor_counts.setText(counts)
             self.conductor_counts.setVisible(bool(counts))
             if left := report.get("deferred_count"):
@@ -909,6 +920,7 @@ class ReleaseFillDialog(QDialog):
         fields = _fields(
             artists=self._artists
             or any("song_artists" in row or _artist_detail(row) for row in self._page),
+            version=bool(self._report.get("tag_version_count")),
             conductor=self._shows_conductor or any("conductor" in row for row in self._page),
             credits=tuple(
                 role
@@ -957,7 +969,8 @@ class ReleaseFillDialog(QDialog):
             ChangeRow(
                 Path(row["path"]).name,
                 fields[change["field"]],
-                None,
+                # Only a tag version can have an old value. Fill never replaces text.
+                str(change["before"][0]) if change.get("before") else None,
                 _after(change),
                 tooltip=_change_tooltip(row, change["field"]),
             )
@@ -966,6 +979,8 @@ class ReleaseFillDialog(QDialog):
         )
         keep = report["backup_retained"]
         problems = [] if keep else [self.backup.text()]
+        if version := tag_version_warning(report.get("tag_version_count", 0)):
+            problems.append(version)
         if warning := report.get("navidrome_wait_note"):
             problems.append(warning)
         summary = self.summary.text()

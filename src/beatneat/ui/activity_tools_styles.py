@@ -5,6 +5,8 @@ colour is a theme token and every size comes from the type scale. Amber (``write
 what changes files: a write row's glyph in Activity (with its Undo button, styled by the shared
 ``kind="write"`` rule) and a tool's Apply and Undo. Problems are red (``danger``): the
 interrupted-changes banner and a tool's failure message. The current step is indigo.
+
+0.9.9: the redesigned tool pages have their own rules (``tool_page_styles.py``).
 """
 
 from __future__ import annotations
@@ -18,7 +20,13 @@ _RULES: Final = Template(
     QWidget#activityPage, QWidget#toolsPage, QWidget#activityFeedPage,
     QWidget#activityJournalPage, QWidget#toolsListPage, QWidget#toolRunPage,
     QScrollArea#activityScroll, QScrollArea#toolsScroll, QWidget#toolsList,
-    QWidget#toolsHubContent, QWidget#toolsCheckup, QWidget#toolsCheckupMeasuring,
+    QWidget#toolsHubContent, QWidget#toolsCheckup, QWidget#toolsCheckupHead,
+    QWidget#toolsCheckupHeadWords, QWidget#toolsCheckupContent, QScrollArea#toolsCheckupScroll,
+    QWidget#toolsCheckupWords, QWidget#toolsDeepCheckWords, QWidget#toolsButtons,
+    QWidget#toolsFilters, QWidget#toolsResults, QWidget#toolsClosest, QWidget#toolsGroupRows,
+    QWidget#toolsGroupTitle, QWidget#toolRowWords, QWidget#toolRowFacts,
+    QWidget#toolsResultWords, QWidget#toolsClear, QWidget#toolsOldClear, QWidget#toolsOutside,
+    QWidget#toolsFindingWhen, QWidget#toolsFindingAction, QWidget#toolsFindingActionColumn,
     QWidget#activityFilters, QWidget#toolRunProgressBox {
         background: transparent;
     }
@@ -30,7 +38,7 @@ _RULES: Final = Template(
     QFrame#audioTrimCopyOffer QLabel, QFrame#audioTrimCopyOffer QCheckBox {
         background: transparent;
     }
-    QLabel#activityTitle, QLabel#toolsTitle, QLabel#toolRunTitle {
+    QLabel#activityTitle, QLabel#toolsTitle, QLabel#toolRunTitle, QLabel#toolsCheckupPageTitle {
         color: $text;
         font-family: $family_display;
         font-size: $font_title;
@@ -125,75 +133,170 @@ _RULES: Final = Template(
     QLabel#activityInterruptedText {
         color: $text2;
     }
-    QFrame[toolsGroup="true"] {
+    QLabel#toolsFinderKeys {
+        color: $text2;
+        background: $surface;
+        border: 1px solid $line_strong;
+        border-radius: 4px;
+        padding: 1px 6px;
+        font-size: $font_label;
+        font-weight: 600;
+    }
+    QFrame[toolsGroup="true"], QFrame#toolsResultList, QFrame#toolsCheckupHeader,
+    QFrame#toolsFindingList, QFrame#toolsCheckupFirst, QFrame#toolsDeepCheckPanel,
+    QFrame[toolsBanner="plain"] {
         background: $surface;
         border: 1px solid $line;
         border-radius: $panel_radius;
     }
-    QFrame[toolsGroup="true"] QLabel {
+    QFrame[toolsBanner="accent"] {
+        background: $accent_bg;
+        border: 1px solid $accent;
+        border-radius: $panel_radius;
+    }
+    QFrame[toolsBanner="danger"] {
+        background: $danger_bg;
+        border: 1px solid $danger;
+        border-radius: $panel_radius;
+    }
+    QFrame[toolsBanner="ok"] {
+        background: $ok_bg;
+        border: 1px solid $ok;
+        border-radius: $panel_radius;
+    }
+    QLabel#toolsBannerWords, QLabel#toolsCheckupProgressTitle, QLabel#toolsDialogText {
+        color: $text;
         background: transparent;
     }
+    QLabel#toolsCheckupProgressTitle, QLabel#toolsCheckupTitle, QLabel#toolsFindingWhat {
+        color: $text;
+        background: transparent;
+        font-weight: 600;
+    }
+    QLabel#toolsCheckupLine, QLabel#toolsFindingName, QLabel#toolsFindingChecked,
+    QLabel#toolsCheckupStatus, QLabel#toolsFactWords, QLabel#toolsPlexSetupText,
+    QLabel#toolsNoneHere, QLabel#toolsClosestLabel {
+        color: $text2;
+        background: transparent;
+    }
+    QLabel#toolsCheckupLine, QLabel#toolsFindingName, QLabel#toolsPlexSetupText {
+        font-size: $font_caption;
+    }
+    QPushButton#toolsGroupHeader, QPushButton[toolRow="true"], QPushButton[toolsResult="true"] {
+        background: transparent;
+        border: 0;
+        border-radius: 0;
+        min-height: 0;
+        padding: 0;
+        text-align: left;
+    }
+    QPushButton#toolsGroupHeader {
+        border-radius: $panel_radius;
+    }
+    QPushButton[toolRow="true"] {
+        border-top: 1px solid $line;
+    }
+    QPushButton#toolsGroupHeader:hover, QPushButton[toolRow="true"]:hover,
+    QPushButton[toolsResult="true"]:hover {
+        background: $raised;
+    }
+    QPushButton#toolsGroupHeader:focus, QPushButton[toolRow="true"]:focus,
+    QPushButton[toolsResult="true"]:focus {
+        border: 2px solid $focus;
+    }
+    QPushButton[toolsResult="true"][chosen="true"] {
+        background: $accent_bg;
+        border-radius: 8px;
+    }
     QLabel#toolsGroupHeading {
+        color: $text;
+        background: transparent;
+        font-family: $family_display;
+        font-size: $font_heading;
+        font-weight: 600;
+    }
+    QLabel#toolRowName, QLabel#toolsResultName, QLabel#toolsDialogTitle, QLabel#toolsNoMatch {
+        color: $text;
+        background: transparent;
+    }
+    QLabel#toolsDialogTitle, QLabel#toolsNoMatch {
+        font-weight: 600;
+    }
+    QLabel#toolRowWhat, QLabel#toolsResultWhat, QLabel#toolRowArrow, QLabel#toolsGroupArrow {
+        color: $muted;
+        background: transparent;
+    }
+    QLabel#toolsSearchKeys {
+        color: $muted;
+        background: transparent;
+        font-size: $font_caption;
+    }
+    QLabel#toolFactBadge {
+        color: $text2;
+        background: $raised2;
+        border: 1px solid $raised2;
+        border-radius: 9px;
+        padding: 2px 9px;
+        font-size: $font_label;
+        font-weight: 600;
+    }
+    QLabel#toolFactBadge[hint="true"] {
+        background: transparent;
+        border-color: $line_strong;
+    }
+    QFrame#toolsPlexSetupNote {
+        background: $raised;
+        border: 0;
+        border-top: 1px solid $line;
+        border-radius: 0;
+    }
+    QFrame#toolsCheckupHeader QLabel, QFrame[toolsFinding="true"] QLabel {
+        background: transparent;
+    }
+    QLabel#toolsCheckupHeading {
+        color: $muted;
+        background: transparent;
+        font-size: $font_label;
+        font-weight: 700;
+        letter-spacing: 1px;
+    }
+    QFrame#toolsFindingColumns {
+        background: $raised;
+        border: 0;
+        border-bottom: 1px solid $line;
+        border-top-left-radius: 8px;
+        border-top-right-radius: 8px;
+    }
+    QLabel#toolsFindingColumn {
+        color: $text2;
+        background: transparent;
+        font-size: $font_label;
+        font-weight: 600;
+    }
+    QFrame[toolsFinding="true"] {
+        background: transparent;
+        border: 0;
+        border-bottom: 1px solid $line;
+    }
+    QFrame[toolsFinding="true"][last="true"] {
+        border-bottom: 0;
+    }
+    QLabel#toolsFindingCount {
         color: $text;
         font-family: $family_display;
         font-size: $font_heading;
         font-weight: 600;
     }
-    QFrame[toolRow="true"] {
-        background: transparent;
-        border: 0;
-        border-top: 1px solid $line;
-    }
-    QLabel#toolRowName {
-        color: $text;
-    }
-    QLabel#toolRowWhat {
-        color: $muted;
-    }
-    QFrame#toolsCheckupHeader, QFrame[toolsFinding="true"] {
-        background: $surface;
-        border: 1px solid $line;
-        border-radius: $panel_radius;
-    }
-    QFrame#toolsCheckupHeader QLabel, QFrame[toolsFinding="true"] QLabel {
-        background: transparent;
-    }
-    QLabel#toolsFindingCount {
-        color: $text;
-        font-family: $family_display;
-        font-size: $font_title;
+    QFrame[toolsFinding="true"] QLabel#toolsSuggestionBadge {
+        color: $accent;
+        background: $accent_bg;
+        border-radius: 9px;
+        padding: 2px 9px;
+        font-size: $font_label;
         font-weight: 600;
     }
-    QLabel#toolsCheckupHeading, QLabel#toolsCheckupRowHeading, QLabel#toolsFindingName {
-        color: $text2;
-        font-weight: 600;
-    }
-    QLabel#toolsCheckupStatus, QLabel#toolsCheckupChanged, QLabel#toolsFindingChecked,
-    QLabel#toolsFindingDetail, QLabel#toolsCheckupDetail {
-        color: $text2;
-        font-size: $font_caption;
-    }
-    QToolButton#toolsCatalogToggle {
-        background: $surface;
-        color: $text2;
-        border: 1px solid $line;
-        border-radius: $control_radius;
-        padding: 3px 8px;
-    }
-    QToolButton#toolsCatalogToggle:hover {
-        background: $raised;
-    }
-    QToolButton#toolsCatalogToggle:focus {
-        border: 2px solid $focus;
-    }
-    QFrame#toolsPlexSetupNote {
-        background: $raised;
-        border: 1px solid $line;
-        border-radius: $panel_radius;
-    }
-    QFrame#toolsPlexSetupNote QLabel {
+    QFrame[toolsFinding="true"] QLabel#toolFactBadge {
         background: transparent;
-        color: $text2;
     }
     QFrame#toolRunStepCard {
         background: $surface;

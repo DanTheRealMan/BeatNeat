@@ -274,7 +274,7 @@ def test_home_apply_warns_that_routine_changes_can_skip_the_question() -> None:
     assert "Undo" in msg.HOME_APPLY_TIP.text and "backups" in msg.HOME_APPLY_TIP.text
     for lang in ("de", "es", "fr"):
         with using_catalog(load_catalog(lang)):
-            assert opt.text in msg.HOME_APPLY_TIP()
+            assert msg.SETTINGS_SWITCH_APPLY_AT_ONCE() in msg.HOME_APPLY_TIP()
 
 
 def test_approved_counts_do_not_promise_a_second_confirmation() -> None:

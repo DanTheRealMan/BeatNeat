@@ -2130,7 +2130,8 @@ class ReviewPage(WindowController):
             self._window.review_apply_controller.undo_last_file_changes
         )
         self.undo_file_changes_button.hide()
-        self.open_apply_history_button = QPushButton("Activity && Undo", page)
+        activity = words.ACTIVITY_AND_UNDO().replace("&", "&&")
+        self.open_apply_history_button = QPushButton(activity, page)
         self.open_apply_history_button.setObjectName("openApplyHistoryButton")
         self.open_apply_history_button.setAccessibleName("Open Activity and Undo")
         self.open_apply_history_button.setToolTip(
@@ -2149,7 +2150,7 @@ class ReviewPage(WindowController):
             self._window.review_apply_controller.undo_last_bulk_file_changes
         )
         group_menu.addSeparator()
-        self.open_apply_history_menu_action: QAction = group_menu.addAction("Activity && Undo")
+        self.open_apply_history_menu_action: QAction = group_menu.addAction(activity)
         self.open_apply_history_menu_action.triggered.connect(self._window._open_apply_history)
         self.group_tools_button.setMenu(group_menu)
         self.group_tools_button.setEnabled(True)

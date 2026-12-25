@@ -114,7 +114,18 @@ def server_window(hold: SessionEnd) -> Iterator[None]:
 
         procedure: Any = callback(receive)
         hwnd.value = user.CreateWindowExW(
-            0, "STATIC", "BeatNeat server", w.DWORD(0x80000000), 0, 0, 0, 0, None, None, None, None
+            0,
+            "STATIC",
+            "BeatNeat background server",
+            w.DWORD(0x80000000),
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            None,
+            None,
         )
         previous = None
         try:

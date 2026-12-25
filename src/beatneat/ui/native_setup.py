@@ -30,7 +30,7 @@ def offer_sign_in_recovery(window: QWidget) -> None:
         answer = QMessageBox.question(
             window,
             "Start the server at sign-in?",
-            "Windows setup stopped after pausing your automation server. Put its sign-in "
+            "Windows setup stopped after pausing your background server. Put its sign-in "
             f"shortcut back with the same settings?\n\n{target}",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,

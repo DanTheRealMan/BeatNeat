@@ -67,6 +67,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, ClassVar, Final
 
+from beatneat.application.home_overview import plural
 from beatneat.application.plex_integration import (
     MAX_PLEX_ARTWORK_UPLOAD_BYTES,
     PLEX_MAX_PAGE_SIZE,
@@ -1177,7 +1178,7 @@ class PlexPosterOperations:
                     "UNVERIFIED",
                     "poster_not_applied",
                     "Plex took the upload but its poster is not the cover after "
-                    f"{len(attempts)} attempt(s): {_seen_text(seen)}.",
+                    f"{plural(len(attempts), 'attempt')}: {_seen_text(seen)}.",
                     **applied,
                 )
             outcome = "album_gone" if current is None else "upload_refused"

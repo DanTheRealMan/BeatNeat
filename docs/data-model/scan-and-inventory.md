@@ -264,7 +264,7 @@ One row per path a track's inventory row left when BeatNeat moved or renamed its
 | | |
 |---|---|
 | **Written by** | [Apply](how-data-is-used.md#apply), [Renames and moves](how-data-is-used.md#renames-and-moves), [Covers](how-data-is-used.md#covers) |
-| **Read by** | [Library and saved views](how-data-is-used.md#library-and-saved-views), [History and Activity](how-data-is-used.md#history-and-activity), [Re-audit of removals](how-data-is-used.md#re-audit-of-removals), [Deep Research](how-data-is-used.md#deep-research), [Audio checks](how-data-is-used.md#audio-checks) |
+| **Read by** | [Library and saved views](how-data-is-used.md#library-and-saved-views), [History and Activity](how-data-is-used.md#history-and-activity), [Artist names](how-data-is-used.md#artist-names), [Re-audit of removals](how-data-is-used.md#re-audit-of-removals), [Deep Research](how-data-is-used.md#deep-research), [Audio checks](how-data-is-used.md#audio-checks) |
 | **Kept** | Kept for good (append-only). |
 
 **Columns**

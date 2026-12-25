@@ -78,6 +78,7 @@ from beatneat.ui.deferred_layout import (
 )
 from beatneat.ui.journal_time import short_time_text
 from beatneat.ui.theme import THEME_TOKENS
+from beatneat.ui.theme_restyle import restyle
 from beatneat.ui.widget_paint import widget_painter
 
 # The lanes sit side by side from this card width, and each item is one dense row below the
@@ -89,7 +90,7 @@ LATER_ROWS: Final = 4
 DENSE_LATER_ROWS: Final = 3
 SERVER_TRANSPORTS: Final = frozenset({"http", "mcp", "schedule", "desktop_review"})
 API_SERVER: Final = "automation API server"
-SERVER_SUFFIX: Final = " · Running on the automation server"
+SERVER_SUFFIX: Final = " · Running on the background server"
 
 NOW_STATES: Final = frozenset(
     {"running", "pausing", "stopping", "cancelling", "paused", "stopped", "interrupted", "failed"}
@@ -740,6 +741,23 @@ class ElidedLabel(QLabel):
             self.setText(shown)
 
 
+class WrappedLabel(QLabel):
+    """Text on as many lines as it needs, down to the width of its longest word."""
+
+    def __init__(self, text: str, name: str, *, style: str = "") -> None:
+        super().__init__(text)
+        _plain(self, name)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+        if style:
+            self.setProperty("typeStyle", style)
+
+    def minimumSizeHint(self) -> QSize:
+        metrics = QFontMetrics(self.font())
+        width = max((metrics.horizontalAdvance(word) for word in self.text().split()), default=0)
+        return QSize(width + 2, metrics.height())
+
+
 class IconLabel(QLabel):
     """A line of text after a painted icon (a badge or a chip). The word is the accessible name;
     in a dense row the word can hide (``compact``) and stays in the tooltip."""
@@ -838,6 +856,15 @@ class IconLabel(QLabel):
 
     def _icon_side(self) -> int:
         return max(10, round(self.fontMetrics().height() * 0.8))
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        # 0.9.9: the style sheet and the Text size set the font later: the icon's room follows it.
+        if event.type() in {QEvent.Type.FontChange, QEvent.Type.StyleChange}:
+            if self.contentsMargins().left() < getattr(self, "_glyph_reserve", 0):
+                # Qt takes the room away when the label is still too narrow for a bigger icon.
+                self._glyph_reserve = 0
+            self._reserve()
 
     def _reserve(self) -> None:
         from beatneat.ui.design_system import reserve_glyph_margin
@@ -1324,8 +1351,8 @@ class Lane(QFrame):
     def set_divider(self, divider: str) -> None:
         if self.property("divider") != divider:
             self.setProperty("divider", divider)
-            self.style().unpolish(self)
-            self.style().polish(self)
+            # 0.9.9: a frame takes the room of its new border only when it hears of the change.
+            restyle(self)
 
 
 # 0.8.61: how many finished jobs' cards Running and next keeps for the next jobs.
@@ -1413,23 +1440,18 @@ class ScheduleRow(QFrame):
         layout.addWidget(Tile(self._ICONS.get(check.label, "clock"), side=28))
         words = QVBoxLayout()
         words.setSpacing(1)
-        name = ElidedLabel("homeScheduleName")
         label = _schedule_text(check.label)
-        name.set_full_text(label)
-        words.addWidget(name)
-        detail = ElidedLabel("homeScheduleDetail", style="caption")
-        detail.set_full_text(
-            " · ".join(
-                p
-                for p in (
-                    _schedule_text(check.cadence),
-                    _schedule_text(check.note),
-                    _where_label(where),
-                )
-                if p
+        words.addWidget(WrappedLabel(label, "homeScheduleName"))
+        detail = " · ".join(
+            p
+            for p in (
+                _schedule_text(check.cadence),
+                _schedule_text(check.note),
+                _where_label(where),
             )
+            if p
         )
-        words.addWidget(detail)
+        words.addWidget(WrappedLabel(detail, "homeScheduleDetail", style="caption"))
         layout.addLayout(words, 1)
         when = QVBoxLayout()
         when.setSpacing(0)
@@ -1439,6 +1461,7 @@ class ScheduleRow(QFrame):
         self.day_label.setAlignment(Qt.AlignmentFlag.AlignRight)
         when.addWidget(self.time_label)
         when.addWidget(self.day_label)
+        when.addStretch(1)
         layout.addLayout(when)
         settings = IconButton("sliders", name="homeScheduleSettingsButton")
         settings.setToolTip(msg.HOME_SCHEDULE_FOR(name=label))
@@ -1450,7 +1473,7 @@ class ScheduleRow(QFrame):
                 name=label,
                 day=day_words(check.at, now),
                 time=clock_text(check.at),
-                detail=detail.full_text(),
+                detail=detail,
             )
         )
 

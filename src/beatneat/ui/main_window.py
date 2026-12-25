@@ -212,7 +212,7 @@ from beatneat.ui.background_workers import (
 from beatneat.ui.backup_controls import BackupControls
 from beatneat.ui.close_policy import CloseReport, LocalRunManagers, apply_close_policy
 from beatneat.ui.cover_facts_at_write import CoverFactsAtWrite  # 0.8.15
-from beatneat.ui.cover_facts_dialog import CoverFactsDialog, CoverFactsRead  # 0.8.14
+from beatneat.ui.cover_facts_dialog import CoverFactsPage, CoverFactsRead  # 0.8.14
 from beatneat.ui.credential_writes import CredentialReferences
 from beatneat.ui.design_system import TopBar
 from beatneat.ui.desktop_writer import DesktopWriter, DesktopWriterState
@@ -569,13 +569,12 @@ class MainWindow(QMainWindow):
     )
 
     # --- cover facts (0.8.14) ---
-    # The Read cover facts window (ui/cover_facts_dialog.py): Tools > Tags and names > Read cover
+    # The Read cover facts page (ui/cover_facts_dialog.py): Tools > Tags and names > Read cover
     # facts and the Albums view open it with open_cover_facts_dialog(); cover_facts_changed is
     # emitted whenever a read stored facts (when it finishes, and when it is paused or stopped
     # after storing some), so the Albums view refreshes its "covers read for N of M" line.
     cover_facts_changed = Signal()
-    _cover_facts_dialog: CoverFactsDialog | None = None
-    _cover_facts_page: ToolFormPage | None = None
+    _cover_facts_page: CoverFactsPage | None = None
     _cover_facts_read: CoverFactsRead | None = None
 
     def cover_facts_read(self) -> CoverFactsRead:
@@ -605,33 +604,33 @@ class MainWindow(QMainWindow):
     def open_cover_facts_dialog(self) -> None:
         """Show the existing cover read and its progress on the Tools page."""
 
-        from beatneat.ui.tool_form_page import ToolFormPage
-
         page = self._cover_facts_page
         if page is None:
-            dialog = CoverFactsDialog(
+            lease = self.writer_lease_controller
+            page = CoverFactsPage(
                 self._create_ui_automation_service,
                 writes_running=self._cover_facts_writes_running,
-                parent=self,
-                embedded=True,
                 read=self.cover_facts_read(),
                 # 0.9.7: opens read-only; reading asks to switch when nothing can store facts.
-                start_blocked=lambda retry: self.writer_lease_controller.refuse_without_server(
+                start_blocked=lambda retry: lease.refuse_without_server(
                     "read cover facts", retry=retry
                 ),
+                on_server=lambda: lease.tool_server_holder() is not None,
             )
-            dialog.facts_changed.connect(self.cover_facts_changed)
-            dialog.finished_reading.connect(self._on_cover_facts_read)
-            self._cover_facts_dialog = dialog
-            page = ToolFormPage(
-                "Read cover facts",
-                "cover-facts",
-                dialog,
-                indicator=dialog.steps,
-                primary_buttons=(dialog.start_button,),
-            )
+            page.facts_changed.connect(self.cover_facts_changed)
+            page.finished_reading.connect(self._on_cover_facts_read)
+            page.albums_requested.connect(self.open_albums)
+            page.settings_requested.connect(self._open_cover_facts_settings)
             self._cover_facts_page = page
         self.tools_wiring.show_tool_form(page)
+
+    def _open_cover_facts_settings(self) -> None:
+        """0.9.9: Settings, on whether a scan records cover facts (the others stand below it)."""
+
+        from beatneat.ui.documentation_business_logic import SETTINGS_BY_FIELD
+
+        setting = SETTINGS_BY_FIELD["cover_facts_at_scan"]
+        self._open_documented_setting(setting.tab, setting.control)
 
     def _cover_facts_writes_running(self) -> bool:
         """A media write of this window runs: the read waits between files (GUI thread)."""
@@ -672,8 +671,8 @@ class MainWindow(QMainWindow):
         """The window is closing: a running read pauses (0.8.62: kept for Continue after the
         next start; what it read is stored)."""
 
-        if self._cover_facts_dialog is not None:
-            self._cover_facts_dialog.shutdown()
+        if self._cover_facts_page is not None:
+            self._cover_facts_page.shutdown()
         if self._cover_facts_read is not None:
             self._cover_facts_read.shutdown()
         if self._cover_facts_at_write is not None:
@@ -1536,7 +1535,7 @@ class MainWindow(QMainWindow):
             self.banners.rolled_back_approvals(notice, self.open_rolled_back_approvals)
 
     def open_rolled_back_approvals(self) -> None:
-        """Tools > Approvals put back by a failed Apply, its files read at once."""
+        """Tools > Give back lost approvals, its files read at once."""
 
         self.navigation.setCurrentRow(Workspace.TOOLS)
         self.lazy_pages.ensure(Workspace.TOOLS)
@@ -1773,7 +1772,7 @@ class MainWindow(QMainWindow):
         elif visible_workspace == 3 and "history" in surfaces:
             self.history_controller.reload_all_history()
         elif visible_workspace == 4 and "research" in surfaces:
-            self.identification_controller.refresh_research_results()
+            self.identification_controller.read_finished_tracks()
 
     @Slot()
     def cancel_scan(self) -> None:
@@ -2545,23 +2544,12 @@ class MainWindow(QMainWindow):
         window_part(self, "the Activity page")
         self.workspace_stack.addWidget(self._build_activity_page())
         self.research_workspace = ResearchPage(
-            lambda: [self.identification_controller.job],
+            self.identification_controller.research_jobs,
             parent=self,
             session_factory=self._session_factory,
         )
         self.research_workspace.hide()
-        self.research_workspace.library_requested.connect(
-            lambda: self.navigation.setCurrentRow(Workspace.LIBRARY)
-        )
-        self.research_workspace.research_requested.connect(
-            self.identification_controller.start_research_workspace
-        )
-        self.research_workspace.deep_research_requested.connect(
-            self.identification_controller.start_deep_research_workspace
-        )
-        self.research_workspace.proposal_requested.connect(
-            self.identification_controller.open_research_proposal
-        )
+        self.identification_controller.connect_research_page(self.research_workspace)
         research_route = QWidget()
         research_route.setObjectName("researchRoutePlaceholder")
         self.workspace_stack.addWidget(research_route)
@@ -2775,10 +2763,10 @@ class MainWindow(QMainWindow):
 
     def _restore_restart_safe_artwork_undo(self) -> None:
         event = ArtworkTransactionEventStore(self._session_factory).latest_undoable_apply()
-        if event is None:
-            return
         try:
-            self._last_artwork_receipt = artwork_receipt_from_committed_event(event)
+            self._last_artwork_receipt = (
+                None if event is None else artwork_receipt_from_committed_event(event)
+            )
         except ArtworkMutationError as exc:
             self._last_artwork_receipt = None
             self.review_page.cover_art_metadata_status.setText(

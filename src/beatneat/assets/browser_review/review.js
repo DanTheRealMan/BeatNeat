@@ -897,6 +897,9 @@
       if (plan.playlist_notice) {
         tracks.appendChild(el("p", { class: "muted" }, plan.playlist_notice));
       }
+      if (plan.tag_version_note) {
+        tracks.appendChild(el("p", {}, plan.tag_version_note));
+      }
       if (plan.media_server_warning) {
         tracks.appendChild(el("p", {}, plan.media_server_warning));
       }

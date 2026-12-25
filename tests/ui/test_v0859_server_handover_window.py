@@ -363,7 +363,7 @@ def test_the_questions_and_the_progress_dialog(qtbot: Any) -> None:
     qtbot.addWidget(dialog)
     cancelled: list[bool] = []
     dialog.cancel_requested.connect(lambda: cancelled.append(True))
-    dialog.set_progress("asking", "asking the automation server to take writing")
+    dialog.set_progress("asking", "asking the background server to take writing")
     assert not dialog.cancel_button.isEnabled()
     dialog.reject()  # Escape: the hand-over cannot stop halfway
     assert cancelled == []

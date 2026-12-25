@@ -278,7 +278,7 @@ def _report(view: View, port: int, *, structured: bool) -> None:
             "attention": "check interrupted work in BeatNeat",
             "update": "an update is waiting",
         }.get(view.state, view.state)
-        print(f"BeatNeat server on port {port} is {label}.")
+        print(f"BeatNeat background server on port {port} is {label}.")
         if view.newer_library:
             print(NEWER_LIBRARY_MESSAGE)
         if observed is not None:

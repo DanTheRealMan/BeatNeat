@@ -35,6 +35,7 @@ _ALLOWED_RETURNS = {
     ("review_wikidata.py", "_lookup"): "The laptop owns the Wikidata Review lookup.",
     ("database_size.py", "cancel"): "Cancel has no work when no storage job is running.",
     ("decode_verify_dialog.py", "toggle_pause"): "Pause has no work between decode jobs.",
+    ("write_cover_cards.py", "_stop"): "Stop shows only while a search runs.",
 }
 
 

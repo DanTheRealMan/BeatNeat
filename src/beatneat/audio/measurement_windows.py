@@ -7,7 +7,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from beatneat.audio.lossless_codec import CompletedRun, LosslessCodecError, StreamingRunner
+from beatneat.audio.lossless_codec import (
+    MOST_SURPLUS_SAMPLES,
+    CompletedRun,
+    LosslessCodecError,
+    StreamingRunner,
+)
 from beatneat.audio.quality_analysis import decoder_found_no_audio, read_failure
 
 DECODER_RULE: Final = 1
@@ -101,7 +106,7 @@ def read_window(
     """Read once, except for one explicit MP3 retry on a proven ID3-before-RIFF file."""
     pcm = bytearray()
     path = source.path
-    limit = max_samples * width
+    limit = (max_samples + MOST_SURPLUS_SAMPLES) * width
 
     def capture(chunk: bytes) -> None:
         if len(pcm) + len(chunk) > limit:
@@ -153,6 +158,10 @@ def read_window(
 
     errors = _errors(result)
     received, remainder = divmod(len(pcm), width)
+    if received > max_samples:
+        # The clock is wrong at the start, where earlier audio can come before a small jump.
+        del pcm[: (received - max_samples) * width]
+        received = max_samples
     usable = bool(received and not remainder and not result.timed_out and not interrupted)
     # Without a known length, a clean decoder EOF is the end of a short song.
     if unknown_end and usable and not result.returncode and not errors:

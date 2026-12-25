@@ -1,5 +1,7 @@
 """0.8.21: Tools > Tags and names > Genres (the plan, the one write
-confirmation, Pause / Continue / Stop and the percent and time-left line of ruling (ds))."""
+confirmation, Pause / Continue / Cancel and the percent and time-left line).
+
+0.9.9: the page shows groups; ``test_v099i_genres.py`` tests them and the choice of genres."""
 
 from __future__ import annotations
 
@@ -10,16 +12,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox, QDialog, QListWidget, QPushButton
+from PySide6.QtWidgets import QCheckBox, QLabel, QPushButton
 
+from beatneat.application import genre_repair
 from beatneat.config import UserSettings
 from beatneat.ui import write_confirmation
 from beatneat.ui.genre_settings import GenreSettingsGroup
 from beatneat.ui.genres_page import (
+    FIX_ORDER,
+    FIX_RULES,
     GenresPage,
     PauseToken,
-    counts_text,
     duration_text,
     evidence_text,
     progress_text,
@@ -34,6 +37,7 @@ _ROWS = [
         "record_id": 1,
         "path": "M:\\Music\\A\\One.mp3",
         "current": "BadMusic",
+        "current_genres": ["BadMusic"],
         "reason": "junk",
         "proposed": "Rock",
         "source": "musicbrainz",
@@ -46,6 +50,7 @@ _ROWS = [
         "record_id": 2,
         "path": "M:\\Music\\B\\Two.mp3",
         "current": "Hard Rock/Rock Music",
+        "current_genres": ["Hard Rock/Rock Music"],
         "reason": "list",
         "proposed": "Hard Rock",
         "source": "value",
@@ -69,6 +74,7 @@ _PLAN = {
     },
     "rows": _ROWS,
     "rows_total": 2,
+    "groups": genre_repair.groups(_ROWS),
     "recovery": {"backup_bytes_needed": 5_000_000_000, "folder_bytes_now": 1e12, "fits": True},
 }
 
@@ -82,7 +88,13 @@ class _Service:
 
     def plan_genre_repair(self, **kwargs: Any) -> dict[str, Any]:
         self.calls.append(f"plan:{kwargs.get('plan_id')}:{kwargs.get('reasons')}")
+        if kwargs.get("group"):
+            total, rows = genre_repair.page(_ROWS, group=kwargs["group"])
+            return {**_PLAN, "rows": rows, "rows_total": total}
         return dict(_PLAN)
+
+    def read_genres(self, **_kwargs: Any) -> dict[str, Any]:
+        return {"remaining": 0}
 
     def preview_genre_repair(self, **kwargs: Any) -> dict[str, Any]:
         self.calls.append("preview")
@@ -154,10 +166,6 @@ def test_the_pause_token_leaves_paused_time_out() -> None:
 def test_texts_name_sources_without_codes() -> None:
     assert evidence_text(_ROWS[0]) == "MusicBrainz: Rumours (1977)"
     assert evidence_text(_ROWS[1]) == "Most applicable first: Hard Rock, Rock"
-    text = counts_text(_PLAN["counts"])
-    assert "Junk genre 1" in text and "MusicBrainz 1" in text
-    # 0.8.36 part LM: several genres are written, and the other genres can be added.
-    assert "1 get several genres" in text and "Choose genres" in text
     assert "5.0 GB" in recovery_text(_PLAN["recovery"])
 
 
@@ -176,13 +184,9 @@ def test_plan_confirm_pause_continue_and_finish(
     dialog.show()
     assert not dialog.repair_button.isEnabled()
     dialog.start_plan()
-    qtbot.waitUntil(lambda: dialog.table.rowCount() == 2, timeout=10_000)
-    assert dialog.table.item(0, 2).text() == "Rock (+1 possible)"
-    assert dialog.table.item(1, 2).text() == "Hard Rock · Rock"
-    assert dialog.table.item(0, 3).text() == "MusicBrainz"
-    assert "2 can be repaired now" in dialog.counts_label.text()
-    assert dialog.preview_button.isEnabled()
-    assert not dialog.repair_button.isEnabled()
+    qtbot.waitUntil(lambda: bool(dialog.cards.cards) and not dialog.running, timeout=10_000)
+    assert dialog.summary.headline_label.text() == "2 tracks need a better genre · 2 groups"
+    assert dialog.steps.current == 2 and dialog.repair_button.isEnabled()
 
     seen: list[Any] = []
 
@@ -191,14 +195,11 @@ def test_plan_confirm_pause_continue_and_finish(
         return True
 
     monkeypatch.setattr("beatneat.ui.genres_page.confirm_write", confirm)
-    assert dialog.steps.current == 1
-    dialog.start_preview()
-    qtbot.waitUntil(lambda: dialog.repair_button.isEnabled(), timeout=10_000)
-    assert dialog.steps.current == 2
-    assert service.calls == ["plan:None:None", "preview"]
-    assert seen == []
     dialog.repair_button.click()
     qtbot.waitUntil(lambda: service.batches.is_set(), timeout=10_000)
+    # The tracks are read again, then the one confirmation asks.
+    assert service.calls == ["plan:None:None", "preview", "execute"]
+    assert dialog.steps.current == 3
     (spec,) = seen
     # 0.9.8: one track (it read "1 tracks"); the button counts tracks (it read "1 genres").
     assert spec.title == "Repair the genres of 1 track"
@@ -208,24 +209,24 @@ def test_plan_confirm_pause_continue_and_finish(
     # 0.8.22: the shared controls act on the repair's job. 0.8.61: Pause, Continue and
     # Cancel (no Stop); Pause ends after the batch being written and keeps the rest.
     assert dialog.pause_button.isEnabled() and dialog.pause_button.text() == "Pause"
-    assert dialog.continue_button.text() == "Continue" and not dialog.continue_button.isEnabled()
+    assert dialog.continue_button.text() == "Continue" and not dialog.continue_button.isVisible()
     assert dialog.cancel_button.text() == "Cancel…" and dialog.cancel_button.isEnabled()
     assert dialog.findChild(QPushButton, "genresStopButton") is None
-    dialog.toggle_pause()
+    dialog.pause_button.click()
     assert dialog.job.state == "stopping" and not dialog.pause_button.isEnabled()
     assert dialog.job.line().startswith("Pausing at the next safe point")
-    assert "Pausing after the batch" in dialog.status_label.text()
+    assert "Pausing after the batch" in dialog.run_line.progress_label.text()
     service.release.set()
     qtbot.waitUntil(lambda: not dialog.running, timeout=10_000)
     # Paused: the worker let go; what was written stays and Continue repairs the rest.
     assert dialog.job.state == "stopped" and dialog.continue_button.isEnabled()
     assert dialog.job.line().startswith("Paused · ") and "of 3 files done" in dialog.job.line()
-    assert "Paused with 2 left" in dialog.status_label.text()
+    assert "Paused with 2 left" in dialog.outcome.message_label.text()
     dialog.continue_button.click()
     qtbot.waitUntil(lambda: not dialog.running, timeout=10_000)
     # Nothing repeated, nothing skipped: batch 1 once, then batches 2 and 3.
     assert service.calls[-2:] == ["execute", "execute"] and service.written == 3
-    assert "Repaired the genres of 2 tracks" in dialog.status_label.text()
+    assert "Repaired the genres of 2 tracks" in dialog.outcome.message_label.text()
     dialog.shutdown()
 
 
@@ -235,11 +236,11 @@ def test_pause_ends_after_the_batch_and_continue_uses_its_confirmation(qtbot: An
     qtbot.addWidget(dialog)
     dialog.start_execute("c" * 64, 3)
     qtbot.waitUntil(lambda: service.batches.is_set(), timeout=10_000)
-    assert "%" in dialog.status_label.text()
+    assert "%" in dialog.run_line.progress_label.text()
     dialog.stop()
     service.release.set()
     qtbot.waitUntil(lambda: not dialog.running, timeout=10_000)
-    assert "Paused with" in dialog.status_label.text()
+    assert "Paused with" in dialog.outcome.message_label.text()
     assert service.written == 1
     assert dialog.continue_button.isEnabled()
     dialog.continue_button.click()
@@ -270,35 +271,37 @@ def test_cancel_asks_then_forgets_the_rest_and_keeps_what_was_written(qtbot: Any
     service.release.set()
     qtbot.waitUntil(lambda: not dialog.running, timeout=10_000)
     assert service.written == 1 and not dialog.continue_button.isEnabled()
-    assert "Cancelled with 2 left" in dialog.status_label.text()
+    assert "Cancelled with 2 left" in dialog.outcome.message_label.text()
     assert (
         "stay written. You can undo a batch in Activity while its verified backups are kept."
-        in dialog.status_label.text()
+        in dialog.outcome.message_label.text()
     )
     dialog.shutdown()
 
 
-def test_a_new_preview_asks_when_a_paused_repair_can_continue(qtbot: Any) -> None:
-    """0.8.61: Start (a new preview) asks Continue or Start over while a repair is paused."""
+def test_a_paused_repair_goes_on_or_is_cancelled_before_another_one(qtbot: Any) -> None:
+    """0.8.61, 0.9.9: no other repair starts over a paused one; Continue or Cancel comes first."""
 
     service = _Service()
     dialog = GenresPage(lambda: service)  # type: ignore[arg-type, return-value]
     qtbot.addWidget(dialog)
     dialog.start_plan()
-    qtbot.waitUntil(lambda: dialog.table.rowCount() == 2, timeout=10_000)
+    qtbot.waitUntil(lambda: bool(dialog.cards.cards) and not dialog.running, timeout=10_000)
     dialog.start_execute("c" * 64, 3)
     qtbot.waitUntil(lambda: service.batches.is_set(), timeout=10_000)
     dialog.stop()
     service.release.set()
     qtbot.waitUntil(lambda: not dialog.running, timeout=10_000)
-    with answer_with(start=None) as asked:
-        assert not dialog.start_preview()
-    assert asked[-1].continue_label.startswith("Continue from ")
+    assert not dialog.start_repair() and not dialog.start_plan()
+    assert not dialog.repair_button.isEnabled() and not dialog.check_button.isEnabled()
     assert dialog.continue_button.isEnabled()
-    with answer_with(start="start_over"):
-        assert dialog.start_preview()
-    qtbot.waitUntil(lambda: not dialog.running, timeout=10_000)
-    assert service.calls[-1] == "preview" and not dialog.job.can_continue()
+    with answer_with(cancel=True):
+        dialog.cancel_button.click()
+    assert not dialog.job.can_continue() and dialog.check_button.isEnabled()
+    # It ends as a repair that was cancelled while it ran: what is left needs a new check.
+    assert "Cancelled with 2 left" in dialog.outcome.message_label.text()
+    assert dialog.steps.current == 4 and not dialog.repair_button.isEnabled()
+    assert service.calls[-1] == "execute"
     dialog.shutdown()
 
 
@@ -356,81 +359,10 @@ def test_genres_opens_a_page_and_undo_uses_the_receipt(
     assert workspace.pages.currentIndex() == 0
 
 
-def test_refused_rows_are_counted_and_shown_as_left_alone(qtbot: Any) -> None:
-    counts = {**_PLAN["counts"], "refused": 2}
-    assert "2 are left alone because the rules would change their letters" in counts_text(counts)
-    service = _Service()
-    refused = {
-        **_ROWS[0],
-        "record_id": 3,
-        "current": "80's",
-        "reason": "refused",
-        "proposed": None,
-        "source": "none",
-        "values": ["80's"],
-        "held": "refused",
-        "evidence": {"kind": "refused", "note": "the rules would change its letters or digits"},
-    }
-    dialog = GenresPage(lambda: service)  # type: ignore[arg-type, return-value]
-    qtbot.addWidget(dialog)
-    dialog.show_plan({**_PLAN, "rows": [refused], "rows_total": 1})
-    assert dialog.table.item(0, 2).text() == "Left alone (the rules would change its letters)"
-    assert dialog.table.item(0, 1).text() == "80's"
-
-
-def test_the_pre_review_picks_a_tracks_genres(qtbot: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """0.8.36 part LM: Choose genres… offers a track's genres and the others its evidence names;
-    the preview binds the pick (genre_choices)."""
-
-    monkeypatch.setattr(
-        "beatneat.ui.genres_page.confirm_write", lambda parent, spec, **_options: False
-    )
-    service = _Service()
-    seen: list[Any] = []
-    original = service.preview_genre_repair
-
-    def preview(**kwargs: Any) -> dict[str, Any]:
-        seen.append(kwargs.get("genre_choices"))
-        return original(**kwargs)
-
-    service.preview_genre_repair = preview  # type: ignore[method-assign]
-    dialog = GenresPage(lambda: service)  # type: ignore[arg-type, return-value]
-    qtbot.addWidget(dialog)
-    dialog.start_plan()
-    qtbot.waitUntil(lambda: dialog.table.rowCount() == 2, timeout=10_000)
-    assert dialog.genre_options(0) == ("1", [("Rock", True), ("Soft Rock", False)])
-    dialog.set_choice("1", ["Rock", "Soft Rock"])
-    assert dialog.table.item(0, 2).text() == "Rock · Soft Rock (your choice)"
-    assert dialog.genre_options(0) == ("1", [("Rock", True), ("Soft Rock", True)])
-    dialog.start_preview()
-    qtbot.waitUntil(lambda: bool(seen), timeout=10_000)
-    assert seen[0] == {"1": ["Rock", "Soft Rock"]}
-    dialog.set_choice("1", [])
-    assert dialog.table.item(0, 2).text() == "Rock (+1 possible)"
-    assert dialog.genre_options(5) is None
-
-
-def test_chosen_genres_keep_the_source_values_when_captions_change(
+def test_the_order_check_runs_when_chosen_and_repairs_without_choices(
     qtbot: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def choose(dialog: QDialog) -> QDialog.DialogCode:
-        listing = dialog.findChild(QListWidget, "genresChooseList")
-        assert listing is not None
-        for index in range(listing.count()):
-            item = listing.item(index)
-            item.setText("Glimble")
-            item.setCheckState(Qt.CheckState.Checked)
-        return QDialog.DialogCode.Accepted
-
-    monkeypatch.setattr(QDialog, "exec", choose)
-    dialog = GenresPage(lambda: _Service())  # type: ignore[arg-type, return-value]
-    qtbot.addWidget(dialog)
-    dialog.show_plan(_PLAN)
-    assert dialog.choose_genres(0)
-    assert dialog.genre_options(0) == ("1", [("Rock", True), ("Soft Rock", True)])
-
-
-def test_genre_order_audit_runs_explicitly_and_pages_the_read_only_plan(qtbot: Any) -> None:
+    monkeypatch.setattr("beatneat.ui.genres_page.confirm_write", lambda *_args: False)
     audit_id = "d" * 32
     hierarchy = {
         "plan_id": audit_id,
@@ -438,7 +370,7 @@ def test_genre_order_audit_runs_explicitly_and_pages_the_read_only_plan(qtbot: A
         "status": "planned",
         "counts": {"files": 2, "fillable": 2, "by_reason": {"hierarchy": 2}},
         "stats": {"total": 12, "examined": 10, "read_required": 2},
-        "rows_total": 2,
+        "rows_total": 1,
         "rows": [
             {
                 "record_id": 3,
@@ -453,6 +385,7 @@ def test_genre_order_audit_runs_explicitly_and_pages_the_read_only_plan(qtbot: A
         ],
     }
     owner_thread = threading.get_ident()
+    hierarchy["groups"] = genre_repair.groups(hierarchy["rows"])  # type: ignore[arg-type]
     requests: list[tuple[str | None, bool, object]] = []
     threads: list[int] = []
     previews: list[dict[str, Any]] = []
@@ -461,7 +394,7 @@ def test_genre_order_audit_runs_explicitly_and_pages_the_read_only_plan(qtbot: A
         def plan_genre_repair(self, **kwargs: Any) -> dict[str, Any]:
             plan_id = kwargs.get("plan_id")
             requested = bool(kwargs.get("compare_hierarchy"))
-            requests.append((plan_id, requested, kwargs.get("reasons")))
+            requests.append((plan_id, requested, kwargs.get("group")))
             threads.append(threading.get_ident())
             return hierarchy if requested or plan_id == audit_id else dict(_PLAN)
 
@@ -474,37 +407,34 @@ def test_genre_order_audit_runs_explicitly_and_pages_the_read_only_plan(qtbot: A
     qtbot.addWidget(dialog)
     dialog.show()
 
-    dialog.order_audit_button.click()
-    qtbot.waitUntil(lambda: dialog.table.rowCount() == 1 and not dialog.running, timeout=10_000)
+    dialog.fix_choice.setCurrentIndex(dialog.fix_choice.findData(FIX_ORDER))
+    dialog.check_button.click()
+    qtbot.waitUntil(lambda: bool(dialog.cards.cards) and not dialog.running, timeout=10_000)
 
     assert requests == [(None, True, None)]
     assert threads[0] != owner_thread
-    assert "Checked 10 of 12 tracks" in dialog.counts_label.text()
-    assert "2 need Read every genre" in dialog.counts_label.text()
-    assert dialog.table.item(0, 1).text() == "Rock · Shoegaze"
-    assert dialog.table.item(0, 2).text() == "Shoegaze · Rock"
-    assert dialog.table.item(0, 3).text() == "MusicBrainz genre hierarchy"
-    assert dialog.table.item(0, 4).text() == "Shoegaze is a subgenre of Rock"
-    assert "Showing the first 1 of 2 tracks" in dialog.status_label.text()
-    assert not dialog.choose_button.isEnabled()
-    assert dialog.preview_button.isEnabled()
-    assert not dialog.repair_button.isEnabled()
-    assert dialog.start_preview()
+    note = dialog.summary.note_label.text()
+    assert "Checked 10 of 12 tracks" in note and "2 need Read every genre" in note
+    dialog.open_group("hierarchy")
+    qtbot.waitUntil(lambda: dialog.tracks.table.rowCount() == 1, timeout=10_000)
+    assert requests[-1] == (audit_id, False, "hierarchy")
+    texts = [dialog.tracks.table.item(0, column).text() for column in range(1, 4)]
+    assert texts == ["Rock · Shoegaze", "Shoegaze · Rock", "MusicBrainz genre hierarchy"]
+    pane = [label.text() for label in dialog.pane.findChildren(QLabel)]
+    assert "Shoegaze is a subgenre of Rock" in pane
+    # The order of every genre is what this check decides, so nothing is chosen here.
+    assert not dialog.pane.order.isVisible()
+    assert dialog.start_repair()
     qtbot.waitUntil(lambda: not dialog.running, timeout=10_000)
     assert previews[-1]["plan_id"] == audit_id
     assert callable(previews[-1]["is_cancelled"])
     assert callable(previews[-1]["progress"])
     assert "genre_choices" not in previews[-1]
-    assert dialog.repair_button.isEnabled()
 
-    dialog.reason_filter.setCurrentIndex(dialog.reason_filter.findData("hierarchy"))
-    qtbot.waitUntil(lambda: len(requests) == 2 and not dialog.running, timeout=10_000)
-    assert requests[-1] == (audit_id, False, ["hierarchy"])
-
-    dialog.plan_button.click()
-    qtbot.waitUntil(lambda: dialog.table.rowCount() == 2 and not dialog.running, timeout=10_000)
+    dialog.fix_choice.setCurrentIndex(dialog.fix_choice.findData(FIX_RULES))
+    dialog.check_button.click()
+    qtbot.waitUntil(lambda: "junk" in dialog.cards.cards and not dialog.running, timeout=10_000)
     assert requests[-1] == (None, False, None)
-    assert dialog.preview_button.isEnabled()
     dialog.shutdown()
 
 

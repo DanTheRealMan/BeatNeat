@@ -38,7 +38,7 @@ from __future__ import annotations
 import os
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final
@@ -49,6 +49,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 from beatneat.application.activity_changes import NewestNumbers, newest_numbers, still_waiting
 from beatneat.application.activity_feed import (
     CONVERSION_UNDO_OPERATION,
+    COVER_UNDO,
     LEVELING_UNDO_OPERATION,
     SETTLEMENT_EXECUTE,
     SETTLEMENT_PREVIEW,
@@ -63,7 +64,9 @@ from beatneat.application.activity_feed import (
     read_activity,
     read_activity_detail,
 )
+from beatneat.application.format_conversion_transactions import ORIGINAL_BACK
 from beatneat.application.gui_yield import wait_for_drawing
+from beatneat.application.program_activity import ProgramChange
 from beatneat.application.recovery_attention import RecoveryAttentionReport
 from beatneat.application.saved_cover_writes import owed_saved_covers
 from beatneat.application.saved_covers import SavedCover
@@ -91,11 +94,25 @@ from beatneat.ui.album_picture_undo import REVIEW as PICTURE_REVIEW
 from beatneat.ui.album_picture_undo import UNDO as PICTURE_UNDO
 from beatneat.ui.album_picture_undo import PictureControls, PictureReview, picture_review
 from beatneat.ui.background_workers import ScanCancellationToken
+from beatneat.ui.change_undo import (
+    CHANGE_UNDOS,
+    change_undo_answer,
+    change_undo_question,
+    taken_back,
+    undo_covers,
+)
 from beatneat.ui.dialog_write_job import stopped_batch_undo_job
 from beatneat.ui.library_delete_controller import read_restorable_removals
 from beatneat.ui.list_layout_store import layout_store
 from beatneat.ui.navidrome_undo import confirm_apply_undo, waiting_for_navidrome
 from beatneat.ui.navigation_map import Workspace
+from beatneat.ui.program_undo import (
+    PROGRAM_UNDOS,
+    UndoAnswer,
+    undo_answer,
+    undo_arguments,
+    undo_question,
+)
 from beatneat.ui.recovery_notice import named_entries
 from beatneat.ui.repair_cleanup_controller import check_repair_cleanups
 from beatneat.ui.repair_undo_words import undo_result
@@ -103,6 +120,7 @@ from beatneat.ui.review_items import saved_cover_backup_words
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.sidecar_settlement_dialog import ask_sidecar_choice, checked_preview
 from beatneat.ui.table_widgets import save_list_preferences
+from beatneat.ui.tool_server_service import NoAnswer, ToolWriteRoute
 from beatneat.ui.window_jobs import JobControls, WindowJob
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
 from beatneat.ui.write_dialog import WriteDialogSpec
@@ -153,8 +171,18 @@ _SERVER_UNDOS: Final = frozenset(
         PICTURE_REVIEW,
         SETTLEMENT_PREVIEW,
         SETTLEMENT_UNDO,
+        *CHANGE_UNDOS,
+        *PROGRAM_UNDOS,
     }
 )
+# 0.9.9: through the automation server each of these is a run with progress, never one request that
+# the window gives up on. These go from item to item, so their Cancel works in between, here too;
+# the others put one change back in one piece, so theirs works only while their run waits.
+_STEPPED_UNDOS: Final = frozenset(
+    {"library.tags.undo", _TRIM_RUN_UNDO, COVER_UNDO, PICTURE_REVIEW, PICTURE_UNDO}
+)
+# These only read: a stop, or a lost server, has changed nothing.
+_UNDO_CHECKS: Final = frozenset({PICTURE_REVIEW, SETTLEMENT_PREVIEW, _RENAME_PREVIEW})
 # 0.8.65: a stopped Bulk Apply's batch Undo (``application/stopped_batch_undo``).
 BATCH_UNDO_PREVIEW: Final = "review.stopped_batch_undo.preview"
 BATCH_UNDO_EXECUTE: Final = "review.stopped_batch_undo.execute"
@@ -792,7 +820,9 @@ class ActivityController(QObject):
                 and bool(entry.undo_operation_id)
                 and entry.operation_ids == (entry.undo_operation_id,)
             )
-        return entry.undo_operation in _TOOL_UNDOS and bool(entry.undo_operation_id)
+        return entry.undo_operation in _TOOL_UNDOS and bool(
+            entry.undo_operation_id or entry.undo_parts
+        )
 
     def can_undo(self, entry: ActivityEntry) -> bool:
         if entry.undo_operation == SETTLEMENT_PREVIEW:
@@ -830,6 +860,11 @@ class ActivityController(QObject):
         if entry.undo_operation not in _SERVER_UNDOS:
             if entry.batch_undo_operation_id:
                 return self._batch_undo_writer_blocker()
+            if self._window.database_writer_state == "recovering":
+                # 0.9.9: the start still settles interrupted changes and refuses every write.
+                # Said here, before the question, never as the database's own words after it.
+                holder: WriterLeaseController = self._window.writer_lease_controller
+                return holder.unrouted_tool_reason()
             return None
         lease: WriterLeaseController = self._window.writer_lease_controller
         if entry.undo_operation in {_LOSSLESS_UNDO, _TRIM_RUN_UNDO}:
@@ -870,8 +905,9 @@ class ActivityController(QObject):
             route()  # the window's own Undo and its one confirmation
             return
         operation = entry.undo_operation
-        operation_id = entry.undo_operation_id
-        if not operation or not operation_id or not self._tool_undo(entry):
+        # A row of several covers has no single one: each of its parts is undone on its own.
+        operation_id = entry.undo_operation_id or ""
+        if not operation or not self._tool_undo(entry):
             self.workspace.show_notice(msg.ACTIVITY_NOTICE_UNAVAILABLE())
             self.refresh()
             return
@@ -900,40 +936,66 @@ class ActivityController(QObject):
             if operation == _LOSSLESS_UNDO
             else {"run_id": operation_id}
             if operation == _TRIM_RUN_UNDO
+            else undo_arguments(operation, operation_id)
+            if operation in PROGRAM_UNDOS
             else {"operation_id": operation_id}
         )
 
-        boundary = ScanCancellationToken() if operation == "library.tags.undo" else None
-        if boundary is not None:
-            self.undo_job.cancellation = boundary
-            self.undo_job.controls = JobControls(stop=True, writes_files=True)
-            self.undo_job.begin(entry.count)
+        stepped = operation in _STEPPED_UNDOS
+        boundary = self._begin_undo(
+            operation, entry.undo_count, cancellable=stepped or holder is not None
+        )
 
-        def work(_progress: Callable[[int, int, str], None]) -> object:
+        def work_covers(progress: Callable[[int, int, str], None]) -> object:
             if holder is not None and lease is not None:
-                server = lease.connect_tool_server(expected_holder=holder)
-                if server is None:
-                    raise DesktopServerUnavailable(msg.ACTIVITY_NOTICE_WRITER())
-                if boundary is not None:
-                    return server.run_operation(
+                return undo_covers(
+                    entry.undo_parts,
+                    lambda cover: _on_server(
+                        lease,
+                        holder,
                         operation,
-                        arguments,
-                        progress=_progress,
-                        control=lambda: "cancel" if boundary.is_cancelled() else None,
-                    )
-                if operation in {PICTURE_REVIEW, _TRIM_RUN_UNDO}:
-                    return server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
-                return server.call(operation, arguments)
+                        {"operation_id": cover},
+                        lambda _done, _total, _name: None,
+                        boundary,
+                        msg.ACTIVITY_NOTICE_WRITER(),
+                    ),
+                    progress,
+                    boundary.is_cancelled if boundary is not None else lambda: False,
+                )
             service = factory()
             try:
-                if boundary is not None:
+                return undo_covers(
+                    entry.undo_parts,
+                    lambda cover: service.invoke(operation, {"operation_id": cover}),
+                    progress,
+                    boundary.is_cancelled if boundary is not None else lambda: False,
+                )
+            finally:
+                service.close()
+
+        def work(progress: Callable[[int, int, str], None]) -> object:
+            if operation == COVER_UNDO:
+                return work_covers(progress)
+            if holder is not None and lease is not None:
+                return _on_server(
+                    lease,
+                    holder,
+                    operation,
+                    arguments,
+                    progress,
+                    boundary,
+                    msg.ACTIVITY_NOTICE_WRITER(),
+                )
+            service = factory()
+            try:
+                if stepped:
                     return service.invoke(
                         operation,
                         arguments,
-                        controls=PictureControls(_progress, boundary.is_cancelled),
+                        controls=PictureControls(
+                            progress, lambda: boundary is not None and boundary.is_cancelled()
+                        ),
                     )
-                if operation == PICTURE_REVIEW:
-                    return service.invoke(operation, arguments, controls=PictureControls(_progress))
                 return service.invoke(operation, arguments)
             finally:
                 close = getattr(service, "close", None)
@@ -968,15 +1030,19 @@ class ActivityController(QObject):
             return
         arguments = {"operation_id": entry.undo_operation_id}
         factory = window._create_ui_automation_service
+        boundary = self._begin_undo(phase, entry.count, cancellable=holder is not None)
 
         def work(progress: Callable[[int, int, str], None]) -> object:
             if holder is not None:
-                server = lease.connect_tool_server(expected_holder=holder)
-                if server is None:
-                    raise DesktopServerUnavailable(msg.ACTIVITY_NOTICE_WRITER())
-                if phase == _RENAME_PREVIEW:
-                    return server.call(phase, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
-                return server.run_operation(phase, arguments, progress=progress)
+                return _on_server(
+                    lease,
+                    holder,
+                    phase,
+                    arguments,
+                    progress,
+                    boundary,
+                    msg.ACTIVITY_NOTICE_WRITER(),
+                )
             service = factory()
             try:
                 if not service.derived_writes_allowed():
@@ -1032,11 +1098,29 @@ class ActivityController(QObject):
         if not self._closed and self._undo_entry is entry and not self._undo_runner.busy:
             self._album_undo(entry, _RENAME_UNDO)
 
+    def _begin_undo(
+        self, operation: str, count: int, *, cancellable: bool
+    ) -> ScanCancellationToken | None:
+        """The Undo's job begins, with its Cancel; None: it is one piece here (see
+        ``_STEPPED_UNDOS``)."""
+
+        if not cancellable:
+            return None
+        boundary = ScanCancellationToken()
+        job = self.undo_job
+        job.cancellation = boundary
+        if operation in {PICTURE_REVIEW, PICTURE_UNDO}:
+            job.label, job.unit = "Undoing album pictures", "pictures"
+        job.controls = (
+            JobControls(stop=True, writes_files=operation not in _UNDO_CHECKS)
+            if operation in _STEPPED_UNDOS
+            else JobControls(stop=True, stop_note=msg.ACTIVITY_UNDO_WAITING_TIP())
+        )
+        job.begin(count)
+        return boundary
+
     def _picture_progress(self, phase: str, done: int, total: int, text: str) -> None:
-        if not self._closed and (
-            phase == "library.tags.undo"
-            or (phase == PICTURE_UNDO and self._picture_review is not None)
-        ):
+        if not self._closed and self.undo_job.cancellation is not None:
             self.undo_job.advance(done, total)
             self.workspace.show_notice(f"{text} · {self.undo_job.line()}")
 
@@ -1080,23 +1164,23 @@ class ActivityController(QObject):
             self.update_undo_state()
             return
         self._picture_review = review
-        boundary = ScanCancellationToken() if holder is None else None
-        self.undo_job.cancellation = boundary
-        self.undo_job.label = "Undoing album pictures"
-        self.undo_job.unit = "pictures"
-        self.undo_job.controls = JobControls(
-            pause=boundary is not None, stop=boundary is not None, writes_files=True
-        )
-        self.undo_job.begin(len(review.operations))
+        boundary = self._begin_undo(PICTURE_UNDO, len(review.operations), cancellable=True)
+        if holder is None:
+            self.undo_job.controls = JobControls(pause=True, stop=True, writes_files=True)
         arguments = {"confirmation_id": review.confirmation}
         factory = window._create_ui_automation_service
 
         def work(progress: Callable[[int, int, str], None]) -> object:
             if holder is not None:
-                server = lease.connect_tool_server(expected_holder=holder)
-                if server is None:
-                    raise DesktopServerUnavailable(msg.ACTIVITY_NOTICE_PICTURES_WRITER())
-                return server.run_operation(PICTURE_UNDO, arguments, progress=progress)
+                return _on_server(
+                    lease,
+                    holder,
+                    PICTURE_UNDO,
+                    arguments,
+                    progress,
+                    boundary,
+                    msg.ACTIVITY_NOTICE_PICTURES_WRITER(),
+                )
             service = factory()
             try:
                 return service.invoke(
@@ -1147,13 +1231,19 @@ class ActivityController(QObject):
         self._comparison_choice = choice
         arguments = {"confirmation_id": preview["confirmation_id"], "choice": choice}
         factory = window._create_ui_automation_service
+        boundary = self._begin_undo(SETTLEMENT_EXECUTE, 1, cancellable=holder is not None)
 
-        def work(_progress: Callable[[int, int, str], None]) -> object:
+        def work(progress: Callable[[int, int, str], None]) -> object:
             if holder is not None:
-                server = lease.connect_tool_server(expected_holder=holder)
-                if server is None:
-                    raise DesktopServerUnavailable(msg.ACTIVITY_NOTICE_FOLDER_WRITER())
-                return server.call(SETTLEMENT_EXECUTE, arguments)
+                return _on_server(
+                    lease,
+                    holder,
+                    SETTLEMENT_EXECUTE,
+                    arguments,
+                    progress,
+                    boundary,
+                    msg.ACTIVITY_NOTICE_FOLDER_WRITER(),
+                )
             service = factory()
             try:
                 return service.invoke(SETTLEMENT_EXECUTE, arguments)
@@ -1218,6 +1308,26 @@ class ActivityController(QObject):
                     tracks=(ActivityTrack(chunk.title, msg.ACTIVITY_FRAME_TRIMMED()),),
                     operation_ids=(chunk.operation_id,),
                     undo_operation=_LOSSLESS_UNDO,
+                    undo_operation_id=chunk.operation_id,
+                )
+            )
+            return
+        if chunk.undo_operation == COVER_UNDO:
+            # 0.9.9: one song of a row of several covers.
+            if chunk.undone:
+                self.workspace.show_notice(msg.ACTIVITY_NOTICE_SONG_DONE())
+                return
+            self.undo(
+                replace(
+                    entry,
+                    description=None,
+                    title=PureWindowsPath(chunk.title).name or entry_words(entry)[0],
+                    detail=chunk.title or entry_words(entry)[1],
+                    count=1,
+                    tracks=(),
+                    operation_ids=(chunk.operation_id,),
+                    undo_parts=(chunk,),
+                    undo_operation=COVER_UNDO,
                     undo_operation_id=chunk.operation_id,
                 )
             )
@@ -1445,6 +1555,23 @@ class ActivityController(QObject):
         if entry is not None:
             # 0.8.59: the row's details (a file's Undo, a chunk's) are read again when shown.
             self.workspace.forget_detail(entry.key)
+        self._finish_picture_job()
+        if isinstance(result, NoAnswer):
+            self._undo_unanswered(phase, entry)
+            return
+        if phase in PROGRAM_UNDOS and entry is not None:
+            self._program_undone(entry, result)
+            return
+        if isinstance(result, dict) and _ended_early(phase, result):
+            self._undo_stopped(entry, result)
+            return
+        if phase in CHANGE_UNDOS and entry is not None:
+            if not isinstance(result, dict):
+                self._on_tool_undo_failed(phase, msg.ACTIVITY_NOTICE_RESULT_MISSING())
+                return
+            window.tools_wiring.undone_in_activity(taken_back(entry, result))
+            self._tell_undone(entry, change_undo_answer(entry, result), result)
+            return
         if phase in {_RENAME_PREVIEW, _RENAME_UNDO}:
             if entry is None or entry.source != "whole_rename":
                 return
@@ -1466,7 +1593,6 @@ class ActivityController(QObject):
             self.update_undo_state()
             return
         if phase == "library.tags.undo":
-            self._finish_picture_job()
             if entry is None or entry.undo_operation != phase:
                 return
             if isinstance(result, dict) and result.get("cancelled"):
@@ -1484,9 +1610,7 @@ class ActivityController(QObject):
             if phase == PICTURE_REVIEW:
                 self._confirm_picture_group(entry, result)
                 return
-            review = self._picture_review
-            self._finish_picture_job()
-            self._picture_review = None
+            review, self._picture_review = self._picture_review, None
             if review is None or review.group != entry.undo_operation_id:
                 return
             try:
@@ -1551,10 +1675,11 @@ class ActivityController(QObject):
             entry is not None
             and entry.source in _FILE_UNDO_SOURCES.values()
             and isinstance(result, dict)
-            and result.get("state") != "UNDONE"
+            and result.get("state") not in {"UNDONE", "FAILED"}
         ):
             # A leveling or conversion Undo that could not restore the file says why; it is a
-            # warning, never a completion message.
+            # warning, never a completion message. 0.9.9: "FAILED" is a write that had stopped in
+            # the middle and is taken back now, which is what the person asked for.
             reason = str(result.get("message") or msg.ACTIVITY_NOTICE_FILE_FAILED())
             window._show_operation_warning(msg.ACTIVITY_NOTICE_INCOMPLETE(), reason[:2000])
             self.workspace.show_notice(msg.ACTIVITY_NOTICE_INCOMPLETE_STOPPED())
@@ -1596,13 +1721,14 @@ class ActivityController(QObject):
             return
         if (
             entry is not None
-            and entry.undo_operation == "library.tags.undo"
+            and entry.undo_operation in {"library.tags.undo", "library.artist_names.unify.undo"}
             and isinstance(result, dict)
             and (result.get("left_out") or result.get("refusal"))
         ):
+            # 0.9.9: an artist-name Undo names the files it left as they are too.
             paths = [
                 " · ".join(filter(None, (str(item["path"]), str(item.get("reason") or ""))))
-                for item in result.get("left_out", [])
+                for item in (*result.get("left_out", ()), *result.get("files_not_undone", ()))
             ]
             if result.get("refusal"):
                 paths.append(str(result["refusal"]))
@@ -1620,6 +1746,11 @@ class ActivityController(QObject):
         )
         if entry is not None and entry.source in _FILE_UNDO_SOURCES.values():
             detail = msg.ACTIVITY_NOTICE_ORIGINAL()
+            if isinstance(result, dict) and result.get("state") == "FAILED":
+                # No changed file got into place. An original that a conversion kept can be edited
+                # or gone since, so then only the service knows what to say.
+                said = str(result.get("message") or "")
+                detail = msg.ACTIVITY_TRIM_RESTORED(n=1) if said == ORIGINAL_BACK else said
         if entry is not None and entry.undo_operation == _SIDECAR_UNDO:
             if not isinstance(result, dict) or result.get("status") != "undone":
                 self._on_tool_undo_failed(phase, msg.ACTIVITY_NOTICE_SIDECAR_FAILED())
@@ -1660,6 +1791,8 @@ class ActivityController(QObject):
             detail = msg.ACTIVITY_NOTICE_ARTIST_RESTORED()
         else:
             window.tools_wiring.after_tool_write(entry.source if entry is not None else "")
+        if entry is not None and entry.undo_operation_id:
+            window.tools_wiring.undone_in_activity((entry.undo_operation_id,))
         title = (
             msg.ACTIVITY_UNDO_FINISHED(title=entry_words(entry)[0])
             if entry is not None
@@ -1676,12 +1809,75 @@ class ActivityController(QObject):
         self.mark_stale()
         self.update_undo_state()
 
+    def _program_undone(self, entry: ActivityEntry, result: object) -> None:
+        """An Undo in another program, of a playlist file or of given-back approvals ended."""
+
+        change = entry.description
+        if not isinstance(result, dict) or not isinstance(change, ProgramChange):
+            self._on_tool_undo_failed(
+                entry.undo_operation or "", msg.ACTIVITY_NOTICE_RESULT_MISSING()
+            )
+            return
+        answer = undo_answer(change, result)
+        if answer.end == "done" and entry.undo_operation_id:
+            self._window.tools_wiring.undone_in_activity((entry.undo_operation_id,))
+        self._tell_undone(entry, answer, result)
+
+    def _tell_undone(
+        self, entry: ActivityEntry, answer: UndoAnswer, result: Mapping[str, Any]
+    ) -> None:
+        window = self._window
+        window.tools_wiring.after_tool_write(entry.source)
+        if answer.end == "done":
+            title = msg.ACTIVITY_UNDO_FINISHED(title=entry_words(entry)[0])
+            self.workspace.show_notice(f"{title} · {answer.text}")
+            window.shell.announce(title, answer.text, view=lambda: self.open_latest())
+        else:
+            if answer.end == "open":
+                window._show_operation_warning(msg.ACTIVITY_NOTICE_INCOMPLETE(), answer.text)
+            self.workspace.show_notice(answer.text)
+        window.report_media_server_refresh(result.get("media_server_refresh"))
+        self.mark_stale()
+        self.update_undo_state()
+
+    def _undo_unanswered(self, phase: str, entry: ActivityEntry | None) -> None:
+        """0.9.9: the server was lost meanwhile, which is not an Undo that failed."""
+
+        reading = phase in _UNDO_CHECKS
+        text = msg.ACTIVITY_CHECK_LOST() if reading else msg.ACTIVITY_UNDO_LOST()
+        self._picture_review = None
+        self._window._show_operation_warning(msg.ACTIVITY_NOTICE_INCOMPLETE(), text)
+        self.workspace.show_notice(text)
+        if not reading:
+            self._window.tools_wiring.after_tool_write(entry.source if entry is not None else "")
+        self.mark_stale()
+        self.update_undo_state()
+
+    def _undo_stopped(self, entry: ActivityEntry | None, result: dict[str, Any]) -> None:
+        """0.9.9: a Cancel ended the Undo (or its check) before it was whole, or its server run
+        was paused elsewhere: what is back stays back."""
+
+        undone = undo_result(result)
+        paused = bool(result.get("desktop_paused_run_id"))
+        self._picture_review = None
+        if undone.back or undone.left:
+            if entry is not None and entry.undo_operation in CHANGE_UNDOS:
+                self._window.tools_wiring.undone_in_activity(taken_back(entry, result))
+            said = msg.ACTIVITY_NOTICE_PAUSED() if paused else msg.ACTIVITY_NOTICE_CANCELLED()
+            self.workspace.show_notice(f"{said} · {undone.words} {msg.ACTIVITY_UNDO_REST()}")
+            self._window.tools_wiring.after_tool_write(entry.source if entry is not None else "")
+        else:
+            self.workspace.show_notice(
+                msg.ACTIVITY_NOTICE_PAUSED() if paused else msg.ACTIVITY_UNDO_CANCELLED()
+            )
+        self.mark_stale()
+        self.update_undo_state()
+
     def _on_tool_undo_failed(self, phase: str, message: str) -> None:
         if self._closed:
             return
-        if phase in {PICTURE_UNDO, "library.tags.undo"}:
-            self._finish_picture_job()
-            self._picture_review = None
+        self._finish_picture_job()
+        self._picture_review = None
         # Errors stay banners and dialogs, never completion messages.
         # The parent row need not name the Undo run by its "with its repair" chunk.
         review = phase in _REVIEW_UNDOS
@@ -1717,6 +1913,7 @@ class ActivityController(QObject):
                 _ALBUM_COVER_UNDO,
                 PICTURE_REVIEW,
                 SETTLEMENT_UNDO,
+                *CHANGE_UNDOS,
             }
         ):
             self.workspace.show_notice(msg.ACTIVITY_NOTICE_CHECK_RESULT())
@@ -2238,6 +2435,44 @@ class ActivityController(QObject):
         return self._undo_runner.busy or self._batch_runner.busy
 
 
+def _ended_early(phase: str, result: Mapping[str, Any]) -> bool:
+    """The Undo was cancelled or paused. A Review's Undo, a tag edit's, and pictures some of which
+    are back tell it in their own words."""
+
+    return bool(
+        result.get("cancelled")
+        and phase not in _REVIEW_UNDOS
+        and phase != "library.tags.undo"
+        and not (phase == PICTURE_UNDO and result.get("group_id"))
+    )
+
+
+def _on_server(
+    lease: WriterLeaseController,
+    holder: LeaseHolder,
+    operation: str,
+    arguments: dict[str, Any],
+    progress: Callable[[int, int, str], None],
+    boundary: ScanCancellationToken | None,
+    changed: str,
+) -> object:
+    """``operation`` as a run of the automation server that holds writing: its progress and
+    ``boundary``'s Cancel go with it, and a server lost meanwhile gives ``NoAnswer``. ``changed``
+    says that another writer holds the database now."""
+
+    server = lease.connect_tool_server(expected_holder=holder)
+    if server is None:
+        raise DesktopServerUnavailable(changed)
+    return ToolWriteRoute(lease, holder).answered(
+        lambda: server.run_operation(
+            operation,
+            arguments,
+            progress=progress,
+            control=lambda: "cancel" if boundary is not None and boundary.is_cancelled() else None,
+        )
+    )
+
+
 def _left_ids(result: object) -> list[str]:
     """The files a batch Undo did not reach (a Pause or Cancel), in order."""
 
@@ -2480,8 +2715,12 @@ def repair_undo_spec(entry: ActivityEntry, chunk: ActivityChunk) -> WriteConfirm
 def tool_undo_spec(entry: ActivityEntry) -> WriteConfirmationSpec:
     """The one structured confirmation of a tool write's Undo."""
 
+    if isinstance(entry.description, ProgramChange):
+        return undo_question(entry.description)
     count = max(1, entry.count)
     shown_title, scope = entry_words(entry)
+    if entry.undo_operation in CHANGE_UNDOS:
+        return change_undo_question(entry, scope)
     rows = tuple(
         ChangeRow(
             track.title,

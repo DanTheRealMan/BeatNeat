@@ -110,7 +110,7 @@ def changed_between(before: FileIdentity | None, after: FileIdentity | None) -> 
     return bool(before[2] and after[2] and before[2] != after[2])
 
 
-def _opening_failure(error: BaseException) -> OSError | None:
+def opening_failure(error: BaseException) -> OSError | None:
     """The ``OSError`` behind a reader's failure (mutagen wraps an ``IOError`` in its own
     ``MutagenError``): the file could not be read at all, so nothing is known."""
 
@@ -167,7 +167,7 @@ def read_cover_facts(
     except OSError:
         raise
     except (MutagenError, ValueError, TypeError, KeyError, IndexError, EOFError) as error:
-        opening = _opening_failure(error)
+        opening = opening_failure(error)
         if opening is not None:
             raise opening from error
         if isinstance(error, EmbeddedPictureRefused):

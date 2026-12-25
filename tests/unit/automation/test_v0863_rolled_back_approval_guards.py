@@ -897,7 +897,9 @@ def test_a_record_marked_unavailable_while_execute_runs_is_left_out(
         def progress(done: int, _total: int, _message: str) -> None:
             if done == 1:
                 with service.session_factory.begin() as session:
-                    _record(session, second).status = "unavailable"
+                    record = _record(session, second)
+                    record.status = "unavailable"
+                    record.error_message = "Moved to the recovery folder."
 
         result = _execute(service, preview, progress=progress)
         assert _given(result) == [first, third] and result["status"] == "partial"

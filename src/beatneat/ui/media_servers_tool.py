@@ -1,43 +1,58 @@
-"""Review verified write receipts before asking configured media servers to refresh."""
+"""Tools > Media servers > All servers > Refresh after writes: ask the servers to read again.
+
+**Check** reads the verified writes of the past seven days, one write or one folder, and which
+servers share their files (``media_servers.refresh.preview``: nothing is sent). **Refresh servers**
+sends one request for all of them (``media_servers.refresh``). It changes no data, so it asks no
+question and has no Undo; JRiver's and Kodi's changes wait for their own exact preview instead.
+"""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Final
 
+from beatneat.application.server_checks import REFRESH_CHECK, REFRESH_PART_CHECK
 from beatneat.automation.media_server_operations import MAX_REFRESH_RECEIPTS
-from beatneat.ui import review_messages as msg
+from beatneat.messages import Message, display_number
+from beatneat.ui import review_messages as words
+from beatneat.ui.media_servers_page import OUTSIDE, REFRESH, ServerTask, answer_words
 from beatneat.ui.service_task import Progress
-from beatneat.ui.tool_common import plural
-from beatneat.ui.tool_run import ApplyOutcome, AuditOutcome, PreviewOutcome, ToolFilter, ToolRow
+from beatneat.ui.tool_common import mapping, plural
+from beatneat.ui.tool_left_open import UNREADABLE
+from beatneat.ui.tool_model import (
+    ApplyOutcome,
+    AuditOutcome,
+    PreviewOutcome,
+    ToolFilter,
+    ToolRow,
+    Why,
+)
+from beatneat.ui.tool_status_line import ago
 from beatneat.ui.write_confirmation import WriteConfirmationSpec
 
 _RECEIPT_ID = re.compile(r"[0-9a-f]{32}")
 _PREVIEW = "media_servers.refresh.preview"
-_RESULT_LABELS = {
-    "accepted": msg.TOOL_RECEIPT_ACCEPTED,
-    "clear": msg.TOOL_RECEIPT_CLEAR,
-    "deferred": msg.TOOL_RECEIPT_DEFERRED,
-    "not_configured": msg.TOOL_RECEIPT_NOT_CONFIGURED,
-    "unmapped": msg.TOOL_RECEIPT_NONE,
-    "credential_missing": msg.TOOL_RECEIPT_CREDENTIAL_MISSING,
-    "partial": msg.TOOL_RECEIPT_PARTIAL,
-    "failed": msg.TOOL_RECEIPT_FAILED,
-    "ok": msg.TOOL_RECEIPT_OK,
-    "warning": msg.TOOL_RECEIPT_WARNING,
-    "unknown": msg.TOOL_RECEIPT_UNKNOWN,
-    "unavailable": msg.TOOL_RECEIPT_UNAVAILABLE,
-    "waiting": msg.TOOL_RECEIPT_WAITING,
-    "already_waiting": msg.TOOL_RECEIPT_ALREADY_WAITING,
-    "refused": msg.TOOL_RECEIPT_REFUSED,
-    "disabled": msg.TOOL_RECEIPT_OFF,
-}
-# Audit and support history retain the original wording.
-_RESULT_TEXT = {key: label.text for key, label in _RESULT_LABELS.items()}
-_SERVER_NAMES = {"jriver": "JRiver", "kodi": "Kodi"}
+# The answers that mean a server did not take the request.
+_PROBLEMS: Final = frozenset(
+    {
+        "failed",
+        "unavailable",
+        "partial",
+        "refused",
+        "credential_missing",
+        "not_configured",
+        "warning",
+        "unknown",
+    }
+)
+# The answers of a program whose changes wait for their own exact preview.
+_WAITS: Final = frozenset({"waiting", "already_waiting"})
+_CAN: Final = "can"
+_CANNOT: Final = "cannot"
+_SERVER_NAMES: Final = {"jriver": "JRiver", "kodi": "Kodi"}
 
 
 def _waits_for_exact_preview(name: str) -> bool:
@@ -54,9 +69,13 @@ class _RefreshPlan:
     mapped: int
     folders: int
     folder: str | None
+    # Writes that a new look no longer finds as the list shows them. They are not sent.
+    left: int = field(default=0, compare=False)
 
     @classmethod
-    def from_result(cls, result: Mapping[str, Any], folder: str | None) -> _RefreshPlan:
+    def from_result(
+        cls, result: Mapping[str, Any], folder: str | None, left: int = 0
+    ) -> _RefreshPlan:
         return cls(
             tuple(result["operation_ids"]),
             tuple(
@@ -68,49 +87,88 @@ class _RefreshPlan:
             result["mapped_change_count"],
             result["folder_count"],
             folder,
+            left,
         )
 
 
-class MediaServersTool:
+def _in_chip(row: ToolRow, value: str) -> bool:
+    return row.selectable == (value == _CAN)
+
+
+class MediaServersTool(ServerTask):
     key = "media_servers"
-    name = "Other media servers"
-    # 0.9.8: a refresh request has nothing to undo: no Undo step on the step rail.
+    task = REFRESH
+    description = words.SERVERS_REFRESH_START.text
+    start_text = words.SERVERS_REFRESH_START.text
+    touches = ("server", "no_undo")
     has_undo = False
-    description = (
-        "Review verified changes from Activity before asking your configured servers to refresh."
+    columns: tuple[str, ...] = (
+        words.SERVERS_WRITE.text,
+        words.SERVERS_CHANGES.text,
+        words.SERVERS_SERVERS.text,
     )
-    # 0.9.8: its own Help topic (it opened the Plex topic).
-    help_topic = "media-servers"
-    columns: tuple[str, ...] = ("Write", "Changes", "Servers")
-    why_column = "Receipt and server replies"
-    noun = "receipt"
+    change_column = words.SERVERS_SERVERS.text
+    column_widths = (420, 80, 260)
+    noun = "write"
     cancellable = False
-    takes_query = True
+    # A refresh request is not a write: it needs no confirmation.
     apply_kind = "read"
-    apply_text = "Refresh servers"
-    show_footnote = False
-    full_tool_key = "media_servers_settings"
-    full_tool_label = "Set up servers"
     filters = (
         ToolFilter(
             "scope",
-            "Refresh scope",
-            kind="choice",
+            words.SERVERS_AFTER.text,
+            kind="cards",
             choices=(
-                ("Recent writes", "recent"),
-                ("One write", "one"),
-                ("A folder", "folder"),
-                ("Mapped recent writes", "mapped"),
+                (words.SERVERS_RECENT.text, "recent"),
+                (words.SERVERS_ONE.text, "one"),
+                (words.SERVERS_FOLDER.text, "folder"),
             ),
-            tooltip="Recent scopes use verified writes from the past seven days.",
+            notes=(
+                words.SERVERS_RECENT_NOTE.text,
+                words.SERVERS_ONE_NOTE.text,
+                words.SERVERS_FOLDER_NOTE.text,
+            ),
         ),
         ToolFilter(
             "scope_value",
-            "Receipt ID or local folder",
-            placeholder="Receipt ID or local folder",
-            tooltip="For One write, enter its receipt ID. For A folder, enter its absolute path.",
+            words.SERVERS_WHICH.text,
+            placeholder=words.SERVERS_WHICH_HINT.text,
+            tooltip=words.SERVERS_WHICH_TIP.text,
+            browse="folder",
+        ),
+        ToolFilter(
+            "show",
+            words.SERVERS_SHOW.text,
+            kind="chips",
+            choices=(
+                (words.SERVERS_CAN.text, _CAN),
+                (words.SERVERS_CANNOT.text, _CANNOT),
+            ),
+            match=_in_chip,
         ),
     )
+
+    def __init__(self) -> None:
+        # Why the last check had nothing to look at (the heading says so).
+        self._nothing: Message | None = None
+        # Whether the last check was for one write or one folder.
+        self._part = False
+
+    @property
+    def audit_key(self) -> str:
+        return REFRESH_PART_CHECK if self._part else REFRESH_CHECK
+
+    @property
+    def server_name(self) -> str:
+        return words.SERVERS_TOUCHED()
+
+    def scope_text(self, query: Mapping[str, Any]) -> str:
+        chosen = {
+            "recent": words.SERVERS_RECENT,
+            "one": words.SERVERS_ONE,
+            "folder": words.SERVERS_FOLDER,
+        }.get(str(query.get("scope") or ""), words.TOOL_PAGE_FACT_CHOOSE)
+        return chosen()
 
     def audit(
         self,
@@ -120,191 +178,282 @@ class MediaServersTool:
         *,
         query: Mapping[str, Any] | None = None,
     ) -> AuditOutcome:
+        del is_cancelled
+        self._nothing = None
         query = query or {}
         scope = query.get("scope")
+        self._part = scope in {"one", "folder"}
         if scope == "one":
             receipt = str(query.get("scope_value") or "").strip()
             if not _RECEIPT_ID.fullmatch(receipt):
-                raise ValueError("Enter the exact receipt ID from Activity.")
-            receipts = {receipt: "Selected write"}
+                raise ValueError(words.SERVERS_ID_NEEDED())
+            receipts, more = {receipt: words.SERVERS_THIS_WRITE()}, 0
         else:
-            receipts = self._recent_receipts(service)
+            receipts, more = self._recent_receipts(service)
         folder = _selected_folder(query)
         count = len(receipts)
-        progress(0, count, "Reading verified receipts")
-        if not receipts or is_cancelled():
-            return AuditOutcome(
-                (),
-                "No recent write receipts",
-                "Choose an exact write from Activity.",
-                0,
-                display_summary=lambda: (msg.TOOL_RECEIPT_NO_RECENT(), msg.TOOL_RECEIPT_CHOOSE()),
+        progress(0, count, "")
+        if not receipts:
+            self._nothing = None if more else words.SERVERS_NO_WRITES
+            return self.ended(
+                AuditOutcome(
+                    (), "No recent writes", words.SERVERS_NO_WRITES_NOTE(), 0, counts=_counts(())
+                ),
+                unread={"older": more},
+                compared=False,
             )
         result = service.invoke(_PREVIEW, _arguments(list(receipts), folder))
-        progress(count, count, "Read verified receipts and local server mappings")
+        progress(count, count, "")
         if result["status"] == "disabled":
-            return AuditOutcome(
-                (),
-                "No media server is enabled",
-                "Use Set up servers to enable a connection.",
-                0,
-                read=count,
-                total=count,
-                display_summary=lambda: (msg.TOOL_RECEIPT_DISABLED(), msg.TOOL_RECEIPT_ENABLE()),
+            self._nothing = words.SERVERS_NONE
+            return self.ended(
+                AuditOutcome(
+                    (),
+                    "No media server is set up",
+                    words.SERVERS_NONE_NOTE(),
+                    0,
+                    read=count,
+                    total=count,
+                    counts=_counts(()),
+                )
             )
         rows = tuple(
-            _receipt_row(
-                item, receipts[item["operation_id"]], result["targets"], chosen=scope == "one"
-            )
+            _receipt_row(item, receipts[item["operation_id"]], result["targets"])
             for item in result["items"]
-            if scope != "mapped" or item["mapped_change_count"] > 0
         )
-        eligible = sum(row.selectable for row in rows)
-        headline = (
-            f"{plural(eligible, 'receipt')} ready to preview"
-            if eligible
-            else "No verified writes match a server mapping"
-        )
-        note = (
-            f"Checked {plural(count, 'receipt')} and their local server mappings. "
-            "Saved replies describe each server's last check."
-        )
-        return AuditOutcome(
-            rows,
-            headline,
-            note,
-            eligible,
-            read=count,
-            total=count,
-            display_summary=lambda: (
-                msg.TOOL_RECEIPT_READY(n=eligible) if eligible else msg.TOOL_RECEIPT_NO_WRITES(),
-                msg.TOOL_RECEIPT_NOTE(n=count),
+        found = sum(row.selectable for row in rows)
+        note = words.SERVERS_WRITES_READ(n=count)
+        if more:
+            note += " " + words.SERVERS_WRITES_LIMIT(n=count)
+        # A write whose files can't be read from its journal is in no list. One that changed files
+        # only in other folders isn't either, and is none of this folder's.
+        elsewhere = int(result.get("in_other_folders") or 0)
+        if unread := max(count - len(rows) - elsewhere, 0):
+            note += " " + words.TOOL_REFRESH_MISSING(n=unread)
+        elif not rows and elsewhere and not more:
+            self._nothing = words.SERVERS_WRITES_ELSEWHERE
+        return self.ended(
+            AuditOutcome(
+                rows,
+                # The saved record of the last check stays in English.
+                f"{plural(found, 'write')} can be sent" if found else "No write can be sent",
+                note,
+                found,
+                read=count + more,
+                total=count + more,
+                counts=_counts(rows),
             ),
+            unread={OUTSIDE: len(rows) - found, UNREADABLE: unread, "older": more},
+            compared=bool(rows),
         )
 
+    def found_text(self, found: int) -> str:
+        if self._nothing is not None:
+            return self._nothing()
+        if found:
+            return words.SERVERS_WRITES(n=found)
+        # "No write is in a folder your servers share" names what lies outside itself.
+        none = self.unread.keys() <= {OUTSIDE}
+        return words.SERVERS_WRITES_NONE() if none else self.nothing_found(words.SERVERS_REST)
+
+    def open_text(self, found: int, checked: int, left: str) -> str:
+        if not found and self.unread.keys() <= {OUTSIDE}:
+            return self.found_text(found)
+        return super().open_text(found, checked, left)
+
     @staticmethod
-    def _recent_receipts(service: Any) -> dict[str, str]:
+    def _recent_receipts(service: Any) -> tuple[dict[str, str], int]:
+        """The newest writes of the past seven days with their names, and how many of that time
+        there are beyond the limit (at least)."""
+
         result = service.invoke(
             "history.activity", {"filter": "file_changes", "limit": MAX_REFRESH_RECEIPTS}
         )
         since = datetime.now(UTC) - timedelta(days=7)
         receipts: dict[str, str] = {}
-        for entry in result["entries"]:
+        more: set[str] = set()
+        entries = result["entries"]
+        for entry in entries:
             if not entry["writes_files"] or datetime.fromisoformat(entry["at"]) < since:
                 continue
             for operation_id in entry["operation_ids"]:
-                if _RECEIPT_ID.fullmatch(operation_id):
+                if not _RECEIPT_ID.fullmatch(operation_id):
+                    continue
+                if operation_id in receipts or len(receipts) < MAX_REFRESH_RECEIPTS:
                     receipts.setdefault(operation_id, entry["title"])
-                    if len(receipts) == MAX_REFRESH_RECEIPTS:
-                        return receipts
-        return receipts
+                else:
+                    more.add(operation_id)
+        # Activity has more rows than it gave, and the last one is not older than the seven days.
+        cut = (
+            bool(result.get("truncated"))
+            and bool(entries)
+            and datetime.fromisoformat(entries[-1]["at"]) >= since
+        )
+        return receipts, max(len(more), int(cut))
+
+    def why(self, row: ToolRow) -> Why:
+        item = mapping(row.payload)
+        mapped, changes = int(item["mapped_change_count"]), int(item["change_count"])
+        return Why(
+            title=row.cells[0],
+            text=words.SERVERS_WHY(count=mapped, n=changes) if mapped else words.SERVERS_WHY_NOT(),
+            facts=tuple(item["answers"]),
+            technical=((words.SERVERS_RECEIPT(), row.key),),
+        )
+
+    def apply_label(self, count: int) -> str:
+        return words.SERVERS_APPLY(n=count)
 
     def preview(
         self, service: Any, rows: Sequence[ToolRow], *, query: Mapping[str, Any] | None = None
     ) -> PreviewOutcome:
         folder = _selected_folder(query or {})
         result = service.invoke(_PREVIEW, _arguments([row.key for row in rows], folder))
-        plan = _RefreshPlan.from_result(result, folder)
-        if not plan.receipts or not plan.targets:
-            return PreviewOutcome(None, 0, msg.TOOL_REFRESH_NO_MATCHES())
-        notified = [
-            item
-            for item in plan.targets
-            if item[0] not in {"Lidarr", "Navidrome"} and not _waits_for_exact_preview(item[0])
-        ]
-        requests = sum(count for _name, count, _changes in notified)
-        targets = ", ".join(name for name, _count, _changes in notified)
-        sentences = []
-        if requests:
-            sentences.append(msg.TOOL_REFRESH_READY(n=requests, targets=targets))
-        if any(name == "Lidarr" for name, _count, _changes in plan.targets):
-            sentences.append(msg.TOOL_REFRESH_LIDARR())
-        if any(name == "JRiver" for name, _count, _changes in plan.targets):
-            sentences.append(msg.TOOL_REFRESH_JRIVER())
-        if any(name.startswith("Kodi") for name, _count, _changes in plan.targets):
-            sentences.append(msg.TOOL_REFRESH_KODI())
-        if any(name == "Navidrome" for name, _count, _changes in plan.targets):
-            sentences.append(msg.TOOL_REFRESH_NAVIDROME())
-        sentences.append(
-            msg.TOOL_REFRESH_SCOPE(n=plan.folders, count=plan.mapped, total=plan.changes)
-        )
-        if plan.mapped < plan.changes:
-            sentences.append(msg.TOOL_REFRESH_OUTSIDE(n=plan.changes - plan.mapped))
-        if result["left_out"]:
-            sentences.append(msg.TOOL_REFRESH_MISSING(n=result["left_out"]))
-        message = " ".join(sentences)
-        lines = tuple(
-            f"{name} · {plural(changes, 'mapped change')} · "
-            + (
-                "Tag-writing check"
-                if name == "Lidarr"
-                else "Read with the next scan"
-                if name == "Navidrome"
-                else "Waits for its exact preview"
-                if _waits_for_exact_preview(name)
-                else plural(count, "request")
+        if result["status"] == "disabled":
+            return PreviewOutcome(None, 0, f"{words.SERVERS_NONE()}. {words.SERVERS_NONE_NOTE()}")
+        now = {item["operation_id"]: _shown(item) for item in result["items"]}
+        same = [row.key for row in rows if now.get(row.key) == _shown(mapping(row.payload))]
+        left = len(rows) - len(same)
+        if left and same:
+            result = service.invoke(_PREVIEW, _arguments(same, folder))
+        plan = _RefreshPlan.from_result(result, folder, left)
+        if not same or not plan.receipts or not plan.targets:
+            return PreviewOutcome(
+                None, 0, words.SERVERS_LEFT(n=left) if left else words.TOOL_REFRESH_NO_MATCHES()
             )
-            for name, count, changes in plan.targets
-        )
         return PreviewOutcome(
             None,
             len(plan.receipts),
-            message,
+            _plan_words(plan, int(result["left_out"])),
             context=plan,
-            lines=lines,
+            lines=tuple(_plan_line(*target) for target in plan.targets),
             refresh_operation="media_servers.refresh",
         )
 
     def apply(self, service: Any, preview: PreviewOutcome, progress: Progress) -> ApplyOutcome:
         plan = preview.context
         if not isinstance(plan, _RefreshPlan):
-            return ApplyOutcome("Preview the refresh again.", None)
+            return ApplyOutcome(words.SERVERS_CHECK_AGAIN(), None)
         arguments = _arguments(list(plan.receipts), plan.folder)
         current = _RefreshPlan.from_result(service.invoke(_PREVIEW, arguments), plan.folder)
         if current != plan:
-            return ApplyOutcome("The refresh scope changed. Preview it again.", None)
-        progress(0, len(plan.targets), "Checking the mapped servers' changes")
+            return ApplyOutcome(words.SERVERS_CHECK_AGAIN(), None)
+        progress(0, len(plan.targets), "")
         result = service.invoke("media_servers.refresh", arguments)
-        progress(len(plan.targets), len(plan.targets), "Received the server results")
-        lines = tuple(
-            f"{_SERVER_NAMES.get(name, name.capitalize())} · {_refresh_result(name, outcome)}"
-            for name, outcome in result["servers"].items()
-        )
-        receipt_count = result["receipt_count"]
-        if not receipt_count:
-            return ApplyOutcome("No verified changes remained to refresh.", None)
-        left = len(plan.receipts) - receipt_count
+        progress(len(plan.targets), len(plan.targets), "")
+        if result.get("cancelled"):  # its run on the server was cancelled before it started
+            return ApplyOutcome(words.SERVERS_CANCELLED(), None)
+        count = int(result["receipt_count"])
+        if not count:
+            return ApplyOutcome(words.SERVERS_DONE_NONE(), None)
+        answers = [
+            (_SERVER_NAMES.get(key, key.capitalize()), str(outcome["status"]))
+            for key, outcome in result["servers"].items()
+        ]
+        message = words.SERVERS_DONE(n=count)
+        if waits := [name for name, state in answers if name != "Navidrome" and state in _WAITS]:
+            message += " " + words.SERVERS_DONE_WAITS(servers=", ".join(waits))
+        if left := len(plan.receipts) - count:
+            message += " " + words.TOOL_REFRESH_MISSING(n=left)
+        if plan.left:
+            message += " " + words.SERVERS_LEFT(n=plan.left)
         return ApplyOutcome(
-            f"Refresh checked {plural(receipt_count, 'receipt')}. {left:,} left out. "
-            "Music files stayed as they were.",
+            message,
             None,
-            receipt_count,
-            lines=lines,
+            count,
+            problems=tuple(
+                words.SERVERS_PROBLEM(server=name, answer=answer_words(name, state))
+                for name, state in answers
+                if state in _PROBLEMS
+            ),
+            lines=tuple(f"{name} · {_reply(name, state)}" for name, state in answers),
         )
 
     def undo(self, _service: Any, _operation_id: str) -> str:
-        return "A server refresh does not change music files."
+        return words.SERVERS_NO_UNDO()
 
     def undo_spec(self, _outcome: ApplyOutcome) -> WriteConfirmationSpec:
-        raise ValueError("A server refresh has no file changes to undo.")
+        raise ValueError(words.SERVERS_NO_UNDO())
 
     def choose(self, _service: Any, _row: ToolRow, _value: str) -> str:
-        return "Choose which receipts to include."
+        return words.SERVERS_REFRESH_START()
 
 
-def _refresh_result(name: str, outcome: Mapping[str, Any]) -> str:
-    status = outcome["status"]
-    if name == "navidrome" and status == "waiting":
-        return "It reads the changes with its next scan"
-    return _RESULT_TEXT.get(status, "Check the server")
+def _shown(item: Mapping[str, Any]) -> tuple[int, int, tuple[str, ...]]:
+    """What the list says about a write: its files, how many are shared, and the servers."""
+
+    return (
+        int(item["change_count"]),
+        int(item["mapped_change_count"]),
+        tuple(item["mapped_servers"]),
+    )
+
+
+def _counts(rows: Sequence[ToolRow]) -> dict[str, int]:
+    can = sum(row.selectable for row in rows)
+    return {_CAN: can, _CANNOT: len(rows) - can}
+
+
+def _reply(name: str, state: str) -> str:
+    if name == "Navidrome" and state == "waiting":
+        return words.SERVERS_DO_NAVIDROME()
+    return answer_words(name, state)
+
+
+def _plan_words(plan: _RefreshPlan, left_out: int) -> str:
+    """What the request does, for each kind of server it reaches."""
+
+    names = [name for name, _requests, _changes in plan.targets]
+    told = [
+        (name, requests)
+        for name, requests, _changes in plan.targets
+        if name not in {"Lidarr", "Navidrome"} and not _waits_for_exact_preview(name)
+    ]
+    requests = sum(count for _name, count in told)
+    sentences = []
+    if requests:
+        sentences.append(
+            words.TOOL_REFRESH_READY(n=requests, targets=", ".join(name for name, _ in told))
+        )
+    if "Lidarr" in names:
+        sentences.append(words.TOOL_REFRESH_LIDARR())
+    if "JRiver" in names:
+        sentences.append(words.TOOL_REFRESH_JRIVER())
+    if any(name.startswith("Kodi") for name in names):
+        sentences.append(words.TOOL_REFRESH_KODI())
+    if "Navidrome" in names:
+        sentences.append(words.TOOL_REFRESH_NAVIDROME())
+    sentences.append(
+        words.TOOL_REFRESH_SCOPE(n=plan.folders, count=plan.mapped, total=plan.changes)
+    )
+    if plan.mapped < plan.changes:
+        sentences.append(words.TOOL_REFRESH_OUTSIDE(n=plan.changes - plan.mapped))
+    if left_out:
+        sentences.append(words.TOOL_REFRESH_MISSING(n=left_out))
+    return " ".join(sentences)
+
+
+def _plan_line(name: str, requests: int, changes: int) -> str:
+    """One server in the steps' log, in English like the rest of it."""
+
+    what = (
+        "Tag-writing check"
+        if name == "Lidarr"
+        else "Read with the next scan"
+        if name == "Navidrome"
+        else "Waits for its exact preview"
+        if _waits_for_exact_preview(name)
+        else plural(requests, "request")
+    )
+    return f"{name} · {plural(changes, 'mapped change')} · {what}"
 
 
 def _selected_folder(query: Mapping[str, Any]) -> str | None:
     if query.get("scope") != "folder":
         return None
     folder = str(query.get("scope_value") or "")
-    if not folder:
-        raise ValueError("Enter an absolute local folder.")
+    if not folder.strip():
+        raise ValueError(words.SERVERS_FOLDER_NEEDED())
     return folder
 
 
@@ -315,53 +464,27 @@ def _arguments(receipts: list[str], folder: str | None) -> dict[str, Any]:
     return arguments
 
 
-def _receipt_row(
-    item: Mapping[str, Any], label: str, targets: Mapping[str, Any], *, chosen: bool = False
-) -> ToolRow:
-    receipt = item["operation_id"]
-    mapped = item["mapped_change_count"]
-    changes = item["change_count"]
-    folder_count = item["folder_count"]
-    folders = plural(folder_count, "local folder")
-    servers = item["mapped_servers"]
-    why = [
-        f"Receipt {receipt}",
-        f"{mapped:,} of {changes:,} changes match server mappings in {folders}.",
-    ]
-    replies: list[tuple[str, str, str]] = []
+def _receipt_row(item: Mapping[str, Any], label: str, targets: Mapping[str, Any]) -> ToolRow:
+    servers = tuple(item["mapped_servers"])
+    answers = []
     for name in servers:
-        last = targets[name]["last_reply"]
+        last = mapping(targets.get(name)).get("last_reply")
         if last is None:
-            why.append(f"{name} · No saved reply yet.")
-            replies.append((name, "", ""))
+            answers.append((name, words.SERVERS_NO_ANSWER_YET()))
         else:
-            observed = _RESULT_TEXT.get(last["status"], "Check the server")
-            at = datetime.fromisoformat(last["at"]).astimezone()
-            why.append(f"{name} · Latest saved server-wide reply: {observed} · {at:%Y-%m-%d %H:%M}")
-            replies.append((name, last["status"], f"{at:%Y-%m-%d %H:%M}"))
-
-    def display_text(row: ToolRow) -> tuple[tuple[str, ...], str, str]:
-        details = [
-            msg.TOOL_RECEIPT_RECEIPT(key=receipt),
-            msg.TOOL_RECEIPT_MATCHED(n=folder_count, count=mapped, total=changes),
-        ]
-        for server, status, when in replies:
-            if when:
-                state = _RESULT_LABELS.get(status, msg.TOOL_RECEIPT_CHECK)()
-                details.append(f"{server} · {msg.TOOL_RECEIPT_LAST(result=state)} · {when}")
-            else:
-                details.append(f"{server} · {msg.TOOL_RECEIPT_NO_REPLY()}")
-        cells = (
-            msg.TOOL_RECEIPT_WRITE() if chosen else row.cells[0],
-            row.cells[1],
-            row.cells[2] if replies else msg.TOOL_RECEIPT_UNMAPPED(),
-        )
-        return cells, "\n".join(details), row.tooltip
-
+            when = ago(datetime.fromisoformat(last["at"]))
+            answers.append((name, f"{answer_words(name, last['status'])} · {when}"))
+    mapped = bool(item["mapped_change_count"])
     return ToolRow(
-        receipt,
-        (label, f"{changes:,}", ", ".join(servers) or "No matching mapping"),
-        "\n".join(why),
-        selectable=bool(mapped),
-        display_text=display_text,
+        item["operation_id"],
+        (label, display_number(item["change_count"]), ", ".join(servers)),
+        "",
+        selectable=mapped,
+        starts_unchecked=True,  # a request that was sent can't be taken back
+        payload={**item, "answers": answers},
+        unread=not mapped,
+        left_out="" if mapped else words.SERVERS_CANNOT(),
     )
+
+
+__all__ = ["MediaServersTool"]

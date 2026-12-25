@@ -16,15 +16,27 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import distinct, func, select
+from sqlalchemy.orm import Session, aliased
 
 from beatneat.audio.id3_writer import ManagedID3Values
-from beatneat.db.models import InventoryRecordModel, ReviewDecisionModel
+from beatneat.db.models import (
+    FileTransactionEventModel,
+    InventoryRecordModel,
+    ReviewDecisionModel,
+)
 from beatneat.db.repositories import normalize_path
 from beatneat.domain.identification import GENRE_REPAIR_PROVIDER
 
 GENRE_REPAIR_CANDIDATE_PREFIX: Final = "genre-repair:"
+# How a write of a file ends when it is written, or when the file is as it was.
+_SETTLED: Final = (
+    "COMMITTED",
+    "RECOVERED_COMMITTED",
+    "ABORTED",
+    "ROLLED_BACK",
+    "RECOVERED_NOT_PROMOTED",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,10 +120,64 @@ def genre_repair_decision_ids(session: Session, decision_ids: list[str]) -> set[
     }
 
 
+def genre_repair_writes_since(session: Session, since: datetime) -> int:
+    """How many files the journal says a genre repair wrote from ``since`` on and nothing put
+    back (0.9.9): what a page can say of a repair that broke off without an answer. A batch that
+    fails restores its own files."""
+
+    event, back = FileTransactionEventModel, aliased(FileTransactionEventModel)
+    put_back = select(back.parent_operation_id).where(
+        back.occurred_at >= since,
+        back.transaction_kind == "file_undo",
+        back.event_type.in_(("COMMITTED", "RECOVERED_COMMITTED")),
+        back.parent_operation_id.is_not(None),
+    )
+    return int(
+        session.scalar(
+            select(func.count(distinct(event.operation_id)))
+            .join(ReviewDecisionModel, ReviewDecisionModel.id == event.manifest_decision_id)
+            .where(
+                event.occurred_at >= since,
+                event.transaction_kind == "file_apply",
+                event.event_type.in_(("COMMITTED", "RECOVERED_COMMITTED")),
+                event.operation_id.not_in(put_back),
+                ReviewDecisionModel.provider == GENRE_REPAIR_PROVIDER,
+            )
+        )
+        or 0
+    )
+
+
+def genre_repair_open_writes_since(session: Session, since: datetime) -> tuple[int, int]:
+    """The files that a genre repair began to write from ``since`` on, and that are neither written
+    nor put back (0.9.9): how many need recovery, and how many are still on their way."""
+
+    event = FileTransactionEventModel
+    newest = (
+        select(func.max(event.sequence))
+        .join(ReviewDecisionModel, ReviewDecisionModel.id == event.manifest_decision_id)
+        .where(
+            event.occurred_at >= since,
+            event.transaction_kind == "file_apply",
+            ReviewDecisionModel.provider == GENRE_REPAIR_PROVIDER,
+        )
+        .group_by(event.operation_id)
+    )
+    states = session.scalars(
+        select(event.event_type).where(
+            event.sequence.in_(newest), event.event_type.not_in(_SETTLED)
+        )
+    ).all()
+    broken = sum(state == "RECOVERY_REQUIRED" for state in states)
+    return broken, len(states) - broken
+
+
 __all__ = [
     "GENRE_REPAIR_CANDIDATE_PREFIX",
     "GenreRepairDecision",
     "genre_repair_decision_ids",
+    "genre_repair_open_writes_since",
+    "genre_repair_writes_since",
     "is_genre_repair_candidate",
     "record_genre_repair_decision",
 ]

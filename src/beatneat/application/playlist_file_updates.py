@@ -20,7 +20,8 @@ from threading import Lock
 from time import time_ns
 from typing import TYPE_CHECKING, Final, Literal
 
-from beatneat.application.companion_files import CompanionFileError
+from beatneat.application.batch_reads import ordered_reads
+from beatneat.application.companion_files import CompanionFileError, path_present
 from beatneat.application.filesystem_safety import windows_directory_stamp
 from beatneat.application.kodi_playlists import (
     BLANK_REASON,
@@ -53,12 +54,14 @@ from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.repositories import RootRecord, RootRepository
 from beatneat.domain.playlist_files import (
     PLAYLIST_SUFFIXES,
+    PlaylistChanges,
     PlaylistEntryChange,
     PlaylistFormatError,
     PlaylistRewrite,
     playlist_entry_matches_change,
     playlist_entry_source_key,
     rewrite_playlist,
+    unmarked_encoding,
 )
 from beatneat.domain.scope import ScanRoot
 from beatneat.filesystem.path_identity import drive_spelling
@@ -171,10 +174,14 @@ class PlaylistEdit:
     the playlist sits directly in it. The form is journaled with the edit.
 
     0.9.8: ``shared_base`` is set for a playlist that other albums of the same whole-library
-    Rename change too: the size and SHA-256 of the playlist as that Rename's preview read it.
-    The edit holds only this album's entries. Its Undo puts back only these entries when the
-    other albums of that Rename (their edits name the same playlist and base) have changed
-    theirs since; nothing else may differ. It is journaled."""
+    Rename change too (0.9.9: or other transactions of one Artist names run): the size and
+    SHA-256 of the playlist as that preview read it. The edit holds only this album's entries.
+    Its Undo puts back only these entries when the others (their edits name the same playlist
+    and base) have changed theirs since; nothing else may differ. It is journaled.
+
+    0.9.9: ``encoding`` is set for such a playlist when nothing in the file says how its text is
+    encoded (an M3U file without a byte-order mark): the encoding the preview read it in. The
+    others' changes can take away the letters that showed it. It is journaled."""
 
     library_root: Path
     original: NfoFileSnapshot
@@ -183,9 +190,16 @@ class PlaylistEdit:
     entries: tuple[PlaylistEntryChange, ...]
     kodi: KodiPlaylistForm | None = None
     shared_base: tuple[int, str] | None = None
+    encoding: str | None = None
 
     def __post_init__(self) -> None:
         base = self.shared_base
+        if self.encoding is not None and (
+            base is None
+            or self.path.suffix.casefold() != ".m3u"
+            or not _is_text_encoding(self.encoding)
+        ):
+            raise ValueError("The playlist edit names an encoding it can't have.")
         if base is not None and (
             not isinstance(base, tuple)
             or len(base) != 2
@@ -242,7 +256,8 @@ class PlaylistEdit:
 
     @property
     def shared(self) -> bool:
-        """0.9.8: other albums of the same whole-library Rename change this playlist too."""
+        """0.9.8: other albums of the same whole-library Rename (0.9.9: other transactions of
+        the same Artist names run) change this playlist too."""
 
         return self.shared_base is not None
 
@@ -257,7 +272,7 @@ class PlaylistEdit:
     def rewrite(self, data: bytes, changes: Mapping[Path, Path | None]) -> PlaylistRewrite | None:
         """``data`` rewritten for ``changes`` as the preview rewrote it (in the edit's form)."""
 
-        return rewrite_playlist(self.path, data, changes, form=self.kodi)
+        return rewrite_playlist(self.path, data, changes, form=self.kodi, encoding=self.encoding)
 
     def document(self) -> dict[str, object]:
         document: dict[str, object] = {
@@ -273,13 +288,15 @@ class PlaylistEdit:
         if self.shared_base is not None:
             size, sha256 = self.shared_base
             document["shared"] = {"size": size, "sha256": sha256}
+        if self.encoding is not None:
+            document["encoding"] = self.encoding
         return document
 
     @classmethod
     def from_document(cls, value: object) -> PlaylistEdit:
         keys = {"library_root", "original", "updated_size", "updated_sha256", "entries"}
         if isinstance(value, dict):
-            keys.update(key for key in ("kodi", "shared") if key in value)
+            keys.update(key for key in ("kodi", "shared", "encoding") if key in value)
         fields = _require_exact_dict(value, keys)
         entries = fields["entries"]
         if not isinstance(entries, list) or len(entries) > _MAX_REPLACEMENTS:
@@ -296,7 +313,17 @@ class PlaylistEdit:
             entries=tuple(_entry_from_document(entry) for entry in entries),
             kodi=KodiPlaylistForm.from_document(fields["kodi"]) if "kodi" in fields else None,
             shared_base=base,
+            encoding=_require_text(fields["encoding"]) if "encoding" in fields else None,
         )
+
+
+def _is_text_encoding(name: object) -> bool:
+    if not isinstance(name, str) or re.fullmatch(r"[a-z0-9][a-z0-9_-]{1,31}", name) is None:
+        return False
+    try:
+        return "a".encode(name) == b"a"
+    except (LookupError, UnicodeError):
+        return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -526,12 +553,12 @@ def library_search(factory: SessionFactory, settings: object | None = None) -> P
     return playlist_search_for(factory, settings)
 
 
-def _saved_playlist_roots(factory: SessionFactory) -> list[ScanRoot]:
+def _saved_playlist_roots(factory: SessionFactory, *, available: bool = True) -> list[ScanRoot]:
     with factory() as session:
         return [
             ScanRoot(root.path.absolute(), root.recursive)
             for root in RootRepository(session).list_roots()
-            if root.available
+            if root.available is available
         ]
 
 
@@ -666,6 +693,111 @@ def _plan_playlist_edits(
     return _planned_from(itertools.chain(kodi, library), changes, problems, limit_edits=limit_edits)
 
 
+def playlist_library_root(path: Path, roots: Iterable[ScanRoot]) -> Path | None:
+    """The most specific saved library folder that holds ``path`` (as the walk's order)."""
+
+    best: Path | None = None
+    for root in roots:
+        root_path = root.path.absolute()
+        inside = path.parent == root_path if not root.recursive else path.is_relative_to(root_path)
+        if inside and (best is None or len(root_path.parts) > len(best.parts)):
+            best = root_path
+    return best
+
+
+@dataclass(frozen=True, slots=True)
+class KnownPlaylistReview:
+    """0.9.9: what :func:`plan_known_playlists` read. ``state`` says whether the library's
+    playlists were looked at (``checked``) or why not; ``checked_ns``: when the playlist check
+    it relies on began."""
+
+    review: PlaylistReview
+    state: Literal["checked", "index_off", "not_checked", "busy"]
+    checked_ns: int | None = None
+    # The encoding of each playlist that doesn't say it (``unmarked_encoding``).
+    encodings: Mapping[Path, str] = field(default_factory=dict)
+
+
+_FOLDER_AWAY: Final = "Its library folder is not available now."
+_OUTSIDE: Final = "Its folder is no longer in the library."
+_PLAYLIST_GONE: Final = "It is not where the last playlist check found it."
+
+
+def plan_known_playlists(
+    search: PlaylistSearch,
+    factory: SessionFactory,
+    changes: Mapping[Path, Path | None],
+    *,
+    former: Callable[[int], Iterable[Path]],
+    wait_seconds: float = 0.0,
+) -> KnownPlaylistReview:
+    """0.9.9: the exact edits for ``changes`` in the playlists the last playlist check found
+    naming a changed file. No library folder is listed (Artist names' preview): only those
+    playlists, and the Kodi devices' playlist folders, are read.
+
+    ``former(checked_ns)`` gives the places the changed files left since that check: a playlist
+    that BeatNeat updated since is still known by the names it held then. A playlist added
+    since isn't known yet; when it names a moved song, the next check lists it in Playlists to
+    catch up. ``wait_seconds``: how long to wait for a running check (a confirmed write).
+
+    A known playlist that can't be read now (its library folder isn't available, or it isn't
+    there any more) is a problem that the preview names."""
+
+    problems: list[PlaylistProblem] = []
+    notes: list[PlaylistProblem] = []
+    kodi = _kodi_playlist_paths(search, changes, notes=notes, cancelled=None)
+    state: Literal["checked", "index_off", "not_checked", "busy"] = "index_off"
+    checked_ns: int | None = None
+    listed: list[tuple[Path, Path, KodiPlaylistForm | None]] = []
+    if search.use_index:
+        known = search.index.known_playlists(changes, wait_seconds=wait_seconds)
+        if known.checked_ns is not None and (left := tuple(former(known.checked_ns))):
+            known = search.index.known_playlists(
+                {**dict.fromkeys(left), **changes}, wait_seconds=wait_seconds
+            )
+        checked_ns = known.checked_ns
+        state = "checked" if checked_ns is not None else "busy" if known.busy else "not_checked"
+        kodi_keys = {_normalized(path) for _folder, path, _form in kodi}
+        roots = _saved_playlist_roots(factory)
+        away: list[ScanRoot] | None = None
+        for name in sorted({*known.naming, *known.unreadable, *known.unclear}):
+            path = Path(name)
+            if _normalized(path) in kodi_keys:
+                continue
+            root = playlist_library_root(path, roots)
+            if root is None:
+                if away is None:
+                    away = _saved_playlist_roots(factory, available=False)
+                outside = playlist_library_root(path, away) is None
+                _record_problem(problems, path, _OUTSIDE if outside else _FOLDER_AWAY)
+            elif _playlist_is_gone(path, root):
+                _record_problem(problems, path, _PLAYLIST_GONE)
+            else:
+                listed.append((root, path, None))
+    encodings: dict[Path, str] = {}
+    edits = _planned_from(
+        [*kodi, *listed],
+        changes,
+        problems,
+        limit_edits=False,
+        read_ahead=True,
+        encodings=encodings,
+    )
+    return KnownPlaylistReview(
+        PlaylistReview(edits, tuple(problems), tuple(notes)), state, checked_ns, encodings
+    )
+
+
+def _playlist_is_gone(path: Path, library_root: Path) -> bool:
+    """Whether a playlist the last check knew was removed since (False while its library folder
+    doesn't answer: then it could not be read, and is named)."""
+
+    try:
+        return not path_present(path) and library_root.is_dir()
+    except OSError:
+        return False
+
+
 def plan_listed_playlists(
     playlists: Iterable[tuple[Path, Path]], changes: Mapping[Path, Path | None]
 ) -> PlaylistReview:
@@ -687,10 +819,19 @@ def plan_playlist_contents(
     *,
     form: KodiPlaylistForm | None,
     report_unsupported: bool = True,
+    shared_base: tuple[int, str] | None = None,
+    encoding: str | None = None,
 ) -> PlaylistEdit | None:
-    """Plan from the exact bytes already read for this playlist."""
+    """Plan from the exact bytes already read for this playlist. 0.9.9: ``shared_base`` and
+    ``encoding`` of a playlist that several transactions of one run change
+    (:class:`PlaylistEdit`)."""
     rewrite = rewrite_playlist(
-        snapshot.identity.path, data, changes, report_unsupported=report_unsupported, form=form
+        snapshot.identity.path,
+        data,
+        changes,
+        report_unsupported=report_unsupported,
+        form=form,
+        encoding=encoding,
     )
     if rewrite is None:
         return None
@@ -705,6 +846,8 @@ def plan_playlist_contents(
         hashlib.sha256(rewrite.data).hexdigest(),
         rewrite.entries,
         kodi=form,
+        shared_base=shared_base,
+        encoding=encoding,
     )
 
 
@@ -714,13 +857,28 @@ def _planned_from(
     problems: list[PlaylistProblem] | None,
     *,
     limit_edits: bool = True,
+    read_ahead: bool = False,
+    encodings: dict[Path, str] | None = None,
 ) -> tuple[PlaylistEdit, ...]:
     """The exact edits of ``paths`` (library root, playlist, Kodi's form or None) for
-    ``changes``, within the read limits."""
+    ``changes``, within the read limits. ``read_ahead`` (0.9.9): several playlists are read at
+    once; the edits, the problems and the limits stay those of reading them one by one.
+    ``encodings`` gets the encoding of each edited playlist that doesn't say it."""
 
     planned: list[PlaylistEdit] = []
     read_bytes = 0
+    changes = PlaylistChanges.of(changes)
+    early: Iterator[_EarlyRead] = iter(())
+    if read_ahead:
+        paths = list(paths)
+        early = ordered_reads(
+            _read_early,
+            [path for _root, path, _form in paths],
+            thread_name_prefix="playlists",
+            stop=lambda: read_bytes >= _MAX_TOTAL_BYTES,
+        )
     for library_root, path, form in paths:
+        read = next(early, None)
         remaining = _MAX_TOTAL_BYTES - read_bytes
         if remaining <= 0:
             _record_problem(problems, path, "The total playlist read limit was reached.")
@@ -730,7 +888,7 @@ def _planned_from(
             _record_problem(problems, path, "The total playlist read limit was reached.")
             continue
         try:
-            snapshot, data = _read_charged(path, maximum)
+            snapshot, data = _read_charged(path, maximum, read)
         except SidecarReadLimitError as exc:
             read_bytes += exc.bytes_read
             reason = (
@@ -767,6 +925,8 @@ def _planned_from(
             if limit_edits and len(planned) >= MAX_PLAYLIST_EDITS:
                 raise PlaylistFormatError("The limit on playlist file changes was reached.")
             planned.append(edit)
+            if encodings is not None and (found := unmarked_encoding(path, data)) is not None:
+                encodings[path] = found
         except PlaylistFormatError as exc:
             _record_problem(problems, path, str(exc), error=exc)
     return tuple(sorted(planned, key=lambda edit: _normalized(edit.path)))
@@ -864,13 +1024,33 @@ def _shared_read_left() -> int:
     return MAX_PLAYLIST_BYTES if shared is None else shared[0]
 
 
-def _read_charged(path: Path, maximum: int) -> tuple[NfoFileSnapshot, bytes]:
+# A playlist read before its turn: what the read gave, or its error for when its turn comes.
+type _EarlyRead = tuple[NfoFileSnapshot, bytes] | Exception
+
+
+def _read_early(path: Path) -> _EarlyRead:
+    try:
+        return read_sidecar_file(path, maximum_bytes=MAX_PLAYLIST_BYTES)
+    except (CompanionFileError, MetadataMutationError, OSError) as exc:
+        return exc
+
+
+def _read_charged(
+    path: Path, maximum: int, early: _EarlyRead | None = None
+) -> tuple[NfoFileSnapshot, bytes]:
     """A planned playlist's read, charged to the shared read limit when there is one: the bytes
-    read, or what a failed read may have read."""
+    read, or what a failed read may have read. ``early``: the read already made."""
 
     shared = _SHARED_READ.get()
     try:
-        snapshot, data = read_sidecar_file(path, maximum_bytes=maximum)
+        if early is None:
+            snapshot, data = read_sidecar_file(path, maximum_bytes=maximum)
+        elif isinstance(early, Exception):
+            raise early
+        elif len(early[1]) > maximum:
+            raise SidecarReadLimitError(bytes_read=0)
+        else:
+            snapshot, data = early
     except SidecarReadLimitError as exc:
         if shared is not None:
             shared[0] -= exc.bytes_read

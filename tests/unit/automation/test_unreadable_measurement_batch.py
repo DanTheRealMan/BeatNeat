@@ -12,6 +12,7 @@ from beatneat.application.unreadable_files import health_fingerprint_failures
 from beatneat.audio.tempo_signal import TempoKeyMeasurement
 from beatneat.automation import tempo_key_batch
 from beatneat.automation.service import AutomationService
+from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import InventoryRepository
 from beatneat.db.tempo_key_batch_repository import TempoKeyBatchRepository
 
@@ -101,6 +102,13 @@ def test_corrupt_containers_are_reported_and_the_next_track_is_measured(tmp_path
         assert health.unreadable == 0
         assert health.measurement_unreadable == len(unreadable) == 8
         assert health.unreadable_line == "8 files BeatNeat can't read"
+        with service.session_factory() as session:
+            open_files = session.query(InventoryRecordModel).filter(
+                InventoryRecordModel.fingerprint_state != "ready",
+                InventoryRecordModel.status != "unavailable",
+            )
+            # Each is told once: the scan failed on some of the eight, too.
+            assert health.unread + health.never == open_files.count() - 8 > 0
         with service.session_factory.begin() as session:
             InventoryRepository(session).mark_fingerprint_ready(
                 renamed, fingerprint="synthetic result", duration_seconds=180.0

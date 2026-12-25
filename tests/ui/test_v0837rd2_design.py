@@ -89,7 +89,8 @@ def test_no_journal_or_decision_text_says_s_in_brackets() -> None:
         "credit_details.py",
         "plex_details.py",
         "tool_adapters_duplicates.py",
-        "tool_adapters_plex.py",
+        "album_duplicates_tool.py",
+        "plex_artists_tool.py",
     ):
         tree = ast.parse((_UI / name).read_text(encoding="utf-8"))
         texts = [

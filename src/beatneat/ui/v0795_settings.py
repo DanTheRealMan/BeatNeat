@@ -31,6 +31,7 @@ from beatneat.application import rule_conflicts
 from beatneat.config import UserSettings
 from beatneat.ui.album_choice_settings import _Row
 from beatneat.ui.rule_names import conflict_lines, conflict_status
+from beatneat.ui.settings_captions import choice_caption, field_caption
 from beatneat.ui.settings_deferred import DeferredDisplayRow
 from beatneat.ui.settings_workspace import read_only_status, set_search_terms
 
@@ -165,7 +166,7 @@ class _ComboRows:
         for row in self._rows:
             combo = QComboBox()
             for label, value in row.choices:
-                combo.addItem(label, value)
+                combo.addItem(choice_caption(row.field, value, label), value)
             combo.setObjectName(row.object_name)
             combo.setAccessibleName(row.accessible)
             if row.terms:
@@ -178,7 +179,7 @@ class _ComboRows:
 
     def _add_ordered_rows(self, form: QFormLayout, rows: tuple[_Row, ...]) -> None:
         for row in rows:
-            form.addRow(row.label, self.controls[row.field])
+            form.addRow(field_caption(row.field, row.label), self.controls[row.field])
 
     def set_values(self, settings: UserSettings) -> None:
         for row in self._rows:

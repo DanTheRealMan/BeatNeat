@@ -266,11 +266,11 @@ library into memory.
   | Find and identify | Fingerprint, Process to approval, Full Auto Process, Approve all proposals |
   | Check and repair files | Check audio integrity, Repair truncated frames…, Repair duration header…, Repair FLAC…, Repair MP4 containers… (opens it in Tools), Take audio from a backup copy…, Convert WAV and SHN to FLAC…, Files named as another format…, Write a cover…, About integrity checks |
   | Plex | Sync with Plex, Sync Plex folder, Plex setup (while it is due), Plex artist items…, Duplicate albums in Plex…, Folder artwork… |
-  | Tags and names | Edit tags…, Fill missing disc titles, sort names, artist lists and conductors, Paste a track list…, Copy album details…, Artist name spellings…, Release IDs…, Credits…, Comment frames…, Open Duplicates |
+  | Tags and names | Edit tags…, Fill missing disc titles, sort names, artist lists and conductors, Paste a track list…, Copy album details…, Artist name spellings…, Release IDs…, Credits…, Copied comments…, Open Duplicates |
   | Library | Export?, Import tags from CSV? |
 
-  Artist name spellings?, Release IDs?, Credits?, Comment frames?, Plex artist items? and
-  Duplicate albums in Plex? open the corresponding five steps in [Tools](tools.md).
+  Artist name spellings, Release IDs, Credits, Copied comments, Plex artist items and
+  Duplicate albums in Plex open in [Tools](tools.md).
   **Open Duplicates** opens patterns and Past removals. Its **More** menu has the broken albums
   report and playlist repair. **Import tags from CSV** opens the column mapping dialog.
 
@@ -997,9 +997,9 @@ at all, under any name.
 - The proposals are listed by **Tools > Audio files > Files named as another format** (and
   `library.content_mismatch.audit`, where their `kind` is `mka_name`), with the reason. The check
   shows "X of Y files done" with the time left; **Pause** holds it and **Continue** reads on from
-  the next file, and **Cancel** starts it over next time. Choose the
-  files, preview every old and new path, and confirm: the rename keeps a verified backup, and
-  **Undo** puts the old names back. No byte of the file changes; a renamed WebM file is still WebM
+  the next file, and **Cancel** starts it over next time. Tick the
+  files and choose **Rename…**: it shows every old and new name and asks once. The rename keeps a
+  verified backup, and **Undo** puts the old names back. No byte of the file changes; a renamed WebM file is still WebM
   inside, so it still takes no cover.
 - Local M3U and M3U8 playlists follow the new names while **Update matching M3U and M3U8
   entries** is on (Settings > Library and scanning, the default): the preview shows each playlist
@@ -1150,13 +1150,16 @@ Use the removal run in Activity to restore verified companion backups.
 
 Home's Library quality says how many files BeatNeat can't read; **Show files** opens the
 **Unreadable files** list. If a file's current fingerprint succeeded, Home and this list leave it
-out. Home and the list also count current decoder failures when the scan could not inspect the
+out. While some files were never fingerprinted, or could not be read at the last scan or by the
+fingerprint, **Readable files** says how many (**2 not checked**) in place of "No unreadable files
+found". Home and the list also count current decoder failures when the scan could not inspect the
 file, the file is empty, or the decoder found no audio stream. A short decode can fail on a
 file that still plays. Other decoder, read and tag errors stay in the measurement results.
 Repair or replace a file and scan it again to clear findings tied to its former size or
 modification time. Removal requires separate fingerprint evidence.
 Fingerprinting and Full decode check report how many files they skipped because the scan
-could not inspect them.
+could not inspect them. Full decode check, Read cover facts and the tag read of Plex playlists also
+count the files the last scan could not reach, because their drive or folder did not answer.
 
 Each fingerprint finding says:
 
@@ -1183,6 +1186,8 @@ Each fingerprint finding says:
   Recycle Bin, the same choices as [Remove files](#delete-files) apply.
 - **Replace from backup…** takes the selected files' audio from the backup copy that decodes
   better, under their own tags ([Repairing damaged audio losslessly](#repairing-damaged-audio-losslessly)).
+  It compares the copies first, and **Cancel** ends that after the current file. During the
+  replacement **Cancel…** asks first, and ends after the current file too.
 
 The removal shows "X of Y files done · N %" with **Pause**, **Continue** and **Cancel…**:
 
@@ -1333,6 +1338,10 @@ the preview says that some of the audio may already be damaged. Listen to the fi
 with a backup before you repair it: the new file gets a fitting checksum, so the damage would no
 longer show. The original stays in the backup, and Undo brings it back.
 
+A FLAC file can play in full while some of its audio is damaged. When the audio doesn't match the
+checksum in the file, or the file has none, BeatNeat also checks each piece of the audio by itself.
+If a piece is damaged, the file is left as it is and the preview says to use a complete copy.
+
 **Take audio from a backup copy…** is for a file a backup copy holds better. It looks in the folders
 **Settings > Tags and names > Genres > Genre repair: mirror folders** names (machine-local), at the same
 place or, failing that, for a file of the same title in the same folder. A copy is used only when it
@@ -1342,6 +1351,10 @@ and so is one that can't be compared. It must also decode with fewer errors.
 
 The file keeps its own tags and cover and gets the copy's audio; the backup copy is only read. Full
 Auto never does this.
+
+The question before it lists, for each file, the copy's path and what proves that it is the same
+recording. Beside each other it shows how far your file and the copy play, their decoder errors and,
+for a FLAC file, whether the audio fits the stored checksum (**MD5 checks** or **MD5 fails**).
 
 > [!TIP]
 > "American Woman" and "Laughing" (Guess Who, Device Copies) decode to the same audio as their

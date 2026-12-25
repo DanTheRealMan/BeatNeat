@@ -316,7 +316,7 @@ It also asks when companion files move, playlists change or a choice is needed. 
 <details>
 <summary><b>When an approved file is damaged</b> · <code>approved_damage_handling</code> · default: Repair it first, then apply</summary>
 
-**What it decides.** What Apply does with an approved change to a file whose integrity audit found damage. It covers every way Review writes: Apply of one track, Bulk Apply and the Apply bar's batch, Album mode, Apply sent to the automation server while this window is read-only, and the same Apply through the HTTP API, MCP and the command line. Three of the app's lossless repairs can fix damage.
+**What it decides.** What Apply does with an approved change to a file whose integrity audit found damage. It covers every way Review writes: Apply of one track, Bulk Apply and the Apply bar's batch, Album mode, Apply sent to the background server while this window is read-only, and the same Apply through the HTTP API, MCP and the command line. Three of the app's lossless repairs can fix damage.
 
 Repair final frames trims an MP3's cut-short last frame. Repair duration header gives an MP3 a correct playing-time header. FLAC repair fixes a FLAC file whose frames or metadata blocks fail their checks, here only when no sample is lost.
 
@@ -382,7 +382,7 @@ Entries that do not fit the 16,384-character limit are left out. This applies to
 
 **Choices and their effect**
 
-- **On**: Credits and Comment Frames can use earlier values recorded in full as evidence, even after a backup is released. The record cannot replace a file backup.
+- **On**: Credits and Copied comments can use earlier values recorded in full as evidence, even after a backup is released. The record cannot replace a file backup.
 - **Off**: The journal still holds the hashes and the values the write managed. It omits the separate record of earlier tags. Audits can still use a kept backup or a byte-identical copy of the original.
 
 **Default.** On by default. Recording the earlier values can help explain a change. The record typically adds 1 to 3 KB per write.
@@ -459,7 +459,7 @@ With no headroom beyond the reserve the proposal is the current usage (no growth
 
 **Choices and their effect**
 
-- **Refresh in the background · Recommended** (`background_refresh`): A check answers from the last walk plus everything allowed since it began. Once the figures are older than Recovery usage refresh, a background walk refreshes them and, meanwhile, a check is answered from the old figures only while the write stays Recovery usage headroom below every limit. The folder is walked first (and the write waits) when there are no figures yet, near a limit, past the hard maximum age (four refresh intervals, at least 60 minutes) and before every refusal. The desktop's checks before a write never walk the folder themselves: figures up to a day old answer within the headroom while a background walk refreshes them, and without figures or near a limit they wait for that walk, whose Cancel ends the wait, not the walk. The figures are kept in the library's database: after a restart, an update or a take-over of writing, a check answers from them (only within the headroom) while the folder is counted again in the background, and a preview on the automation server says when it waits for that count.
+- **Refresh in the background · Recommended** (`background_refresh`): A check answers from the last walk plus everything allowed since it began. Once the figures are older than Recovery usage refresh, a background walk refreshes them and, meanwhile, a check is answered from the old figures only while the write stays Recovery usage headroom below every limit. The folder is walked first (and the write waits) when there are no figures yet, near a limit, past the hard maximum age (four refresh intervals, at least 60 minutes) and before every refusal. The desktop's checks before a write never walk the folder themselves: figures up to a day old answer within the headroom while a background walk refreshes them, and without figures or near a limit they wait for that walk, whose Cancel ends the wait, not the walk. The figures are kept in the library's database: after a restart, an update or a take-over of writing, a check answers from them (only within the headroom) while the folder is counted again in the background, and a preview on the background server says when it waits for that count.
 - **Walk the folder when the figures are stale** (`walk_when_stale`): The figures last 120 seconds from the end of their walk; an older check walks the folder and waits for it.
 - **Walk the folder for every check** (`walk_every_check`): No reuse: every check walks the folder (for audits and tests; slow on a large network folder).
 
@@ -535,7 +535,7 @@ Figures kept from before a restart answer only within the headroom until the fol
 
 **What it decides.** At the default 5 minutes, a file read or folder search that has not moved for that time ends the desktop's work before a single Apply, Approve & Apply or Bulk Apply, with nothing written and the approval kept. The checks read the file (its identity, its tags, the write rehearsed in memory) and the library (the playlists that name the file, the recovery folder's usage) and change nothing. While they run, Review's progress line names the step, how long it has run and, for a search through folders, how many folders it has looked at.
 
-A step that makes no progress for this long is cancelled: nothing is written, the approval stays, and the message names the step that stalled. Only the desktop reads this setting: the automation server's previews (CLI, HTTP API and MCP) answer each request on their own.
+A step that makes no progress for this long is cancelled: nothing is written, the approval stays, and the message names the step that stalled. Only the desktop reads this setting: the background server's previews (CLI, HTTP API and MCP) answer each request on their own.
 
 **Choices and their effect**
 
@@ -560,7 +560,7 @@ A step that makes no progress for this long is cancelled: nothing is written, th
 <details>
 <summary><b>When an approved file is MPEG Layer II under .mp3</b> · <code>approved_layer_ii_handling</code> · default: Leave it out and name the conversion</summary>
 
-**What it decides.** What Apply does with an approved change to a file that holds MPEG Layer II audio under an .mp3 name. Its audio is not damaged, but tags under an .mp3 name are written only to MPEG Layer III audio, so the file needs converting to a real MP3 before its tags can be written. It covers every way Review writes: Apply of one track, Bulk Apply and the Apply bar's batch, Album mode, Apply sent to the automation server, and the same Apply through the HTTP API, MCP and the command line.
+**What it decides.** What Apply does with an approved change to a file that holds MPEG Layer II audio under an .mp3 name. Its audio is not damaged, but tags under an .mp3 name are written only to MPEG Layer III audio, so the file needs converting to a real MP3 before its tags can be written. It covers every way Review writes: Apply of one track, Bulk Apply and the Apply bar's batch, Album mode, Apply sent to the background server, and the same Apply through the HTTP API, MCP and the command line.
 
 **Choices and their effect**
 
@@ -809,7 +809,7 @@ This setting decides whether the other files whose plan writes the same field ar
 
 **Example.** If the original held Recorded at Harbor Hall and the current ID3v1 trailer still exists with a blank comment, the credits repair can put the proven text back.
 
-**Works with other settings.** Library \> Comment Frames has its own switch for the same restoration, Restore the comment with a copied frame, used when a copied `COMM:ID3v1 Comment:eng` frame is the comment's only copy; the two are independent. The repair is rehearsed (Rehearse tag writes, Rehearse tag writes, checks that the trailer exists), isolated (Isolate a refused class) and undone per Backup strategy; the execute plans again with the saved value, so preview again after changing it.
+**Works with other settings.** Tools \> Copied comments has its own switch for the same restoration, Restore the comment with a copied frame, used when a copied `COMM:ID3v1 Comment:eng` frame is the comment's only copy; the two are independent. The repair is rehearsed (Rehearse tag writes, Rehearse tag writes, checks that the trailer exists), isolated (Isolate a refused class) and undone per Backup strategy; the execute plans again with the saved value, so preview again after changing it.
 
 **When to change it.** Turn it off if Library \> Credits should leave ID3v1 trailers alone; leave it on to get the original comment back where older players read it.
 
@@ -823,7 +823,7 @@ This setting decides whether the other files whose plan writes the same field ar
 <details>
 <summary><b>Restore the comment with a copied frame</b> · <code>comment_frames_restore_trailer</code> · default: On</summary>
 
-**What it decides.** What Library \> Comment Frames (comment frames check, repair preview, confirmation) does with a `COMM:ID3v1 Comment:eng` frame that a write of an earlier BeatNeat version copied from the ID3v1 trailer, when an earlier save also emptied the trailer's comment, so the frame is the comment's only copy. The repair normally removes a copied frame only while the trailer still holds the same comment; this setting decides the case where it does not. Read by the audit and by each repair plan, from every interface; the settings update saves it.
+**What it decides.** What Tools \> Copied comments (its check, repair plan and confirmation) does with a `COMM:ID3v1 Comment:eng` frame that a write of an earlier BeatNeat version copied from the ID3v1 trailer, when an earlier save also emptied the trailer's comment, so the frame is the comment's only copy. The repair normally removes a copied frame only while the trailer still holds the same comment; this setting decides the case where it does not. Read by the audit and by each repair plan, from every interface; the settings update saves it.
 
 **Choices and their effect**
 
@@ -836,7 +836,7 @@ This setting decides whether the other files whose plan writes the same field ar
 
 **Works with other settings.** Library \> Credits restores the same emptied comment with Restore ID3v1 comments; the two switches are independent. Without a trailer the frame is always kept (`id3v1_trailer_missing`). The repair is rehearsed (Rehearse tag writes) and undone per Backup strategy; the execute plans again and refuses on any change, so preview again after changing it.
 
-**When to change it.** Turn it off when Library \> Comment Frames should only touch files whose trailer still holds the comment and leave the others for a separate decision.
+**When to change it.** Turn it off when Tools \> Copied comments should only touch files whose trailer still holds the comment and leave the others for a separate decision.
 
 **What never changes.** A frame is removed only with exactly its proven value, only where evidence of the file before the tool's writes shows it absent, and through the verified metadata transaction (backup, staged copy, verification of the frame's absence and of the trailer comment, Undo per the backup strategy); a frame present before the tool's writes (`already_present`) or unproven is always kept.
 

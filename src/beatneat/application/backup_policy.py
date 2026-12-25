@@ -29,6 +29,7 @@ def requires_review_backup(manifest: MutationManifest) -> bool:
     """
     # Replacing a previous credit's sort or an old disc title also removes a
     # possibly personal value. Filling an empty slot follows the usual setting.
+    # A change to ID3v2.4 keeps the original too: some players can't read the new tag.
     values = manifest.managed_values
     sorts = getattr(values, "sort_names", None)
     artists = getattr(values, "song_artists", None)
@@ -36,7 +37,7 @@ def requires_review_backup(manifest: MutationManifest) -> bool:
     return bool(
         values.cleared
         or (sorts is not None and sorts.previous is not None)
-        or (artists is not None and artists.previous)
+        or (artists is not None and (artists.previous or artists.switch_from is not None))
         or (disc is not None and disc.previous is not None)
         or manifest.companions
         or manifest.playlist_edits

@@ -68,6 +68,7 @@ from beatneat.domain.tag_editor import (
     TagAction,
     custom_tag_name,
 )
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import waits_for
 from beatneat.ui.audit_controls import CANCEL_TEXT, CONTINUE_TEXT, PAUSE_TEXT
 from beatneat.ui.gui_thread_priority import long_lived_build
@@ -486,7 +487,7 @@ class TagEditorDialog(QDialog):
     ) -> None:
         row = QHBoxLayout()
         layout.addLayout(row)
-        self.references_button = self._button(row, "Inspect more tags", self._references)
+        self.references_button = self._button(row, words.INSPECT_MORE_TAGS(), self._references)
         self.references_button.setCheckable(True)
         row.addStretch()
         self.reference_box = QWidget(self)

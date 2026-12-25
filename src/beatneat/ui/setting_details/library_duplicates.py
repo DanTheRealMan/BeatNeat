@@ -1073,9 +1073,10 @@ DETAILS: dict[str, SettingDetails] = {
         interactions=(
             "The tie-break criteria are Duplicate copies: location priority (Duplicate "
             "copies: keep first under), Prefer fitting folders, the reviewed-tags status, "
-            "the standard file name and the path. The value is bound into the re-audit's "
-            "confirmation when it is not the default. Truncated final frames have their "
-            "own setting (Duplicate re-audit: truncated final frames)."
+            "the standard file name, the higher measured reach of lossless copies and the "
+            "path. The value is bound into the re-audit's confirmation when it is not the "
+            "default. Truncated final frames have their own setting (Duplicate re-audit: "
+            "truncated final frames)."
         ),
         when_to_change=(
             "Turn it off after changing the location priority on purpose, to move every past "
@@ -1240,7 +1241,7 @@ DETAILS: dict[str, SettingDetails] = {
             "an MP4 or M4A file often has the same sound, title and length as the song, so "
             "Duplicates could group it with the song, rank the two, and offer one of them for "
             "removal. This setting is read by every comparison and removal of copies: Compare "
-            "in Duplicates, the automation server's comparison, removals of a saved pattern, "
+            "in Duplicates, the background server's comparison, removals of a saved pattern, "
             "batch removals, the fingerprint look-alikes view, the re-audit of past removals, "
             "and the duplicate removal Full Auto suggests."
         ),

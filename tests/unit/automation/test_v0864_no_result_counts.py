@@ -191,7 +191,7 @@ def test_an_old_not_checked_row_counts_nowhere(library: Any, version: str) -> No
     with service.session_factory() as session:
         assert counts_in(session) == {}
     assert _store(service).has_results() is False and _home(service).state == "hidden"
-    assert read_projected_audit(service.session_factory, "decode_verify", None) is None
+    assert read_projected_audit(service.session_factory, "decode_verify", None, {}) is None
     listed = service.decode_findings(statuses=["decoder_missing", "verified"])
     assert listed["total"] == 0 and listed["items"] == []
     info = files[0].stat()
@@ -334,7 +334,7 @@ def test_the_label_counts_what_was_measured_also_when_cancelled() -> None:
     assert done.startswith("Verified 5 files. ")
     ended = result_text({"status": "stopped", **counts})
     assert ended.startswith(
-        "Cancelled after 5 files; the results so far are kept and Verify checks the rest. "
+        "Cancelled after 5 files; the results so far are kept and Check takes the rest. "
     )
     for said in (done, ended):
         assert "2 files could not be found" in said and "1 file changed while" in said
@@ -401,7 +401,7 @@ def test_a_result_of_other_bytes_is_not_all_good(library: Any) -> None:
     service.scan(selected_files=[files[0]])
     assert _store(service).summary()["verified_current"] == 0
     assert _store(service).has_results() is False and _home(service).state == "hidden"
-    record = read_projected_audit(service.session_factory, "decode_verify", None)
+    record = read_projected_audit(service.session_factory, "decode_verify", None, {})
     assert record is not None and record.found == 0
     assert "No saved full-decode result" in record.summary
 
@@ -420,7 +420,7 @@ def test_a_file_that_cannot_be_decoded_is_a_result_of_its_own(library: Any) -> N
     assert _due(service, files[0]) == 0
     assert summary_text(summary).startswith("Verified 0 of 3 files · 1 can't be decoded")
     assert "damaged" not in summary_text(summary)
-    record = read_projected_audit(service.session_factory, "decode_verify", None)
+    record = read_projected_audit(service.session_factory, "decode_verify", None, {})
     assert record is not None and record.found == 1
     assert "1 current result" in record.summary
 
@@ -473,7 +473,7 @@ def test_verified_means_decoded_to_its_end_and_checked_whole(
         "1 file couldn't be checked yet; Continue tries it again. No file changed."
     )
     # Review T1008k: the file not there is not done; Continue looks for it again.
-    assert said[-1] == "Checked 4 of 5 file(s)." and not any("Verified" in text for text in said)
+    assert said[-1] == "Checked 4 of 5 files." and not any("Verified" in text for text in said)
     summary = _store(service).summary()
     assert summary["verified_current"] == 2 and summary["undecodable"] == 1
     assert summary_text(summary).startswith(

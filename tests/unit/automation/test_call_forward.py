@@ -34,7 +34,10 @@ from beatneat.automation.tag_import import TAG_IMPORT_PREVIEW
 from beatneat.automation.writer_readiness import WriterReadiness
 from beatneat.cli import main
 from beatneat.config import AppPaths
-from beatneat.db.writer_lease import WriterLease
+from beatneat.db.writer_lease import PROGRAM_NAMES, WriterLease
+
+# What a person reads for the kind that the lease stores.
+SERVER_NAME = PROGRAM_NAMES[API_SERVER_KIND]
 
 
 def _terminal(pipe, directory):
@@ -171,7 +174,7 @@ def test_terminal_uses_only_the_matching_writer_and_never_repeats_a_change(tmp_p
         ):
             # Same computer, PID and publication. Only the writer binding differs.
             error = call("library.roots.add", args, database=other.paths, expected=2)
-            assert API_SERVER_KIND in error and "No change started" in error
+            assert SERVER_NAME in error and "No change started" in error
             assert not posted and not other.list_roots()["count"]
             result, err = call("library.roots.add", args)
             assert result["path"] == str(added)
@@ -387,7 +390,8 @@ def test_non_api_or_remote_writer_never_triggers_discovery(kind, tmp_path, monke
         assert lease.start()
         assert main(["automation", "call", "library.scan"]) == 2
         message = capsys.readouterr().err
-        assert kind in message and "holds the database writer lease" in message
+        assert PROGRAM_NAMES.get(kind, kind) in message
+        assert "holds the database writer lease" in message
         assert "No change started" in message and "close" in message
         assert "automation runs submit" not in message
     finally:
@@ -417,7 +421,7 @@ def test_unverified_or_unready_writer_named_before_dispatch(
     assert main(["automation", "call", "library.scan"]) == 2
     assert not verified_writer
     message = capsys.readouterr().err
-    assert API_SERVER_KIND in message and "holds the database writer lease" in message
+    assert SERVER_NAME in message and "holds the database writer lease" in message
     assert "No change started" in message and "Sending this request" not in message
     if wrong == "version":
         assert "version" in message

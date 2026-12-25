@@ -120,9 +120,10 @@ FACTOR_LABELS: Final[Mapping[str, str]] = {
     "drm": "no DRM protection",
     "integrity": "fewer file errors (the integrity audit, decoder errors, the FLAC MD5)",
     "completeness": "a complete track (no missing audio, cut-off end, dropouts or silent gaps)",
-    "authenticity": "no transcode signs (a lossless file made from a lossy one)",
+    "authenticity": "no transcode signs (a lossless file whose audio ends early)",
     "resolution": "a higher real resolution (bit depth, sample rate, channels)",
     "bitrate": "a higher effective bit rate",
+    "origin": "an original file, not one made from another file",
     "encoding": "a better encoding (VBR, a known encoder preset)",
     "level": "a better audio level (not too quiet, not clipped, more dynamic range)",
     "fingerprint": "a fingerprint closer to the group's recording",
@@ -138,12 +139,17 @@ STAGE_LABELS: Final[Mapping[str, str]] = {
     "completeness.cut": "no cut-off start or end",
     "completeness.dropouts": "fewer dropouts",
     "completeness.gaps": "fewer silent gaps inside the track",
+    # A lossless file known to come from a lossy one counts as that file (``LossyOrigin``).
+    "authenticity.source": "real lossless audio",
     "authenticity": "no transcode signs",
     "resolution.channels": "real stereo",
     "resolution.depth": "a higher real bit depth and sample rate",
+    "resolution.padding": "a file that holds no empty bits or added sample rate",
     "resolution.sample_rate": "a full sample rate (44.1 kHz or more)",
     "bitrate.lossy": "a higher effective bit rate",
     "bitrate.lossless": "a lossless bit rate that is not unusually low",
+    "origin.source": "the file the other copy was made from",
+    "origin.original": "an original file, not one made from another file",
     "encoding.vbr": "VBR encoding",
     "encoding.encoder": "a known encoder and preset",
     "encoding.genuine": "no upconversion",
@@ -211,6 +217,9 @@ LEGACY_LOWPASS_SLACK_HZ: Final = 1_000.0
 # A lossless file of 44.1/48 kHz keeps content to at least this share of the Nyquist frequency
 # (a CD's anti-alias filter sits at about 21-22 kHz).
 LOSSLESS_FULL_BAND_SHARE: Final = 0.93
+# Two lossless copies whose audio ends within this much of each other hold the same recording's
+# band: an old recording that stops at 8 kHz does so in every copy, and says nothing of any.
+SAME_BAND_HZ: Final = 1_000.0
 # A hi-res file (above 48 kHz) whose content stops below this frequency, or whose energy above
 # 22.05 kHz lies this far below the whole, is a CD-resolution master upsampled.
 UPSAMPLED_CUTOFF_HZ: Final = 24_500.0
@@ -404,6 +413,70 @@ class QualityProfile:
         )
 
 
+# -- what a lossless file was made from ----------------------------------------------------------
+
+_ORIGIN_WORDS: Final[Mapping[str, str]] = {
+    "mp3": "an MP3 file",
+    "mp2": "an MP2 file",
+    "aac": "an AAC file",
+    "vorbis": "an Ogg Vorbis file",
+    "opus": "an Opus file",
+    "wma": "a WMA file",
+    "musepack": "a Musepack file",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class LossyOrigin:
+    """The lossy file a lossless file was made from, as BeatNeat's own journals name it.
+
+    Converting a lossy file to a lossless format keeps its loss, so such a file ranks as its
+    source: lossy, with the source's codec and bit rate, whatever its own bit depth and sample
+    rate say. A measured cutoff never makes one: an old recording ends as early as an MP3.
+    """
+
+    codec: str = "unknown"
+    bitrate_kbps: float | None = None
+    bitrate_mode: str | None = None
+    sample_rate: int | None = None
+    # The files it was made from that are still there, as the inventory names them: between a
+    # file and its own source the source wins.
+    sources: tuple[str, ...] = ()
+
+    @property
+    def phrase(self) -> str:
+        """The origin in plain words: "made from an MP3 file, 320 kbps"."""
+
+        words = f"made from {_ORIGIN_WORDS.get(self.codec, 'a lossy file')}"
+        if not self.bitrate_kbps:
+            return words
+        return f"{words}, {self.bitrate_kbps:.0f} kbps"
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "codec": self.codec,
+            "bitrate_kbps": self.bitrate_kbps,
+            "description": self.phrase,
+        }
+
+
+def source_header(header: HeaderFacts, origin: LossyOrigin) -> HeaderFacts:
+    """The header a file made from a lossy one is compared by: its source's."""
+
+    own_rate = min(header.sample_rate, 48_000) if header.sample_rate else None
+    return HeaderFacts(
+        codec=origin.codec,
+        lossless=False,
+        drm=header.drm,
+        bitrate_kbps=origin.bitrate_kbps,
+        bitrate_mode=origin.bitrate_mode,
+        sample_rate=origin.sample_rate or own_rate,
+        channels=header.channels,
+        duration_seconds=header.duration_seconds,
+        replaygain=header.replaygain,
+    )
+
+
 # -- settings ---------------------------------------------------------------------------------
 
 
@@ -542,13 +615,12 @@ class Transcode:
         if self.cutoff_hz is None:
             return ""
         cutoff = f"{self.cutoff_hz / 1000:.1f} kHz"
+        if self.suspected and lossless:
+            # Never a claim: many old recordings end there too.
+            about = f"{self.cutoff_hz / 1000:.1f}".removesuffix(".0")
+            return f"ends at about {about} kHz (an old recording or a converted MP3)"
         if self.suspected:
-            source = (
-                f"transcoded from lossy, about {self.implied_kbps:.0f} kbps"
-                if lossless
-                else f"upconverted, about {self.implied_kbps:.0f} kbps of audio"
-            )
-            return f"a {cutoff} cutoff ({source})"
+            return f"a {cutoff} cutoff (upconverted, about {self.implied_kbps:.0f} kbps of audio)"
         if lossless:
             return "no transcode signs"
         return f"cutoff {cutoff}"
@@ -741,6 +813,8 @@ class CopyQuality:
     integrity: str
     duration: float | None
     fingerprint_ber: float | None = None
+    # The lossy file this lossless file was made from (``header`` is then the source's).
+    origin: LossyOrigin | None = None
     # The caller's own record of the copy (``domain/duplicate_copies.CopyFacts``), for the
     # tie-break stages after the quality factors.
     source: Any = field(default=None, compare=False)
@@ -795,15 +869,21 @@ def summary(
     settings: QualitySettings,
     *,
     brief: bool = False,
+    origin: LossyOrigin | None = None,
+    container: str = "",
 ) -> str:
     """A copy's quality in a few words: "MP3 LAME 3.99.5 -V 0 VBR 245 kbps, joint stereo, 44.1
     kHz, cutoff 19.6 kHz", "FLAC 16/44.1 kHz, no transcode signs". ``brief``: without the level
-    measurements (dynamic range, loudness) a decision sentence does not need."""
+    measurements (dynamic range, loudness) a decision sentence does not need. ``origin``: "FLAC
+    made from an MP3 file, 320 kbps" (``container`` is the file's own codec)."""
 
     codec = CODEC_LABELS.get(header.codec, header.codec.upper())
     parts: list[str] = []
     transcode = transcode_assessment(header, decoded, settings.transcode_sensitivity)
-    if header.lossless:
+    if origin is not None:
+        own = CODEC_LABELS.get(container, container.upper())
+        parts.append(f"{own} {origin.phrase}".strip())
+    elif header.lossless:
         bits = effective_bits(header, decoded)
         rate = effective_sample_rate(header, decoded)
         resolution = (
@@ -832,7 +912,7 @@ def summary(
             parts.append(f"{header.sample_rate / 1000:g} kHz")
     if header.drm:
         parts.append("DRM-protected")
-    if transcode is not None and transcode.phrase(header.lossless):
+    if origin is None and transcode is not None and transcode.phrase(header.lossless):
         parts.append(transcode.phrase(header.lossless))
     if decoded is not None:
         if effective_channels(header, decoded) == 1 and (header.channels or 0) >= 2:
@@ -989,6 +1069,11 @@ class GroupContext:
     longest_duration: float | None
     all_analysed: bool
     repaired: Mapping[str, str] = field(default_factory=dict)
+    # Whether a copy was made from a lossy file, and the ones whose own source competes too.
+    made_from_lossy: bool = False
+    with_own_source: frozenset[str] = frozenset()
+    # The highest frequency any lossless copy reaches (:func:`widest_cutoff`).
+    widest_cutoff: float | None = None
 
 
 def group_context(
@@ -1005,6 +1090,54 @@ def group_context(
         longest_duration=max(durations) if durations else None,
         all_analysed=all(copy.analysed for copy in copies),
         repaired={} if settings is None else repair_reasons(copies, settings),
+        made_from_lossy=any(copy.origin is not None for copy in copies),
+        with_own_source=with_own_source({copy.key: copy.origin for copy in copies}),
+        widest_cutoff=widest_cutoff(copies),
+    )
+
+
+def widest_cutoff(copies: Iterable[CopyQuality]) -> float | None:
+    """How high the lossless copies' audio reaches at most (None: nothing measured)."""
+
+    return max(
+        (
+            copy.decoded.cutoff_hz
+            for copy in copies
+            if copy.header.lossless
+            and copy.decoded is not None
+            and copy.decoded.cutoff_hz is not None
+        ),
+        default=None,
+    )
+
+
+def same_band(first: float | None, second: float | None) -> bool:
+    """Whether two measured copies end at about the same frequency."""
+
+    return first is not None and second is not None and abs(first - second) <= SAME_BAND_HZ
+
+
+def ends_early(found: Transcode | None, widest: float | None) -> bool:
+    """Whether a lossless copy's audio stops at an encoder's cutoff while another lossless copy
+    really has more. A cutoff that every copy shares is the recording's own."""
+
+    return (
+        found is not None
+        and found.suspected
+        and found.cutoff_hz is not None
+        and widest is not None
+        and widest > found.cutoff_hz
+        and not same_band(widest, found.cutoff_hz)
+    )
+
+
+def with_own_source(origins: Mapping[str, LossyOrigin | None]) -> frozenset[str]:
+    """The files of a group (path -> what it was made from) whose own source is in the group."""
+
+    return frozenset(
+        path
+        for path, origin in origins.items()
+        if origin is not None and any(source in origins for source in origin.sources)
     )
 
 
@@ -1027,7 +1160,8 @@ def repair_reasons(copies: Sequence[CopyQuality], settings: QualitySettings) -> 
     ``always`` (``repair_bitrate_steps`` 0), ``bitrate`` (an MP3-equivalent rate at least
     ``repair_bitrate_steps`` steps of :data:`BITRATE_LADDER_KBPS` higher and outside the bit
     rate tie band) or ``transcode`` (``repair_over_transcode``: every such copy shows transcode
-    signs and this one does not; decoded profiles needed). Empty under ``prefer_no_repair``."""
+    signs and this one does not, a lossless one while its audio really reaches further; decoded
+    profiles needed). Empty under ``prefer_no_repair``."""
 
     if not settings.repairs_better_copies:
         return {}
@@ -1070,11 +1204,13 @@ def repair_reasons(copies: Sequence[CopyQuality], settings: QualitySettings) -> 
         if settings.repair_over_transcode and analysed:
             own = transcode(copy)
             others = [transcode(other) for other in clean]
-            if (
-                own is not None
-                and not own.suspected
-                and others
-                and all(item is not None and item.suspected for item in others)
+            if own is None or own.suspected:
+                continue
+            if all(
+                ends_early(item, own.cutoff_hz)
+                if copy.header.lossless
+                else item is not None and item.suspected
+                for item in others
             ):
                 found[copy.key] = "transcode"
     return found
@@ -1167,7 +1303,9 @@ def quality_stages(settings: QualitySettings, context: GroupContext) -> dict[str
         found = transcode(copy)
         if found is None:
             return None
-        return float(found.implied_kbps or 0.0) if found.suspected else 1_000.0
+        if ends_early(found, context.widest_cutoff):
+            return float(found.implied_kbps or 0.0)
+        return 1_000.0
 
     def channels(copy: CopyQuality) -> int | None:
         if copy.header.channels is None:
@@ -1176,14 +1314,21 @@ def quality_stages(settings: QualitySettings, context: GroupContext) -> dict[str
         return effective_channels(copy.header, decoded)
 
     def depth(copy: CopyQuality) -> float | None:
+        # What was measured of a copy always counts, whether or not the others were analysed: a
+        # measurement only takes away what the header claims.
         if not copy.header.lossless:
             return 0.0
-        decoded = copy.decoded if context.all_analysed else None
-        bits = effective_bits(copy.header, decoded)
-        rate = effective_sample_rate(copy.header, decoded)
+        bits = effective_bits(copy.header, copy.decoded)
+        rate = effective_sample_rate(copy.header, copy.decoded)
         if bits is None or rate is None:
             return None
         return float(bits * rate)
+
+    def padding(copy: CopyQuality) -> int:
+        header, decoded = copy.header, copy.decoded
+        if not header.lossless or decoded is None:
+            return 1
+        return 0 if stores_padding(header, decoded) else 1
 
     def rate_class(copy: CopyQuality) -> int | None:
         if copy.header.lossless:
@@ -1249,6 +1394,8 @@ def quality_stages(settings: QualitySettings, context: GroupContext) -> dict[str
         if header.lossless:
             return ""
         value = lossy_rate(copy)
+        if copy.origin is not None:
+            return copy.origin.phrase + ("" if value is None else f" (counts {value:.0f})")
         base = f"{header.bitrate_kbps:.0f} kbps" if header.bitrate_kbps else "unknown"
         words = [CODEC_LABELS.get(header.codec, header.codec), header.bitrate_mode or "", base]
         text = " ".join(word.upper() if word in {"vbr", "cbr", "abr"} else word for word in words)
@@ -1308,9 +1455,9 @@ def quality_stages(settings: QualitySettings, context: GroupContext) -> dict[str
         return ", ".join(words) or "complete"
 
     def describe_resolution(copy: CopyQuality) -> str:
-        decoded = copy.decoded if context.all_analysed else None
+        decoded = copy.decoded
         header = copy.header
-        count = effective_channels(header, decoded)
+        count = effective_channels(header, decoded if context.all_analysed else None)
         if not header.lossless:
             rate = f"{header.sample_rate / 1000:g} kHz" if header.sample_rate else ""
             return ", ".join(part for part in ("mono" if count == 1 else "", rate) if part)
@@ -1319,6 +1466,15 @@ def quality_stages(settings: QualitySettings, context: GroupContext) -> dict[str
         return f"{bits or '?'}-bit/{(rate_value or 0) / 1000:g} kHz" + (
             " mono" if count == 1 else ""
         )
+
+    def describe_padding(copy: CopyQuality) -> str:
+        header = copy.header
+        if padding(copy):
+            return describe_resolution(copy)
+        stored = f"{header.bits_per_sample or '?'}-bit/{(header.sample_rate or 0) / 1000:g} kHz"
+        bits = effective_bits(header, copy.decoded)
+        rate = effective_sample_rate(header, copy.decoded)
+        return f"{bits or '?'}-bit/{(rate or 0) / 1000:g} kHz audio in a {stored} file"
 
     def describe_encoding(copy: CopyQuality) -> str:
         header = copy.header
@@ -1373,6 +1529,7 @@ def quality_stages(settings: QualitySettings, context: GroupContext) -> dict[str
         "resolution": [
             Stage("resolution.channels", channels, describe=describe_resolution),
             Stage("resolution.depth", depth, describe=describe_resolution),
+            Stage("resolution.padding", padding, describe=describe_padding),
             Stage("resolution.sample_rate", rate_class, describe=describe_resolution),
         ],
         "bitrate": [
@@ -1457,14 +1614,56 @@ def repair_stage() -> Stage:
     )
 
 
+def own_source_stage(context: GroupContext) -> Stage:
+    """Before everything else: a file never beats the file it was made from."""
+
+    return Stage(
+        "origin.source",
+        lambda copy: 0 if copy.key in context.with_own_source else 1,
+        describe=describe_origin,
+    )
+
+
+def original_stage() -> Stage:
+    """At the same effective bit rate, the file that was not made from another one."""
+
+    return Stage(
+        "origin.original",
+        lambda copy: 0 if copy.origin is not None else 1,
+        describe=describe_origin,
+    )
+
+
+def describe_origin(copy: CopyQuality) -> str:
+    return "an original file" if copy.origin is None else copy.origin.phrase
+
+
+def stores_padding(header: HeaderFacts, decoded: DecodedFacts) -> bool:
+    """Whether a lossless file stores more than its audio holds: zeros in the low bits, or a
+    sample rate its audio does not use."""
+
+    bits = header.bits_per_sample
+    used = decoded.effective_bits
+    if bits is not None and used and used <= bits - 4:
+        return True
+    return effective_sample_rate(header, decoded) != header.sample_rate
+
+
 def ordered_stages(settings: QualitySettings, context: GroupContext) -> list[Stage]:
     """The quality stages in the order of ``duplicate_copies_quality_factors``; 0.8.36 part DQ:
-    under ``repair_better_copy`` the repair stage after them."""
+    under ``repair_better_copy`` the repair stage after them. With a copy that was made from a
+    lossy file, its own source first, and after the bit rate the original file."""
 
     stages = quality_stages(settings, context)
     ordered: list[Stage] = []
+    if context.with_own_source:
+        ordered.append(own_source_stage(context))
     for factor in settings.factors:
         ordered.extend(stages.get(factor, ()))
+        if factor == "bitrate" and context.made_from_lossy:
+            ordered.append(original_stage())
+    if context.made_from_lossy and "bitrate" not in settings.factors:
+        ordered.append(original_stage())
     if settings.repairs_better_copies:
         ordered.append(repair_stage())
     return ordered
@@ -1484,6 +1683,12 @@ def loss_sentence(loss: Loss) -> str:
     """Why one copy lost, in words: "it has 3 decoder error(s) where the kept copy has no
     decoder error"."""
 
+    if loss.stage == "origin.source":
+        return "this copy was made from the kept copy"
+    if loss.stage == "origin.original":
+        return (
+            f"the kept copy is as good and wasn't made from another file (this copy: {loss.detail})"
+        )
     label = stage_label(loss.stage)
     kept = loss.best_detail if loss.best_detail and loss.best_detail != label else ""
     if loss.detail and loss.detail != loss.best_detail:
@@ -1518,6 +1723,7 @@ __all__ = [
     "GroupContext",
     "HeaderFacts",
     "Loss",
+    "LossyOrigin",
     "QualityProfile",
     "QualitySettings",
     "RepairableRanking",
@@ -1543,9 +1749,12 @@ __all__ = [
     "quality_stages",
     "repair_reasons",
     "repair_stage",
+    "source_header",
     "stage_label",
+    "stores_padding",
     "summary",
     "transcode_assessment",
     "validate_codec_equivalence",
     "validate_factors",
+    "with_own_source",
 ]

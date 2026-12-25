@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from functools import lru_cache
 from typing import Final
 
 _WHITESPACE: Final = re.compile(r"\s+")
@@ -51,8 +52,11 @@ def same_characters(before: str, after: str) -> bool:
     return characters(before) == characters(after)
 
 
+@lru_cache(maxsize=65_536)
 def genre_key(value: str) -> str:
-    """The key that groups spellings of one genre: NFC, trimmed, one space, case-folded."""
+    """The key that groups spellings of one genre: NFC, trimmed, one space, case-folded.
+
+    0.9.9: remembered. A check asks for the same few hundred names for every track."""
 
     return _WHITESPACE.sub(" ", unicodedata.normalize("NFC", value)).strip().casefold()
 

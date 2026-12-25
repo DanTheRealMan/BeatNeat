@@ -213,7 +213,7 @@ def test_desktop_controls_the_servers_full_read_and_another_caller_gets_directio
             assert held.entered.wait(SECONDS)
             refused = plex_plays_operations.pause(other)
             assert refused["status"] == "busy"
-            assert "automation API server" in refused["message"]
+            assert "background server" in refused["message"]
             assert "plex.plays.pause" in refused["message"]
             assert control.status()["progress"]["again"]
             assert control.pause()["status"] == "pausing"

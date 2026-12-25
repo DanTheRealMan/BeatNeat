@@ -245,6 +245,7 @@ class _Library:
                 date="1979",
                 year=1979,
                 artwork_count=0,
+                status="ok",
                 size_bytes=stat.st_size,
                 modified_time_ns=stat.st_mtime_ns,
             )

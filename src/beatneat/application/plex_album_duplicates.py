@@ -451,6 +451,50 @@ class PlexAlbumDuplicateAuditor:
         albums = self._client.list_albums_of_artist(self._library_key, artist_rating_key)
         return group_catalog(albums, artist_rating_keys=[artist_rating_key])
 
+    def group_now(
+        self, artist_rating_key: str, title_key: str, members: Sequence[str]
+    ) -> tuple[frozenset[str], dict[str, ContainerDetail]]:
+        """0.9.9: the albums Plex lists this moment under one artist and title, and the tracks of
+        ``members`` among them, for the look just before a merge.
+
+        One small request for the artist's albums and one for each member's tracks, sent
+        together; no tags, never the library. A failed read raises."""
+
+        def albums() -> dict[str, PlexAlbum]:
+            return {
+                album.rating_key: album
+                for album in self._client.list_albums_of_artist(
+                    self._library_key, artist_rating_key
+                )
+                if album.artist_rating_key == artist_rating_key
+                and album_title_identity(album.title).key == title_key
+            }
+
+        with ThreadPoolExecutor(
+            max_workers=min(self._workers, len(members) + 1),
+            thread_name_prefix="plex-album-again",
+        ) as executor:
+            listing = executor.submit(albums)
+            tracks = {
+                key: executor.submit(self._client.list_album_tracks, key)
+                for key in dict.fromkeys(members)
+            }
+            listed = listing.result()
+            # The tracks of an album that is gone, or has another title now, don't matter.
+            return frozenset(listed), {
+                key: self._detail(listed[key], read.result())
+                for key, read in tracks.items()
+                if key in listed
+            }
+
+    def _detail(self, album: PlexAlbum, tracks: Sequence[PlexTrack]) -> ContainerDetail:
+        ordered = tuple(sorted(tracks, key=lambda track: rating_key_order(track.rating_key)))
+        return ContainerDetail(
+            album=album,
+            tracks=ordered,
+            local_paths=tuple(self._local_path(track.file_path) for track in ordered),
+        )
+
     def _local_path(self, plex_path: str) -> str | None:
         if self._mapper is None:
             return None
@@ -467,12 +511,7 @@ class PlexAlbumDuplicateAuditor:
                 tracks = self._client.list_album_tracks(album.rating_key)
             except (PlexIntegrationError, ValueError) as exc:
                 return ContainerDetail(album=album, error=str(exc) or type(exc).__name__)
-            ordered = tuple(sorted(tracks, key=lambda track: rating_key_order(track.rating_key)))
-            return ContainerDetail(
-                album=album,
-                tracks=ordered,
-                local_paths=tuple(self._local_path(track.file_path) for track in ordered),
-            )
+            return self._detail(album, tracks)
 
         if not albums:
             return {}

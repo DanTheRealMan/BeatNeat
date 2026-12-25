@@ -46,6 +46,7 @@ from beatneat.domain.naming_parts import (
 from beatneat.ui import review_messages as words
 from beatneat.ui.naming_errors import naming_error_text
 from beatneat.ui.review_items import KEEP_CURRENT_PATH_MODE
+from beatneat.ui.settings_captions import field_caption
 from beatneat.ui.settings_deferred import DeferredDisplayRow
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 
@@ -335,7 +336,10 @@ class PathNamingSettingsGroup(QObject):
         form.addRow(words.NAMING_PRESETS(), self.naming_preset_list)
         form.addRow("Advanced mode", self.naming_preset_setting)
         form.addRow("Path template", self.naming_template_setting)
-        form.addRow("Copy shared album images", self.copy_shared_album_images_setting)
+        form.addRow(
+            field_caption("copy_shared_album_images", "Copy shared album images"),
+            self.copy_shared_album_images_setting,
+        )
         form.addRow("Move an album's other files", self.move_folder_rest_setting)
         form.addRow(
             "Update playlist files when BeatNeat moves or removes files",

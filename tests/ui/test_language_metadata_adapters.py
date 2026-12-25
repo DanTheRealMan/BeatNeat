@@ -11,6 +11,7 @@ from pytestqt.qtbot import QtBot
 from beatneat.application.missing_albums import missing_albums_csv
 from beatneat.automation.rolled_back_approval_operations import LEFT_OUT_REASONS
 from beatneat.messages import load_catalog, using_catalog
+from beatneat.ui import review_messages as words
 from beatneat.ui.backup_compare_tool import BackupCompareTool
 from beatneat.ui.missing_albums_tool import EXPORT_CSV, USE_ARTIST, MissingAlbumsTool, parse_years
 from beatneat.ui.rolled_back_approvals_tool import RolledBackApprovalsTool
@@ -23,7 +24,9 @@ def test_metadata_controls_keep_filter_values_and_action_keys(qtbot: QtBot, lang
     with using_catalog(load_catalog(language)):
         page = ToolRunPage(object)
         qtbot.addWidget(page)
-        for tool in (MissingAlbumsTool(), BackupCompareTool(), RolledBackApprovalsTool()):
+        # Missing albums and Give back lost approvals have the redesigned page:
+        # ``test_v099a_tool_seams.py`` checks its texts.
+        for tool in (BackupCompareTool(),):
             page.open_tool(tool, last_audit=None)
             assert page.description_label.text() != tool.description
             assert page.table.horizontalHeaderItem(len(tool.columns) + 1).text() != tool.why_column
@@ -45,7 +48,7 @@ def test_metadata_controls_keep_filter_values_and_action_keys(qtbot: QtBot, lang
             for action, spec in zip(commands, getattr(tool, "actions", ()), strict=True):
                 assert action.text() != spec.label
                 assert action.property("toolActionKey") == spec.key
-        assert page.apply_button.text() != "Give back…"
+        assert RolledBackApprovalsTool().apply_label(2) == words.LOST_APPROVALS_APPLY(n=2)
         assert page.undo_button.text() != "Undo…"
 
 
@@ -75,28 +78,30 @@ def test_missing_albums_keeps_choices_data_and_export_bytes(tmp_path: Path, lang
     with using_catalog(load_catalog(language)):
         result = tool.audit(service, Mock(), bool, query=query)
         [row] = result.rows
-        assert result.display_summary and artist in result.display_summary()[0]
-        cells, why, _tip = row.text_for_display()
-        assert cells[0] == artist and cells[1] != "Artist" and cells[2] == "Missing"
-        assert why != row.why
+        # 0.9.9: the redesigned page has its rows and heading in the reader's language; the names
+        # and the saved record stay as they are.
+        assert artist in tool.found_text(result.found)
+        assert result.headline == f"Choose which MusicBrainz artist is {artist}"
+        cells, _why, _tip = row.text_for_display()
+        assert cells[0] == f"{artist} · Missing" and cells[1] != "Artist"
         choice = tool.run_action(service, USE_ARTIST, [row], query)
-        assert choice.reaudit and artist in choice.message and "art-{id}" in choice.message
+        assert choice.reaudit and f"{artist} · Missing" in choice.message
         tool.audit(service, Mock(), bool, query=query)
         assert tool.prepare_action(EXPORT_CSV, ())
-        refusal = tool.run_action(service, EXPORT_CSV, (), query)
+        refusal = tool.run_action(service, EXPORT_CSV, [row], query)
         assert not target.exists() and not refusal.message.startswith("Not exported:")
         report = tool.audit(service, Mock(), bool, offset=1, query={"artist": "Changed"})
         arguments = service.missing_albums_report.call_args.kwargs
         assert arguments["artist_id"] == "art-{id}" and arguments["artist"] == artist
         assert arguments["types"] == ["ep"] and arguments["official_only"] is True
         assert report.headline == f"1 release group missing for {artist}"
-        assert report.display_summary and report.display_summary()[0] != report.headline
         [row] = report.rows
         cells, why, tooltip = row.text_for_display()
-        assert cells[0] == album["title"] and cells[2] != "Undated" and cells[3] != "Missing"
-        assert "Artist" in why and why != row.why and tooltip == album["musicbrainz_url"]
+        assert cells[0] == album["title"] and cells[2] != "Undated"
+        assert "Artist" in why and not why.startswith("Your album")
+        assert tooltip == album["musicbrainz_url"]
         assert tool.prepare_action(EXPORT_CSV, ())
-        export = tool.run_action(service, EXPORT_CSV, (), query)
+        export = tool.run_action(service, EXPORT_CSV, report.rows, query)
         assert str(target) in export.message and export.lines == (str(target),)
         assert target.read_bytes() == missing_albums_csv(artist, [album]).encode("utf-8-sig")
 
@@ -151,25 +156,25 @@ def test_give_back_keeps_original_records_and_undo(language: str) -> None:
     preview = tool.preview(service, original.rows)
     with using_catalog(load_catalog(language)):
         result = tool.audit(service, Mock(), bool)
-        assert result == original
-        assert result.display_summary and result.display_summary()[0] != result.headline
+        assert result.headline == original.headline and result.counts == original.counts
         row, blocked = result.rows
         assert row.selectable and not blocked.selectable
-        cells, why, tip = row.text_for_display()
-        assert cells[:3] == row.cells[:3] and cells[-1] != row.cells[-1]
-        assert path in tip and tip != row.tooltip and why == item["reason_text"]
-        assert blocked.text_for_display()[1] != blocked.why
+        assert (row.key, row.payload) == (original.rows[0].key, original.rows[0].payload)
+        assert row.cells[0] == "Artist" and row.tooltip == path
+        assert row.cells[1] == "State · Approval"  # the approval's own values
+        assert tool.why(blocked).text != LEFT_OUT_REASONS["file_changed"]
         plan = tool.preview(service, result.rows)
-        assert plan.spec and preview.spec and plan.spec.summary != preview.spec.summary
+        assert plan.spec and preview.spec and plan.spec.title != preview.spec.title
         assert plan.spec.title == plan.spec.confirm_label and plan.spec.steps != preview.spec.steps
-        assert row.cells[2] in plan.spec.rows[0].after and plan.spec.rows[0].tooltip == path
+        assert "State · Approval (1999)" in plan.spec.rows[0].after
+        assert plan.spec.rows[0].tooltip == path
         progress = Mock()
         applied = tool.apply(service, plan, progress)
         service.execute_rolled_back_approvals.assert_called_once_with(
             record_ids=[42], confirmation_id="scope-{1}", progress=progress
         )
         assert applied.undo_operation_id == "undo-{2}"
-        assert applied.message and applied.message != summary
+        assert applied.message == words.LOST_APPROVALS_DONE(n=1)
         assert applied.lines == (f"Approved again: {path}",)
         undo = tool.undo_spec(applied)
         assert undo.title == undo.confirm_label and undo.title != "Undo 1 approval"

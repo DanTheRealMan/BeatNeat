@@ -42,6 +42,7 @@ from PySide6.QtWidgets import QPushButton
 from beatneat.application.ai_evidence import TrackAiEvidence, why_sources
 from beatneat.application.cohort_service import AlbumCohortScope, CollectionCohortService
 from beatneat.application.evidence_confidence import confidence_threshold_of
+from beatneat.application.home_overview import plural
 from beatneat.application.marker_names import plain_summary
 from beatneat.application.proposal_quality import ready_filename_conflicts
 from beatneat.application.release_corroboration import has_musicbrainz_release
@@ -116,9 +117,9 @@ type _QueueRecheck = Literal["original albums", "filename-conflicting proposals"
 SELECTION_READ_FAILED_TEXT = "The proposal could not be read · select it again"
 # 0.8.65: what a window connected to the automation server says beside its decisions: the
 # server records them for one song at a time, and Approve as is for several.
-_SERVER_RECORDS = "The automation server records your decision."
+_SERVER_RECORDS = "The background server records your decision."
 _SERVER_RECORDS_ONE = (
-    "The automation server records decisions for one song at a time. Take over writing to decide "
+    "The background server records decisions for one song at a time. Take over writing to decide "
     "several together."
 )
 # 0.8.62: up to this many selected rows a busy or in-use check makes each row's path (as Bulk
@@ -1335,7 +1336,7 @@ class ReviewSelectionController(WindowController):
                 )
             )
             page.approve_and_apply_button.setToolTip(
-                "Confirm approval on the automation server, then review and confirm Apply."
+                "Confirm approval on the background server, then review and confirm Apply."
             )
         elif read_only:
             page.approve_button.setToolTip(with_key("approve", "Approve", read_only))
@@ -1817,7 +1818,7 @@ class ReviewSelectionController(WindowController):
             )
             return
         page.review_action_status.setText(
-            f"Album recheck accepted · preparing {len(paths):,} selected proposal(s)…"
+            f"Album recheck accepted · preparing {plural(len(paths), 'selected proposal')}…"
         )
         page.review_action_status.repaint()
         self.start_review_deep_research(paths, purpose="selected original albums")
@@ -1925,7 +1926,7 @@ class ReviewSelectionController(WindowController):
         self._window._research_paths = paths
         self._window._review_research_purpose = purpose
         page.review_action_status.setText(
-            f"Deep Research is rechecking {purpose} for {len(paths):,} proposal(s)…"
+            f"Deep Research is rechecking {purpose} for {plural(len(paths), 'proposal')}…"
         )
         page.review_action_status.setToolTip("")
         self._window._resumable_identification_paths = ()

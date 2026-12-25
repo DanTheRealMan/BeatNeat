@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from beatneat.application.sort_names import (
     missing_artist_id,
     saved_credits,
 )
+from beatneat.audio.id3_version import can_switch
 from beatneat.audio.release_identity import read_musicbrainz_identifiers
 from beatneat.audio.song_artists import StoredSongArtists, read_song_artists
 from beatneat.db.models import (
@@ -35,7 +37,14 @@ from beatneat.db.review_repository import (
 from beatneat.db.undone_applies import undone_candidates
 from beatneat.domain.album_title import album_title_key
 from beatneat.domain.release_identity import MusicBrainzTags, canonical_uuid
-from beatneat.domain.song_artists import MAX_ARTISTS, SongArtistPlan, valid_artist_text, valid_ids
+from beatneat.domain.song_artists import (
+    ID3V24_NAME,
+    ID3V24_NOTE,
+    MAX_ARTISTS,
+    SongArtistPlan,
+    valid_artist_text,
+    valid_ids,
+)
 
 type Decision = ReviewDecisionModel | ReviewDecisionRecord
 
@@ -43,12 +52,14 @@ type Decision = ReviewDecisionModel | ReviewDecisionRecord
 def song_artist_preview(plan: SongArtistPlan) -> dict[str, Any]:
     """Show the confirmed order, including personal lists which stay untouched."""
     before = list(plan.previous or plan.existing)
+    changes = plan.changes()
     return {
         **plan.document(),
+        **({"tag_version": changes["tag_version"]} if "tag_version" in changes else {}),
         "field": "Separate artists",
         "source": "Approved MusicBrainz recording" if plan.recording_id else None,
         "before": before,
-        "after": list(plan.values) if plan.changes() else before,
+        "after": list(plan.values) if changes else before,
         "reason": plan.reason,
     }
 
@@ -59,7 +70,24 @@ def song_artist_previews(manifests: Iterable[MutationManifest]) -> dict[str, Any
         for manifest in manifests
         if (plan := manifest.managed_values.song_artists) is not None
     ]
-    return {"song_artists": rows} if rows else {}
+    if not rows:
+        return {}
+    return {
+        "song_artists": rows,
+        **tag_version_preview(sum(row.get("switch_from") is not None for row in rows)),
+    }
+
+
+def tag_version_preview(count: int) -> dict[str, Any]:
+    """The files that also change to ID3v2.4, counted apart from the added lists."""
+    if not count:
+        return {}
+    files = "1 file changes" if count == 1 else f"{count:,} files change"
+    return {
+        "tag_version_count": count,
+        "tag_version_note": f"{files} to {ID3V24_NAME} for the separate artists. {ID3V24_NOTE} "
+        "Undo brings back the exact original.",
+    }
 
 
 def _approved_credit(
@@ -194,8 +222,17 @@ def resolve_song_artists(
     recording_id: str | None,
     finished: bool,
     missing: str = "needs_research",
+    id3v24: bool = False,
 ) -> SongArtistPlan:
-    """An existing entry is personal unless the whole previous credit can be proved."""
+    """An existing entry is personal unless the whole previous credit can be proved.
+
+    ``id3v24`` is the person's choice to change an ID3v2.3 tag when a list is added. It never
+    adds a list that the credit alone would not.
+    """
+    older = current.native == "id3v23"
+    switch = None
+    if older and id3v24:
+        older, switch = False, "id3v23" if current.tagged else "untagged"
     if (unchanged := _read_only(current)) is not None:
         return unchanged
     if not valid_ids(artist_ids) or (
@@ -223,7 +260,6 @@ def resolve_song_artists(
                 and credit_name_key(credit.display) == credit_name_key(artist)
             )
         ):
-            older = current.native == "id3v23"
             return replace(
                 plan,
                 status="cleared" if older else "ready",
@@ -232,6 +268,7 @@ def resolve_song_artists(
                 previous=current.names,
                 previous_ids=current.artist_ids,
                 previous_decision=previous_decision,
+                switch_from=switch,
             )
         if finished or not previous_decision or current.artist_ids == artist_ids:
             matches = bool(
@@ -250,7 +287,7 @@ def resolve_song_artists(
             previous_ids=current.artist_ids,
             previous_decision=previous_decision,
         )
-        if current.native == "id3v23":
+        if older:
             return plan
     if not credit:
         return plan
@@ -264,9 +301,15 @@ def resolve_song_artists(
         return plan if plan.previous else replace(plan, status="mismatch")
     if len(credit.names) < 2:
         return plan if plan.previous else replace(plan, status="single")
-    if current.native == "id3v23":
+    if older:
         return replace(plan, status="id3v23")
-    return replace(plan, status="ready", values=credit.names, main_names=credit.main_names)
+    return replace(
+        plan,
+        status="ready",
+        values=credit.names,
+        main_names=credit.main_names,
+        switch_from=switch,
+    )
 
 
 def _plan(
@@ -280,6 +323,7 @@ def _plan(
     musicbrainz: MusicBrainzTags | None = None,
     artist_kept: bool,
     album_kept: bool,
+    id3v24: bool = False,
 ) -> SongArtistPlan:
     current = read_song_artists(record.path)
     if (unchanged := _read_only(current)) is not None:
@@ -314,7 +358,8 @@ def _plan(
         and (current.artist_ids != final.artist_ids or (credit and current.names != credit.names))
     ):
         previous = _previous_decision(session, record, current)
-    plan = resolve_song_artists(
+    resolve = partial(
+        resolve_song_artists,
         current=current,
         artist=artist,
         artist_ids=final.artist_ids,
@@ -325,6 +370,11 @@ def _plan(
         finished=finished,
         missing=missing,
     )
+    plan = resolve(id3v24=id3v24)
+    if plan.switch_from is not None and not can_switch(record.path, date_managed=not finished):
+        plan = resolve()
+        if plan.status == "id3v23":
+            plan = replace(plan, status="id3v23_kept")
     return replace(plan, status="kept_artist") if artist_kept and not plan.changes() else plan
 
 
@@ -338,6 +388,7 @@ def plan_song_artists(
     musicbrainz: MusicBrainzTags | None = None,
     album_kept: bool = False,
     artist_kept: bool = False,
+    id3v24: bool = False,
 ) -> SongArtistPlan:
     """Apply uses the final IDs and display credit, including pending changes."""
     record = InventoryRepository(session).get_by_path(source)
@@ -355,6 +406,7 @@ def plan_song_artists(
         musicbrainz=musicbrainz,
         album_kept=album_kept,
         artist_kept=artist_kept,
+        id3v24=id3v24,
     )
 
 
@@ -368,6 +420,7 @@ def approved_song_artists(
     musicbrainz: MusicBrainzTags | None,
     album_kept: bool,
     artist_kept: bool,
+    id3v24: bool = False,
 ) -> SongArtistPlan:
     """Use the approval and song selected together in this planning session."""
     if decision.inventory_record_id != record.id:
@@ -383,11 +436,16 @@ def approved_song_artists(
         musicbrainz=musicbrainz,
         artist_kept=artist_kept or "artist" in kept,
         album_kept=album_kept or "album" in kept,
+        id3v24=id3v24,
     )
 
 
 def finished_song_artists(
-    session: Session, record: InventoryRecord, decision: ReviewDecisionModel
+    session: Session,
+    record: InventoryRecord,
+    decision: ReviewDecisionModel,
+    *,
+    id3v24: bool = False,
 ) -> SongArtistPlan:
     """Fill has no authority to change the IDs or to replace a personal spelling."""
     kept = kept_review_text(decision)
@@ -400,4 +458,5 @@ def finished_song_artists(
         album=record.album,
         artist_kept="artist" in kept,
         album_kept="album" in kept,
+        id3v24=id3v24,
     )

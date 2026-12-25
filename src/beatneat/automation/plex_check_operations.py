@@ -215,17 +215,21 @@ def compilation_flags(
     reader: Callable[[str], bool | None] = read_media_compilation_flag,
 ) -> tuple[dict[str, bool], int]:
     """0.7.89: the compilation flag of each file (by normalized path), read-only, at most
-    ``limit`` reads; returns the flags and how many were left unread."""
+    ``limit`` reads; returns the flags and how many were left unread, the files that could not
+    be read among them (0.9.9)."""
 
     found: dict[str, bool] = {}
+    failed = 0
     unique = list(dict.fromkeys(str(path) for path in paths))
     for position, path in enumerate(unique):
         if position >= limit or _cancelled(is_cancelled):
-            return found, len(unique) - position
+            return found, failed + len(unique) - position
         flag = reader(path)
-        if flag is not None:
+        if flag is None:
+            failed += 1
+        else:
             found[normalize_path(Path(path))] = bool(flag)
-    return found, 0
+    return found, failed
 
 
 def _rating_key_map(values: Mapping[str, str] | None) -> dict[str, str]:
@@ -1610,6 +1614,7 @@ class PlexCheckOperations:
                     "artwork_retry_count",
                     "failed_count",
                     "attention_count",
+                    "held_split_albums",
                     "elapsed_seconds",
                 )
                 if key in executed

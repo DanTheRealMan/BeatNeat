@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from beatneat.ui import review_messages as msg
 from beatneat.ui.duplicate_ranking_text import policy_text, step_label, step_value
 from beatneat.ui.duplicates_presenter import copy_heading, file_name
+from beatneat.ui.table_fit import explain_cut_titles
 from beatneat.ui.theme import SPACE
 
 _STATES = {
@@ -161,6 +162,7 @@ class DuplicateRankingView(QWidget):
         paths = tuple(str(path) for path in round_data["paths"])
         table = QTableView(self._body)
         table.setObjectName("duplicateRankingSteps")
+        explain_cut_titles(table.horizontalHeader())
         table.setAccessibleName(msg.DUP_RANK_AUTOMATIC(files=", ".join(map(file_name, paths))))
         model = QStandardItemModel(table)
         shown_paths = (

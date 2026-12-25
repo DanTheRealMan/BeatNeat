@@ -8,6 +8,8 @@ from typing import Final, Literal
 from beatneat.domain.audio_quality import (
     LOSSLESS_FULL_BAND_SHARE,
     QualityProfile,
+    QualitySettings,
+    Transcode,
     effective_sample_rate,
     transcode_assessment,
 )
@@ -34,19 +36,26 @@ class OriginAssessment:
     evidence: str
 
 
-def assess_origin(profile: QualityProfile, sensitivity: str) -> OriginAssessment:
-    """Judge an audio quality measurement under the existing transcode sensitivity."""
-    header, decoded = profile.header, profile.decoded
-    cutoff = None if decoded is None else decoded.cutoff_hz
-    if (
+def _usable(profile: QualityProfile) -> bool:
+    """Whether enough clean audio was measured to say anything about its origin."""
+
+    decoded = profile.decoded
+    return not (
         decoded is None
-        or header.drm
+        or profile.header.drm
         or decoded.seconds < 3
         or decoded.decode_errors
         or decoded.md5_ok is False
         or decoded.rms_dbfs is None
         or decoded.rms_dbfs < -55
-    ):
+    )
+
+
+def assess_origin(profile: QualityProfile, sensitivity: str) -> OriginAssessment:
+    """Judge an audio quality measurement under the existing transcode sensitivity."""
+    header, decoded = profile.header, profile.decoded
+    cutoff = None if decoded is None else decoded.cutoff_hz
+    if decoded is None or not _usable(profile):
         return OriginAssessment("uncertain", "low", cutoff, "There is too little usable audio.")
     transcode = transcode_assessment(header, decoded, sensitivity)
     if transcode is not None and transcode.suspected:
@@ -104,3 +113,52 @@ def assess_origin(profile: QualityProfile, sensitivity: str) -> OriginAssessment
     return OriginAssessment(
         "uncertain", "low", cutoff, "The measured audio does not establish a reliable origin."
     )
+
+
+def cutoffs_decide(settings: QualitySettings) -> bool:
+    """Whether a measured cutoff may decide between copies. Not under *Transcode sensitivity*
+    Off, nor with the authenticity factor taken out."""
+
+    return settings.transcode_sensitivity != "off" and (
+        not settings.detailed or "authenticity" in settings.factors
+    )
+
+
+def early_end(profile: QualityProfile | None, settings: QualitySettings | None) -> Transcode | None:
+    """The sharp cutoff at which a lossless file's audio ends early, when there is one.
+
+    A hint and never proof: a decoded MP3 ends like this, and so do many old recordings. So the
+    file stays lossless. It never ranks behind a lossy copy for it, and a person decides before
+    another copy goes for it. Only an analysed file has one, and only where cutoffs may decide
+    (:func:`cutoffs_decide`).
+    """
+
+    if settings is None or profile is None or profile.decoded is None:
+        return None
+    if not profile.header.lossless or not cutoffs_decide(settings):
+        return None
+    sensitivity = settings.transcode_sensitivity
+    if assess_origin(profile, sensitivity).verdict != "probably_lossy_origin":
+        return None
+    return transcode_assessment(profile.header, profile.decoded, sensitivity)
+
+
+def resolution_is_real(profile: QualityProfile | None, sensitivity: str) -> bool:
+    """Whether a lossless file's bit depth and sample rate were measured to hold real detail.
+
+    A lossy source, a file never analysed and one whose band stops early prove nothing: a decoded
+    MP3 or AAC fills 24 bits too. Up to 48 kHz the band has to reach the format's end; above that,
+    audio beyond the lower rates' band is the proof.
+    """
+
+    if profile is None or profile.decoded is None:
+        return False
+    header, decoded = profile.header, profile.decoded
+    if assess_origin(profile, sensitivity).verdict in {"probably_lossy_origin", "upsampled"}:
+        return False
+    rate, cutoff = header.sample_rate, decoded.cutoff_hz
+    if not _usable(profile) or rate is None or cutoff is None or not decoded.effective_bits:
+        return False
+    if effective_sample_rate(header, decoded) != rate:
+        return False
+    return rate > 48_000 or cutoff >= rate / 2 * LOSSLESS_FULL_BAND_SHARE

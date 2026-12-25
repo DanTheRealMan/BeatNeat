@@ -14,6 +14,8 @@ Since 0.8.59 Activity's "Always show the journal" (``ui-activity-journal-v1``), 
 once the user dragged its edge (``ui-help-panel-v1``) and Home's remembered choices
 (``ui-home-v1``: Library quality's Show N fold and the paused runs dismissed from Running and
 next) are kept too.
+Since 0.9.9 the tools opened last from Tools (``ui-tools-recent-v1``: their keys, newest first)
+are kept for its Recently used filter.
 Individually remembered lists use one versioned row per ID (``ui-list:<id>``). Call
 ``ListLayoutRepository.load(id, columns)`` with stable column IDs in default visual order,
 and save the resulting ``ListLayoutState`` when the user changes an order, width, sort, or page
@@ -46,7 +48,7 @@ TOUR_PROGRESS_KEY = "ui-guided-tour-v1"
 ASSISTANT_PRIVACY_KEY = "ui-assistant-privacy-v1"
 TOOL_AUDITS_KEY = "ui-tool-audits-v1"
 FIRST_START_KEY = "ui-first-start-v1"
-_MAX_TOOLS = 32
+_MAX_TOOLS = 64  # 0.9.9: the tasks of one tool have a check each
 _MAX_SUMMARY = 200
 TourStatus = Literal["not_started", "stopped", "finished"]
 _TOUR_STATUSES: frozenset[str] = frozenset({"not_started", "stopped", "finished"})
@@ -459,6 +461,41 @@ class ToolAuditRecord:
     summary: str
     # Every save has its own identity, even if the time, count and summary all repeat.
     revision: str = ""
+    # 0.9.9: how many items of the scope got no answer, and how many are not right but can't be put
+    # right with this tool. With any of them a result is not "all clear".
+    unread: int = 0
+    unsolved: int = 0
+    # How many items no check has looked at yet: nothing is known of them, good or bad.
+    never: int = 0
+    # The check covered everything the tool can check. An earlier version did not save that, and
+    # its result can come from one folder: it is never "all clear".
+    whole: bool = True
+    # BeatNeat itself changed files after the check and read them again: the result held then too.
+    holds: datetime | None = None
+
+    @property
+    def attention(self) -> bool:
+        """Something was found, or the check left something open."""
+
+        return bool(self.found or self.unread or self.unsolved)
+
+    @property
+    def not_checked(self) -> int:
+        """How many items there is no answer for, with those that wait for their first check."""
+
+        return self.unread + self.never
+
+    @property
+    def clear(self) -> bool:
+        """Everything was checked, and nothing is wrong."""
+
+        return self.whole and not (self.attention or self.never)
+
+    def older_than(self, moment: datetime | None) -> bool:
+        """Whether files changed (last at ``moment``) after the result was known to hold."""
+
+        held = self.at if self.holds is None else max(self.at, self.holds)
+        return moment is not None and held < moment
 
 
 def audit_revision(value: object) -> str:
@@ -495,16 +532,24 @@ class ToolAuditRepository:
                 summary = raw["summary"]
             except (KeyError, TypeError, ValueError):
                 continue
+            unread, unsolved = raw.get("unread", 0), raw.get("unsolved", 0)
+            never = raw.get("never", 0)
             if (
                 _is_short_identifier(key)
-                and isinstance(found, int)
-                and not isinstance(found, bool)
-                and found >= 0
+                and all(map(_is_count, (found, unread, unsolved, never)))
                 and isinstance(summary, str)
             ):
                 aware = at if at.tzinfo is not None else at.replace(tzinfo=UTC)
                 records[key] = ToolAuditRecord(
-                    aware, found, summary[:_MAX_SUMMARY], audit_revision(raw.get("revision"))
+                    aware,
+                    found,
+                    summary[:_MAX_SUMMARY],
+                    audit_revision(raw.get("revision")),
+                    unread,
+                    unsolved,
+                    never,
+                    raw.get("whole") is True,
+                    _moment(raw.get("holds")),
                 )
         return records
 
@@ -513,11 +558,11 @@ class ToolAuditRepository:
 
         if not _is_short_identifier(tool):
             raise ValueError("Tool keys are short alphanumeric identifiers.")
-        if record.found < 0:
+        if min(record.found, record.unread, record.unsolved, record.never) < 0:
             raise ValueError("A tool audit's findings cannot be negative.")
         records = self.load_all()
         if tool not in records and len(records) >= _MAX_TOOLS:
-            raise ValueError("At most 32 tool audits may be persisted.")
+            raise ValueError(f"At most {_MAX_TOOLS} tool audits may be persisted.")
         records[tool] = record
         model = self._session.scalar(
             select(AppSettingModel).where(AppSettingModel.key == TOOL_AUDITS_KEY)
@@ -532,6 +577,11 @@ class ToolAuditRepository:
                     "found": value.found,
                     "summary": value.summary[:_MAX_SUMMARY],
                     "revision": uuid4().hex if key == tool else value.revision,
+                    **({"unread": value.unread} if value.unread else {}),
+                    **({"unsolved": value.unsolved} if value.unsolved else {}),
+                    **({"never": value.never} if value.never else {}),
+                    **({"whole": True} if value.whole else {}),
+                    **({"holds": value.holds.astimezone(UTC).isoformat()} if value.holds else {}),
                 }
                 for key, value in records.items()
             },
@@ -539,6 +589,20 @@ class ToolAuditRepository:
             sort_keys=True,
         )
         model.updated_at = datetime.now(UTC)
+
+
+def _moment(value: object) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+    if moment is None:
+        return None
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+def _is_count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def _is_short_identifier(value: object) -> bool:
@@ -1267,4 +1331,48 @@ class HomeInterfaceStateRepository:
             },
             separators=(",", ":"),
         )
+        model.updated_at = datetime.now(UTC)
+
+
+RECENT_TOOLS_KEY = "ui-tools-recent-v1"
+MAX_RECENT_TOOLS: Final = 8
+
+
+def kept_recent_tools(keys: tuple[str, ...]) -> tuple[str, ...]:
+    """The valid tool keys, each once, the newest ``MAX_RECENT_TOOLS`` (newest first)."""
+
+    return tuple(dict.fromkeys(key for key in keys if _is_short_identifier(key)))[:MAX_RECENT_TOOLS]
+
+
+class RecentToolsRepository:
+    """Read and write the tools opened last, newest first (0.9.9: Tools > Recently used)."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def load(self) -> tuple[str, ...]:
+        """The remembered keys; a missing or malformed document reads as none."""
+
+        model = self._session.scalar(
+            select(AppSettingModel).where(AppSettingModel.key == RECENT_TOOLS_KEY)
+        )
+        if model is None:
+            return ()
+        try:
+            document = json.loads(model.value)
+        except (TypeError, json.JSONDecodeError):
+            return ()
+        keys = document.get("tools") if isinstance(document, dict) else None
+        return kept_recent_tools(tuple(keys)) if isinstance(keys, list) else ()
+
+    def save(self, keys: tuple[str, ...]) -> None:
+        """Upsert the keys (the caller commits)."""
+
+        model = self._session.scalar(
+            select(AppSettingModel).where(AppSettingModel.key == RECENT_TOOLS_KEY)
+        )
+        if model is None:
+            model = AppSettingModel(key=RECENT_TOOLS_KEY)
+            self._session.add(model)
+        model.value = json.dumps({"tools": list(kept_recent_tools(keys))}, separators=(",", ":"))
         model.updated_at = datetime.now(UTC)

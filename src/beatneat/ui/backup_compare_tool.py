@@ -3,10 +3,12 @@
 * **Audit** runs ``library.backup_compare.audit`` (read-only) off the GUI thread: every audio
   file of each mirror folder is looked for in the Library, and each missing, changed or emptied
   file gets its class (Unexpected, Removed by the app, A poorer duplicate, Gone before the first
-  scan). "Run a Library manifest check first" runs ``library.manifest.check`` before it; the
-  latest check's findings join the list either way. Pause keeps what was found and Continue
-  goes on from the first file not compared (the operation keeps a paused comparison); Cancel
-  forgets the place, and the next audit compares every file again.
+  scan). 0.9.9: what could not be read is "Left out", and "Nothing is missing" is said only
+  after every backup file was compared. "Run a Library manifest check first" runs
+  ``library.manifest.check`` before it; the latest check's findings join the list either way.
+  Pause keeps what was found and Continue goes on from the first file not compared (the operation
+  keeps a paused comparison); Cancel forgets the place, and the next audit compares every file
+  again.
 * **Review results**: a row a managed-recovery copy can bring back is selectable; Unexpected rows
   are ticked, the others wait for your choice (removals the app made on purpose).
 * **Preview** plans the restore through the recovery's own restore
@@ -21,7 +23,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import PureWindowsPath
 from typing import Any, Final
 
-from beatneat.application.backup_comparison import CLASS_LABELS, KIND_LABELS
+from beatneat.application.backup_comparison import CLASS_LABELS, FINDING_CLASSES, KIND_LABELS
 from beatneat.application.restored_file import shown_notices
 from beatneat.ui import review_messages as words
 from beatneat.ui.service_task import Progress
@@ -43,6 +45,7 @@ _PAGE: Final = 1_000
 
 _CLASSES: Final = {
     "unexpected": words.TOOL_META_CLASS_SURPRISE,
+    "not_compared": words.TOOL_META_LEFT_OUT,
     "removed_by_app": words.TOOL_META_CLASS_REMOVED,
     "poorer_duplicate": words.TOOL_META_CLASS_DUPLICATE,
     "before_first_scan": words.TOOL_META_CLASS_BEFORE,
@@ -51,7 +54,10 @@ _KINDS: Final = {
     "missing": words.TOOL_META_MISSING,
     "changed": words.TOOL_META_KIND_CHANGED,
     "zero_length": words.TOOL_META_KIND_EMPTY,
+    "unreadable": words.HOME_NOT_CHECKED,
 }
+# The classes that say something about the Library is wrong or not known.
+_ATTENTION: Final = ("unexpected", "before_first_scan", "not_compared")
 _RECOVERY: Final = {
     "present": words.TOOL_META_RECOVERY_PRESENT,
     "changed": words.TOOL_META_RECOVERY_CHANGED,
@@ -73,6 +79,11 @@ _NOTES: Final = {
         words.TOOL_META_NOTE_UNSCANNED,
         words.TOOL_META_NOTE_CHANGED,
         words.TOOL_META_NOTE_LATER,
+        words.TOOL_ADAPTER_CHANGED,
+        words.CHANGED_SOUND_UNCERTAIN_ROW,
+        words.LIBRARY_OUTSIDE,
+        words.AUDIO_GAIN_FOLDER,
+        words.COVERS_WRITE_TRACK_ERROR,
     )
 }
 
@@ -115,6 +126,8 @@ def _row_text(row: ToolRow) -> RowText:
         tip += "\n" + words.TOOL_META_BACKUP_PATH(path=str(item["mirror_path"]))
     if item.get("current_path"):
         tip += "\n" + words.TOOL_META_KEPT_PATH(path=str(item["current_path"]))
+    if item.get("problem"):
+        tip += f"\n{item['problem']}"
     return cells, note() if note else row.why, tip
 
 
@@ -147,15 +160,7 @@ class BackupCompareTool:
             tooltip=words.TOOL_META_CLASS_TIP.text,
             choices=(
                 (words.TOOL_META_CLASS_ALL.text, ""),
-                *(
-                    (CLASS_LABELS[key], key)
-                    for key in (
-                        "unexpected",
-                        "removed_by_app",
-                        "poorer_duplicate",
-                        "before_first_scan",
-                    )
-                ),
+                *((CLASS_LABELS[key], key) for key in FINDING_CLASSES),
             ),
             live=True,
             match=_class_match,
@@ -211,17 +216,25 @@ class BackupCompareTool:
         stopped = bool(result.get("stopped"))
         lines = self._lines(result)
         restorable = sum(row.selectable for row in rows)
-        headline = (
-            f"{_plural(len(rows), 'file')} missing, changed or empty, {restorable:,} restorable"
-            if rows
-            else "Nothing is missing from the Library"
+        by_class = _mapping(result.get("by_class"))
+        unread = int(counts.get("not_compared") or 0)
+        differ = len(rows) - sum(
+            _mapping(row.payload).get("class") == "not_compared" for row in rows
         )
+        skipped = any(mirror.get("skipped") for mirror in _entries(result.get("mirrors")))
+        partial = stopped or skipped or unread > 0
+        headings = self._headings(differ, restorable, listed, partial=partial)
         unchanged = int(counts.get("unchanged") or 0)
         return AuditOutcome(
             rows=rows,
-            headline=headline,
+            headline=headings[0](),
             read_note=f"{listed:,} backup files compared, {unchanged:,} unchanged",
-            found=restorable,
+            # The hub calls a tool with 0 found OK.
+            found=max(
+                restorable,
+                sum(int(by_class.get(key) or 0) for key in _ATTENTION),
+                int(partial or not listed),
+            ),
             more_available=total > len(documents),
             cancelled=stopped,
             next_offset=result.get("next_offset") if stopped else None,
@@ -229,12 +242,47 @@ class BackupCompareTool:
             total=listed,
             lines=lines,
             display_summary=lambda: (
-                words.TOOL_META_BACKUP_HEAD(n=len(rows), restorable=restorable)
-                if rows
-                else words.TOOL_META_BACKUP_EMPTY(),
+                headings[1](),
                 words.TOOL_META_BACKUP_READ(listed=listed, unchanged=unchanged),
             ),
         )
+
+    def found_in(self, rows: Sequence[ToolRow]) -> int:
+        """What a list a Continue added to counts as found: a lost song without a recovery copy
+        is found too (the hub calls a tool with 0 found OK)."""
+
+        return sum(
+            row.selectable or _mapping(row.payload).get("class") in _ATTENTION for row in rows
+        )
+
+    @staticmethod
+    def _headings(
+        differ: int, restorable: int, listed: int, *, partial: bool
+    ) -> tuple[Callable[[], str], Callable[[], str]]:
+        """The headline in English and as shown. "Nothing is missing" is only said after every
+        backup file was compared."""
+
+        rest: Any = None
+        if not listed:
+            rest = words.HOME_NOT_CHECKED
+        elif partial:
+            rest = words.CHANGED_PARTIAL
+        elif not differ:
+            rest = words.TOOL_META_BACKUP_EMPTY
+        english = (
+            f"{_plural(differ, 'file')} missing, changed or empty, {restorable:,} restorable"
+            if differ
+            else ""
+        )
+
+        def plain() -> str:
+            return " · ".join(filter(None, (english, rest and rest.text)))
+
+        def shown() -> str:
+            found = words.TOOL_META_BACKUP_HEAD(n=differ, restorable=restorable) if differ else ""
+            return " · ".join(filter(None, (found, rest and rest())))
+
+        return plain, shown
 
     def _lines(self, result: Mapping[str, Any]) -> tuple[str, ...]:
         lines: list[str] = []
@@ -277,6 +325,8 @@ class BackupCompareTool:
             tooltip += f"\nBackup copy: {item['mirror_path']}"
         if item.get("current_path"):
             tooltip += f"\nKept copy: {item['current_path']}"
+        if item.get("problem"):
+            tooltip += f"\n{item['problem']}"
         return ToolRow(
             key=f"{item.get('index')}:{path}",
             cells=(

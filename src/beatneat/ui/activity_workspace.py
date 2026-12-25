@@ -72,7 +72,10 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.activity_feed import (
     ACTIVITY_FILTERS,
+    COVER_UNDO,
+    FORMAT_RENAME,
     LEVELING_UNDO_OPERATION,
+    PLEX_ARTIST_UNDO,
     SETTLEMENT_PREVIEW,
     SETTLEMENT_UNDO,
     TRIM_RUN_PREFIX,
@@ -82,6 +85,7 @@ from beatneat.application.activity_feed import (
     ActivityTrack,
     group_by_day,
 )
+from beatneat.application.program_activity import PROGRAM_SOURCES
 from beatneat.db.activity_repository import JournalStep
 from beatneat.messages import Message, display_time, viewing_draft
 from beatneat.ui import review_messages as msg
@@ -600,13 +604,19 @@ class ActivityRow(QFrame):
             return msg.ACTIVITY_ACTION_CONFIRM(detail=self.entry.tracks[0].detail)
         if self.entry.source == "audio_repair":
             return msg.ACTIVITY_ACTION_REPAIR()
+        if (
+            self.entry.source in {*PROGRAM_SOURCES, FORMAT_RENAME}
+            or self.entry.undo_operation == PLEX_ARTIST_UNDO
+        ):
+            return msg.HOME_CONFIRMATION()
         return msg.HOME_RESTORE_FILES()
 
     def _action_button(self, undo: UndoState) -> QPushButton | None:
         entry = self.entry
         spec = self._action_spec = self._spec_for(undo)
         if spec is not None and spec[0] == "undo":
-            label = msg.HOME_UNDO() if entry.count <= 1 else msg.HOME_UNDO_ALL(count=entry.count)
+            count = entry.undo_count
+            label = msg.HOME_UNDO() if count <= 1 else msg.HOME_UNDO_ALL(count=count)
             if entry.source == "album_cover_group":
                 label = msg.HOME_UNDO_PICTURE(n=entry.count)
             button = QPushButton(label)
@@ -805,6 +815,8 @@ class ActivityRow(QFrame):
                     if item.review_path
                     else msg.ACTIVITY_ACTION_PICTURE_TIP()
                     if self.entry.source == "album_cover_group"
+                    else msg.HOME_RESTORE_FILES()
+                    if item.undo_operation == COVER_UNDO
                     else msg.ACTIVITY_ACTION_TRACK_TIP()
                     if self._trim_run
                     else msg.ACTIVITY_ACTION_FILE_TIP()
@@ -818,7 +830,7 @@ class ActivityRow(QFrame):
             self.chunks_box.addWidget(line)
             self._undo_lines.append(line)
         if len(detail.undo_items) > UNDO_ITEM_LIMIT and (
-            self.entry.journal in {"file", "album_cover_file"} or self._trim_run
+            self.entry.journal in {"file", "album_cover_file", "artwork"} or self._trim_run
         ):
             page = QWidget(self.details)
             controls = QHBoxLayout(page)

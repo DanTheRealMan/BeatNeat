@@ -145,7 +145,7 @@ def _control_result(
         writer = live_holder_record(service.paths.database_path)
         if writer is not None and process is not None and writer.process_id == process:
             message = (
-                f"The {writer.kind} is reading Plex plays. Use the controls in the Genre "
+                f"The {writer.program} is reading Plex plays. Use the controls in the Genre "
                 f"explorer or send {operation} to that server."
             )
         else:

@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 
 UNAVAILABLE = (
-    "Review in a browser needs the automation server running with Review in a browser on "
+    "Review in a browser needs the background server running with Review in a browser on "
     "(Settings > Automation > Automation access). Start or restart the server, then try again."
 )
 

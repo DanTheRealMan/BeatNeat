@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Collection
-from dataclasses import dataclass
+from collections.abc import Collection, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import ColumnElement, Select, func, not_, or_, select
 
+from beatneat.application.audio_origins import AudioOrigins, ScannedFile
 from beatneat.application.audio_quality import quality_settings
 from beatneat.application.video_tracks import (
     INCLUDE,
@@ -18,11 +21,19 @@ from beatneat.application.video_tracks import (
     stored_video_condition,
 )
 from beatneat.config import UserSettings
+from beatneat.db.audio_quality_repository import AudioQualityStore, profile_key
 from beatneat.db.engine import SessionFactory
 from beatneat.db.models import FingerprintModel, InventoryRecordModel
 from beatneat.db.repositories import normalize_path
 from beatneat.db.review_repository import IdentificationReviewRepository
+from beatneat.domain.audio_quality import (
+    LossyOrigin,
+    QualitySettings,
+    same_band,
+    stores_padding,
+)
 from beatneat.domain.duplicate_copies import CopyFacts, folder_fit, lossless_suffix, rank_copies
+from beatneat.domain.lossy_origin import early_end, resolution_is_real
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +60,34 @@ class DuplicateCandidateMember:
     identification_provider: str | None = None
     identification_state: str = "not_started"
     identification_candidate_status: str | None = None
+    # 0.9.9: the lossy file a lossless one was made from by BeatNeat's journals (it then counts
+    # as that file), or the one it may still be when another program changed it since.
+    made_from: LossyOrigin | None = None
+    possible_origin: LossyOrigin | None = None
+    # Where the analysed audio ends, and the bit rate a cutoff there would point to when it is
+    # one that an old recording and a decoded MP3 share (:func:`domain.lossy_origin.early_end`).
+    cutoff_hz: float | None = None
+    early_end_kbps: float | None = None
+    # The bit depth the header states, and whether a measurement shows that the depth and the
+    # sample rate hold real detail.
+    bits_per_sample: int | None = None
+    detail_proven: bool = False
+
+    @property
+    def lossless(self) -> bool:
+        """Whether the copy counts as lossless: by its format, and not made from a lossy file."""
+
+        return lossless_suffix(self.path.suffix) and self.made_from is None
+
+    @property
+    def counted_bitrate(self) -> int | None:
+        """The bit rate the copy is compared by (bits a second): its source's when it was made
+        from a lossy file."""
+
+        if self.made_from is None:
+            return self.bitrate
+        kbps = self.made_from.bitrate_kbps
+        return None if not kbps else min(round(kbps * 1000), self.bitrate or round(kbps * 1000))
 
     def __post_init__(self) -> None:
         if (
@@ -260,19 +299,27 @@ class DuplicateAnalysisService:
     bounded, and remembered for this process); ``include`` lists every file, as before, but a
     Matroska or WebM file with a video track (0.8.62: a read-only row) under either."""
 
-    def __init__(self, session_factory: SessionFactory, *, video_tracks: str = INCLUDE) -> None:
+    def __init__(
+        self,
+        session_factory: SessionFactory,
+        *,
+        video_tracks: str = INCLUDE,
+        quality: QualitySettings | None = None,
+    ) -> None:
         self._session_factory = session_factory
         self._videos = VideoTrackIndex(session_factory, policy=video_tracks)
+        self._quality = quality or QualitySettings()
 
     @classmethod
     def for_settings(
-        cls, session_factory: SessionFactory, settings: object
+        cls, session_factory: SessionFactory, settings: UserSettings
     ) -> DuplicateAnalysisService:
         """The service of a ``UserSettings`` (its ``duplicate_copies_video_tracks``)."""
 
         return cls(
             session_factory,
             video_tracks=str(getattr(settings, "duplicate_copies_video_tracks", LEAVE_OUT)),
+            quality=quality_settings(settings),
         )
 
     def count_groups(self) -> int:
@@ -412,7 +459,7 @@ class DuplicateAnalysisService:
                 .offset(offset)
                 .limit(limit)
             ).all()
-            groups: list[DuplicateCandidateGroup] = []
+            found: list[tuple[Any, tuple[DuplicateCandidateMember, ...], int]] = []
             for row in group_rows:
                 member_rows = session.execute(
                     select(
@@ -490,21 +537,156 @@ class DuplicateAnalysisService:
                     continue
                 repeated_rows = len(raw_members) - len(members)
                 effective_total = max(len(members), int(row.member_count) - repeated_rows)
-                groups.append(
-                    DuplicateCandidateGroup(
-                        fingerprint_digest=row.fingerprint_digest,
-                        algorithm=row.algorithm,
-                        algorithm_version=row.algorithm_version,
-                        duration_ms=row.duration_ms,
-                        total_members=effective_total,
-                        members=members,
-                        members_truncated=len(members) < effective_total,
-                        keep_assessments=_assess_keep_candidates(
-                            members, reference_duration_ms=row.duration_ms
-                        ),
-                    )
+                found.append((row, members, effective_total))
+        described = self._with_origins([member for _row, members, _ in found for member in members])
+        groups: list[DuplicateCandidateGroup] = []
+        for row, plain, effective_total in found:
+            members = tuple(described.get(it.inventory_record_id, it) for it in plain)
+            groups.append(
+                DuplicateCandidateGroup(
+                    fingerprint_digest=row.fingerprint_digest,
+                    algorithm=row.algorithm,
+                    algorithm_version=row.algorithm_version,
+                    duration_ms=row.duration_ms,
+                    total_members=effective_total,
+                    members=members,
+                    members_truncated=len(members) < effective_total,
+                    keep_assessments=_assess_keep_candidates(
+                        members, reference_duration_ms=row.duration_ms
+                    ),
                 )
+            )
+        return _with_stated_bits(groups)
+
+    def _with_origins(
+        self, members: Sequence[DuplicateCandidateMember]
+    ) -> dict[int, DuplicateCandidateMember]:
+        """0.9.9: the lossless copies with what they were made from and what their analysis
+        measured, by record id. Nothing is read from the files but the header of a FLAC file
+        changed outside BeatNeat."""
+
+        wanted = [member for member in members if _may_be_lossless(member.path)]
+        if not wanted:
+            return {}
+        origins = AudioOrigins(self._session_factory)
+        profiles = AudioQualityStore(self._session_factory).current(
+            [(str(it.path), it.size_bytes, it.modified_time_ns) for it in wanted]
+        )
+        known: dict[int, DuplicateCandidateMember] = {}
+        for member in wanted:
+            scanned = ScannedFile(
+                member.inventory_record_id,
+                str(member.path),
+                member.size_bytes,
+                member.modified_time_ns,
+                member.duration_seconds,
+            )
+            profile = profiles.get(profile_key(str(member.path)))
+            found = origins.of(scanned)
+            early = early_end(profile, self._quality)
+            measured = None if profile is None else profile.decoded
+            known[member.inventory_record_id] = replace(
+                member,
+                made_from=found.origin if found is not None and found.certain else None,
+                possible_origin=None if found is None or found.certain else found.origin,
+                cutoff_hz=None if measured is None else measured.cutoff_hz,
+                early_end_kbps=None if early is None else early.implied_kbps,
+                bits_per_sample=None if profile is None else profile.header.bits_per_sample,
+                detail_proven=profile is not None
+                and resolution_is_real(profile, self._quality.transcode_sensitivity)
+                and profile.decoded is not None
+                and not stores_padding(profile.header, profile.decoded),
+            )
+        return known
+
+
+@lru_cache(maxsize=4_096)
+def _stated_bits(path: str, _size_bytes: int, _modified_time_ns: int) -> int | None:
+    """The bit depth a lossless file's header states (None: unreadable, or it states none)."""
+
+    from beatneat.audio.quality_analysis import read_header
+
+    try:
+        return read_header(Path(path)).bits_per_sample
+    except Exception:  # an unreadable header: the bit rates decide what the copy claims
+        return None
+
+
+# Headers read at the same time (a network share answers several at once).
+_HEADER_LANES = 8
+
+
+def _with_stated_bits(
+    groups: list[DuplicateCandidateGroup],
+) -> tuple[DuplicateCandidateGroup, ...]:
+    """0.9.9: the groups with the bit depth of the copies that compete as lossless files and
+    were never analysed: one header read each, remembered for this process."""
+
+    wanted = {
+        member.inventory_record_id: (
+            str(member.path),
+            member.size_bytes,
+            member.modified_time_ns,
+        )
+        for group in groups
+        if sum(member.lossless for member in group.members) > 1
+        for member in group.members
+        if member.lossless and member.bits_per_sample is None
+    }
+    if not wanted:
         return tuple(groups)
+    with ThreadPoolExecutor(_HEADER_LANES, thread_name_prefix="stated-bits") as lanes:
+        bits = dict(
+            zip(wanted, lanes.map(lambda file: _stated_bits(*file), wanted.values()), strict=True)
+        )
+    return tuple(
+        replace(
+            group,
+            members=tuple(
+                replace(member, bits_per_sample=bits[member.inventory_record_id])
+                if member.inventory_record_id in bits
+                else member
+                for member in group.members
+            ),
+        )
+        for group in groups
+    )
+
+
+def _may_be_lossless(path: Path) -> bool:
+    return lossless_suffix(path.suffix) or path.suffix.casefold() in {".m4a", ".wma", ".wv"}
+
+
+# Two lossless files of one song differ this much in size through their compression alone.
+_COMPRESSION_SPREAD = 1.25
+
+
+def unproven_keeper(
+    keeper: DuplicateCandidateMember, member: DuplicateCandidateMember
+) -> str | None:
+    """0.9.9: why ``member`` is not removed for ``keeper`` without a person's decision (a refusal
+    code), or None: the rules of :func:`domain.duplicate_copies.unproven_replacement` for the facts
+    a look-alike has. A lossless copy would go for a lossy one, the kept copy may come from a
+    lossy file, or only its bit depth or sample rate speaks for it and nothing measured shows that
+    this detail is real."""
+
+    if not keeper.lossless:
+        return "kept_copy_lossy" if member.lossless else None
+    doubt = keeper.possible_origin
+    kbps = None if doubt is None else doubt.bitrate_kbps or 0.0
+    if doubt is None and not same_band(keeper.cutoff_hz, member.cutoff_hz):
+        kbps = keeper.early_end_kbps
+    if kbps is not None and (member.lossless or (member.counted_bitrate or 0) >= kbps * 1000):
+        return "kept_copy_origin_unclear"
+    if not member.lossless or keeper.detail_proven:
+        return None
+    if (keeper.sample_rate or 0) > (member.sample_rate or keeper.sample_rate or 0):
+        return "kept_copy_detail_unproven"
+    if keeper.bits_per_sample is not None and member.bits_per_sample is not None:
+        claims_more = keeper.bits_per_sample > member.bits_per_sample
+    else:
+        claims_more = (keeper.bitrate or 0) > (member.bitrate or 0) * _COMPRESSION_SPREAD
+    return "kept_copy_detail_unproven" if claims_more else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -544,8 +726,9 @@ def fingerprint_keeper(
     facts = [
         CopyFacts(
             path=str(member.path),
-            lossless=lossless_suffix(member.path.suffix),
-            bitrate=member.bitrate,
+            lossless=member.lossless,
+            origin=member.made_from,
+            bitrate=member.counted_bitrate,
             integrity="not_checked",
             tag_status="written" if member.identification_candidate_status == "applied" else "none",
             sample_rate=member.sample_rate,
@@ -611,12 +794,47 @@ def _validate_page(*, limit: object, offset: object, member_limit: object) -> No
         raise ValueError("Duplicate member limit must be between 2 and 1000.")
 
 
+type _Scored = tuple[DuplicateCandidateMember, int, tuple[str, ...]]
+
+
+def _below_better_copies(scored: list[_Scored]) -> list[_Scored]:
+    """0.9.9: a file made from a lossy one scores below the best real copy that is at least as
+    good as its source, whatever its size, tags or cover add."""
+
+    found: list[_Scored] = []
+    for member, score, reasons in scored:
+        origin = member.made_from
+        if origin is None:
+            found.append((member, score, reasons))
+            continue
+        own = member.counted_bitrate or 0
+        better = [
+            points
+            for other, points, _reasons in scored
+            if other.made_from is None
+            and other.possible_origin is None
+            and (
+                other.lossless
+                or str(other.path) in origin.sources
+                or (other.counted_bitrate or 0) >= own
+            )
+        ]
+        phrase = f"{origin.phrase[0].upper()}{origin.phrase[1:]}"
+        if better and score >= max(better):
+            score = max(max(better) - 1, 0)
+            reasons = (*reasons, f"{phrase}: scored below the original copies")
+        else:
+            reasons = (*reasons, phrase)
+        found.append((member, score, reasons))
+    return found
+
+
 def _assess_keep_candidates(
     members: tuple[DuplicateCandidateMember, ...], *, reference_duration_ms: int
 ) -> tuple[DuplicateKeepAssessment, ...]:
     """Rank quality/completeness evidence without making a deletion decision."""
 
-    maximum_bitrate = max((member.bitrate or 0 for member in members), default=0)
+    maximum_bitrate = max((member.counted_bitrate or 0 for member in members), default=0)
     maximum_sample_rate = max((member.sample_rate or 0 for member in members), default=0)
     maximum_size = max(member.size_bytes for member in members)
     reference_duration = reference_duration_ms / 1000
@@ -625,13 +843,13 @@ def _assess_keep_candidates(
         reasons: list[str] = []
         bitrate_points = (
             0
-            if member.bitrate is None or maximum_bitrate == 0
-            else round(35 * member.bitrate / maximum_bitrate)
+            if member.counted_bitrate is None or maximum_bitrate == 0
+            else round(35 * member.counted_bitrate / maximum_bitrate)
         )
         reasons.append(
             "Bitrate unknown (+0/35)"
-            if member.bitrate is None
-            else f"Bitrate {member.bitrate / 1000:.0f} kbps (+{bitrate_points}/35)"
+            if member.counted_bitrate is None
+            else f"Bitrate {member.counted_bitrate / 1000:.0f} kbps (+{bitrate_points}/35)"
         )
         sample_points = (
             0
@@ -681,6 +899,7 @@ def _assess_keep_candidates(
             + size_points
         )
         scored.append((member, score, tuple(reasons)))
+    scored = _below_better_copies(scored)
     ordered = sorted(scored, key=lambda item: (-item[1], str(item[0].path).casefold()))
     best_score = ordered[0][1]
     tied_best = sum(score == best_score for _member, score, _reasons in ordered) > 1

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from beatneat.audio.formats import media_format_for_path
+from beatneat.audio.id3_version import is_v24
 from beatneat.domain.disc_titles import DiscTitlePlan, valid_disc_title
 
 if TYPE_CHECKING:
@@ -152,7 +153,7 @@ def apply_disc_title(tags: Any, title: str, *, kind: DiscTitleKind) -> None:
     if kind == "id3":
         # A newly constructed ID3 object reports v2.4. Ordinary Apply creates v2.3.
         tags._beatneat_keep_version = bool(tags.size)
-        if tags.size and tags.version[:2] == (2, 4):
+        if is_v24(tags):
             tags.add(cast(Any, TSST)(encoding=3, text=[title]))
         elif not tags.size or tags.version[:2] == (2, 3):
             tags.add(cast(Any, TXXX)(encoding=1, desc=_COMMENT, text=[title]))

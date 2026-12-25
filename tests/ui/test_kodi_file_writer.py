@@ -37,11 +37,20 @@ def test_kodi_scan_uses_the_same_writer_for_its_preview_and_confirmed_job() -> N
 
 def test_kodi_files_and_undo_use_the_same_writer() -> None:
     calls = []
+    runs = []
 
     class Writer:
         def call(self, operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
             calls.append((operation, arguments))
             return {"via": "writer"}
+
+        def run_operation(
+            self, operation: str, arguments: dict[str, Any], *, progress: Any
+        ) -> dict[str, Any]:
+            # 0.9.9: a repair, its check and its Undo can take longer than one request may, so
+            # they are followed as runs.
+            runs.append(operation)
+            return self.call(operation, arguments)
 
     tools = ToolServerService(object(), Writer())  # type: ignore[arg-type]
     covers = "media_servers.kodi.album_covers."
@@ -63,3 +72,4 @@ def test_kodi_files_and_undo_use_the_same_writer() -> None:
     with pytest.raises(DesktopServerUnavailable):
         tools.invoke(covers + "unknown", {})
     assert calls == steps
+    assert runs == [playlists + "preview", playlists + "execute", "library.playlists.catch_up.undo"]

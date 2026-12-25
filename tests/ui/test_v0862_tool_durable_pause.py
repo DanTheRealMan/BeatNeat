@@ -31,7 +31,7 @@ from beatneat.config import AppPaths
 from beatneat.db.cover_facts_repository import CoverFactsStore
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.ui.cover_facts_dialog import JOB_KEY as COVER_FACTS_JOB
-from beatneat.ui.cover_facts_dialog import CoverFactsDialog
+from beatneat.ui.cover_facts_dialog import CoverFactsPage
 from beatneat.ui.job_choices import answer_with
 from beatneat.ui.main_window import MainWindow
 
@@ -76,10 +76,10 @@ class _Reader:
         return read_cover_facts(path)
 
 
-def _open(window: MainWindow) -> CoverFactsDialog:
+def _open(window: MainWindow) -> CoverFactsPage:
     window.open_cover_facts_dialog()
-    dialog = window._cover_facts_dialog
-    assert isinstance(dialog, CoverFactsDialog)
+    dialog = window._cover_facts_page
+    assert isinstance(dialog, CoverFactsPage)
     return dialog
 
 
@@ -97,17 +97,19 @@ def _status(factory: Any) -> list[str]:
         ]
 
 
-def _paused_read(qtbot: Any, window: MainWindow, reader: _Reader) -> CoverFactsDialog:
+def _paused_read(qtbot: Any, window: MainWindow, reader: _Reader) -> CoverFactsPage:
     """Start the read, Pause it while file ``hold_at`` is read: it pauses after that file."""
 
     dialog = _open(window)
     assert dialog.start()
     assert reader.holding.wait(10)
     qtbot.waitUntil(lambda: dialog.pause_button.isEnabled(), timeout=10_000)
-    dialog.toggle_pause()
+    dialog.pause()
+    # The pause is recorded before the file being read is let go.
+    qtbot.waitUntil(lambda: not dialog.read.run_job.command_pending, timeout=10_000)
     reader.release.set()
     qtbot.waitUntil(lambda: dialog.paused, timeout=20_000)
-    assert dialog.pause_button.text() == "Continue"
+    assert dialog.continue_button.isVisibleTo(dialog) and dialog.pause_button.isHidden()
     return dialog
 
 
@@ -169,8 +171,8 @@ def test_cancel_of_a_paused_cover_facts_read_forgets_its_place_and_keeps_the_fac
     qtbot.waitUntil(lambda: _status(factory) == ["cancelled"], timeout=15_000)
     qtbot.waitUntil(lambda: not dialog.paused and dialog.start_button.isEnabled(), timeout=15_000)
     assert CoverFactsStore(factory).counts()["rows"] == 2
-    assert "Cancelled after 2" in dialog.status_label.text()
-    assert "facts read are kept" in dialog.status_label.text()
+    assert "Cancelled after 2" in dialog.outcome.message_label.text()
+    assert "facts read are kept" in dialog.outcome.message_label.text()
 
     # A new start is a new read of the rest.
     reader.calls.clear()

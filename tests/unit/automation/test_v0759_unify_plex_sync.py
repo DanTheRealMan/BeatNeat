@@ -237,7 +237,13 @@ def test_the_unification_repairs_what_plex_dropped_without_a_second_sync(
         "/music/" + "/".join(Path(path).relative_to(library).parts) for path in renamed
     )
     assert preview["plex_sync_fields"] == ALL_FIELDS
-    assert result["status"] == "completed" and len(renamed) == 2
+    assert len(renamed) == 2
+    # 0.9.9: the scan also added each folder's other song, which Plex had not known. The artists
+    # to keep hold a song nobody confirmed, so both merges are left out, and the result says so.
+    assert result["status"] == "attention"
+    assert [(item["outcome"], item["reason"]) for item in result["plex_artist_merges"]] == [
+        ("changed", "kept_artist_changed")
+    ] * 2
     sync = result["plex_sync"]
     assert sync["status"] == "accepted"
     assert sync["allowed_fields"] == ALL_FIELDS

@@ -120,7 +120,7 @@ def test_a_lossless_file_with_an_encoders_lowpass_is_a_transcode() -> None:
         header, _decoded(cutoff_hz=16_050.0, cutoff_sharpness_db=60.0), "balanced"
     )
     assert fake is not None and fake.suspected and fake.implied_kbps == 128
-    assert "transcoded from lossy, about 128 kbps" in fake.phrase(True)
+    assert fake.phrase(True) == "ends at about 16.1 kHz (an old recording or a converted MP3)"
     real = aq.transcode_assessment(
         header, _decoded(cutoff_hz=22_050.0, cutoff_sharpness_db=3.0), "balanced"
     )
@@ -285,8 +285,9 @@ def test_a_true_flac_beats_one_transcoded_from_lossy_and_both_classes_are_kept()
     removed = next(entry for entry in ranked if not entry.kept)
     assert removed.facts.path == fake.path and removed.decided_by == "authenticity"
     assert removed.successor == real.path
-    assert "transcoded from lossy, about 128 kbps" in rules.kept_because(ranked)
-    assert rules.kept_because(ranked).startswith("Kept FLAC 16/44.1 kHz, no transcode signs")
+    because = rules.kept_because(ranked)
+    assert "ends at about 16 kHz (an old recording or a converted MP3)" in because
+    assert because.startswith("Kept FLAC 16/44.1 kHz, no transcode signs")
 
 
 def test_drm_protected_copies_are_never_the_best() -> None:
@@ -410,8 +411,8 @@ def test_the_lossless_bit_rate_is_a_weak_signal_only() -> None:
     )
     ranked = _rank([cd, hires])
     assert _kept(ranked) == [hires.path] and ranked[1].decided_by == "resolution"
-    # A 24-bit/88.2 kHz file of 16-bit CD audio (upsampled, padded) is a CD: the tie goes to the
-    # location.
+    # A 24-bit/88.2 kHz file of 16-bit CD audio (upsampled, padded) is a CD's audio in a bigger
+    # file: it never beats the CD copy, whatever the location says (0.9.9; before, a tie).
     fake_hires = _facts(
         r"M:\Music\Unfiled\a\f.flac",
         lossless=True,
@@ -424,7 +425,7 @@ def test_the_lossless_bit_rate_is_a_weak_signal_only() -> None:
         ),
     )
     ranked = _rank([fake_hires, cd])
-    assert _kept(ranked) == [cd.path] and ranked[1].decided_by == "location"
+    assert _kept(ranked) == [cd.path] and ranked[1].decided_by == "resolution"
 
 
 def test_the_basic_model_is_the_0787_ranking() -> None:

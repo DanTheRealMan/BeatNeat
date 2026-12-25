@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final, Literal, cast
 
-from sqlalchemy import ColumnElement, case, func, select, text
+from sqlalchemy import ColumnElement, case, func, or_, select, text
 from sqlalchemy.orm import Session, aliased
 
 from beatneat.db.compressed_text import journal_document_sql
@@ -103,6 +103,9 @@ class StoppedReviewBatch:
     occurred_at: datetime
     message: str
     settled: bool
+    # 0.9.9: whether it kept the files it wrote on purpose. One that didn't is listed only while
+    # it is open: its songs may wait for the playlist it never updated.
+    kept_written: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +158,11 @@ class JournalStep:
     event_index: int
     event_type: str
     occurred_at: datetime
+
+
+def _kept_written(payload: dict[str, object]) -> bool:
+    stopped = payload.get("stopped")
+    return isinstance(stopped, dict) and stopped.get("mode") == "keep_written"
 
 
 class ActivityRepository:
@@ -211,7 +219,10 @@ class ActivityRepository:
                 newer.event_index > recent.c.event_index,
             )
             .exists(),
-            func.json_extract(recent.c.payload_document, "$.stopped.mode") == "keep_written",
+            or_(
+                func.json_extract(recent.c.payload_document, "$.stopped.mode") == "keep_written",
+                func.json_extract(recent.c.payload_document, "$.recovery_resolution").is_(None),
+            ),
         )
         return tuple(
             StoppedReviewBatch(
@@ -219,6 +230,7 @@ class ActivityRepository:
                 occurred_at=occurred_at,
                 message=str(payload.get("error_message") or "Bulk Apply stopped."),
                 settled=is_closed(payload, batch=True),
+                kept_written=_kept_written(payload),
             )
             for operation_id, occurred_at, document in self._session.execute(statement)
             if isinstance(payload := json.loads(document), dict)
@@ -275,6 +287,28 @@ class ActivityRepository:
                 (operation, path) for operation, path in rows if isinstance(path, str) and path
             )
         return paths
+
+    def cover_writes(self, operation_ids: Iterable[str]) -> dict[str, tuple[str, str]]:
+        """0.9.9: each cover write's song and backup, by operation."""
+
+        model = ArtworkTransactionEventModel
+        found: dict[str, tuple[str, str]] = {}
+        for chunk in _chunks(operation_ids):
+            rows = self._session.execute(
+                select(
+                    model.operation_id,
+                    func.json_extract(model.payload_document, "$.source_path", "$.backup_path"),
+                ).where(
+                    model.operation_id.in_(chunk),
+                    _by_operation(model.event_type).in_(_TERMINAL_FILE_EVENTS),
+                    model.transaction_kind == "artwork_apply",
+                )
+            )
+            for operation, document in rows:
+                song, backup = json.loads(document)
+                if song and backup:
+                    found[operation] = song, backup
+        return found
 
     def prepared_payloads(self, operation_ids: Iterable[str]) -> dict[str, str]:
         """Each file write's ``PREPARED`` payload text (0.8.37, part LE): its manifest (the

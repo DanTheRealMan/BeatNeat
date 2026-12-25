@@ -417,7 +417,7 @@ def test_writer_chip_explains_a_quiet_process_until_it_answers(qtbot: Any, tmp_p
     controller.show_database_writer_state()
     chip = window.top_bar.writer_chip
     assert chip.text() == "Read-only"
-    for detail in (API_SERVER_KIND, str(SERVER_PID), "03:04:05 UTC", "Ending that program"):
+    for detail in ("background server", str(SERVER_PID), "03:04:05 UTC", "Ending that program"):
         assert detail in chip.toolTip()
     lease.other_holder_record = SERVER
     lease.other_holder = SERVER.describe()
@@ -619,7 +619,7 @@ def test_take_over_waits_for_idle_drains_then_takes_the_lease_with_recovery_firs
     qtbot.waitUntil(lambda: "draining" in window.status_label.text(), timeout=_WAIT_MS)
     dialog = _progress(window)
     assert dialog is not None and dialog.isVisible()
-    assert dialog.stage_label.text() == "The automation API server is draining…"
+    assert dialog.stage_label.text() == "The background server is draining…"
     assert dialog.drain_now_button.isHidden()
     assert bar.writer_chip.text() == "Taking over…"
     assert bar.stop_takeover_action.isVisible() and not bar.take_over_writing_action.isVisible()
@@ -661,7 +661,7 @@ def test_a_busy_server_is_waited_for_until_drain_now(
     qtbot.waitUntil(
         lambda: "an operation is running" in dialog.detail_label.text(), timeout=_WAIT_MS
     )
-    assert dialog.stage_label.text() == "Waiting until the automation API server is idle…"
+    assert dialog.stage_label.text() == "Waiting until the background server is idle…"
     assert "Writing now: library.full_auto.execute" in dialog.detail_label.text()
     assert dialog.drain_now_button.isVisible() and dialog.drain_now_button.text() == DRAIN_NOW_TEXT
     qtbot.wait(150)
@@ -700,7 +700,7 @@ def test_stopping_the_idle_wait_asks_nothing(
     assert transport.drains() == 0 and lease.acquire_calls == 0
     assert writer.state == "read_only"
     [box] = _notices(window, "writerTakeoverNotice")
-    assert "while waiting for the automation API server to be idle" in box.text()
+    assert "while waiting for the background server to be idle" in box.text()
     assert "Nothing was asked of the server" in box.text()
     assert box.tone == "info"
     assert _progress(window) is None

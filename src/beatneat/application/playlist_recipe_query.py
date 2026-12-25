@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from random import Random
+from hashlib import blake2b
 from re import fullmatch
 from typing import TYPE_CHECKING, Any, cast
 
@@ -22,7 +22,7 @@ from beatneat.domain.playlist_recipe_fields import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Hashable, Iterable, Sequence
 
     from sqlalchemy.orm import InstrumentedAttribute, Session
     from sqlalchemy.sql.elements import ColumnElement
@@ -137,6 +137,33 @@ def playlist_metadata_conditions(
     return tuple(conditions)
 
 
+def random_playlist_order(track_ids: Iterable[int], seed: int) -> tuple[int, ...]:
+    """The order a saved seed draws, on every computer and in every release.
+
+    0.9.9: each song has a place of its own, from the seed and its Library number, which stays
+    with the file through a rename, a move, new tags and another scan. So a new song slips in, a
+    song that leaves is taken out, and all others keep their order."""
+
+    drawn = blake2b(seed.to_bytes(8, "big"), digest_size=8)
+    places: list[tuple[bytes, int]] = []
+    for track_id in track_ids:
+        place = drawn.copy()
+        place.update(track_id.to_bytes(8, "big"))
+        places.append((place.digest(), track_id))
+    places.sort()
+    return tuple([track_id for _place, track_id in places])
+
+
+def order_stays(before: Iterable[Hashable], after: Iterable[Hashable]) -> bool:
+    """Whether the songs in both lists follow each other as they did."""
+
+    before, after = tuple(before), tuple(after)
+    staying = set(before) & set(after)
+    return [song for song in before if song in staying] == [
+        song for song in after if song in staying
+    ]
+
+
 def playlist_ordered_ids(
     session: Session,
     tracks: tuple[tuple[int, str], ...],
@@ -148,9 +175,7 @@ def playlist_ordered_ids(
     """Sort the already bounded, eligible tracks. Unavailable facts come last."""
     ids = tuple(track_id for track_id, _path in tracks)
     if sort.field == "random":
-        shuffled = list(ids)
-        Random(sort.seed).shuffle(shuffled)  # nosec B311 - reproducible playlist order
-        return tuple(shuffled)
+        return random_playlist_order(ids, cast("int", sort.seed))
     if sort.field == "recently_fixed":
         from pathlib import Path
 

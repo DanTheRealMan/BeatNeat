@@ -297,6 +297,15 @@ def _result_row(item: _Document, *, mood: bool) -> tuple[str, ...]:
     return str(item["path"]), tempo, key, note
 
 
+def _unchanged() -> tuple[str, ...]:
+    return (
+        words.TOOL_ADAPTER_AUDIO(),
+        words.AUDIO_TRIM_OTHER_TAGS(),
+        words.AUDIO_TRIM_COVERS(),
+        words.AUDIO_TRIM_NAMES(),
+    )
+
+
 def _change_rows(preview: _Document) -> tuple[ChangeRow, ...]:
     path = str(preview["path"])
     current, proposed = preview["current"], preview["proposed"]
@@ -405,6 +414,20 @@ _ACTIONS: Final = {
     "write": ("write tempo and key tags", "write mood tags"),
     "undo": ("undo the tempo and key tags", "undo the mood tag"),
 }
+
+
+def batch_result_row(item: _Document) -> tuple[str, str, str]:
+    """A track of a write of several: its name, what became of it, and why. One that could not be
+    put back is not one that was left out."""
+
+    state = {
+        "written": words.AUDIO_GAIN_WRITTEN,
+        "blocked": words.AUDIO_TEMPO_LEFT_OUT,
+        "undone": words.AUDIO_LEVEL_UNDONE,
+    }[item["status"]]
+    if item.get("recovery_required"):
+        state = words.AUDIO_LEVEL_RECOVERY
+    return Path(item["path"]).name, state(), item.get("message") or item["path"]
 
 
 class TempoKeyPage(QWidget):
@@ -1129,7 +1152,9 @@ class TempoKeyPage(QWidget):
             _change_rows(preview),
             (words.AUDIO_TEMPO_BACKUP(), words.AUDIO_TEMPO_VERIFY()),
             confirm_label=words.AUDIO_TEMPO_WRITE(),
+            unchanged=_unchanged(),
             reversibility=words.AUDIO_LEVEL_UNDO_HELP(),
+            can_undo=True,
             scope=str(preview["path"]),
         )
         if self._confirm(self, spec) and not self._closed and self._preview is preview:
@@ -1162,7 +1187,9 @@ class TempoKeyPage(QWidget):
             samples,
             (words.AUDIO_TEMPO_BACKUP_ALL(), words.AUDIO_TEMPO_VERIFY_ALL()),
             confirm_label=words.AUDIO_TEMPO_WRITE(),
+            unchanged=_unchanged(),
             reversibility=words.AUDIO_TEMPO_UNDO_EACH(),
+            can_undo=True,
             scope=paths[0] if len(paths) == 1 else "",
         )
         if (
@@ -1482,20 +1509,7 @@ class TempoKeyPage(QWidget):
         self._show_step(_PREVIEW, message)
 
     def _show_batch_results(self, receipts: Sequence[_Document]) -> None:
-        self._batch_result_rows.replace(
-            [
-                (
-                    Path(item["path"]).name,
-                    {
-                        "written": words.AUDIO_GAIN_WRITTEN(),
-                        "blocked": words.AUDIO_TEMPO_LEFT_OUT(),
-                        "undone": words.AUDIO_LEVEL_UNDONE(),
-                    }[item["status"]],
-                    item.get("message") or item["path"],
-                )
-                for item in receipts
-            ]
-        )
+        self._batch_result_rows.replace([batch_result_row(item) for item in receipts])
         if receipts:
             self.batch_results.selectRow(0)
 
@@ -1652,18 +1666,6 @@ class TempoKeyPage(QWidget):
         controls = self._run.get("controls") or {}
         control = self._run.get("control")
         active = state in {"queued", "running"}
-        self.pause_button.setEnabled(
-            not busy and not control and bool(controls.get("pause", active))
-        )
-        self.cancel_button.setEnabled(
-            not busy and control != "cancel" and bool(controls.get("cancel", active))
-        )
-        self.continue_button.setEnabled(
-            not busy
-            and not self._blocked_reason
-            and not self._analysis_reason
-            and bool(controls.get("resume", state in _RESUMABLE))
-        )
         self.results_pager.set_state(
             self._offset // self._page_size, self._page_size, int(self._results.get("total", 0))
         )
@@ -1700,13 +1702,25 @@ class TempoKeyPage(QWidget):
             not busy and not self._blocked_reason and bool(self._preview.get("confirmation_id"))
         )
         receipt = self._selected_receipt()
-        self.undo_button.setEnabled(
-            not busy
-            and step == STEP_UNDO
-            and bool(receipt.get("operation_id"))
-            and receipt.get("status") != "undone"
+        set_action_blocker(
+            self.undo_button,
+            words.PLEX_PLAYLISTS_HISTORY_UNDONE()
+            if receipt.get("status") == "undone"
+            else ""
+            if receipt.get("operation_id")
+            else words.AUDIO_TEMPO_SELECT(),
+            enabled=not busy and step == STEP_UNDO,
         )
         self.job.update(self._run)
+        self.job.show_buttons(
+            pause=not busy and not control and bool(controls.get("pause", active)),
+            continue_=not busy
+            and not self._blocked_reason
+            and not self._analysis_reason
+            and bool(controls.get("resume", state in _RESUMABLE)),
+            cancel=not busy and control != "cancel" and bool(controls.get("cancel", active)),
+            continue_reason=_display(self._blocked_reason or self._analysis_reason),
+        )
 
     def shutdown(self) -> None:
         self.job.update({})

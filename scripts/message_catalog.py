@@ -2,14 +2,21 @@
 
 The reviewed PO subset has one JSON-quoted UTF-8 string per line and stable contextual
 order. The compiler only accepts the exact English sources, notes and plural rules.
+
+0.9.9: the tool pages' texts are declared in ``ui/messages_tools_*.py`` (``TOOL_FILES``), so that
+several people can add texts without sharing a file. Such a text may wait for its translation: it
+shows in English, and ``waiting`` names it until all three drafts have it.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import struct
+from collections.abc import Mapping
 from gettext import GNUTranslations
+from importlib import import_module
 from io import BytesIO
 from pathlib import Path
 
@@ -17,9 +24,9 @@ from beatneat.messages import LANGUAGES, RESOURCES, Message, valid_form
 from beatneat.ui import review_messages
 
 if __package__:
-    from .message_inventory import check_inventory
+    from .message_inventory import TOOL_FILES, check_inventory
 else:
-    from message_inventory import check_inventory
+    from message_inventory import TOOL_FILES, check_inventory
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "translations"
@@ -32,9 +39,49 @@ PLURALS = {
 }
 
 
-def extract() -> Entries:
-    """Extract declarations as data, never rendering the messages at import time."""
+def _tool_files() -> dict[str, str]:
+    """Which tool file declares a text, by the text's name. A name belongs to one file."""
 
+    files: dict[str, str] = {}
+    for module in TOOL_FILES:
+        for name, msg in vars(import_module(f"beatneat.ui.{module}")).items():
+            if not isinstance(msg, Message):
+                continue
+            if name in files or getattr(review_messages, name, None) is not msg:
+                raise ValueError(f"{name}: {module} and another message file declare it")
+            files[name] = module
+    return files
+
+
+def extract(*, everything: bool = False) -> Entries:
+    """Extract declarations as data, never rendering the messages at import time.
+
+    The tool texts that still wait for their translation are left out unless ``everything``."""
+
+    entries = _declared()
+    if everything:
+        return entries
+    pending = set(waiting(entries))
+    return {key: entry for key, entry in entries.items() if key not in pending}
+
+
+def waiting(entries: Entries | None = None) -> tuple[str, ...]:
+    """The contexts of the tool texts that no draft has yet (the join translates them)."""
+
+    entries = _declared() if entries is None else entries
+    files = _tool_files()
+    drafts = "".join(
+        (SOURCES / f"{language}.po").read_text(encoding="utf-8") for language in LANGUAGES
+    )
+    known = set(re.findall(r"^msgctxt (.+)$", drafts, re.MULTILINE))
+    return tuple(
+        key
+        for key, (name, _msg) in sorted(entries.items())
+        if name in files and _quote(key) not in known
+    )
+
+
+def _declared() -> Entries:
     entries: Entries = {}
     for name, msg in vars(review_messages).items():
         if not isinstance(msg, Message):
@@ -64,10 +111,10 @@ def _header(language: str) -> str:
     )
 
 
-def _source(name: str, msg: Message) -> str:
+def _source(name: str, msg: Message, files: Mapping[str, str]) -> str:
     lines = [
         f"#. {msg.note}",
-        f"#: src/beatneat/ui/review_messages.py:{name}",
+        f"#: src/beatneat/ui/{files.get(name, 'review_messages')}.py:{name}",
         f"msgctxt {_quote(msg.context)}",
         f"msgid {_quote(msg.text)}",
     ]
@@ -77,12 +124,13 @@ def _source(name: str, msg: Message) -> str:
 
 
 def template(entries: Entries) -> str:
+    files = _tool_files()
     parts = ['msgid ""\nmsgstr "Content-Type: text/plain; charset=UTF-8\\n"']
     for name, msg in (entries[key] for key in sorted(entries)):
         forms = 'msgstr[0] ""\nmsgstr[1] ""' if msg.plural else 'msgstr ""'
         fields = ", ".join(f"{key}={kind}" for key, kind in sorted(msg.fields.items()))
         args = f"#. Arguments: {fields}\n" if fields else ""
-        parts.append(f"{args}{_source(name, msg)}\n{forms}")
+        parts.append(f"{args}{_source(name, msg, files)}\n{forms}")
     return "\n\n".join(parts) + "\n"
 
 
@@ -111,9 +159,10 @@ def compile_po(language: str, text: str, entries: Entries) -> bytes:
     ):
         raise ValueError(f"{language}: incomplete catalog or incorrect header")
     rows = {b"": header.encode()}
+    files = _tool_files()
     for key, block in zip(sorted(entries), blocks[1:], strict=True):
         name, msg = entries[key]
-        prefix = _source(name, msg) + "\n"
+        prefix = _source(name, msg, files) + "\n"
         if not block.startswith(prefix):
             raise ValueError(f"{language}: stale source, extra flag or missing context at {key}")
         lines = block.removeprefix(prefix).splitlines()
@@ -167,14 +216,16 @@ def main() -> None:
         else:
             print(f"{len(lines)} legacy locations recorded.")
         return
-    entries = extract()
     if options.template:
-        TEMPLATE.write_bytes(template(entries).encode())
+        TEMPLATE.write_bytes(template(extract(everything=True)).encode())
         return
+    entries = extract()
     check_catalogs(entries, write=options.write)
     if options.check:
         check_inventory(ROOT)
     print(f"{len(entries)} messages, {len(LANGUAGES)} draft catalogs checked.")
+    if pending := waiting():
+        print(f"{len(pending)} tool texts wait for their translation: {', '.join(pending)}")
 
 
 if __name__ == "__main__":

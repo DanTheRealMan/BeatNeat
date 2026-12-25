@@ -593,8 +593,8 @@ returns:
   client stored before a drain or a closing window keeps its asker. A user's Pause of a run the
   schedule already paused makes that pause the user's (`outcome` `paused_by_you`, `stop_reason`
   `paused`). An interrupted run whose program ended before it reached the user's Pause keeps
-  `pause_origin` `user`. A run whose owner is this process's number under another owner (an
-  earlier program's) shows `interrupted`;
+  `pause_origin` `user`. A run whose program ended shows `interrupted`, also when another program
+  has its process number now;
 - `refused` (0.8.61): the operation refused the run before it did any work, and nothing changed.
   The refusal is in `error` (`error` `refused`, `http_status` 400, the `message`). A refusal after
   the work began stays `failed`. `operations.runs.list` takes `status` `refused`, and `failed` no
@@ -738,12 +738,14 @@ as edited, its receipt also identifies the result and its Undo.
 than the default request timeout. Review approval and Apply, Full Auto, filename rename,
 Delete and restore, and stopped batch and Full Auto album Undo previews have a 15-minute
 budget for these requests. The same budget covers Plex repeat checks and edits that read the
-playlist order, the Duplicates removal preview in Tools, and the confirmed saved-cover writes
+playlist order, the Duplicates removal preview in Tools, the previews of Plex album merges, artist
+merges and artist repairs, the Undo of artist repairs, and the confirmed saved-cover writes
 initiated from Activity.
 
-**Operations that stop only before they start.** Every other operation stops only before it
-starts (its `controls.stops` is `at_end`, and `controls.note` says why): the Various Artists
-consolidation (one Plex merge request, finished in seconds), the rename of files named as another
+**Operations that stop only before they start.** Every other operation stops only before it starts
+(its `controls.stops` is `at_end`, and `controls.note` says why): the Various Artists consolidation
+(one Plex merge request, finished in seconds), the merge of duplicate Plex albums and the repair of
+Plex artist items (each item is written and checked in turn), the rename of files named as another
 format (`library.content_mismatch.rename.execute`) and every operation without stopping points of
 its own (a one-file Apply, a settings change). Once such a run has started, Pause and Cancel are
 refused and the run finishes on its own.

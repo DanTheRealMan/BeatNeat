@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal
 from uuid import uuid4
 
+from beatneat.application.home_overview import plural
 from beatneat.application.plex_integration import PlexIntegrationError, normalize_plex_path
 from beatneat.db.repositories import RootRepository, normalize_path
 from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
@@ -127,7 +128,7 @@ class PlexFolderRescan:
             }
         library_key = str(settings.plex_library_key or "")
         activity = WorkflowActivityEventStore(self._service.session_factory)
-        scope = f"Plex rescan of the folders of {len(files)} {kind} file(s)"
+        scope = f"Plex rescan of the folders of {plural(len(files), f'{kind} file')}"
         operation_id = uuid4().hex
         # The activity history is best effort too: the report is returned anyway.
         with contextlib.suppress(Exception):
@@ -417,24 +418,26 @@ class PlexFolderRescan:
     def _summary(outcome: dict[str, Any]) -> str:
         kind = outcome.get("kind")
         status = outcome.get("status")
-        scans = int(outcome.get("scan_count") or 0)
+        scans = plural(int(outcome.get("scan_count") or 0), "scan")
+        folders = int(outcome.get("folder_count") or 0)
+        files = plural(int(outcome.get("path_count") or 0), f"{kind} file")
         if status == "verified":
-            listed = "no longer lists them" if kind == "removed" else "lists them"
+            listed = "no longer lists" if kind == "removed" else "lists"
+            them = "it" if outcome.get("path_count") == 1 else "them"
             return (
-                f"Plex rescan of {outcome.get('folder_count')} folder(s) of "
-                f"{outcome.get('path_count')} {kind} file(s): {scans} scan(s); Plex {listed}."
+                f"Plex rescan of {plural(folders, 'folder')} of {files}: {scans}; "
+                f"Plex {listed} {them}."
             )
         if status == "requested":
             return (
-                f"Plex rescan of {outcome.get('folder_count')} former folder(s) of "
-                f"{outcome.get('path_count')} {kind} file(s): {scans} scan(s) requested."
+                f"Plex rescan of {plural(folders, 'former folder')} of {files}: {scans} requested."
             )
         if status == "unverified":
             count = outcome.get("still_listed_count", outcome.get("not_listed_count"))
             what = "still lists" if kind == "removed" else "does not list"
             return (
-                f"Plex rescan of {outcome.get('folder_count')} folder(s): {scans} scan(s); Plex "
-                f"{what} {count} of {outcome.get('path_count')} {kind} file(s)."
+                f"Plex rescan of {plural(folders, 'folder')}: {scans}; Plex "
+                f"{what} {count} of {files}."
             )
         return f"Plex rescan of {kind} files' folders: {status} ({outcome.get('message', '')})."
 

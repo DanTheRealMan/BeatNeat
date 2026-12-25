@@ -59,6 +59,7 @@ from beatneat.audio.id3_reader import (
     involved_people_text,
     read_id3_metadata,
 )
+from beatneat.audio.id3_version import switch_to_v24, switched
 from beatneat.audio.release_identity import apply_id3_musicbrainz, musicbrainz_values_written
 from beatneat.audio.sort_names import (
     apply_sort_names,
@@ -1184,6 +1185,12 @@ def stage_id3_copy(
         keep_unparsed_frames(tags, stored, scope)
         # 0.7.90 (part B): so are text frames that hold no text (Mutagen's save skips them).
         keep_empty_text_frames(tags, stored, scope)
+        if values.song_artists is not None and values.song_artists.switch_from is not None:
+            # The confirmed list also moves this tag to ID3v2.4.
+            preservation = replace(
+                preservation, before=switch_to_v24(tags, scope, preservation.before)
+            )
+            source_credits = _stored_involved_people_of(tags)
         if values.disc_title is not None and values.disc_title.changes:
             disc_titles.require_empty_id3_disc_title(destination_path)
         disc_titles.add_planned_title(tags, values.disc_title, preservation.before, kind="id3")
@@ -1350,6 +1357,9 @@ def rehearse_id3_write(source: str | PathLike[str], values: ManagedID3Values) ->
         _discard_unserializable_legacy_frames(tags)
         keep_unparsed_frames(tags, data, scope)
         keep_empty_text_frames(tags, data, scope)
+        if values.song_artists is not None and values.song_artists.switch_from is not None:
+            before = switch_to_v24(tags, scope, before)
+            source_credits = _stored_involved_people_of(tags)
         if values.disc_title is not None and values.disc_title.changes:
             disc_titles.require_empty_id3_disc_title(source_path)
         disc_titles.add_planned_title(tags, values.disc_title, before, kind="id3")
@@ -2272,13 +2282,22 @@ def several_genres_read_back(actual: tuple[str, ...], expected: ManagedID3Values
 
 def _safe_output_version(tags: Any) -> int:
     unknown_frames = getattr(tags, "unknown_frames", ())
+    if switched(tags) and not unknown_frames:
+        return 4
     if not unknown_frames:
         # A planned addition can request the current version. TMOO and TMCL exist only in
-        # ID3v2.4, so a tag holding either keeps it. Other existing fields change no policy.
+        # ID3v2.4. A list of separate artists stays separate in ID3v2.3 too, but some servers
+        # then combine the names. A tag holding any of these keeps its version, whatever the
+        # settings say. Other fields change no policy.
         return (
             4
             if getattr(tags, "version", ())[1:2] == (4,)
-            and ("TMOO" in tags or "TMCL" in tags or getattr(tags, "_beatneat_keep_version", False))
+            and (
+                "TMOO" in tags
+                or "TMCL" in tags
+                or getattr(tags, "_beatneat_keep_version", False)
+                or song_artists.holds_separate_names(tags)
+            )
             else 3
         )
     unknown_version = getattr(tags, "_unknown_v2_version", None)

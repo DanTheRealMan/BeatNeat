@@ -10,7 +10,7 @@ The 32 operations of this area, generated from the code like the rest of the [op
 |---|---|---|---|---|
 | [`library.cover_facts.read`](#op-library-cover_facts-read) | writes database |  | — | Read the cover facts of every Library track whose current file has none: the picture its tag embeds (the front cover, else the first picture), its width and height from the image header, its bytes and type, the SHA-256 of its bytes and its difference hash (one decode). |
 | [`library.cover_facts.start`](#op-library-cover_facts-start) | writes database |  | — | Start the cover facts read (`library.cover_facts.read`) as an operation run and answer at once; a paused read is resumed instead, and while one runs nothing new starts (the running one is returned with `already_running`). |
-| [`library.cover_facts.status`](#op-library-cover_facts-status) | read-only |  | — | Report the cover facts: how many Library tracks have facts for their current file of how many (`coverage`, with `last_read_at` in UTC; `tracks_changed_since_read`: tracks whose file changed since their facts were read, by a write, an Undo or a change a scan found; `tracks_never_read`), the stored current rows by status and source (`read` or `scan`) and the stale ones (`rows.stale`), whether a read runs or is paused, the active runs with their progress, the last finished run and the workers a read uses. |
+| [`library.cover_facts.status`](#op-library-cover_facts-status) | read-only |  | — | Report the cover facts: how many Library tracks have facts for their current file of how many (`coverage`, with `last_read_at` in UTC; `tracks_changed_since_read`: tracks whose file changed since their facts were read, by a write, an Undo or a change a scan found; `tracks_never_read`; `tracks_unreadable`: tracks with facts whose tag or picture could not be read, so their cover is not known; `scan_errors` and `not_found`: files outside the scope that the last scan could not read or could not reach; `gone`: files that are no longer there), the stored current rows by status and source (`read` or `scan`) and the stale ones (`rows.stale`), whether a read runs or is paused, the active runs with their progress, the last finished run and the workers a read uses. |
 | [`library.cover_facts.cancel`](#op-library-cover_facts-cancel) | controls the server |  | — | Cancel every active cover facts read: a running one stops at its next file, a queued or paused one ends at once. |
 | [`library.cover_facts.summary`](#op-library-cover_facts-summary) | read-only |  | — | Compare each Library album's embedded pictures from the cover facts: an album's covered tracks are grouped by picture (the same SHA-256, or difference hashes within 8 bits, so re-encodes count as one); `mixed` is more than one picture; `short_side` is the shorter side of the picture most tracks carry; `small` is a short side under `min_pixels`. |
 | [`library.cover_reading.run`](#op-library-cover_reading-run) | writes database | yes | — | Ask the vision model chosen in `ai_cover_reading_provider` what each hard track's embedded front cover says, or each named track's: the album title and the artist printed on it, other printed text, catalogue marks, disc or side labels, whether it is a generic sleeve and whether it is cover art at all. |
@@ -88,7 +88,7 @@ changed since its facts were read (stale facts) is read again; with `cover_facts
 
 <a id="op-library-cover_facts-status"></a>
 <details>
-<summary><code>library.cover_facts.status</code>: Report the cover facts: how many Library tracks have facts for their current file of how many (<code>coverage</code>, with <code>last_read_at</code> in UTC; <code>tracks_changed_since_read</code>: tracks whose file changed since their facts were read, by a write, an Undo or a change a scan found; <code>tracks_never_read</code>), the stored current rows by status and source (<code>read</code> or <code>scan</code>) and the stale ones (<code>rows.stale</code>), whether a read runs or is paused, the active runs with their progress, the last finished run and the workers a read uses.</summary>
+<summary><code>library.cover_facts.status</code>: Report the cover facts: how many Library tracks have facts for their current file of how many (<code>coverage</code>, with <code>last_read_at</code> in UTC; <code>tracks_changed_since_read</code>: tracks whose file changed since their facts were read, by a write, an Undo or a change a scan found; <code>tracks_never_read</code>; <code>tracks_unreadable</code>: tracks with facts whose tag or picture could not be read, so their cover is not known; <code>scan_errors</code> and <code>not_found</code>: files outside the scope that the last scan could not read or could not reach; <code>gone</code>: files that are no longer there), the stored current rows by status and source (<code>read</code> or <code>scan</code>) and the stale ones (<code>rows.stale</code>), whether a read runs or is paused, the active runs with their progress, the last finished run and the workers a read uses.</summary>
 
 Records whose inspection failed are outside the scope.
 
@@ -270,22 +270,25 @@ fewer than three covers were found, through the rate-limited Discogs provider an
 <details>
 <summary><code>artwork.embed.preview</code>: Prepare a safe decoded artwork replacement preview for a Review candidate and bind the files it would write.</summary>
 
-With `fill_missing_song_artists` on, a cover write keeps an existing ID3v2.4 tag at that version
-even without a list. A validated rendition is used when an oversized original exceeds the decoder
-limits. Exact same-album sibling tracks are bound only when the selected candidate has
-non-collection release evidence; `scope` `exact` binds only the given path.
+A cover write keeps an ID3v2.4 tag that lists separate artists at that version. With
+`fill_missing_song_artists` on, a tag without a list keeps it too. A validated rendition is used
+when an oversized original exceeds the decoder limits.
 
-The cover is a discovered image (`provider_key`, `image_id`), a reviewer-chosen `image_path` (a
-local or UNC JPEG or PNG file, validated like a provider image) or an `image_url` (HTTPS on the
-Cover Art Archive, Apple, Deezer or Discogs image hosts, fetched by that provider's image client). A
-reviewer image wins over a verified Apple collection's own cover (an independent-original-album
-candidate otherwise takes only that collection's cover). A download that does not match a reviewed
-`sha256` is evicted from the image cache and fetched once more uncached
-(`reviewed_image_refetched`); a failed Cover Art Archive original tries its thumbnails, the pinned
-one first, and a pinned thumbnail URL tries its sibling renditions and the original; a download
-within the pixel-equivalence tolerance of the viewed image's `perceptual_hash`, a held preview or
-the reviewed-cover store's copy matches (`reviewed_cover_match`); a pin the store keeps is answered
-from it without a download (`reviewed_cover_from_store`); accepted bytes are stored for the pin.
+Exact same-album sibling tracks are bound only when the selected candidate has non-collection
+release evidence; `scope` `exact` binds only the given path. The cover is a discovered image
+(`provider_key`, `image_id`), a reviewer-chosen `image_path` (a local or UNC JPEG or PNG file,
+validated like a provider image) or an `image_url` (HTTPS on the Cover Art Archive, Apple, Deezer or
+Discogs image hosts, fetched by that provider's image client). A reviewer image wins over a verified
+Apple collection's own cover (an independent-original-album candidate otherwise takes only that
+collection's cover).
+
+A download that does not match a reviewed `sha256` is evicted from the image cache and fetched once
+more uncached (`reviewed_image_refetched`); a failed Cover Art Archive original tries its
+thumbnails, the pinned one first, and a pinned thumbnail URL tries its sibling renditions and the
+original; a download within the pixel-equivalence tolerance of the viewed image's `perceptual_hash`,
+a held preview or the reviewed-cover store's copy matches (`reviewed_cover_match`); a pin the store
+keeps is answered from it without a download (`reviewed_cover_from_store`); accepted bytes are
+stored for the pin.
 
 - **Arguments:** `candidate_id`, `path`, *`image_id`*, *`image_path`*, *`image_url`*,
   *`perceptual_hash`*, *`provider_key`*, *`scope`*, *`sha256`*. `path`, `candidate_id`,
@@ -405,10 +408,11 @@ Tags and names are unchanged.
 <summary><code>artwork.cover_only_batch.execute</code>: Start a cover write for separately reviewed albums.</summary>
 
 - **Arguments:** *`albums`*, *`synchronize_plex`*. `albums` (ordered `path` and `confirmation_id`
-  pairs from `artwork.cover_only.preview`), `synchronize_plex` (default true).
-- **Result:** an operation run. Pause or Cancel between albums, and Continue with the same plans
-  while the originating service holds them. After a restart, check Activity and preview the
-  remaining tracks again.
+  pairs from `artwork.cover_only.preview`), `synchronize_plex` (left out: as in Settings; true: also
+  when Settings update Plex by hand; false: never).
+- **Result:** an operation run, with the albums' posters in Plex in `plex_posters`. Pause or Cancel
+  between albums, and Continue with the same plans while the originating service holds them. After a
+  restart, check Activity and preview the remaining tracks again.
 - **Safety:** accepts each confirmation once, backs up and verifies each file, and reports all
   artwork receipts. Only writes confirmed with retained backups have Undo.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
@@ -705,7 +709,9 @@ from the inventory, else the file's tags.
   *`roots`*. `paths` (exact folders), `roots` (recursive roots) or neither (the whole library);
   `classification`; `excluded_roots`; `limit`, `offset`.
 - **Result:** per folder its images, its albums, `single-album` or `mixed-album`, and the albums
-  without an embedded cover.
+  without an embedded cover. What it could not check: `errors` with their `reason`, `error_count`,
+  `folders_not_scanned` and `left_open` (`unread`, `unsolved`, `covers_not_compared`). An empty list
+  means nothing to do only when these are 0.
 - **Safety:** read-only.
 - **Limits:** configured intake folders, explicit `excluded_roots` and their subfolders are never
   eligible.

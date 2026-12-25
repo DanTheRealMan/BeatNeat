@@ -715,6 +715,8 @@ class MixedCoversOperations:
             "tracks_failed": len(failed_paths),
             "written_paths": [str(path) for path in written_paths],
             "failed_paths": failed_paths,
+            # 0.9.9: those of them that may have changed and could not be put back.
+            "recovery_paths": [path for item in outcomes for path in item["recovery_paths"]],
             "stopped": stopped,
             "receipts": receipts,
             "operation_ids": [str(receipt["operation_id"]) for receipt in receipts],
@@ -749,6 +751,7 @@ class MixedCoversOperations:
             "written": 0,
             "written_paths": [],
             "failed_paths": [],
+            "recovery_paths": [],
             "operation_ids": [],
             "refusal": None,
             "_receipts": [],
@@ -793,6 +796,7 @@ class MixedCoversOperations:
                 )
             except (ArtworkMutationError, OSError, ValueError) as error:
                 outcome["failed_paths"].extend(track.path for track in group)
+                outcome["recovery_paths"].extend(getattr(error, "recovery_paths", ()))
                 outcome["refusal"] = str(error)
                 continue
             for receipt in written.get("receipts", []):
@@ -800,7 +804,8 @@ class MixedCoversOperations:
                     outcome["_receipts"].append(receipt)
                     outcome["operation_ids"].append(str(receipt.get("operation_id")))
                     outcome["written_paths"].append(str(receipt.get("source_path")))
-            outcome["failed_paths"].extend(str(path) for path in written.get("failed_paths", []))
+            for key in ("failed_paths", "recovery_paths"):
+                outcome[key].extend(str(path) for path in written.get(key, []))
         outcome["written"] = len(outcome["written_paths"])
         if not outcome["written"]:
             outcome["status"] = "failed"

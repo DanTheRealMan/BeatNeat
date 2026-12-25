@@ -36,6 +36,178 @@ merges them into one `## 0.8.N (date)` entry. Past entries are history and are n
 
 <!-- changelog-archives:end -->
 
+## 0.9.9 (2026-12-25)
+
+**Tools has a new list and new pages. Each tool shows what it found, every change it will make
+and what it couldn't check. Artist names keeps your local playlists right.**
+
+One new setting, off at first. One migration brings the database to
+`0201_conversion_settled_later` (168 revisions). The catalog has 616 operations and 846 settings.
+Settings profile v116.
+
+### Every new tool page
+
+[The new tool page](docs/user-guide/tools.md#the-new-tool-page) has one step fewer: choose where to
+look, check, tick what you want, confirm once.
+
+- **One confirmation.** It shows every change. Nothing is written before you confirm.
+- **What wasn't changed.** After Apply, such a result loses its tick and says why. A file that
+  could not be put back is named, with the place to look.
+- **What wasn't checked.** A check names the files it couldn't read. It says that all is right only
+  when it read everything.
+- **Undo.** The page offers only the Undo there really is, and says whether Activity has it too.
+- **A button that is off** says why.
+- **Long lists** no longer freeze a page while you filter or sort them.
+- **Keyboard.** Every tool works without a mouse. A column heading that is cut off shows its whole
+  text on hover, in every table. A narrow window keeps every word.
+
+### The Tools list and the Library check-up
+
+- **[One list](docs/user-guide/tools.md#the-tool-list).** What needs you comes first. Buttons show a
+  part of the list, and **Ctrl+K** finds a tool and opens it.
+- **Badges** count only checks of everything. The check of one folder no longer looks like a check
+  of the whole library. **OK** needs a check of every track; otherwise the list says how much was
+  never checked.
+- **[Library check-up](docs/user-guide/tools.md#library-check-up)** has its own page, with the
+  largest findings first and a deep check that you start yourself. It says that nothing needs you
+  only after a check of the whole library.
+- **Home** says how many files nobody could read, instead of saying that all is well.
+
+### Plex
+
+- **[Sync to Plex](docs/user-guide/tools.md#sync-to-plex)** compares, lets you tick the tracks and
+  then updates Plex. Each change shows the value in your file, in Plex now and after the sync. It
+  compares again before it asks, and leaves out what changed since.
+  - Merging a split album has no Undo. It is never ticked for you, and the confirmation names every
+    album. Without your confirmation, BeatNeat merges split albums only inside one folder.
+  - An update that ends early says what Plex already accepted. Activity no longer shows it as
+    running for good.
+- **[Duplicate albums](docs/user-guide/plex.md#duplicate-albums-under-one-artist)** checks the whole
+  library in one go and can be paused. The question says in plain words why a merge has no Undo.
+- **[Plex artist items](docs/user-guide/plex.md#plex-artist-items)** merges artists that Plex lists
+  twice on the same page as the repairs. Together with Duplicate albums and Plex playlist repeats it
+  says what it couldn't check.
+- **[Plex playlists](docs/user-guide/plex.md#rule-based-plex-playlists)** shows at once which songs
+  a recipe adds, removes or moves.
+  - A random order now stays when songs come or go: new songs slip in and all others keep their
+    order. A random playlist from before 0.9.9 takes a new order once, at its next update, and the
+    preview says so.
+- **[Plex music sidecars](docs/user-guide/plex.md#plex-music-sidecars)** compares the file with the
+  new one and can check what Plex shows after writing.
+
+### Other media servers
+
+[Media servers](docs/user-guide/media-servers.md#the-media-servers-tool) is one tool with tabs for
+all servers, Kodi and JRiver. The earlier tools' names still find it and open their tab.
+
+- **All servers** shows each server's last answer and what waits for it. A server that nobody has
+  asked counts as never checked. A refresh through the background server runs as a job and no longer
+  times out.
+- **Cached pictures** asks before Kodi forgets them.
+- **[Kodi's Clean](docs/user-guide/media-servers.md#kodis-clean)** starts with nothing ticked, names
+  every song it removes and says in red that it has no Undo. It never offers the songs of a share
+  that is off, and refuses when a folder can't be read.
+- **[JRiver playlists](docs/user-guide/media-servers.md#jriver-playlists)** that an interrupted
+  repair left empty are filled again by Continue or Undo, also after JRiver's address changed.
+
+### Tags and names
+
+- **[Artist names](docs/user-guide/plex.md#one-spelling-per-artist)** updates your local M3U and
+  M3U8 playlists, and Kodi's, when it renames or moves songs.
+  - The preview shows every line that changes and names the playlists it can't reach. A playlist
+    keeps its encoding, and Undo puts back only those lines.
+  - It merges only the Plex artists its question named, also those that only Plex lists twice.
+- **[Genres](docs/user-guide/tools.md#genres)** repairs in groups that you can look into and tick.
+- **Release IDs** reads the album from each file, so a file that another program changed since the
+  last scan never gets the old release's ID.
+- **Credits and Copied comments** check every file BeatNeat wrote, or one folder, in one go. They
+  say what comes back and why a file is left alone.
+- **[Research](docs/user-guide/identification-and-research.md#research-selected-tracks)** shows its
+  runs on its own page and opens exactly the proposals it counts in Review.
+  - It goes on past a track that it can't research and says which tracks got no answer, and why.
+    Tracks whose audio can't be fingerprinted are counted apart. Deep Research can use their tags.
+- **[Check matched tracks against MusicBrainz](docs/user-guide/tools.md#check-matched-tracks-against-musicbrainz)**
+  is a page in Tools and names the tracks without an answer.
+- **[Missing albums](docs/user-guide/tools.md#missing-albums)** reads a discography that changed
+  during a pause again, so no album is missed or listed twice.
+- **[Folder artwork](docs/user-guide/tools.md#folder-artwork)** shows the current and the new cover
+  side by side. It checks every folder; before, it stopped at 5,000. **Write a cover** has one card
+  for each album, with its sources.
+- **[Change older MP3 tags for the list](docs/user-guide/review-and-apply.md#change-older-mp3-tags-for-the-list)**
+  is a new choice under **Save each song artist separately**, off at first. An older MP3 (ID3v2.3)
+  can then move to ID3v2.4, which can hold the list. Some old players show such files without title
+  or artist, so try one song first. Undo brings back the exact file.
+- **New names.** Comment frames is now **Copied comments**. Approvals put back by a failed Apply is
+  now **[Give back lost approvals](docs/user-guide/tools.md#give-back-lost-approvals)**.
+
+### Audio files
+
+- **[Duplicates](docs/user-guide/duplicates.md#files-made-from-a-lossy-file)** counts a FLAC that
+  BeatNeat made from an MP3 or AAC file as that file, so it never replaces a real lossless or better
+  copy.
+  - A lossless copy never goes for a lossy one without your choice. Two lossy copies wait for your
+    choice when only a measured frequency limit would decide.
+  - Missing high frequencies are only a hint, because old recordings lack them too. Of two lossless
+    copies that are otherwise alike, the one whose audio
+    [reaches higher](docs/user-guide/duplicates.md#a-lossless-file-that-ends-early) comes first.
+- **Format conversion, Convert to FLAC and Audio leveling.** If a drive drops or a disk fills up, no
+  song is left without its original. The next start or Undo settles it, or names the copy and what
+  to do. Activity and Undo say of a song what is really at its place. Audio leveling counts files
+  in doubt apart from files it left out.
+  - Undo never takes the last version of a song out of the Library. When the new version was renamed
+    since, Undo says where it is and changes nothing. It names a file as the new version only when
+    that file holds exactly what the conversion wrote.
+- **Conversion to Opus** keeps the full treble of a CD song. Before, a song at 44.1 kHz went to
+  24 kHz, which cut off everything above 12 kHz. If you still have the originals of such songs,
+  convert them again.
+- **[Full decode check](docs/user-guide/tools.md#full-decode-check)** counts each verdict, and
+  Replace from backup can be cancelled between files.
+- **Mood, BPM and key** work on healthy Ogg Vorbis files that were sometimes reported as unreadable,
+  and on some WMA and WebM files.
+- **Repair FLAC files** no longer calls a FLAC complete when its audio frames are damaged.
+- **WavPack, Monkey's Audio and Musepack** files with one particular tag length are no longer called
+  damaged.
+- **[Compare with backup copies](docs/user-guide/tools.md#compare-with-backup-copies)** no longer
+  says that nothing is missing when it couldn't read a folder.
+
+### Undo and recovery
+
+- **Other programs.** [Activity](docs/user-guide/activity-undo-and-recovery.md#changes-in-other-programs)
+  lists every change that BeatNeat makes in Kodi, JRiver and Plex playlists, with its Undo or
+  "No Undo".
+- **Undo stays in Activity.** Folder artwork, Files named as another format, Write a cover and Plex
+  artist items [keep their Undo there](docs/user-guide/activity-undo-and-recovery.md#undo-covers-names-and-plex-artist-items),
+  also after a restart. Before, it was on the tool's page only, until you opened another tool.
+- **Several changes at once.** Undo gives ratings, plays and playlists back in the right order.
+- **A power cut** while songs or duplicates change no longer blocks their playlists: the
+  [next start](docs/user-guide/activity-undo-and-recovery.md#interrupted-writes) settles them. When
+  a batch stopped before it updated a playlist and Plex or Navidrome is connected, BeatNeat asks you
+  to undo it, so plays, ratings and playlist places are kept.
+- **While interrupted changes are settled** at the start, Undo in Activity says so before it asks.
+- **Activity names the tags you changed.** After an edit of the title alone, the details no longer
+  say that the album became empty.
+- **Writing again.** When the window or background server that was writing has closed, the next
+  click that needs writing takes over by itself. Before, this window stayed read-only.
+- **Settings** keeps your choices for lyrics files, for empty cells of a tag import and for
+  overwriting tags from file names. Before, saving another section could set them back.
+- **One name.** The program that works in the background is called background server everywhere.
+
+### For developers
+
+- **For scripts, the API and MCP:** [every new argument, field and value](docs/changelog/interface-changes.md#099).
+- **Trial kit.** `scripts/trial/` opens this version on a made-up library in a folder of its own,
+  behind walls that each start proves first. It can walk through every tool and photograph it. See
+  [Trial copy](docs/architecture.md#trial-copy).
+
+### Updating
+
+- **Library data.** `0201_conversion_settled_later` lets a later start settle a conversion or its
+  Undo that an earlier one could not. No stored event changes. BeatNeat backs up the database first.
+- **Settings.** Profile v116 carries **Change older MP3 tags for the list**. Importing an older
+  profile keeps this computer's choice.
+- **Languages.** German, French and Spanish drafts of the new texts await native review. BeatNeat
+  0.9.9 offers English only.
+
 ## 0.9.8 (2026-12-24)
 
 **Orchestra and soloists for classical music, artist names in your own alphabet, track lists

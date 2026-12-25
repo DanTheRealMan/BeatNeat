@@ -46,6 +46,7 @@ from beatneat.application.database_maintenance import (
     PendingRestore,
     UnusedRestoreCopy,
 )
+from beatneat.application.home_overview import plural
 from beatneat.application.maintenance_activity import (
     RECORD_MAINTENANCE_ACTIVITY,
     MaintenanceActivity,
@@ -1648,7 +1649,8 @@ class MaintenanceController(JobController):
                 completion = " · store a valid token and test again"
             self._window.settings_controls.plex_connection_status.setText(
                 f"Connected · {status.name} {status.version} · "
-                f"{len(typed_libraries)} music library(s) · {authentication}{mapping_text}"
+                f"{plural(len(typed_libraries), 'music library', 'music libraries')} · "
+                f"{authentication}{mapping_text}"
                 f"{completion}"
             )
             self._window.settings_controls.plex_connection_status.setProperty(

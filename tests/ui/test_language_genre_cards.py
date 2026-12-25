@@ -41,7 +41,8 @@ def test_fingerprints_keep_the_music_and_choices_in_a_draft(qtbot: Any, lang: st
         assert board.search.lists["artists"].objectName() == "genresMusicArtists"
         assert board.sort.value() == "tracks"
         assert board.sort.button("similarity").text() != "Most like the selected"
-        assert board.how_text.wordWrap() and "100 %" in board.how_text.text()
+        how = board.how_text.text().replace("\u00a0", " ")  # French keeps "100 %" on one line
+        assert board.how_text.wordWrap() and "100 %" in how
         assert "Each family" not in board.how_text.text()
         assert board.key_wheel.accessibleName() != "Key to the fingerprints"
         assert artist.coverage() != english

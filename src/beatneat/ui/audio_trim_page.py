@@ -1081,6 +1081,7 @@ class AudioTrimPage(QWidget):
                     words.AUDIO_TRIM_NAMES(),
                 ),
                 reversibility=words.AUDIO_TRIM_ORIGINAL(),
+                can_undo=True,
             ),
         )
         if not yes or self._closed:

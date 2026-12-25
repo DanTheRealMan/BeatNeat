@@ -299,7 +299,7 @@ def zero_length_audit_document() -> tuple[str, str, str]:
     document = json.dumps(
         [asdict(finding)], ensure_ascii=False, separators=(",", ":"), sort_keys=True
     )
-    return "fail", "Fail · 1 audit finding(s)", document
+    return "fail", "Fail · 1 audit finding", document
 
 
 def inspect_audio_integrity(
@@ -830,7 +830,8 @@ def _result(
     summary = (
         "Pass · structural, parser, and technical checks found no anomaly"
         if state == "pass"
-        else f"{state.title()} · {len(findings)} audit finding(s)"
+        else f"{state.title()} · {len(findings)} audit "
+        f"{'finding' if len(findings) == 1 else 'findings'}"
     )
     return AudioIntegrityResult(
         inventory_record_id=record.id,

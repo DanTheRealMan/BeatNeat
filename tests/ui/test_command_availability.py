@@ -280,7 +280,7 @@ def test_folder_artwork_shortcut_explains_a_held_audit(
     try:
         qtbot.waitUntil(started.is_set)
         panel._shortcut(lambda: opened.append(True))
-        assert "the folder artwork audit" in panel.reason.text()
+        assert panel.reason.text() == "Available when the check ends."
         assert not opened
     finally:
         release.set()
@@ -290,33 +290,29 @@ def test_folder_artwork_shortcut_explains_a_held_audit(
     assert opened == [True]
 
 
-def test_research_waits_for_its_selection_read(qtbot: Any, tmp_path: Any) -> None:
+def test_research_counts_its_tracks_before_it_can_start(qtbot: Any, tmp_path: Any) -> None:
+    """0.9.9: the page says it is counting; Research appears with the number of tracks. A count
+    of an earlier choice that comes back late is not shown."""
+
+    from beatneat.application.research_outcomes import ResearchScope
     from beatneat.db.engine import create_database, create_session_factory
     from beatneat.ui.main_window import MainWindow
+    from beatneat.ui.research_page import CHOSEN, NEW
 
     window = MainWindow(create_session_factory(create_database(tmp_path / "inventory.sqlite3")))
     qtbot.addWidget(window)
     controller = window.identification_controller
-    workspace = window.research_workspace
-    started, release = Event(), Event()
-
-    def hold(_progress: object) -> tuple[tuple[Any, ...], bool]:
-        started.set()
-        if not release.wait(5):
-            raise RuntimeError("The synthetic research scope read never finished.")
-        return (tmp_path / "obsolete.flac",), False
-
-    assert controller._scope_runner.start("research_scope", hold)
-    try:
-        qtbot.waitUntil(started.is_set)
-        assert not workspace.research_button.isEnabled()
-        assert "reading the selected tracks" in workspace.research_button.toolTip()
-        controller.start_research_workspace()
-        assert "reading the selected tracks" in workspace.status.text()
-    finally:
-        release.set()
-        qtbot.waitUntil(lambda: not controller._scope_runner.busy)
-    assert workspace.research_button.isEnabled()
+    page = window.research_workspace
+    controller._scope_kind = CHOSEN
+    page.set_scope(CHOSEN, None)
+    assert page.summary.headline_label.text() == "Counting the tracks…"
+    assert page.research_button.isHidden()
+    obsolete = ResearchScope((tmp_path / "obsolete.flac",))
+    controller._research_scope_ready("research_scope", (NEW, obsolete))
+    assert page.research_button.isHidden()
+    controller._research_scope_ready("research_scope", (CHOSEN, obsolete))
+    assert not page.research_button.isHidden() and page.research_button.isEnabled()
+    assert page.research_button.text() == "Research 1 track"
 
 
 def test_recognition_preview_reports_the_pending_evidence_read(qtbot: Any, tmp_path: Any) -> None:
@@ -355,38 +351,49 @@ def test_recognition_preview_reports_the_pending_evidence_read(qtbot: Any, tmp_p
     dialog.close()
 
 
-def test_write_cover_compare_and_choose_explain_a_held_comparison(qtbot: Any) -> None:
+def _cover_page(qtbot: Any, title: str = "Album") -> tuple[Any, Any, Any]:
+    """Write a cover with one made-up track: its page, its cards and the album's card."""
+
     from pathlib import Path
 
     from beatneat.ui.tool_run import ToolRunPage
-    from beatneat.ui.write_cover_page import AuditedCover, WriteCoverTool, _CoverPanel
+    from beatneat.ui.write_cover_cards import CoverCards
+    from beatneat.ui.write_cover_page import AuditedCover, WriteCoverTool
 
     page = ToolRunPage(object)
     qtbot.addWidget(page)
-    page.open_tool(WriteCoverTool(UserSettings(), object), last_audit=None)
+    tool = WriteCoverTool(UserSettings(), object)
+    page.open_tool(tool, last_audit=None)
     panel = page.picture_panel
-    assert isinstance(panel, _CoverPanel)
-    panel._selected = AuditedCover(Path("invented-song.flac"), "Song", "Album", "fixture")
+    assert isinstance(panel, CoverCards)
+    track = AuditedCover(Path("synthetic.flac"), "Song", title, "captured-album")
+    page.update_review_rows(tool._review_rows([track], shared=False))
+    return page, panel, panel.cards["captured-album"]
+
+
+def test_write_cover_explains_why_a_cover_has_to_wait_for_the_running_read(qtbot: Any) -> None:
+    _page, _panel, card = _cover_page(qtbot)
+    sources = card.sources
+    assert sources is not None
     started, release = Event(), Event()
 
     def hold(_progress: object) -> None:
         started.set()
         if not release.wait(5):
-            raise RuntimeError("The synthetic cover comparison did not finish.")
+            raise RuntimeError("The synthetic cover search did not finish.")
 
-    assert panel._runner.start("compare", hold)
+    sources._start("search", "Searching", hold)
     try:
         qtbot.waitUntil(started.is_set)
-        for control, command in ((panel.change, panel._change), (panel.full, panel._full_size)):
-            assert not control.isEnabled()
-            assert "the cover comparison" in control.toolTip()
-            command()
-            assert "the cover comparison" in panel.result.text()
+        assert not sources.use.isEnabled()
+        assert "the cover search" in sources.use.toolTip()
+        assert not sources.picker.isEnabled() and sources.stop.isEnabled()
+        sources.review()
+        assert "the cover search" in sources.status.text()
     finally:
         release.set()
-        qtbot.waitUntil(lambda: not panel._runner.busy)
-    assert panel.change.isEnabled()
-    assert panel.full.isEnabled()
+        qtbot.waitUntil(lambda: not sources._runner.busy)
+    assert sources.use.isEnabled() and sources.picker.isEnabled()
 
 
 @pytest.mark.parametrize("command", ("stop_writer_takeover", "_drain_writer_takeover_now"))
@@ -420,40 +427,19 @@ def test_open_in_review_explains_a_resolved_recovery_entry(qtbot: Any) -> None:
     assert not opened
 
 
-def test_cover_picker_retains_its_track_when_selection_changes(
+def test_a_chosen_cover_goes_to_the_album_it_was_chosen_for(
     qtbot: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from pathlib import Path
+    from beatneat.ui.write_cover_page import ReviewedCover
 
-    from beatneat.ui import write_cover_page
-    from beatneat.ui.tool_run import ToolRunPage
-
-    class Picker:
-        chosen: Any = None
-
-        def setAttribute(self, _attribute: object) -> None:
-            pass
-
-        def open(self) -> None:
-            pass
-
-    page = ToolRunPage(object)
-    qtbot.addWidget(page)
-    tool = write_cover_page.WriteCoverTool(UserSettings(), object)
-    page.open_tool(tool, last_audit=None)
-    panel = page.picture_panel
-    assert isinstance(panel, write_cover_page._CoverPanel)
-    panel._selected = write_cover_page.AuditedCover(
-        Path("synthetic.mp3"), "Synthetic", "Album", "captured-album", track=object()
-    )
-    picker = Picker()
-    monkeypatch.setattr(write_cover_page, "_ChooseCover", lambda *_args: picker)
+    page, _panel, card = _cover_page(qtbot)
     assigned: list[str] = []
-    monkeypatch.setattr(tool, "assign", lambda group, _cover, *, shared: assigned.append(group))
-    panel._change()
-    assert picker.chosen is not None
-    panel._selected = None
+    monkeypatch.setattr(
+        page.adapter, "assign", lambda group, _cover, *, shared: assigned.append(group)
+    )
+    assert card.sources is not None
+    page.table.clearSelection()  # what the person looks at now does not matter
 
-    picker.chosen(write_cover_page.ReviewedCover({}, (1, 1), "fixture", b"", "test cover"))
+    card.sources.chosen.emit(ReviewedCover({}, (1, 1), "fixture", b"", "test cover"))
 
     assert assigned == ["captured-album"]

@@ -84,7 +84,7 @@ The 78 operations of this area, generated from the code like the rest of the [op
 | [`review.apply.bulk_execute`](#op-review-apply-bulk_execute) | writes media and database |  | `bulk_plan_id` | Execute a confirmed bulk plan of 2-256 files with the source and staged-copy guard of `review.apply.execute`. |
 | [`review.undo`](#op-review-undo) | writes media and database |  | `operation_id` | Undo committed metadata and companion moves from verified backups. |
 | [`review.bulk_undo`](#op-review-bulk_undo) | writes media and database |  | `operation_id` | Undo a committed bulk metadata transaction, member by member, from its verified backups. |
-| [`review.stopped_batch_undo.preview`](#op-review-stopped_batch_undo-preview) | preview |  | `preview_id` | Preview Undo for a stopped Bulk Apply or a group of individual Review writes. |
+| [`review.stopped_batch_undo.preview`](#op-review-stopped_batch_undo-preview) | preview |  | `preview_id` | Preview Undo for a stopped Bulk Apply (also one that moved songs and never updated their playlists) or a group of individual Review writes. |
 | [`review.stopped_batch_undo.execute`](#op-review-stopped_batch_undo-execute) | writes media and database |  | `preview_id` | Restore the offered files of a stopped Bulk Apply or Review group, newest first, each through its own Undo (`review.undo`: verified backup, old path, Plex playlist entries, Library). |
 
 <a id="op-review-mood-list"></a>
@@ -753,8 +753,9 @@ the bytes from before them).
   decision, the candidate, `put_back` evidence and the plain `reason_text`), `left_out` (a file in
   doubt, with its `reason` and `reason_text`: a newer decision, a write or research since, a changed
   file, evidence the journal does not hold, a write undone on request with Undo, a batch still
-  needing recovery), `not_in_library` ("File no longer in the library": its record is unavailable or
-  the file is gone; never offered), `counts` and the `confirmation_id`.
+  needing recovery; its `outcome` is `settled`, `cannot` or `not_checked`), `not_in_library` ("File
+  no longer in the library": its record is unavailable or the file is gone; never offered), `counts`
+  and the `confirmation_id`.
 - **Safety:** read-only; reads each listed file to compare its SHA-256.
 - **Effect:** preview.
 - **Interfaces:** MCP `review_rolled_back_approvals_preview` · HTTP `POST
@@ -1324,7 +1325,8 @@ LRCLIB receives the file's title, artist, album and duration.
 - **Arguments:** `path`. `path`.
 - **Result:** `status`, `lyrics`, `source_url`, and an exact `confirmation_id`. When
   `lyrics_write_lrc` is on, `sidecar` can list the reviewed .lrc path, text and SHA-256. A lyrics
-  write keeps an existing ID3v2.4 tag at that version when `fill_missing_song_artists` is on.
+  write keeps an existing ID3v2.4 tag at that version when it lists separate artists, or when
+  `fill_missing_song_artists` is on.
 - **Safety:** caches the preview in the database, with no media writes.
 - **Effect:** writes database; uses the network.
 - **Interfaces:** MCP `review_lyrics_preview` · HTTP `POST /v1/review/lyrics/preview` · terminal
@@ -1391,13 +1393,16 @@ original. ID3v2.4 uses `TXXX:ARTISTS`.
 Other spellings stay untouched. In ID3v2.3 a proven stale list of separate values can be removed,
 including on a change of credited spelling. Joined strings stay.
 
-BeatNeat never upgrades a tag to add a list. On MP3 and MP2,
-`managed_values.keep_artist_list_version` binds the option and keeps ID3v2.4 even when there is no
-list. Stale compilation frames count as a write (`frames_only_write`); `album_frames` lists the
-album-level frames planned; `value_convergence` reports values converged to one spelling across the
-album.
+A tag is changed to ID3v2.4 for a list only with `song_artists_id3v24` on:
+`song_artists[].tag_version` shows the change, `tag_version_count` and `tag_version_note` the files
+and the players that may not read them, and the original is always kept. Files that have the list
+keep ID3v2.4 on every write, also with both options off. On MP3 and MP2,
+`managed_values.keep_artist_list_version` binds `fill_missing_song_artists` and keeps ID3v2.4 even
+when there is no list.
 
-MP4 (`cpil`) and WMA (`WM/OriginalReleaseYear`, `WM/OriginalReleaseTime`, `WM/IsCompilation`,
+Stale compilation frames count as a write (`frames_only_write`); `album_frames` lists the
+album-level frames planned; `value_convergence` reports values converged to one spelling across the
+album. MP4 (`cpil`) and WMA (`WM/OriginalReleaseYear`, `WM/OriginalReleaseTime`, `WM/IsCompilation`,
 `WM/AlbumArtistSortOrder`) fields are written natively.
 
 - **Arguments:** `candidate_id`, `path`, *`lock_album`*, *`lock_artist`*, *`lock_filename`*,
@@ -1431,8 +1436,8 @@ MP4 (`cpil`) and WMA (`WM/OriginalReleaseYear`, `WM/OriginalReleaseTime`, `WM/Is
 - **Settings:** `rehearse_tag_writes`, `path_length_limit`, `over_long_paths`,
   `classical_work_tags`, `fill_missing_conductor`, `fill_missing_orchestra`,
   `fill_missing_soloists`, `fill_missing_disc_titles`, `fill_missing_sort_names`,
-  `fill_missing_song_artists`, `playlist_files_follow_changes` (the playlists are found with
-  `playlist_index_enabled`, `playlist_index_full_listing_days` and `nas_read_lanes`).
+  `fill_missing_song_artists`, `song_artists_id3v24`, `playlist_files_follow_changes` (the playlists
+  are found with `playlist_index_enabled`, `playlist_index_full_listing_days` and `nas_read_lanes`).
   `playlist_problems` gives paths and reasons for local playlists that cannot be reviewed or
   updated. The preview supplies a `playlist_exception_confirmation_id` for the choice to leave those
   playlists unchanged. A library folder the search could not look in (`kind` `folder`) asks for no
@@ -1546,8 +1551,9 @@ Songs taking shared images out of a folder precede arrivals there.
   no confirmation), per-file `disc_titles` and `backup_note` when `fill_missing_disc_titles` is on,
   eligible work and movement values in each member's `managed_values.classical_tags`, `sort_names`
   with changes or reasons and `backup_note` when `fill_missing_sort_names` is on, ordered
-  `song_artists` and skip reasons when `fill_missing_song_artists` is on, `conductors` and recording
-  credits when `fill_missing_conductor` is on, `orchestras` and `soloists` when
+  `song_artists` and skip reasons when `fill_missing_song_artists` is on, `tag_version_count` and
+  `tag_version_note` for files that change to ID3v2.4 with `song_artists_id3v24` on, `conductors`
+  and recording credits when `fill_missing_conductor` is on, `orchestras` and `soloists` when
   `fill_missing_orchestra` or `fill_missing_soloists` is on, `skipped_occupied_destinations` and
   `filename_collisions` for renames skipped because another file holds the name, `renamed_to_fit`
   with `renamed_to_fit_count` (files renamed because their path is too long to keep,
@@ -1614,7 +1620,8 @@ Songs taking shared images out of a folder precede arrivals there.
 <summary><code>review.album.apply.preview</code>: Show an exact, all-or-restored Apply plan for the approved album proposals, including backup space, any path changes and companions.</summary>
 
 With `fill_missing_sort_names` on, `sort_names` shows each role's changes or skip reason. With
-`fill_missing_song_artists` on, check `song_artists` for each song's names and IDs. With
+`fill_missing_song_artists` on, check `song_artists` for each song's names and IDs, and
+`tag_version_count` for the files `song_artists_id3v24` changes to ID3v2.4. With
 `fill_missing_conductor` on, check `conductors` for the recording and reason, and `orchestras` and
 `soloists` when those are on.
 
@@ -1751,7 +1758,7 @@ this Undo without waiting for Navidrome.
 
 <a id="op-review-stopped_batch_undo-preview"></a>
 <details>
-<summary><code>review.stopped_batch_undo.preview</code>: Preview Undo for a stopped Bulk Apply or a group of individual Review writes.</summary>
+<summary><code>review.stopped_batch_undo.preview</code>: Preview Undo for a stopped Bulk Apply (also one that moved songs and never updated their playlists) or a group of individual Review writes.</summary>
 
 Pass `operation_id` from the Activity row's `batch_undo_operation_id`. A group must still match the
 same writes in order. To go on with a paused Undo of a group, pass the `group_members` of its

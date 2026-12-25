@@ -10,7 +10,7 @@ from sqlalchemy import ColumnElement, Select, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from beatneat.application.mutation_plan import SourceIdentity
-from beatneat.db.inventory_scope import MISSING_FROM_SCAN_REASON
+from beatneat.db.inventory_scope import ABSENT_AT_SCAN_REASONS
 from beatneat.db.models import InventoryRecordModel, TrackMoodObservationModel
 from beatneat.domain.mood_measurements import (
     AxisReading,
@@ -156,7 +156,7 @@ class MoodObservations:
             # still require an available inventory record.
             available = or_(
                 available,
-                (model.status == "unavailable") & (model.error_message == MISSING_FROM_SCAN_REASON),
+                (model.status == "unavailable") & model.error_message.in_(ABSENT_AT_SCAN_REASONS),
             )
         return (
             self._session.scalar(

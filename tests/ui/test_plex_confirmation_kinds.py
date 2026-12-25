@@ -15,29 +15,25 @@ from beatneat.ui.activity_wiring import tool_undo_spec
 from beatneat.ui.plex_playlists_dialog import PlexPlaylistsDialog
 
 
-@pytest.mark.parametrize(("file_path", "kind"), [(None, "change"), ("Radio.m3u", "write")])
+@pytest.mark.parametrize(("file_path", "kind"), [(None, "change"), ("C:/Lists/Radio.m3u", "write")])
 def test_playlist_apply_and_undo_follow_the_target(
     qtbot: QtBot, file_path: str | None, kind: str
 ) -> None:
     confirm = Mock(return_value=False)
     view = PlexPlaylistsDialog(lambda: pytest.fail("Unexpected request"), confirm=confirm)
-    view._initial_read.stop()
+    view._first_read.stop()
     qtbot.addWidget(view)
-    view._show_preview(
-        {
-            "status": "ready",
-            "confirmation_id": "reviewed",
-            "name": "Radio",
-            "file_path": file_path,
-            "note": "Playlist file",
-            "before": [],
-            "after": [],
-        }
-    )
+    view.rules.add_rule("musical_key")  # what can't be saved asks nothing
+    view.rules.pickers["musical_key"].setCurrentIndex(1)
+    view.destination.set_value(playlist_key="7", file_path=file_path, name="Radio")
+    report = {"status": "ready", "name": "Radio", "file_path": file_path, "before": [], "after": []}
+    view._looked("look", (None, view._look_revision, report))
     view._apply()
-    view.changes.addItem("Radio", {"started": {"title": "Radio", "file_path": file_path}})
-    view.changes.setCurrentIndex(0)
-    view._undo()
+    view.history.set_changes(
+        [{"id": "c1", "started": {"title": "Radio", "file_path": file_path}, "state": "EDITED"}]
+    )
+    view.history.select("c1")
+    view._undo_selected()
     assert [call.args[1].kind for call in confirm.call_args_list] == [kind, kind]
 
 

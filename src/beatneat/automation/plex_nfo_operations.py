@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -14,7 +15,12 @@ from beatneat.application.library_boundaries import (
 )
 from beatneat.application.metadata_mutation import MetadataMutationError, capture_source_identity
 from beatneat.application.path_readiness import settings_backup_root, settings_max_path
-from beatneat.application.plex_nfo_planning import NfoKind, PlexNfoPlan, plan_plex_nfo
+from beatneat.application.plex_nfo_planning import (
+    NfoKind,
+    PlexNfoPlan,
+    plan_plex_nfo,
+    read_nfo_file,
+)
 from beatneat.application.plex_nfo_transactions import PlexNfoTransactions
 from beatneat.config import UserSettings
 from beatneat.db.plex_nfo_repository import PREVIEW_SECONDS, PlexNfoEvent
@@ -26,26 +32,30 @@ from .plex_nfo_check import field_comparison, inspect_plex_nfo
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
 
+type Progress = Callable[[int, int, str], None]
+
 
 class PlexNfoOperations:
     def __init__(self, service: AutomationService) -> None:
         self._service = service
         self._transactions = PlexNfoTransactions(service.session_factory)
 
-    def audit(self, path: Path, kind: str) -> dict[str, Any]:
+    def audit(self, path: Path, kind: str, *, progress: Progress | None = None) -> dict[str, Any]:
         """Show one sidecar's proposed location and fields without recording a preview."""
 
         settings = self._enabled_settings()
         try:
-            plan = self._plan(path, _nfo_kind(kind), settings)
+            plan = self._plan(path, _nfo_kind(kind), settings, progress)
         except CompanionFileError as exc:
             raise ValueError(str(exc)) from exc
-        return {"status": "review", **_proposal(plan)}
+        return {"status": "review", **_proposal(plan), "existing_xml": _existing_xml(plan)}
 
-    def preview(self, path: Path, kind: str, *, replace_existing: bool) -> dict[str, Any]:
+    def preview(
+        self, path: Path, kind: str, *, replace_existing: bool, progress: Progress | None = None
+    ) -> dict[str, Any]:
         settings = self._enabled_settings()
         try:
-            plan = self._plan(path, _nfo_kind(kind), settings)
+            plan = self._plan(path, _nfo_kind(kind), settings, progress)
             proposal = _proposal(plan)
             if proposal["action"] == "unchanged":
                 raise ValueError("The existing Plex sidecar already matches the generated XML.")
@@ -64,14 +74,14 @@ class PlexNfoOperations:
             **proposal,
         }
 
-    def execute(self, confirmation_id: str) -> dict[str, Any]:
+    def execute(self, confirmation_id: str, *, progress: Progress | None = None) -> dict[str, Any]:
         settings = self._enabled_settings()
         events = self._transactions.store.transaction(confirmation_id)
         if len(events) != 1 or events[0].phase != "PREVIEWED":
             raise ValueError("Preview this NFO again to confirm the current files.")
         try:
             reviewed = PlexNfoPlan.deserialize(events[0].plan_document)
-            plan = self._plan(reviewed.owner.path, reviewed.kind, settings)
+            plan = self._plan(reviewed.owner.path, reviewed.kind, settings, progress)
             self._require_space(plan, undo=False)
             event = self._transactions.execute(
                 plan, confirmation_id, max_path=settings_max_path(settings)
@@ -130,7 +140,9 @@ class PlexNfoOperations:
             )
         return settings
 
-    def _plan(self, path: Path, kind: NfoKind, settings: UserSettings) -> PlexNfoPlan:
+    def _plan(
+        self, path: Path, kind: NfoKind, settings: UserSettings, progress: Progress | None
+    ) -> PlexNfoPlan:
         with self._service.session_factory() as session:
             record = InventoryRepository(session).get_by_path(path)
             roots = RootRepository(session).list_roots()
@@ -145,7 +157,9 @@ class PlexNfoOperations:
             for candidate in available_mutation_roots(roots, settings)
         ):
             raise ValueError("Choose a recovery folder outside your library in Settings.")
-        return plan_plex_nfo(self._service.session_factory, record.path, root, backup, kind)
+        return plan_plex_nfo(
+            self._service.session_factory, record.path, root, backup, kind, progress=progress
+        )
 
     def _require_space(self, plan: PlexNfoPlan, *, undo: bool, reserve: bool = True) -> None:
         original_bytes = 0 if plan.existing is None else plan.existing.identity.size_bytes
@@ -187,6 +201,19 @@ def _proposal(plan: PlexNfoPlan) -> dict[str, Any]:
         "xml": plan.payload.to_bytes().decode(),
         "plex_support": PLEX_NFO_SUPPORT_NOTE,
     }
+
+
+def _existing_xml(plan: PlexNfoPlan) -> str | None:
+    """0.9.9: the text of the sidecar that is there now, to compare it with the new one. None
+    without a file, and for one that is not UTF-8 text or changed since the plan was made."""
+
+    if plan.existing is None:
+        return None
+    try:
+        snapshot, data = read_nfo_file(plan.target)
+        return data.decode("utf-8-sig") if snapshot == plan.existing else None
+    except (CompanionFileError, MetadataMutationError, OSError, UnicodeDecodeError):
+        return None
 
 
 def _receipt(plan: PlexNfoPlan, event: PlexNfoEvent) -> dict[str, Any]:

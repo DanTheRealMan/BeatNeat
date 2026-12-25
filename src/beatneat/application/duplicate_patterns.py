@@ -92,6 +92,7 @@ _STAGE_PATTERNS: Final[dict[str, str]] = {
     "integrity.errors": "decoder_errors",
     "completeness": "complete_audio",
     "authenticity": "not_transcode",
+    "origin": "not_transcode",
     "encoding": "encoding",
     "location": "location",
     "folder_fit": "folder_fit",

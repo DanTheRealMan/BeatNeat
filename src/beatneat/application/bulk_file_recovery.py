@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from beatneat.application import recovery_availability as availability
-from beatneat.application.batch_settlement import settle_stopped_batch
+from beatneat.application.batch_settlement import settle_stopped_batch, waiting_playlists
 from beatneat.application.bulk_metadata_mutation import BulkMetadataMutationExecutor
 from beatneat.application.bulk_undo_recovery import (
     require_restored,
@@ -30,6 +30,7 @@ from beatneat.application.metadata_mutation import (
     receipt_from_event,
 )
 from beatneat.application.mutation_plan import deserialize_mutation_manifest
+from beatneat.application.unwritten_playlists import PlaylistLines
 from beatneat.db.bulk_file_transaction_repository import (
     BulkFileTransactionEvent,
     BulkFileTransactionEventStore,
@@ -71,6 +72,9 @@ def recover_bulk_file_transactions(
     every file has been settled since, by the per-file recovery that ran just before or by
     hand. Before, such a batch was final: only its files were looked at again, and it needed
     attention until someone reconciled it in Activity.
+
+    0.9.9: a batch that moved songs and stopped before it updated the playlists that name them
+    goes back first, as the recovery of an interrupted batch does (``_put_back_unwritten``).
     """
 
     examined = committed = rolled_back = required = 0
@@ -88,7 +92,7 @@ def recover_bulk_file_transactions(
         recovered_committed=committed,
         recovered_rolled_back=rolled_back,
         recovery_required=required,
-        settled=_settle_stopped_batches(event_store, file_event_store),
+        settled=_settle_stopped_batches(event_store, file_event_store, project),
     )
 
 
@@ -328,13 +332,17 @@ def settle_open_bulk(
 
 
 def _settle_stopped_batches(
-    event_store: BulkFileTransactionEventStore, file_event_store: FileTransactionEventStore
+    event_store: BulkFileTransactionEventStore,
+    file_event_store: FileTransactionEventStore,
+    project: Callable[[str], object],
 ) -> int:
     """Close stopped Applies with settled files and stopped Undos with every restore proven.
 
     Only open ones are read further (a closed batch is skipped by its last event alone), so
-    the work grows with the batches still waiting, never with the library. No file is
-    written, and a batch that cannot be judged is left exactly as it is.
+    the work grows with the batches still waiting, never with the library. A batch that cannot
+    be judged is left exactly as it is. The only files written are the songs of a batch whose
+    playlists still name their old places (0.9.9): they go back there, unless a connected media
+    server may know them by their new names.
     """
 
     from beatneat.application.stopped_batch_undo import (
@@ -360,6 +368,7 @@ def _settle_stopped_batches(
                 )
                 settled += 1
                 continue
+            _put_back_unwritten(head, event_store, file_event_store, project)
             # A batch Undo that stopped with the program is marked interrupted and counted
             # again (each file's own Undo was recovered first).
             closed = (
@@ -372,6 +381,53 @@ def _settle_stopped_batches(
         except Exception:  # nosec B112 - one unreadable batch never blocks the others
             continue
     return settled
+
+
+def _put_back_unwritten(
+    head: BulkFileTransactionEvent,
+    groups: BulkFileTransactionEventStore,
+    files: FileTransactionEventStore,
+    project: Callable[[str], object],
+) -> None:
+    """0.9.9: put back the songs of a stopped Apply whose playlists still name the old places.
+
+    Newest first, each with its own Undo, as the recovery of an interrupted Apply does. Every
+    song is compared with what the batch wrote before the first one goes back: when one can't, or
+    a playlist names a new place or can't be read, all stay, and the batch keeps its entry. The
+    next start looks again, so a start that ends part-way goes on with the songs that are left.
+
+    With Plex or Navidrome connected they stay too. The server may know the songs by their new
+    names by now, and only the batch's own Undo takes their plays, ratings and playlist places
+    there along. That needs the server's answer, which a start never waits for.
+    """
+    from beatneat.application.stopped_batch_undo import expect_restored
+
+    waiting = waiting_playlists(head, files)
+    if waiting is None or waiting.servers or waiting.lines() is not PlaylistLines.OLD:
+        return
+    paths, folders = bulk_paths(head, files)
+    if not availability.accessible(paths, folders=folders):
+        return
+    receipts = tuple(reversed(waiting.receipts))
+    restored: dict[Path, tuple[int, str] | None] = {}
+    for receipt in receipts:
+        MetadataMutationExecutor.check_undo_preview(
+            receipt, restored, shared_lines=files.shared_playlist_lines
+        )
+        expect_restored(restored, receipt)
+    executor = MetadataMutationExecutor(event_store=files)
+    companions = CompanionCreationService(files.session_factory)
+    token = settling_group.set(head.operation_id)
+    try:
+        for receipt in receipts:
+            availability.stop_if_asked()
+            undone = executor.undo(receipt, operation_id=uuid4().hex, grouped=True)
+            project(undone.operation_id)
+            if receipt.manifest.managed_values.lyrics is not None:
+                companions.recover_parent(receipt.operation_id)
+                companions.require_parent_undone(receipt.operation_id)
+    finally:
+        settling_group.reset(token)
 
 
 def _recover_apply(

@@ -444,13 +444,29 @@ def sidecar_preview_spec(result: dict[str, Any]) -> WriteConfirmationSpec:
 
 
 def sidecar_fields(xml: str) -> tuple[ChangeRow, ...]:
+    return tuple(
+        ChangeRow("", _FIELD_LABELS[key](), None, value)
+        for key, value in sidecar_values(xml).items()
+    )
+
+
+def sidecar_field_label(key: str) -> str:
+    """A field's name on screen; the element's own name for one BeatNeat does not write."""
+
+    label = _FIELD_LABELS.get(key)
+    return key if label is None else label()
+
+
+def sidecar_values(xml: str) -> dict[str, str]:
+    """The fields of a generated sidecar by element name, in the file's order."""
+
     # The service generates bounded UTF-8 XML. Exclude every DTD before parsing it.
     if len(xml.encode("utf-8")) > MAX_NFO_BYTES or "<!" in xml:
         raise ValueError("Invalid sidecar XML.")
     root = fromstring(xml)  # nosec B314 - generated preview bytes with DTDs excluded
     if root.tag not in {"album", "artist"}:
         raise ValueError("Invalid sidecar type.")
-    rows: list[ChangeRow] = []
+    values: dict[str, str] = {}
     for element in root:
         nodes = (
             [(f"{element.tag}/{child.tag}", child) for child in element]
@@ -458,9 +474,9 @@ def sidecar_fields(xml: str) -> tuple[ChangeRow, ...]:
             else [(element.tag, element)]
         )
         for key, node in nodes:
-            if key not in _FIELD_LABELS or len(node) or node.text is None:
+            if key not in _FIELD_LABELS or key in values or len(node) or node.text is None:
                 raise ValueError("Invalid sidecar field.")
-            rows.append(ChangeRow("", _FIELD_LABELS[key](), None, node.text))
-    if not rows:
+            values[key] = node.text
+    if not values:
         raise ValueError("The sidecar has no fields.")
-    return tuple(rows)
+    return values

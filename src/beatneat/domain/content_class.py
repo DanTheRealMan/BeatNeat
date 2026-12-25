@@ -34,11 +34,14 @@ library and the audio; ``automation`` exposes ``library.content_classes.audit`` 
 
 from __future__ import annotations
 
+import ntpath
+import os
 import re
 import unicodedata
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import PurePath, PureWindowsPath
 from typing import Final, Literal
 
@@ -273,6 +276,7 @@ _TRACK_PREFIX: Final = re.compile(r"^\s*(?:\d{1,2}-\d{1,3}\s+-\s+|\d{1,3}[\s._-]
 _COPY_SUFFIX: Final = re.compile(r"(?:[\s_-]*copy\s*\(\d+\)|\s*\(\d+\)|\[\d+\])$", re.IGNORECASE)
 
 
+@lru_cache(maxsize=16_384)
 def fold(value: str | None) -> str:
     """Case, accent and punctuation folding for name matching ("Neil Rogers Show")."""
 
@@ -283,15 +287,19 @@ def fold(value: str | None) -> str:
     return " ".join(text.split())
 
 
+def _windows(path: str) -> bool:
+    return "\\" in path or ":" in path
+
+
 def _segments(path: str) -> tuple[str, ...]:
-    pure: PurePath = PureWindowsPath(path) if "\\" in path or ":" in path else PurePath(path)
+    pure: PurePath = PureWindowsPath(path) if _windows(path) else PurePath(path)
     return tuple(fold(part) for part in pure.parts[:-1] if part not in {"\\", "/"})
 
 
 def file_stem(path: str) -> str:
     """The file name without extension, track-number prefix or copy suffix."""
 
-    pure: PurePath = PureWindowsPath(path) if "\\" in path or ":" in path else PurePath(path)
+    pure: PurePath = PureWindowsPath(path) if _windows(path) else PurePath(path)
     stem = pure.stem
     stem = _COPY_SUFFIX.sub("", stem).strip()
     stem = _TRACK_PREFIX.sub("", without_leading_year(stem)).strip()
@@ -378,6 +386,19 @@ def untagged(facts: ContentFacts) -> bool:
     return unreadable or not (facts.artist or facts.album)
 
 
+@lru_cache(maxsize=4_096)
+def _personal_folders(folder: str) -> tuple[str, ...]:
+    """The personal folders among the ones of ``folder`` (the same for all of its files)."""
+
+    pure: PurePath = PureWindowsPath(folder) if _windows(folder) else PurePath(folder)
+    return tuple(
+        f"folder {segment!r}"
+        for segment in (fold(part) for part in pure.parts if part not in {"\\", "/"})
+        for pattern, content_class in _FOLDER_CLASSES
+        if content_class == "personal" and pattern.match(segment)
+    )
+
+
 def personal_markers(
     facts: ContentFacts, *, name_words: PersonalNameWords = "untagged_only"
 ) -> tuple[str, ...]:
@@ -390,23 +411,25 @@ def personal_markers(
     default: 199 commercial tracks such as Sly & the Family Stone's "Family Affair" were skipped
     from research), wherever they appear under ``always`` (0.7.96's rule), never under ``off``."""
 
-    found: list[str] = []
-    for segment in _segments(facts.path):
-        for pattern, content_class in _FOLDER_CLASSES:
-            if content_class == "personal" and pattern.match(segment):
-                found.append(f"folder {segment!r}")
+    split = (ntpath if _windows(facts.path) else os.path).split
+    found = list(_personal_folders(split(facts.path)[0]))
     if fold(facts.album) == fold(PERSONAL_ALBUM) or fold(facts.album_artist) == fold(
         PERSONAL_ALBUM
     ):
         found.append("tagged Personal Recordings")
     if fold(facts.genre) == fold(PERSONAL_GENRE):
         found.append("genre Personal")
+    without_tags = untagged(facts)
+    named = name_words == "always" or (name_words == "untagged_only" and without_tags)
+    if not without_tags and not named:
+        # 0.9.9: a tagged file's name says nothing here. Folding every name took most of a
+        # whole library's check (190,000 files: 23 s of 26 s).
+        return tuple(dict.fromkeys(found))
     stem = fold(file_stem(facts.path))
     title = fold(facts.title)
-    without_tags = untagged(facts)
     if (_RECORDER_NAME.match(stem) or (title and _RECORDER_NAME.match(title))) and without_tags:
         found.append("a voice-recorder file name without readable tags")
-    if name_words == "always" or (name_words == "untagged_only" and without_tags):
+    if named:
         for text in (stem, title):
             if text and _PERSONAL_WORDS.search(text):
                 found.append(

@@ -470,8 +470,8 @@ both counts and identities, including parameter sets, and require empty intersec
    `trg_cover_facts_stale_identity`.
 6. Exercise repositories and direct malformed SQL for every safety invariant.
 7. Update the bookkeeping:
-   - the schema head and revision count in the guides and `AGENTS.md` (167 revisions to
-     `0199_cover_facts_matroska_reread`), plus `packaged_revision()` in `installer/native_backup.py`;
+   - the schema head and revision count in the guides and `AGENTS.md` (168 revisions to
+     `0201_conversion_settled_later`), plus `packaged_revision()` in `installer/native_backup.py`;
    - `_SUPPORTED_SCHEMA_REVISIONS` in `src/beatneat/application/diagnostics.py`;
    - `_REAL_MIGRATION_MODULES` in `tests/conftest.py` for the new migration test module;
    - `REQUIRED_TRIGGERS` in `src/beatneat/db/required_triggers.py` for a trigger added,
@@ -833,11 +833,11 @@ flowchart LR
   `runs-on` to select its parallelism. Private pools run one job per matrix at a time
   (`max-parallel: 1`). GitHub-hosted runners use `max-parallel: 8`, so every job in a
   matrix can run on its own machine. Worker counts stay the same.
-  On both types of runner, `test-stateful` waits for all three `test-unit` parts to finish,
+  On both types of runner, `test-stateful` waits for all four `test-unit` parts to finish,
   even on failure. The integration and Qt matrix can run alongside either group.
   No step depends on the order of jobs within a matrix.
-  The tested-commit check skips all ten together. Combined coverage and the private desktop
-  smoke test require all ten to pass.
+  The tested-commit check skips all twelve together. Combined coverage and the private desktop
+  smoke test require all twelve to pass.
 - Each job sets `COVERAGE_FILE=.coverage.<shard>`, `QT_QPA_PLATFORM=offscreen` and
   `BEATNEAT_SQLITE_LIBRARY=bundled`.
 - The serial lanes distribute their cases by retained per-test timings into process-isolated
@@ -924,7 +924,7 @@ and only `contents: read` permission.
 | The bundled SQLite package is current | `uv run python scripts/check_sqlite_package.py --check --warn-only` |
 | Collect shard evidence from the runners' shared volume | each lane's files from `/ci-evidence/<repository id>/<run id>/shards`, into the runner's temporary folder outside the checkout so Hatchling cannot mistake JUnit files for release payload. The lanes are the workflow's own `- shard:` entries |
 | Download shard evidence | only when a lane is missing from the volume: every `test-evidence-*` artifact, into the same folder |
-| Every lane's evidence is here | `ci_test_plan.py --check-shards` requires each planned shard name once. The job requires exactly ten nonempty `junit-<shard>.xml` and `.coverage.<shard>` pairs. |
+| Every lane's evidence is here | `ci_test_plan.py --check-shards` requires each planned shard name once. The job requires exactly twelve nonempty `junit-<shard>.xml` and `.coverage.<shard>` pairs. |
 | Combine and enforce coverage | `coverage combine --keep`, `coverage report --show-missing`, `coverage json -o coverage.json`, `scripts/verify_coverage.py coverage.json` |
 | Produce the next timing-balanced shard baseline | `scripts/ci_test_timings.py` over every JUnit file, with `--previous .github/ci-test-durations.json` |
 | Keep combined coverage and timing evidence on the runners' shared volume | `coverage.json`, `ci-test-durations-next.json` and the JUnit files into `.../<run id>/combined`; runs older than 7 days are deleted |
@@ -943,7 +943,7 @@ Only the separate `attest` job has `id-token: write` and `attestations: write`. 
 sdist and evidence and uses `actions/attest` with the SBOM. It never checks out or runs
 the project's source.
 
-The quality job combines ten coverage files and enforces the 85.0 % statement, 67.0 % branch
+The quality job combines twelve coverage files and enforces the 85.0 % statement, 67.0 % branch
 and 81.5 % combined minimums. It checks Ruff format and lint, strict mypy, the frozen runtime
 export with pip-audit and Bandit. It builds the wheel and sdist on Linux, verifies release
 artifacts against the exact commit and installs the wheel with dependencies on Python 3.12.10.
@@ -1349,6 +1349,9 @@ flowchart TD
    `packaging/windows/version_info.txt`. Refresh `uv.lock`, the README, `docs/project-status.md`
    and `CHANGELOG.md`, and run `uv run python scripts/release_labels.py --write`.
    Update the roadmap in project-status for the released version.
+   Run `uv run python scripts/interface_changes.py vX.Y.Z HEAD` with the last released version, put
+   its table on [Changes for scripts, the API and MCP](changelog/interface-changes.md) and add a
+   sentence for each change that a caller must know.
    Verify that the desktop `QApplication.applicationVersion()`, the sidebar, the CLI, the package
    metadata and the Windows executable all report the same value. Then identify the intended commit
    and tree.

@@ -100,6 +100,50 @@ class BulkWriteRuns:
             for row in rows
         ]
 
+    def chunk_with_member(self, member_operation_id: str, committed_at: datetime) -> str | None:
+        """0.9.9: the recorded chunk a file's write belongs to (None: none). A chunk that wrote
+        one file has that file's own id; the others name their files in their batch's intent.
+        A chunk is recorded right after it commits, so the ones recorded from ``committed_at``
+        on are read first."""
+
+        member = _hex32(member_operation_id, "member_operation_id")
+        if self.run_of(member) is not None:
+            return member
+        at = committed_at.astimezone(UTC).isoformat()
+        queries = (
+            "SELECT chunk_operation_id FROM bulk_write_runs WHERE created_at >= :at "
+            "ORDER BY created_at, position",
+            "SELECT chunk_operation_id FROM bulk_write_runs WHERE created_at < :at "
+            "ORDER BY created_at DESC, position DESC",
+        )
+        intent = text(
+            "SELECT 1 FROM bulk_file_transaction_events AS b, "
+            "json_each(b.payload_document, '$.member_operation_ids') AS member "
+            "WHERE b.operation_id = :chunk AND b.event_index = 1 "
+            "AND b.transaction_kind = 'bulk_file_apply' AND member.value = :member"
+        )
+        with self._session_factory() as session:
+            for query in queries:
+                for (chunk,) in session.execute(text(query), {"at": at}).all():
+                    if session.scalar(intent, {"chunk": chunk, "member": member}) is not None:
+                        return str(chunk)
+        return None
+
+    def member_operations(self, chunk_operation_ids: list[str]) -> list[str]:
+        """0.9.9: the file operations of these chunks, in order."""
+
+        members: list[str] = []
+        query = text(
+            "SELECT member.value FROM bulk_file_transaction_events AS b, "
+            "json_each(b.payload_document, '$.member_operation_ids') AS member "
+            "WHERE b.operation_id = :chunk AND b.event_index = 1 ORDER BY member.key"
+        )
+        with self._session_factory() as session:
+            for chunk in chunk_operation_ids:
+                found = [str(value) for value in session.scalars(query, {"chunk": chunk})]
+                members.extend(found or [chunk])
+        return members
+
     def undone_chunks(self, run_id: str) -> set[str]:
         """Only a durable, successful Undo removes a chunk from a retry."""
         with self._session_factory() as session:
@@ -119,6 +163,24 @@ class BulkWriteRuns:
                 {"run": str(run_id).strip()},
             )
             return {str(row[0]) for row in rows}
+
+    def undone_operations(self, operation_ids: list[str]) -> set[str]:
+        """0.9.9: which of these writes (a bulk one's id, or a single file's) a successful Undo
+        put back, recorded as a run's chunk or not."""
+
+        undone: set[str] = set()
+        query = text(
+            "SELECT parent_operation_id FROM file_transaction_events "
+            "WHERE parent_operation_id IN :ids AND transaction_kind='file_undo' "
+            "AND event_type IN ('COMMITTED','RECOVERED_COMMITTED') "
+            "UNION SELECT parent_operation_id FROM bulk_file_transaction_events "
+            "WHERE parent_operation_id IN :ids AND transaction_kind='bulk_file_undo' "
+            "AND event_type IN ('COMMITTED','RECOVERED_COMMITTED')"
+        ).bindparams(bindparam("ids", expanding=True))
+        with self._session_factory() as session:
+            for group in batched(operation_ids, 500):
+                undone.update(str(value) for value in session.scalars(query, {"ids": group}))
+        return undone
 
     def chunk_counts(self, runs: set[str]) -> dict[str, int]:
         """Detect runs cut off by the Activity window without reading every receipt."""

@@ -7,8 +7,8 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QInputDialog
-from tests.ui.test_t0946_tool_windows import _back_by_keyboard, _focus
+from PySide6.QtWidgets import QDialog, QInputDialog
+from tests.ui.test_t0946_tool_windows import _focus
 
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.ui import plex_playlists_dialog
@@ -17,6 +17,7 @@ from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.plex_playlists_dialog import PlexPlaylistsDialog
 from beatneat.ui.plex_sync_controller import _SyncService
 from beatneat.ui.tool_catalog import TOOLS_BY_KEY
+from beatneat.ui.write_confirmation import WriteConfirmationSpec
 
 
 def test_plex_playlist_recipe_opens_inside_tools(
@@ -33,7 +34,7 @@ def test_plex_playlist_recipe_opens_inside_tools(
     )
     monkeypatch.setattr(window, "_create_ui_automation_service", lambda: service)
     modal = []
-    monkeypatch.setattr(PlexPlaylistsDialog, "exec", lambda _dialog: modal.append(True))
+    monkeypatch.setattr(QDialog, "exec", lambda _dialog: modal.append(True))
     gui_thread = threading.get_ident()
     taxonomy_calls = []
 
@@ -47,17 +48,20 @@ def test_plex_playlist_recipe_opens_inside_tools(
 
     assert not modal
     assert window.navigation.currentRow() == Workspace.TOOLS
-    page = window.tools_workspace.pages.currentWidget()
-    body = page.findChild(PlexPlaylistsDialog)
-    assert body is not None and not body.isWindow()
+    body = page = window.tools_workspace.pages.currentWidget()
+    assert isinstance(body, PlexPlaylistsDialog) and not body.isWindow()
     assert body._paths == (tmp_path / "sample.mp3",)
     assert body._from_selection
     assert len(page.steps.labels) == 5
-    assert page.back_button.text() == "Back to Library"
-    qtbot.waitUntil(page.back_button.isEnabled, timeout=15_000)
+    back = page.header.back_button
+    assert back.text() == "Back to Library" and back.isEnabled()
+    genres = body.rules.pickers["genre_branch"]
+    qtbot.waitUntil(lambda: genres.findData("Test branch") >= 0, timeout=15_000)
     assert taxonomy_calls and gui_thread not in taxonomy_calls
-    assert body.rule_text["genre_branch"].findData("Test branch") >= 0
-    _back_by_keyboard(qtbot, page)
+    _focus(qtbot, back)
+    qtbot.keyClick(back, Qt.Key.Key_Tab)
+    assert page.header.help_button.hasFocus()
+    qtbot.keyClick(page.header.help_button, Qt.Key.Key_Escape)
     assert window.navigation.currentRow() == Workspace.LIBRARY
     assert TOOLS_BY_KEY["plex_playlists"].opens == "run"
 
@@ -79,11 +83,12 @@ def test_plex_sync_reviews_changes_in_tools_before_confirmed_apply(
     assert not chooser
     page = window.tools_workspace.pages.currentWidget()
     assert len(page.steps.labels) == 5
-    assert page.steps.names[-1] == "Verified results"
+    assert page.steps.names[-1] == "Done"
     assert page.steps.current == 0
-    assert not page.form.apply_button.isEnabled()
+    assert not page.apply_button.isEnabled()
     assert TOOLS_BY_KEY["plex_sync"].opens == "run"
-    _back_by_keyboard(qtbot, page)
+    _focus(qtbot, page.header.back_button)
+    qtbot.keyClick(page.header.back_button, Qt.Key.Key_Escape)
     assert window.tools_workspace.pages.currentWidget() is not page
 
 
@@ -117,7 +122,7 @@ def test_plex_sync_reuses_its_comparison_only_after_current_confirmation(
 
     def apply(paths: list[Path], confirmation_id: str, **_arguments: Any) -> dict[str, int]:
         applied.append((paths, confirmation_id))
-        return {"metadata_update_count": 1}
+        return {"track_count": 1, "metadata_update_count": 1}
 
     fake = SimpleNamespace(preview_plex_sync=preview, execute_plex_sync=apply)
     holder = _SyncService(lambda: fake)
@@ -129,7 +134,7 @@ def test_plex_sync_reuses_its_comparison_only_after_current_confirmation(
     monkeypatch.setattr(selection, "selected_inventory_paths", lambda: (path,))
     window.tools_wiring.open_plex_sync_scope()
     page = window.tools_workspace.pages.currentWidget()
-    form = page.form
+    form = page
 
     def compare() -> None:
         _focus(qtbot, form.compare_button)
@@ -137,38 +142,42 @@ def test_plex_sync_reuses_its_comparison_only_after_current_confirmation(
         qtbot.waitUntil(form.apply_button.isEnabled, timeout=20_000)
         model = form.table.model()
         assert model.rowCount() == 1
-        assert model.index(0, 2).data() == "Current file title"
-        assert model.index(0, 3).data() == "Old Plex title"
+        assert model.index(0, 3).data() == "Current file title"
+        assert model.index(0, 4).data() == "Old Plex title"
 
     compare()
     assert page.steps.current == 2 and previewed == [[path]]
     assert not applied
-    monkeypatch.setattr(controller, "_confirm_plex_sync_preview", lambda *_a, **_k: False)
+    confirm = "beatneat.ui.plex_sync_controller.confirm_write"
+    monkeypatch.setattr(confirm, lambda *_a, **_k: False)
     form.apply_button.click()
-    assert not applied
+    # What is ticked is compared once more before the question.
+    qtbot.waitUntil(lambda: not form.busy, timeout=20_000)
+    assert not applied and len(previewed) == 2
 
-    def change_setup(
-        _scope: dict[str, Any], *, track_count: int, difference_rows: tuple[tuple[str, ...], ...]
-    ) -> bool:
-        assert track_count == 1
-        assert difference_rows == (("Track.mp3", "Title", "Current file title", "Old Plex title"),)
+    def change_setup(_parent: Any, spec: WriteConfirmationSpec) -> bool:
+        [row] = spec.rows
+        assert (row.track, row.field) == ("Track.mp3", "Title")
+        assert (row.before, row.after) == ("Old Plex title", "Current file title")
         window._user_settings = window._user_settings.model_copy(
             update={"plex_server_root": "/changed-mapping"}
         )
         return True
 
-    monkeypatch.setattr(controller, "_confirm_plex_sync_preview", change_setup)
+    monkeypatch.setattr(confirm, change_setup)
     form.apply_button.click()
+    qtbot.waitUntil(lambda: not form.busy, timeout=20_000)
     assert not applied
-    assert "Compare the scope again" in form.status.text()
+    assert "Compare the scope again" in form.outcome.message_label.text()
     assert not form.apply_button.isEnabled()
 
     compare()
-    monkeypatch.setattr(controller, "_confirm_plex_sync_preview", lambda *_a, **_k: True)
+    monkeypatch.setattr(confirm, lambda *_a, **_k: True)
     form.apply_button.click()
     qtbot.waitUntil(lambda: not form.busy and page.steps.current == 4, timeout=20_000)
     assert applied == [([path], "held-comparison")]
-    assert "Plex Sync verified" in form.status.text()
+    assert form.outcome.message_label.text().startswith("Plex shows 1 track as your files say.")
+    assert "Plex Sync verified" in form.log.toPlainText(), "the full counts are in the log"
 
 
 def test_window_waits_for_the_confirmed_plex_playlist_write(
@@ -178,10 +187,12 @@ def test_window_waits_for_the_confirmed_plex_playlist_write(
     window = MainWindow(factory)
     qtbot.addWidget(window)
     window.show()
-    recipe = {"name": "Synthetic playlist", "recipe_id": "a" * 32}
+    recipe = {"name": "Synthetic playlist", "recipe_id": "a" * 32, "track_ids": [1]}
     started, release = threading.Event(), threading.Event()
 
-    def invoke(operation: str, _arguments: dict[str, Any]) -> dict[str, Any]:
+    def invoke(
+        operation: str, _arguments: dict[str, Any], *, controls: Any = None
+    ) -> dict[str, Any]:
         if operation.endswith(".list"):
             return {"recipes": [recipe], "targets": [], "changes": []}
         if operation.endswith(".preview"):
@@ -203,14 +214,14 @@ def test_window_waits_for_the_confirmed_plex_playlist_write(
     monkeypatch.setattr(window, "_create_ui_automation_service", lambda: service)
     window.tools_wiring.open_plex_playlists()
     page = window.tools_workspace.pages.currentWidget()
-    body = page.form
+    body = page
+    assert isinstance(body, PlexPlaylistsDialog)
     qtbot.waitUntil(
         lambda: not body._runner.busy and body.recipe.findData(recipe["recipe_id"]) >= 0
     )
     assert body.recipe.count() == 1
     body.recipe.setCurrentIndex(body.recipe.findData(recipe["recipe_id"]))
-    body.preview_button.click()
-    qtbot.waitUntil(body.apply_button.isEnabled)
+    qtbot.waitUntil(body.apply_button.isEnabled, timeout=15_000)
     body._confirm = lambda _parent, _spec: True
     body.apply_button.click()
     try:

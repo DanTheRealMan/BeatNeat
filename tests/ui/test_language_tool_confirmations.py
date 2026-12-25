@@ -16,7 +16,10 @@ from beatneat.ui.tool_catalog import (
 )
 from beatneat.ui.tool_run import ApplyOutcome, AuditOutcome, ToolRow, ToolRunPage
 
-_ROWS = [ToolRow("test/Apply.mp3", ("Apply",), "Recorded reason")]
+_CHANGES = [{"field": "artist", "before": "Apply", "after": "Files"}]
+# What the results showed is what is planned (0.9.9: anything else is left out).
+_SHOWN = {"planned": {"changes": _CHANGES}, "suggested_path": "test/Apply.m4a"}
+_ROWS = [ToolRow("test/Apply.mp3", ("Apply",), "Recorded reason", payload=_SHOWN)]
 
 
 def _service(**updates):
@@ -25,7 +28,7 @@ def _service(**updates):
             "files": [
                 {
                     "path": "test/Apply.mp3",
-                    "changes": [{"field": "artist", "before": "Apply", "after": "Files"}],
+                    "changes": _CHANGES,
                 }
             ],
             "items": [
@@ -59,7 +62,11 @@ def _service(**updates):
         ContentMismatchTool(),
     ],
 )
-def test_translated_plans_preserve_identity_and_support_lines(language, adapter) -> None:
+def test_translated_plans_preserve_identity_and_support_lines(
+    language, adapter, monkeypatch
+) -> None:
+    if adapter.key == "comment_frames":  # its rows hold the comment, not a list of changes
+        monkeypatch.setattr(adapter, "_shown_changes", lambda _row: _CHANGES)
     service = _service()
     original = adapter.preview(service, _ROWS)
     applied = ApplyOutcome("original result", "id", 2)
@@ -91,7 +98,10 @@ def test_translated_plans_preserve_identity_and_support_lines(language, adapter)
             assert "backup folder" not in blocked.message
 
 
-def test_worker_uses_the_viewers_catalog_and_cancel_still_blocks_the_write(qtbot: QtBot) -> None:
+def test_worker_uses_the_viewers_catalog_and_cancel_still_blocks_the_write(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = ToolRow("test/Apply.mp3", ("Apply", "Label"), "", payload={"status": "lost", **_SHOWN})
     confirms = []
     service = _service()
     with using_catalog(load_catalog("de")):
@@ -99,15 +109,16 @@ def test_worker_uses_the_viewers_catalog_and_cancel_still_blocks_the_write(qtbot
             lambda: service, confirm=lambda _parent, spec: confirms.append(spec) or False
         )
         qtbot.addWidget(page)
-        tool = ReleaseIdsTool()
+        tool = CreditsTool()
+        found = AuditOutcome((row,), "Service headline", "Service note", 1)
+        monkeypatch.setattr(tool, "audit", lambda *_args, **_kwargs: found)
         page.open_tool(tool, last_audit=None)
-        page._on_done("audit", AuditOutcome(tuple(_ROWS), "Service headline", "Service note", 1))
-        page.preview()
+        page.audit_button.click()
         _wait_idle(qtbot, page)
         assert page.apply_button.isEnabled()
-        page.apply()
-        assert not page.busy
+        page.apply_checked()
+        _wait_idle(qtbot, page)
         assert len(confirms) == 1
         assert "1 Datei" in confirms[0].title
         assert "nothing was written" not in page.message_label.text()
-        assert page.rows[0].cells == ("Apply",)
+        assert page.rows[0].cells == ("Apply", "Label")

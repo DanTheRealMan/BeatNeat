@@ -27,7 +27,11 @@ from beatneat.application.artwork_service import (
 from beatneat.application.audio_integrity import AudioIntegrityAuditService
 from beatneat.application.exact_duplicate_service import ExactDuplicateAnalysisService
 from beatneat.application.fingerprint_service import FingerprintAdapter, FingerprintService
-from beatneat.application.identification_service import IdentificationOutcome
+from beatneat.application.home_overview import plural
+from beatneat.application.identification_service import (
+    IdentificationOutcome,
+    failed_research_outcome,
+)
 from beatneat.application.library_processing import LibraryProcessingService
 from beatneat.application.manual_research import manual_research
 from beatneat.application.scan_service import ScanService
@@ -337,6 +341,8 @@ class IdentificationWorker(QObject):
     progress = Signal(int, int, str)
     file_started = Signal(int, int, str)
     stage = Signal(int, int, str, str)
+    # A track research could not go through, and why.
+    left_out = Signal(str, str)
     finished = Signal(int, int, int, int, int, str)
     failed = Signal(str)
 
@@ -410,12 +416,7 @@ class IdentificationWorker(QObject):
                         (
                             index,
                             path,
-                            executor.submit(
-                                manual_research,
-                                service.identify,
-                                path,
-                                is_cancelled=self._cancellation_token.is_cancelled,
-                            ),
+                            executor.submit(self._research, service, path),
                         )
                         for index, path, service in services
                     ]
@@ -458,6 +459,19 @@ class IdentificationWorker(QObject):
         self.finished.emit(
             review_candidates, current_matches, unresolved, blocked, failed, "completed"
         )
+
+    def _research(self, service: IdentificationRunner, path: Path) -> IdentificationOutcome:
+        """Research one track. One that can't be researched (its fingerprint or its record went
+        away while the run was on its way, an error nobody expected) is a failed track, as in
+        ``library.identify``: it used to end the run for all the tracks after it."""
+
+        try:
+            return manual_research(
+                service.identify, path, is_cancelled=self._cancellation_token.is_cancelled
+            )
+        except Exception as error:
+            self.left_out.emit(str(path), str(error) or type(error).__name__)
+            return failed_research_outcome("Identification", error)
 
 
 class CoverArtMetadataWorker(QObject):
@@ -563,12 +577,13 @@ class CoverArtMetadataWorker(QObject):
             if isinstance(result, ArtworkDiscovery):
                 self.progress.emit(
                     self._request_token,
-                    f"Ranking {len(result.candidates)} validated artwork candidate(s).",
+                    f"Ranking {plural(len(result.candidates), 'validated artwork candidate')}.",
                 )
             else:
                 self.progress.emit(
                     self._request_token,
-                    f"Cover Art Archive returned {len(result.ranked_images)} ranked image(s).",
+                    "Cover Art Archive returned "
+                    f"{plural(len(result.ranked_images), 'ranked image')}.",
                 )
         except Exception as exc:
             if self._cancellation_token.is_cancelled():
@@ -788,6 +803,7 @@ class FullAutoWorker(QObject):
             image_notes = authority.get("folder_image_notes")
             album_years = authority.get("album_years")
             artist_note = preview.get("song_artists_note")
+            version_note = preview.get("tag_version_note")
             folder_rests = authority.get("folder_rests", [])
             staying = preview.get("staying_files", [])
             playlist_holds = authority.get("playlist_review_holds", [])
@@ -807,6 +823,7 @@ class FullAutoWorker(QObject):
                         **({"album_years": album_years} if album_years else {}),
                         **({"folder_image_notes": image_notes} if image_notes else {}),
                         **({"song_artists_note": artist_note} if artist_note else {}),
+                        **({"tag_version_note": version_note} if version_note else {}),
                         "playlist_holds": playlist_holds,
                         **({"folder_rests": folder_rests} if folder_rests else {}),
                         **({"staying_files": staying} if staying else {}),

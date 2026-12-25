@@ -72,7 +72,12 @@ from beatneat.ui.conductor import conductor_note
 from beatneat.ui.disc_titles import disc_title_note
 from beatneat.ui.review_confidence import review_confidence
 from beatneat.ui.review_removals import removed as removal_label
-from beatneat.ui.song_artists import artist_list, song_artist_note
+from beatneat.ui.song_artists import (
+    artist_list,
+    song_artist_note,
+    tag_version_count,
+    tag_version_warning,
+)
 from beatneat.ui.write_confirmation import ChangeRow
 
 # 0.7.74: the settings a Review queue row is read with (IdentificationReviewRepository reads
@@ -379,6 +384,15 @@ def _managed_fields(
                 artist_list(artists.values) or None,
             )
         )
+        if (version := artists.changes().get("tag_version")) is not None:
+            pairs.append(
+                (
+                    "tag_version",
+                    words.FIELD_TAG_VERSION(),
+                    "".join(version["current"] or ()) or None,
+                    "".join(version["planned"] or ()),
+                )
+            )
     if (conductor := values.conductor) is not None and conductor.value:
         pairs.append(("conductor", words.FIELD_CONDUCTOR(), None, conductor.value))
     for credit in (values.orchestra, values.soloists):
@@ -564,6 +578,8 @@ def apply_change_rows(
                 if name == "soloists" and values.soloists is not None
                 else disc_title_note(values.disc_title)
                 if name == "disc_title" and values.disc_title is not None
+                else words.TAG_VERSION_NOTE()
+                if name == "tag_version"
                 else words.SORT_NAMES_SOURCE()
                 if name in {"artist_sort", "album_artist_sort"} and after is not None
                 else ""
@@ -725,13 +741,18 @@ def mixed_backup_note(kept: int, count: int) -> str:
 def tag_backup_warnings(
     manifests: Sequence[MutationManifest], retained: bool, *, show_backup_size: bool
 ) -> tuple[str, ...]:
-    """Flag missing Undo where the person sees problems, before the change table."""
+    """Flag missing Undo and a new tag version where the person sees problems, before the
+    change table."""
+    version = tuple(filter(None, (tag_version_warning(tag_version_count(manifests)),)))
     if not show_backup_size or not manifests or retained:
-        return ()
+        return version
     kept = apply_backup_count(manifests, retained)
     if kept == len(manifests):
-        return ()
-    return (mixed_backup_note(kept, len(manifests)) if kept else words.APPLY_BACKUP_NO_UNDO(),)
+        return version
+    return (
+        mixed_backup_note(kept, len(manifests)) if kept else words.APPLY_BACKUP_NO_UNDO(),
+        *version,
+    )
 
 
 def apply_summary(

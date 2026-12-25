@@ -19,7 +19,7 @@ def require_peer(sock: socket.socket) -> None:
     # client's own ephemeral port. In that case the first line read would be our request.
     try:
         if sock.getsockname() == sock.getpeername():
-            raise UnverifiedPeer("The automation server is not listening.")
+            raise UnverifiedPeer("The background server is not listening.")
     except OSError:
         # A failed check on an open connection cannot establish that a server exited.
         raise UnverifiedPeer("Could not verify the server connection.") from None

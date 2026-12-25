@@ -737,7 +737,7 @@ flowchart TD
     I["Recovery-required Apply,<br/>journal stops at INTENT_RECORDED"] --> S{"Source exactly the recorded bytes,<br/>target absent (move), backup exactly<br/>the source's bytes or absent?"}
     S -->|"yes"| G{"Staged copy?"}
     G -->|"none"| N["RECOVERED_NOT_PROMOTED<br/>(decision applies again)"]
-    G -->|"the operation's own and<br/>not larger than the source,<br/>or not a verified result"| M["Copy to backup folder/interrupted-stage/<br/>verify, receipt.json, remove by handle"] --> N
+    G -->|"the operation's own and<br/>not larger than the source,<br/>not a verified result, or the<br/>Apply also changes playlist lines"| M["Copy to backup folder/interrupted-stage/<br/>verify, receipt.json, remove by handle"] --> N
     G -->|"anything else"| R["Stays RECOVERY_REQUIRED"]
     S -->|"no"| L{"Staged copy gone and a later committed,<br/>not undone write of the file started from<br/>its bytes, or from bytes the journal reaches<br/>through committed cover writes / repairs?"}
     L -->|"yes"| U["Closed as superseded<br/>(names the later write)"]
@@ -748,6 +748,8 @@ flowchart TD
 |---|---|
 | The operation's own staged copy | Exactly the staging path its immutable manifest names (in the target's folder, `.<target stem>.<manifest id>.stage<suffix>`), a regular file that is no link or reparse point, none of source, target or backup (`file_recovery._intent_stage_reason`) |
 | Incomplete | Not larger than the source (`not_larger_than_source`: the copy step writes the source's bytes in order), or not a complete verified result (`not_a_verified_result`: another audio payload than the source's, or the managed values do not read back). A larger copy that verifies completely is a finished write that lost its checkpoint and stays for attention |
+| Playlist copies | An Apply that changes playlist lines makes its playlist copies before the song's, and records both only at `PREPARED`. Recovery proves each copy (`playlist_file_transactions.unrecorded_playlist_stages`): the operation's own name, and the bytes this change writes there, made again from the verified playlist backup, or the start of them. Proven copies are removed, each read again. Anything else stays and keeps the record `RECOVERY_REQUIRED`. The playlist itself was not touched, so its present text doesn't matter |
+| Finished, with playlist lines | A complete staged song copy of such an Apply is set aside (`finished_but_not_recorded`), not left for attention. Finishing it alone would leave its playlist lines wrong |
 | Set aside, never deleted | Copied into `<backup folder>/interrupted-stage/<operation id>/` without its leading dot, verified by size and SHA-256, `receipt.json` written (operation, manifest, source, disposal), then removed through its opened handle after its bytes are verified again; the journal records it (`interrupted_stage`). A receipt an interrupted recovery left is recorded the next time |
 | Superseded | Intent-only journal, staged copy gone, and a later committed and not undone metadata write of the same file (its intent after this one's) started from this Apply's recorded bytes on its path, or from bytes reached from them on that path through committed, not undone cover writes and truncated-frame repairs committed after this Apply's intent (at most 32 steps); append-only `superseded` resolution naming the later write and the writes between; the backup is left as it is (`superseded_apply.py`) |
 | Where it runs | Startup recovery, History > Reconcile inventory (stages *Interrupted before promotion*, *Superseded by a later write*) and a retry of the same decision; each checks read-only first and reads the evidence again after `RECOVERY_INTENT`, so an unprovable record gets no new event |
@@ -806,6 +808,7 @@ the fingerprint is unchanged (`application/recovery_memo.py`):
 | The recovery rules (the recovery modules' source, `RULES_VERSION`) | A release with other rules judges every entry again |
 | The entry's journal (event count, last sequence and type) | Any new event (History > Reconcile, a retry) judges it again |
 | Every absolute path the entry's events name (also in the journaled manifest), as `os.lstat` reports it: absent, or size, modification time, creation/change time, file ID, device | A write keeps the modification time but promotes a new file (another file ID and creation time), so any write, Undo or move of the file, its backup or its staged copy is seen |
+| The same for an Undo's safety copy and, from the plan, the backups of its playlists and the copies prepared beside them (0.9.9) | An entry that waited for one of these is judged again as soon as it is back or gone |
 | Judged within the last 7 days | Every entry is still judged again at least weekly |
 
 The memo never resolves anything: a skipped entry stays recovery-required and listed in History's

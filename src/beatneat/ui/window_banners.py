@@ -389,7 +389,7 @@ class WindowBanners(QObject):
         elif server_connected and not taking_over:
             title = SERVER_MODE_LABEL
             message = (
-                "Supported tools use the automation server while it holds the writer lease. "
+                "Supported tools use the background server while it holds the writer lease. "
                 "This desktop stays read-only.\n\n" + details
             )
             if refusal:
@@ -414,7 +414,7 @@ class WindowBanners(QObject):
                         msg.SETTINGS_ACTION_TAKE_OVER(),
                         self._window.take_over_writing,
                         name="readOnlyTakeOverButton",
-                        tooltip="Ask the automation API server that holds the database writer "
+                        tooltip="Ask the background server that holds the database writer "
                         "lease to drain and exit, then take the lease (asks for confirmation "
                         "first).",
                     ),
@@ -885,14 +885,14 @@ class WindowBanners(QObject):
         )
         return "close"
 
-    # Approvals put back by a failed Apply ------------------------------------------------------
+    # Give back lost approvals -----------------------------------------------------------------
 
     def rolled_back_approvals(
         self, notice: Mapping[str, Any], open_tool: Callable[[], None]
     ) -> Banner | None:
         """0.8.63: a one-line notice (not a failure) when the journal shows approvals a failed
         Apply marked as used although it put the files back; **Show the files…** opens Tools >
-        Approvals put back by a failed Apply. Home's Configuration and health carries it too.
+        Give back lost approvals. Home's Configuration and health carries it too.
         No count: the banner goes."""
 
         count = int(notice.get("count") or 0)
@@ -903,14 +903,14 @@ class WindowBanners(QObject):
             BannerSpec(
                 key=ROLLED_BACK_APPROVALS_KEY,
                 tone="info",
-                title=str(notice.get("title") or "Approvals put back by a failed Apply"),
+                title=str(notice.get("title") or "Give back lost approvals"),
                 text=str(notice.get("text") or ""),
                 actions=(
                     BannerAction(
                         "Show the files…",
                         open_tool,
                         name="rolledBackApprovalsShowButton",
-                        tooltip="Open Tools > Approvals put back by a failed Apply",
+                        tooltip="Open Tools > Give back lost approvals",
                         dismisses=True,
                     ),
                 ),

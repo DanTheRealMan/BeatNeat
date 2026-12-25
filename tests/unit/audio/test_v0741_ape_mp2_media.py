@@ -368,3 +368,26 @@ def test_repair_frames_trims_a_layer_iii_mp2_and_the_audit_then_passes(tmp_path:
     assert not list(source.parent.glob(".*"))
     audit = inspect_audio_integrity(_record(source, tmp_path / "db"))
     assert "truncated_final_frame" not in [item.code for item in audit.findings]
+
+
+@pytest.mark.parametrize("id3v1", [False, True])
+@pytest.mark.parametrize("length", [130, 131, 132])
+def test_an_ape_tag_of_131_bytes_is_not_taken_for_an_id3v1_trailer(
+    tmp_path: Path, length: int, id3v1: bool
+) -> None:
+    """0.9.9: 128 bytes before the end of such a tag stands the "TAG" of its own "APETAGEX"."""
+
+    album = "x" * (length - 93)  # beside the header, the footer, the title and the item's name
+    source = write_ape(tmp_path / "song.ape", tags={"Title": "T", "Album": album}, id3v1=id3v1)
+    audio = write_ape(tmp_path / "plain.ape").stat().st_size
+    assert source.stat().st_size == audio + length + 128 * id3v1
+    with source.open("rb") as stream:
+        layout = read_ape_layout(stream, source.stat().st_size)
+    assert (layout.audio_start, layout.audio_end, bool(layout.id3v1)) == (0, audio, id3v1)
+
+    staged = stage_id3_copy(source, tmp_path / "staged.ape", _values())
+
+    assert str(APEv2(staged)["Album"]) == "New Album"
+    assert inspect_media(staged).metadata.album == "New Album"
+    assert ape_audio_payload_digest(staged) == ape_audio_payload_digest(source)
+    assert staged.read_bytes()[-128:].startswith(b"TAG") is id3v1

@@ -283,13 +283,13 @@ def test_the_read_only_banner_says_who_writes_and_folds_the_refusals(
         banners.follow_writer(writer, route)
         banner = banners.banner("writer")
         assert banner is not None
-        assert banner.title() == "Read-only: the automation server on this computer is writing"
+        assert banner.title() == "Read-only: the background server on this computer is writing"
         assert "4242" not in banner.title() and socket.gethostname() not in banner.title()
         assert record.describe() in banner.text()  # the details hold the process and the id
         assert banner.findChild(QPushButton, "readOnlyTakeOverButton") is not None
 
-        banners.write_refused("Not approved · read-only: the automation server is writing.")
-        banners.write_refused("Not saved · read-only: the automation server is writing.")
+        banners.write_refused("Not approved · read-only: the background server is writing.")
+        banners.write_refused("Not saved · read-only: the background server is writing.")
 
         assert banners.banner("write-refused") is None
         folded = banners.banner("writer")
@@ -297,7 +297,7 @@ def test_the_read_only_banner_says_who_writes_and_folds_the_refusals(
         assert "Not approved" not in folded.text()
         # A dismissed read-only banner comes back with the next refusal.
         folded.dismiss()
-        banners.write_refused("Not approved · read-only: the automation server is writing.")
+        banners.write_refused("Not approved · read-only: the background server is writing.")
         assert banners.banner("writer") is not None
         # Once the window may write, a refusal is its own Change refused banner again.
         writer.state = "ready"
@@ -311,7 +311,7 @@ def test_the_read_only_banner_says_who_writes_and_folds_the_refusals(
         elsewhere = banners.banner("writer")
         assert elsewhere is not None
         assert (
-            elsewhere.title() == "Read-only: the automation server on another computer is writing"
+            elsewhere.title() == "Read-only: the background server on another computer is writing"
         )
     finally:
         window.close()
@@ -321,7 +321,7 @@ def test_the_folded_refusal_drops_the_reason_the_title_says() -> None:
     from beatneat.ui.window_banners import compact_refusal
 
     full = (
-        "Not approved · read-only: the automation server is writing. Take over writing to "
+        "Not approved · read-only: the background server is writing. Take over writing to "
         "approve here, or approve through the server."
     )
     assert compact_refusal(full) == (

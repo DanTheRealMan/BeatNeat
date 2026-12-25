@@ -119,6 +119,7 @@ from beatneat.application.playlist_file_updates import (
     PlaylistProblem,
     plan_listed_playlists,
     playlist_documents_need_choice,
+    playlist_library_root,
     problems_needing_choice,
     require_playlist_recovery_root,
     require_playlist_roots,
@@ -221,6 +222,10 @@ class CatchUpPlan:
     # 0.8.64 (review fix): each edit's own changes ((old place, current place), by edit): only
     # the old places its playlist is listed for.
     edit_changes: tuple[tuple[tuple[str, str], ...], ...] = ()
+    # 0.9.9 (Kodi playlists): the playlists of the folder that were not checked to the end, and
+    # how many problems the list has no room for.
+    unread: tuple[str, ...] = ()
+    unlisted_problems: int = 0
 
     def document(self) -> dict[str, Any]:
         return {
@@ -298,18 +303,6 @@ def _selected(
     ]
 
 
-def _library_root(path: Path, roots: Sequence[ScanRoot]) -> Path | None:
-    """The most specific saved library folder that holds ``path`` (as the walk's order)."""
-
-    best: Path | None = None
-    for root in roots:
-        root_path = root.path.absolute()
-        inside = path.parent == root_path if not root.recursive else path.is_relative_to(root_path)
-        if inside and (best is None or len(root_path.parts) > len(best.parts)):
-            best = root_path
-    return best
-
-
 def preview_catch_up(
     session_factory: SessionFactory, paths: Iterable[str] | None = None
 ) -> CatchUpPlan:
@@ -349,7 +342,7 @@ def preview_catch_up(
     order: dict[str, int] = {}
     for _key, record in items:
         playlist = Path(record.path)
-        root = _library_root(playlist, roots)
+        root = playlist_library_root(playlist, roots)
         if root is None:
             problems.append(
                 PlaylistProblem(
@@ -515,7 +508,7 @@ def _apply_catch_up(
         finish_stages, earlier_missing = _settle_leftover_stages(session_factory, plan.edits)
     except _WriterLost:
         raise CatchUpWriterBusy(
-            "Another BeatNeat window or the automation server took over writing to this "
+            "Another BeatNeat window or the background server took over writing to this "
             "library, so the catch-up didn't start. No playlist was changed."
         ) from None
     # 0.8.64 (review fix): where the receipt will be, and History's start, before any playlist
@@ -898,7 +891,7 @@ def _holding_writer(session_factory: SessionFactory, what: str) -> Iterator[Call
         if temporary is not None:
             temporary.stop()
         raise CatchUpWriterBusy(
-            "Another BeatNeat window or the automation server is writing to this library, so "
+            "Another BeatNeat window or the background server is writing to this library, so "
             f"the {what} didn't start. Nothing was changed; try again when it has finished."
         )
     try:

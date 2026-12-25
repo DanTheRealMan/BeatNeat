@@ -123,7 +123,7 @@ def test_an_older_server_explains_that_review_requires_an_update(
         pytest.fail("An old server should be refused before submitting a write.")
 
     monkeypatch.setattr(client, "_request", refuse)
-    with pytest.raises(ValueError, match="Update the automation server"):
+    with pytest.raises(ValueError, match="Update the background server"):
         client._submit_review_request("review.undo", {}, lambda *_args: None, lambda: True)
 
 

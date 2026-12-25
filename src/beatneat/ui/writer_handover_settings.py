@@ -60,7 +60,7 @@ class WriterHandoverRow:
         self.hand_over_button = QPushButton(HAND_OVER_TEXT)
         self.hand_over_button.setObjectName("handWritingToServerButton")
         self.hand_over_button.setToolTip(
-            "Let the automation server on this computer write instead of this window (offered "
+            "Let the background server on this computer write instead of this window (offered "
             "while it runs read-only beside this window)."
         )
         self.hand_over_button.clicked.connect(hand_over)
@@ -73,7 +73,7 @@ class WriterHandoverRow:
         self.take_over_button = QPushButton(words.SETTINGS_ACTION_TAKE_OVER())
         self.take_over_button.setObjectName("takeOverWritingSettingsButton")
         self.take_over_button.setToolTip(
-            "Ask the automation server that writes now to stop, then write here (offered while "
+            "Ask the background server that writes now to stop, then write here (offered while "
             "this window is read-only beside it)."
         )
         self.take_over_button.clicked.connect(take_over)

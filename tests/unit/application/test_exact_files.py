@@ -379,7 +379,12 @@ def test_lossless_restore_refuses_a_changed_input_before_publication(tmp_path, m
         (OSError, conversion.LosslessConversionError, mutation.MetadataMutationError)
     ):
         conversion._restore_from_recovery(
-            recovery, target, expected_size=proof.size_bytes, expected_sha256=proof.sha256_hex
+            recovery,
+            target,
+            expected_size=proof.size_bytes,
+            expected_sha256=proof.sha256_hex,
+            operation_id="a" * 32,
+            aside=tmp_path / "aside",
         )
     assert not target.exists()
     assert recovery.read_bytes() == b"archived"

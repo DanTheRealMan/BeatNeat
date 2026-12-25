@@ -240,7 +240,7 @@ def test_workspace_corners_show_the_enclosing_surface(
 
         for workspace, names in (
             (Workspace.DUPLICATES, ("duplicatesMoreButton",)),
-            (Workspace.TOOLS, ("toolsPlexSetupNote",)),
+            (Workspace.TOOLS, ("toolsCheckupHeader", "toolsGroup_plex")),
             (Workspace.SETTINGS, ("settingsSearchEdit", "settingsProfileCard")),
             (Workspace.ANALYTICS, ("analyticsExportButton",)),
             (Workspace.HOME, ("homeNextStepCard",)),

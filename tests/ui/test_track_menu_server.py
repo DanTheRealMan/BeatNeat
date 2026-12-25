@@ -84,7 +84,6 @@ from beatneat.ui.tempo_key_page import TempoKeyPage
 from beatneat.ui.tool_server_service import ToolServerService
 from beatneat.ui.track_context_menu import menu_action
 from beatneat.ui.write_confirmation import WriteConfirmationSpec
-from beatneat.ui.write_cover_page import _ChooseCover
 
 _TEST_ACCESS = "synthetic-track-menu-access"
 _LEVELING_SOURCE = "Synthetic for leveling.flac"
@@ -117,6 +116,17 @@ def playlist_models() -> list[tuple[LocalPlex, Path]]:
 @pytest.fixture
 def media_refreshes() -> list[tuple[MediaChange, ...]]:
     return []
+
+
+class _ReadOnlyPlex:
+    """Only the server that holds writing may change Plex; the desktop reads."""
+
+    def __init__(self, plex: LocalPlex) -> None:
+        self._plex = plex
+
+    def __getattr__(self, name: str) -> Any:
+        assert name.startswith(("list_", "status", "server_", "playlist_", "read_")), name
+        return getattr(self._plex, name)
 
 
 def _seed_menu_library(
@@ -293,6 +303,16 @@ def verified_menu_window(
     playlist_models.append((plex, target))
     settings = service._settings()
     monkeypatch.setattr(service, "_configured_plex", lambda: (settings, plex, mapper))
+    own_service = MainWindow._create_ui_automation_service
+
+    def reads_plex(window: MainWindow) -> AutomationService:
+        # 0.9.9: the playlist preview reads the same Plex with the window's own service.
+        local = own_service(window)
+        reader = _ReadOnlyPlex(plex)
+        monkeypatch.setattr(local, "_configured_plex", lambda: (settings, reader, mapper))
+        return local
+
+    monkeypatch.setattr(MainWindow, "_create_ui_automation_service", reads_plex)
     monkeypatch.setattr(
         service,
         "_plex_folder_rescan",
@@ -888,24 +908,17 @@ def test_playlist_recipe_uses_the_selected_track_on_the_verified_writer(
         action = menu_action(menu, "plex_playlists")
         assert action is not None and action.isEnabled()
         action.trigger()
-    page = window.tools_workspace.pages.currentWidget()
-    dialog = page.findChild(PlexPlaylistsDialog)
-    assert dialog is not None and not dialog.isWindow()
+    dialog = window.tools_workspace.pages.currentWidget()
+    assert isinstance(dialog, PlexPlaylistsDialog) and not dialog.isWindow()
     assert dialog._paths == (path,)
-    qtbot.waitUntil(lambda: dialog.target.count() >= 1 and not dialog._runner.busy)
+    qtbot.waitUntil(lambda: dialog.available and dialog._loaded, timeout=15_000)
     if entry == "tools":
-        dialog.source.setCurrentIndex(dialog.source.findData("selection"))
-    assert dialog.source.currentData() == "selection"
-    if entry == "library":
-        assert dialog.before.rowCount() == 1
-    assert dialog.target.currentText() == "New playlist"
-    qtbot.waitUntil(lambda: not dialog.after.isVisible())
-    dialog.name.setText("Synthetic selection")
-    dialog.save_button.click()
-    qtbot.waitUntil(lambda: dialog.recipe.count() == 1 and not dialog._runner.busy)
-    dialog.preview_button.click()
-    qtbot.waitUntil(dialog.apply_button.isEnabled)
-    assert dialog.before.rowCount() == 1 and not plex.lists
+        dialog.source.buttons["selected"].click()
+    assert dialog.source.value() == "selected"
+    assert dialog.destination.kind == "new"
+    dialog.destination.name.setText("Synthetic selection")
+    qtbot.waitUntil(dialog.apply_button.isEnabled, timeout=15_000)
+    assert dialog.comparison.table.model().rowCount() == 1 and not plex.lists
 
     with monkeypatch.context() as changed:
 
@@ -916,10 +929,9 @@ def test_playlist_recipe_uses_the_selected_track_on_the_verified_writer(
         dialog._confirm = lose_holder_during_confirmation
         dialog.apply_button.click()
         assert not dialog._runner.busy and not plex.lists
-        assert "Check the server" in dialog.status.text()
-        assert "Take over writing" not in dialog.status.text()
+        said = dialog.outcome.message_label.text()
+        assert "Check the server" in said and "Take over writing" not in said
 
-    dialog.preview_button.click()
     qtbot.waitUntil(dialog.apply_button.isEnabled)
     reviewed = []
 
@@ -931,7 +943,8 @@ def test_playlist_recipe_uses_the_selected_track_on_the_verified_writer(
     dialog.apply_button.click()
     qtbot.waitUntil(lambda: bool(plex.lists) and not dialog._runner.busy)
     assert [row.rating_key for row in plex.list_playlist_items("7")] == ["101"]
-    dialog.undo_button.click()
+    qtbot.waitUntil(lambda: dialog.available and dialog.bar.undo_button.isEnabled())
+    dialog.bar.undo_button.click()
     qtbot.waitUntil(lambda: not plex.lists and not dialog._runner.busy)
     assert len(reviewed) == 2
 
@@ -1030,7 +1043,7 @@ def test_writes_and_undoes_one_reviewed_cover_file_on_the_verified_writer(
     if entry == "tools":
         window.tools_wiring.open_tool_window("cover_only")
         assert window.status_label.text() != (
-            "The automation server is writing. Use Take over writing to run this tool here."
+            "The background server is writing. Use Take over writing to run this tool here."
         )
         page = window.tools_workspace.run_page
         assert page.adapter is not None and page.adapter.key == "cover_only"
@@ -1046,15 +1059,15 @@ def test_writes_and_undoes_one_reviewed_cover_file_on_the_verified_writer(
     qtbot.waitUntil(lambda: bool(page.rows) and not page.busy, timeout=15000)
     assert page.select_key(normalize_path(path))
     picker = _picker(page)
-    assert picker.picker.source_combo.count() == 1
+    # The server writes: only an image file can be chosen, and the other tabs say so.
+    assert picker.source == "file"
+    picker.show_source("url")
+    assert picker.off.isVisibleTo(picker) and not picker.picker.isVisibleTo(picker)
     picker.picker.set_file(str(cover))
+    picker.show_source("file")
     picker.use.click()
     qtbot.waitUntil(lambda: not picker._runner.busy, timeout=15000)
-    still_open = page.findChild(_ChooseCover, "writeCoverSourceDialog")
-    assert still_open is None or not still_open.isVisible(), still_open.status.text()
-    page.preview()
-    qtbot.waitUntil(lambda: not page.busy, timeout=15000)
-    assert page.apply_button.isEnabled(), page.message_label.text()
+    assert page.apply_button.isEnabled(), picker.status.text()
     assert path.read_bytes() == original
     if entry == "tools":
         with monkeypatch.context() as lost:
@@ -1064,12 +1077,13 @@ def test_writes_and_undoes_one_reviewed_cover_file_on_the_verified_writer(
                 return True
 
             page._confirm = accept_after_holder_loss
-            page.apply()
-            qtbot.waitUntil(lambda: not page.busy, timeout=12000)
+            page.apply_button.click()
+            qtbot.waitUntil(lambda: not page.busy, timeout=15000)
             assert "writer changed" in page.message_label.text().lower()
             assert path.read_bytes() == original
-        page.preview()
-        qtbot.waitUntil(lambda: not page.busy, timeout=15000)
+        # A write that broke off gives back its track without the tick: the person decides anew.
+        assert not page.checked_rows()
+        page.set_checked([normalize_path(path)])
         assert page.apply_button.isEnabled(), page.message_label.text()
     confirmations = []
 
@@ -1078,7 +1092,7 @@ def test_writes_and_undoes_one_reviewed_cover_file_on_the_verified_writer(
         return True
 
     page._confirm = confirm
-    page.apply()
+    page.apply_button.click()
     qtbot.waitUntil(lambda: not page.busy, timeout=20000)
     actual = read_media_embedded_front_cover(path)
     assert actual is not None and actual.data == cover.read_bytes(), page.message_label.text()
@@ -1109,26 +1123,27 @@ def test_other_media_servers_refreshes_the_exact_receipt_from_tools_and_activity
     before = {path: Path(path).read_bytes() for path, _kind in expected if Path(path).exists()}
     assert before
 
-    window.tools_wiring.open_tool_window("media_servers")
+    window.tools_wiring.open_tool("media_servers")
     page = window.tools_workspace.run_page
+    page.set_filter_values({"task": "refresh"})
     page.set_filter_values({"scope": "one", "scope_value": receipt_id})
     page.audit()
     qtbot.waitUntil(lambda: not page.busy, timeout=12000)
-    assert [row.key for row in page.checked_rows()] == [receipt_id], page.headline_label.text()
-    page.preview()
-    qtbot.waitUntil(lambda: not page.busy, timeout=12000)
+    assert [row.key for row in page.rows] == [receipt_id], page.headline_label.text()
+    assert not page.checked_rows()  # a request can't be taken back: the person ticks it
+    page.set_checked([receipt_id])
     assert page.apply_button.isEnabled(), page.message_label.text()
     assert not media_refreshes
     with monkeypatch.context() as lost:
         lost.setattr(desktop_server, "live_holder_record", lambda _database: None)
-        page.apply()
+        page.apply_button.click()
         qtbot.waitUntil(lambda: not page.busy, timeout=12000)
-        assert "writer changed" in page.message_label.text().lower()
+        # The click plans first, and the plan needs the writer that the check had.
+        said = page.message_label.text()
+        assert "no longer holds" in said and "Nothing was written" in said
     assert not media_refreshes
 
-    page.preview()
-    qtbot.waitUntil(lambda: not page.busy, timeout=12000)
-    page.apply()
+    page.apply_button.click()
     qtbot.waitUntil(lambda: not page.busy, timeout=12000)
     assert media_refreshes == [expected]
     assert page._undo_operation is None
@@ -1137,11 +1152,11 @@ def test_other_media_servers_refreshes_the_exact_receipt_from_tools_and_activity
     assert shortcut is not None
     shortcut.trigger()
     qtbot.waitUntil(lambda: not page.busy, timeout=12000)
-    assert [row.key for row in page.checked_rows()] == [receipt_id], page.headline_label.text()
-    page.preview()
-    qtbot.waitUntil(lambda: not page.busy, timeout=12000)
+    assert [row.key for row in page.rows] == [receipt_id], page.headline_label.text()
+    assert not page.checked_rows()  # a request can't be taken back: the person ticks it
+    page.set_checked([receipt_id])
     assert media_refreshes == [expected]
-    page.apply()
+    page.apply_button.click()
     qtbot.waitUntil(lambda: not page.busy, timeout=12000)
     assert media_refreshes == [expected, expected]
     assert page._undo_operation is None
@@ -1255,7 +1270,7 @@ def test_tools_audio_catalog_writes_and_undoes_only_selected_tracks_on_the_verif
     leveling.back_button.click()
 
     tools._finder.setText("loudness tags")
-    tools.rows["audio_leveling"].open_button.click()
+    tools.list_page.results.rows[0].click()
     assert tools.pages.currentWidget() is leveling
     assert leveling.method.currentData() == "tags"
     leveling.next_button.click()
@@ -1961,12 +1976,10 @@ def test_plex_playlist_menu_without_selection_imports_the_accepted_filter(
     action = menu_action(menu, "plex_playlists")
     assert action is not None and action.isEnabled()
     action.trigger()
-    page = window.tools_workspace.pages.currentWidget()
-    dialog = page.findChild(PlexPlaylistsDialog)
-    assert dialog is not None
+    dialog = window.tools_workspace.pages.currentWidget()
+    assert isinstance(dialog, PlexPlaylistsDialog)
     qtbot.waitUntil(lambda: dialog._source_filter is not None and dialog.available, timeout=12_000)
-    assert dialog.target.currentText() == "New playlist"
-    assert dialog.source.currentData() == "rules"
+    assert dialog.destination.kind == "new" and dialog.source.value() == "rules"
     assert dialog._source_filter["source"] == entry
     if entry == "library":
         assert dialog._source_filter["filter"]["text"] == "Harbor"

@@ -117,7 +117,7 @@
   - [Was beim Anwenden geschrieben wird](user-guide/review-and-apply.md#what-apply-writes)
   - [Änderungen an vielen Dateien gleichzeitig anwenden](user-guide/review-and-apply.md#applying-many-files-at-once)
   - [Cover einbetten](user-guide/review-and-apply.md#embedding-artwork)
-  - [Nur ein Cover schreiben](user-guide/review-and-apply.md#write-a-cover-only)
+  - [Ein Cover schreiben](user-guide/review-and-apply.md#write-a-cover-only)
   - [Dateien umbenennen und Namensmuster verwenden](user-guide/review-and-apply.md#renaming-files-and-the-naming-patterns)
   - [Lange Dateinamen und unlesbare Tag-Frames](user-guide/review-and-apply.md#long-file-names-and-unreadable-tag-frames)
   - [Tag-Verlauf und Schutz vor Datenverlust beim Schreiben](user-guide/review-and-apply.md#tag-history-and-writes-that-would-lose-data)

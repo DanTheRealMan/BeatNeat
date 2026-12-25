@@ -10,6 +10,14 @@ and `song_artists` on applied results. The [artist list](review-and-apply.md)
 can change only alongside an existing tag write. A different or unclear list stays
 as it is without adding a Review hold. Replacements and removals keep the original for Undo.
 
+With `song_artists_id3v24` on as well, a file with ID3v2.3 that gets a list changes to ID3v2.4.
+
+- `library.full_auto.plan` counts these files in `tag_version_count` and shows
+  `fields.write.tag_version` for each one.
+- `library.full_auto.preview` has a `tag_version_note`. Some old car stereos and older Windows
+  versions show such files without title or artist, so show the note before confirming.
+- The original of each changed file is always kept for Undo.
+
 Full Auto never adds a conductor, an orchestra or soloists. Use a separate
 [Fill preview](tags-names-and-identifiers.md#fill-missing-disc-titles-sort-names-and-artist-lists)
 for earlier approvals. It checks the exact recording and needs a new confirmation.

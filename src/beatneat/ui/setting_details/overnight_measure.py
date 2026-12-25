@@ -32,7 +32,7 @@ DETAILS = {
             "Home shows how many are measured and when the next night starts."
         ),
         interactions=(
-            "Whichever program writes to the database runs it: the desktop or the automation "
+            "Whichever program writes to the database runs it: the desktop or the background "
             "server. A night the computer is asleep or the program is closed is not made up in "
             "the day: the next night continues. Activity lists the measurement with Pause, "
             "Continue and Cancel. A measurement you pause waits for your Continue: no night "

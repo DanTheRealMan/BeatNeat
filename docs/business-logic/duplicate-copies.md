@@ -30,7 +30,8 @@ that folder's place.
 
 For example `X:\Audio\Main Library, *, X:\Audio\Device Copies` keeps a copy in the main library folder
 first and a copy in the device backups last. Then the folder fit, reviewed tags, the standard name and
-the shorter path decide.
+the shorter path decide. With the *Detailed* quality model one more step comes before the path: of
+lossless copies that are still equal, the one whose measured audio reaches a higher frequency.
 
 A Matroska or WebM file with a video track (a music video, a concert film) takes no part in
 duplicate copies: it is never grouped, ranked, removed or swapped (0.8.62). It is a
@@ -158,7 +159,7 @@ flowchart TD
     U -->|none| P[Per-track rule: the best copy is kept]
     U -->|one album| R1[Rule 1: the album's best copy is kept;<br/>a better loose copy is kept too;<br/>other loose copies and second copies in the album folder go]
     U -->|two or more| C[Cluster the albums the groups link]
-    C --> RK[Rank the albums: lossless share, mean bit rate,<br/>integrity, location, folder fit, reviewed tags,<br/>standard names, path]
+    C --> RK[Rank the albums: lossless share, mean bit rate,<br/>integrity, location, folder fit, reviewed tags,<br/>standard names, reach, path]
     RK --> K[The best album is kept whole]
     RK --> L{Every file of a losing album has a proven<br/>copy in a kept album?}
     L -->|yes, and every group of it removable| RW[Removed whole]
@@ -265,8 +266,11 @@ the kept copy has fewer decoder errors (no decoder error; this copy: 2627 non-co
 
 A decoded measurement decides only when every copy still compared has one, so a copy is never
 rewarded or penalised for not being analysed. When every factor ties, the location priority and the
-usual tie-breaks decide. `basic` ranks the copies of a class by lossless, the inventory's bit rate
-and the integrity verdict, exactly the ranking of [which copy is kept](#duplicate-copies-0761)
+usual tie-breaks decide; before the path, a lossless copy that reaches more than 100 Hz higher
+(`reach`, unless *Transcode sensitivity* is Off or the authenticity factor is taken out).
+
+`basic` ranks the copies of a class by lossless, the inventory's bit rate and the integrity verdict,
+exactly the ranking of [which copy is kept](#duplicate-copies-0761)
 (`domain/duplicate_copies.rank_copies`).
 
 | Part of a profile | What it holds | Where |
@@ -280,12 +284,52 @@ and the integrity verdict, exactly the ranking of [which copy is kept](#duplicat
 | DRM (always first) | A DRM-protected copy is never kept over an unprotected one of its class; a group of protected copies only still keeps one | — |
 | `integrity` | The integrity verdict (pass or not audited, attention, a truncated final frame, a failure, damaged); decoder damage counted in classes (0-2, 3-20, 21-200, more: a stray header in a junk tail is minor), then non-conformant frames (0-10, 11-500, more: an old encoder's frames reading past their end), a FLAC MD5 mismatch worst | the classes |
 | `completeness` | No audio missing against the counted length (more than 1 s); no cut-off end or start on a copy more than 1 s shorter than the group's longest; fewer dropouts; fewer silent gaps inside the track | exact |
-| `authenticity` | A lossless copy with an encoder's brick-wall lowpass (a drop of 25 dB or more) below its full band (93 % of the Nyquist frequency, at most 48 kHz's) by more than the sensitivity's margin was made from a lossy file; it counts as the bit rate its cutoff implies | [`duplicate_copies_transcode_sensitivity`](settings/duplicates.md#setting-duplicate-copies-transcode-sensitivity) |
-| `resolution` | Real stereo over mono content (a side signal below -50 dB); the real bit depth times sample rate of lossless copies (a 24-bit file holding 16 bits counts as 16-bit; a 96 kHz file whose content ends below 24.5 kHz, or at a brick wall below 26.5 kHz, counts as the 44.1 or 48 kHz it was made from); the sample rate class of lossy copies (44.1 kHz and more, 32 kHz, less) | exact |
+| `authenticity` | A lossless copy with an encoder's brick-wall lowpass (a drop of 25 dB or more) below its full band (93 % of the Nyquist frequency, at most 48 kHz's) by more than the sensitivity's margin loses to a lossless copy that reaches more than 1 kHz higher; when all end within 1 kHz of each other they tie | [`duplicate_copies_transcode_sensitivity`](settings/duplicates.md#setting-duplicate-copies-transcode-sensitivity) |
+| `resolution` | Real stereo over mono content (a side signal below -50 dB); the real bit depth times sample rate of lossless copies (a 24-bit file holding 16 bits counts as 16-bit, and a copy with such empty bits or an empty upper range loses to an equal one without; a 96 kHz file whose content ends below 24.5 kHz, or at a brick wall below 26.5 kHz, counts as the 44.1 or 48 kHz it was made from); the sample rate class of lossy copies (44.1 kHz and more, 32 kHz, less) | exact |
 | `bitrate` | Lossy: the effective bit rate as an MP3's ([`duplicate_copies_quality_codec_equivalence`](settings/duplicates.md#setting-duplicate-copies-quality-codec-equivalence): AAC and Vorbis 130 %, Opus 160 %, MP2 70 %), with the VBR credit under `comparable`, never more than a suspected transcode's source; lossless: a rate under 20 % of the PCM rate (mono, silence or a transcode) loses | [`duplicate_copies_quality_bitrate_band_percent`](settings/duplicates.md#setting-duplicate-copies-quality-bitrate-band-percent) (10 %) |
 | `encoding` | VBR or ABR over CBR ([`duplicate_copies_quality_vbr_preference`](settings/duplicates.md#setting-duplicate-copies-quality-vbr-preference)); the encoder tier (3: LAME `-V 0`-`-V 3`, `--preset standard`/`extreme`/`insane` or 256 kbps and more; 2: another LAME setting, a known AAC, Vorbis or Opus encoder; 1: unknown; 0: FAAC, Xing, LAME before 3.90, BladeEnc, Shine); no upconversion (a lossy cutoff far below what its claimed bit rate keeps); a FLAC with an MD5 signature | exact |
 | `level` | Not a quiet rip (more than [`duplicate_copies_quality_quiet_margin_lu`](settings/duplicates.md#setting-duplicate-copies-quality-quiet-margin-lu) below the group's median loudness); not clipped ([`duplicate_copies_quality_clipping_per_minute`](settings/duplicates.md#setting-duplicate-copies-quality-clipping-per-minute) clipped runs a minute or more); more dynamic range ([`duplicate_copies_quality_dr_margin_db`](settings/duplicates.md#setting-duplicate-copies-quality-dr-margin-db) ties); no DC offset (over 1 % of full scale) | the settings |
 | `fingerprint` | The copy whose Chromaprint fingerprint differs least from the group's other copies (bit error rate, when the audit compared them) | 5 % |
+
+**Files made from a lossy file** (0.9.9). A lossless file known to come from a lossy one ranks as
+its source: its class is lossy, its codec and bit rate are the source's, and its own bit depth and
+sample rate don't count (`domain/duplicate_copies.ranked_as`). Every ranking uses this one rule:
+the basic and the detailed model, whole albums, the look-alikes, the intake inbox, the re-audit of
+past removals and the target of a removed copy's playlist entries.
+
+- **From the journal** (`application/audio_origins`, `db/audio_origin_repository`). A finished
+  conversion that wasn't undone names its source. The file is followed through the inventory's path
+  history, the journaled bytes of later writes, further conversions between lossless formats, and,
+  for a file moved outside BeatNeat, its size and modification time.
+- **The lasting mark.** Since 0.9.9 a conversion from a lossy source journals `made_from` (codec,
+  bit rate, its mode, sample rate) and, for a FLAC file, the MD5 and the length of its audio from
+  STREAMINFO. So the file is still known after another program wrote its tags. Older entries take
+  the source's facts from the inventory, else from its size and length.
+- **What counts as certain.** The size and the modification time are the ones BeatNeat's own writes
+  left, or a FLAC file states the journaled audio checksum. Otherwise the origin is only possible:
+  the file stays lossless and may hold the group (below).
+- **Never from the measured audio.** An old recording ends as early as a converted MP3, so a cutoff
+  changes no file's class.
+- **When conversions disagree.** Several conversions can fit one file and name different sources.
+  Then the origin is only possible too, and the lowest bit rate counts.
+- **Two more steps**, compared only when such a file is in the group. `origin.source` comes first:
+  a file never beats its own source. `origin.original` comes after `bitrate`: of two equal copies,
+  the one not made from another file is kept.
+
+**Held for a person** (0.9.9). A group whose kept copy isn't proven better removes nothing. These
+codes in `not_removable` say why:
+
+| Code | When |
+|---|---|
+| `kept_copy_lossy` | A lossless copy would go for a lossy one. When that happens to one song of an album, the whole album stays (`album_removal_blocked`). |
+| `kept_copy_origin_unclear` | The kept lossless copy may come from a lossy file, and a removed copy would win if it did. Either another program changed it since its conversion, or its audio ends early (transcode signs, below) and the removed copy isn't measured to end within 1 kHz of it. Or both copies count as lossy, BeatNeat made one of them, and the removed copy would win by the known bit rates: only a measured cutoff favours the kept one, and the recording itself may end there (*Detailed* only). |
+| `kept_copy_detail_unproven` | The kept copy beats a lossless copy only by a higher bit depth or sample rate, and no decoded profile shows that the detail is real. |
+
+Two copies that hold the same encoded audio (`identical_file` or `identical_audio`: the same
+checksum in both files) are never held. An equal fingerprint, or equal sound after decoding, isn't
+enough for that. Your own choice of the kept copy isn't held either, for the copies it decides; the
+group's other copies are still checked. A re-audit leaves the past removal as it is in all these
+cases.
 
 **Transcode signs.** The cutoff is the frequency above 8 kHz where the averaged spectrum falls most
 sharply. A lossless copy of 44.1 or 48 kHz keeps content to at least 93 % of its Nyquist frequency
@@ -294,8 +338,9 @@ lowpass when there is one; 17 kHz at 128 kbps, 18.5 kHz at 192, 19.7 kHz at 256)
 older encoders.
 
 A brick wall lower than expected by more than the margin (`conservative` 3 kHz, `balanced` 2 kHz,
-default, `aggressive` 1 kHz; `off` never) is a transcode sign, and the copy counts as the bit rate
-its cutoff implies (16 kHz: 128 kbps, 18.5 kHz: 256 kbps). Example: an MP3
+default, `aggressive` 1 kHz; `off` never) is a transcode sign. A lossy copy then counts as the bit
+rate its cutoff implies (16 kHz: 128 kbps, 18.5 kHz: 256 kbps). For a lossless copy it is a hint
+only: it stays lossless (`domain/lossy_origin.early_end`). Example: an MP3
 that claims 192 kbps but whose audio stops at 12.8 kHz (about 80 kbps) loses to a LAME
 `--alt-preset standard` VBR copy of 209 kbps (counted 261 with the VBR credit).
 
@@ -311,7 +356,8 @@ tracks and of tracks without clipping (deciding only when the shares differ by m
 one damaged track of ten never sends a better album away), the mean real resolution, the lowest
 sample rate class, the mean effective bit rate (the bit rate band), the share of VBR tracks and the
 mean encoder tier, a quiet album and the mean dynamic range; then the location, folder fit,
-reviewed tags, standard names and the shorter folder path.
+reviewed tags, standard names, how high the lossless tracks reach on average (more than 100 Hz
+apart) and the shorter folder path.
 
 **Where the profiles come from.** `library.audio_quality.missing` analyses the files of a scope
 once and caches their profiles
@@ -397,7 +443,7 @@ removal when the removed copy now ranks first. It leaves out swaps that would on
 
 | Rule | What happens | Setting |
 |---|---|---|
-| Tie-break swaps | A past removal whose removed copy ranks first only by a tie-break (location, folder fit, tags, standard name, path) is `tie_break_only` | [`duplicate_reaudit_skip_tie_break_swaps`](settings/duplicates.md#setting-duplicate-reaudit-skip-tie-break-swaps) (on) |
+| Tie-break swaps | A past removal whose removed copy ranks first only by a tie-break (location, folder fit, tags, standard name, reach, path) is `tie_break_only` | [`duplicate_reaudit_skip_tie_break_swaps`](settings/duplicates.md#setting-duplicate-reaudit-skip-tie-break-swaps) (on) |
 | Truncated final frames | A past removal whose removed copy ranks first only because the kept copy has a truncated final frame (counted as repaired while `truncated_frame_handling` repairs, since the next write repairs it) is `truncated_frame_only` | [`duplicate_reaudit_skip_truncated_frame_only`](settings/duplicates.md#setting-duplicate-reaudit-skip-truncated-frame-only) (on) |
 | Counting | Both are counted under `skipped` and `not_listed` (not listed as items) and never restored | as above |
 | Restored copies | A copy the re-audit restores comes back with its old raw tags unless the removal carried the reviewed metadata onto it: the execute lists it under `needs_research` (count, paths, a `library.deep_research` next step) and flags its item (`needs_research: true`) | — |

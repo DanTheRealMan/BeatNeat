@@ -11,12 +11,13 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from inspect import signature
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from beatneat.automation.desktop_server import (
     LONG_PREVIEW_TIMEOUT_SECONDS,
     DesktopRunUnconfirmed,
     DesktopServer,
+    DesktopServerDisconnected,
     DesktopServerUnavailable,
 )
 from beatneat.ui.action_availability import server_read_only_reason
@@ -132,6 +133,11 @@ _INVOKE: Final = frozenset(
         "media_servers.kodi.playlists.repair.preview",
         "media_servers.kodi.playlists.repair.execute",
         "library.playlists.catch_up.undo",
+        "media_servers.kodi.clean.preview",
+        "media_servers.kodi.covers.preview",
+        "media_servers.jriver.playlists.repair.preview",
+        "media_servers.jriver.playlists.repair.undo",
+        "media_servers.jriver.playlists.journal",
         "media_servers.refresh.preview",
         "media_servers.refresh",
         "library.integrity_audit",
@@ -188,12 +194,34 @@ _INVOKE: Final = frozenset(
         "review.decisions.batch.record",
     }
 )
+# 0.9.9: these ask several servers, or read every saved playlist twice: a run on the server,
+# never one request whose answer can be lost to its time limit.
+_FOLLOWED: Final = frozenset(
+    {
+        "media_servers.refresh",
+        "media_servers.kodi.playlists.repair.execute",
+        "library.playlists.catch_up.undo",
+        "media_servers.jriver.playlists.repair.undo",
+    }
+)
+# 0.9.9: checks that read a whole library or folder of another server. Also runs, and the page's
+# Stop cancels them: a stopped check starts over, so no paused run waits on the server.
+_CHECK_RUNS: Final = frozenset(
+    {
+        "media_servers.kodi.clean.preview",
+        "media_servers.kodi.covers.preview",
+        "media_servers.kodi.playlists.repair.preview",
+        "media_servers.jriver.playlists.repair.preview",
+    }
+)
 # 0.9.1: these read each song whole, and an Undo copies it too.
 _LONG_TRIM_CALLS: Final = frozenset({"audio.trim.preview", "audio.trim.undo"})
 _PLAYLIST_RECIPE_RUNS: Final = frozenset(
     f"plex.playlists.recipes.{action}"
     for action in ("preview", "execute", "undo", "delete.preview", "delete")
 ) | frozenset(f"plex.playlists.m3u.{action}" for action in ("preview", "execute", "undo"))
+
+_SIDECAR_RUNS: Final = frozenset({"plex.nfo.preview", "plex.nfo.execute"})
 
 # Each repeat edit reads the exact playlist order before and after a Plex write.
 _PLEX_REPEAT_TIMEOUT_SECONDS: Final = 900.0
@@ -208,10 +236,46 @@ _LONG_PLEX_REPEAT_CALLS: Final = frozenset(
     }
 )
 
+# An exact preview can read every static playlist or decode every selected MP3, twice for a
+# possible unplayed first frame. 0.9.9: a plan of up to 256 files reads each of them, and an Undo
+# puts each one back. A plan of Plex merges or repairs reads each item again, and an Undo of repairs
+# waits for Plex after each one. Each takes longer than one answer usually may.
+_LONG_CALLS: Final = frozenset(
+    {
+        "library.duplicates.remove.preview",
+        "audio.repair_duration_header.preview",
+        "library.release_ids.repair.preview",
+        "library.release_ids.repair.undo",
+        "library.credits.repair.preview",
+        "library.credits.repair.undo",
+        "library.comment_frames.repair.preview",
+        "library.comment_frames.repair.undo",
+        "library.content_mismatch.rename.preview",
+        "library.content_mismatch.rename.undo",
+        "review.rolled_back_approvals.preview",
+        "review.rolled_back_approvals.execute",
+        "review.rolled_back_approvals.undo",
+        "plex.album_duplicates.consolidate.preview",
+        "plex.artists.merge.preview",
+        "plex.artists.repair.preview",
+        "plex.artists.repair.undo",
+    }
+)
+
+# 0.9.9: these can take longer than one answer may (the plan reads the whole library and Plex,
+# the Undo writes every file and synchronizes Plex), so the server runs them and is followed.
+_FOLLOWED_CALLS: Final = frozenset(
+    {"library.artist_names.unify.preview", "library.artist_names.unify.undo"}
+)
+
 _ALPHABET_LOOKUP: Final = "library.artist_names.alphabet_lookup.run"
 _SUBMIT_RUNS: Final = frozenset(
     {
         "media_servers.kodi.album_covers.scan",
+        # 0.9.9: jobs of Activity, as in a window that writes.
+        "media_servers.kodi.clean",
+        "media_servers.kodi.covers.refresh",
+        "media_servers.jriver.playlists.repair.execute",
         "library.convert_formats.execute",
         "library.leveling.measure",
         "library.leveling.execute",
@@ -278,6 +342,9 @@ class ToolServerService:
             if receipt.get("status") != "written" or not receipt.get("operation_id"):
                 raise DesktopServerUnavailable("No verified repair receipt. Check Activity.")
             return receipt
+        if operation in _SIDECAR_RUNS and controls is not None:
+            # 0.9.9: a plan reads every track of the folder, so it can outlast one request.
+            return self._server.run_operation(operation, arguments, progress=controls.progress)
         if operation.startswith("media_servers.kodi.album_covers.group."):
             if controls is not None:
                 return self._server.run_operation(
@@ -287,6 +354,17 @@ class ToolServerService:
                     control=lambda: server_control(controls.is_cancelled),
                 )
             return self._server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
+        if operation in _CHECK_RUNS and controls is not None:
+            return self._server.run_operation(
+                operation,
+                arguments,
+                progress=controls.progress,
+                control=lambda: "cancel" if controls.is_cancelled() else None,
+            )
+        if operation in _FOLLOWED or operation in _CHECK_RUNS:
+            return self._server.run_operation(
+                operation, arguments, progress=controls.progress if controls else lambda *_: None
+            )
         if operation.startswith("library.lyrics.local."):
             return self._server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
         if operation in {"media_servers.kodi.album_covers.scan.preview", *_LONG_TRIM_CALLS}:
@@ -364,6 +442,8 @@ class ToolServerService:
             arguments.pop("recovery_capacity", None)
             arguments.pop("transport", None)
             encoded: dict[str, Any] = jsonable_encoder(arguments)
+            if operation in _FOLLOWED_CALLS:
+                return self._followed(operation, encoded, progress)
             if progress is not None:
                 from beatneat.automation.runs import RUN_SPECS
 
@@ -376,16 +456,26 @@ class ToolServerService:
                         progress=progress,
                         control=lambda: server_control(control),
                     )
-            if operation in {
-                "library.duplicates.remove.preview",
-                "audio.repair_duration_header.preview",
-            }:
-                # An exact preview can read every static playlist or decode every
-                # selected MP3, twice for a possible unplayed first frame.
+            if operation in _LONG_CALLS:
                 return self._server.call(operation, encoded, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
             return self._server.call(operation, encoded)
 
         return routed
+
+    def _followed(
+        self, operation: str, arguments: Mapping[str, Any], progress: Progress | None
+    ) -> dict[str, Any]:
+        """Run ``operation`` on the server to its end (0.9.9). A run that someone cancelled in
+        Activity has no answer; that is said, never taken for an empty one."""
+
+        result = self._server.run_operation(
+            operation, arguments, progress=progress or (lambda *_: None)
+        )
+        if result.get("cancelled"):
+            from beatneat.ui.review_messages import TOOL_SERVER_RUN_CANCELLED
+
+            raise DesktopServerUnavailable(TOOL_SERVER_RUN_CANCELLED())
+        return result
 
     def stop_operation_run(self, run_id: str) -> dict[str, Any]:
         """0.8.61: the deprecated Stop is Pause."""
@@ -439,6 +529,10 @@ class ToolServerService:
 type ToolService = AutomationService | ToolServerService
 
 
+class NoAnswer:
+    """The automation server went away during a write: what it wrote isn't known here."""
+
+
 @dataclass(frozen=True, slots=True)
 class ToolWriteRoute:
     """Use the same writer for a dialog's preview and confirmed Apply."""
@@ -473,6 +567,21 @@ class ToolWriteRoute:
         service = self.service(local)
         return ToolWritePreview(self, service, read_plan(service))
 
+    def answered(self, write: Callable[[], object]) -> object:
+        """What ``write`` gives, or ``NoAnswer`` when its server was lost, which is not a write
+        that failed. A server that ends lets go of writing, which its client reports as a changed
+        writer. Connect before this: a server that could not be reached was asked nothing."""
+
+        try:
+            return write()
+        except DesktopServerDisconnected:
+            return NoAnswer()
+        except DesktopServerUnavailable:
+            lease = self.lease
+            if self.holder is None or lease is None or lease.tool_server_holder() == self.holder:
+                raise
+            return NoAnswer()
+
     def allows_apply(self, show: Callable[[str], None]) -> bool:
         if self.lease is None:
             return True
@@ -482,6 +591,18 @@ class ToolWriteRoute:
             show("The database writer changed. Preview again.")
             return False
         return True
+
+
+def undo_with_backups(service: object) -> Literal["undo", "no_undo"]:
+    """0.9.9: how a tool whose writes follow Settings > Backup strategy can take a file change
+    back now: "undo", or "no_undo" with Database history only. An adapter's ``read_undo`` can
+    answer this. The settings are this window's, also while the server writes."""
+
+    from beatneat.application.backup_policy import full_backups_are_on
+
+    local = service._local if isinstance(service, ToolServerService) else service
+    sessions = getattr(local, "session_factory", None)
+    return "undo" if sessions is None or full_backups_are_on(sessions) else "no_undo"
 
 
 @dataclass(frozen=True, slots=True)

@@ -43,7 +43,13 @@ _COPY_CHUNK_BYTES = 1024 * 1024
 
 
 class ArtworkMutationError(RuntimeError):
-    """A writable artwork transaction could not complete or roll back safely."""
+    """A writable artwork transaction could not complete or roll back safely.
+
+    ``recovery_required`` (0.9.9): the file may have changed and could not be put back."""
+
+    def __init__(self, *args: object, recovery_required: bool = False) -> None:
+        super().__init__(*args)
+        self.recovery_required = recovery_required
 
 
 @dataclass(frozen=True, slots=True)
@@ -542,7 +548,8 @@ class ArtworkMutationExecutor:
                         )
                     raise ArtworkMutationError(
                         "Artwork rollback refused unknown current bytes; preserve the backup and "
-                        "durable event history for recovery."
+                        "durable event history for recovery.",
+                        recovery_required=True,
                     ) from exc
                 try:
                     self._record(
@@ -591,7 +598,8 @@ class ArtworkMutationExecutor:
                     )
                     raise ArtworkMutationError(
                         f'Check "{source}" and its backup at "{backup_path}". '
-                        "The original cover could not be put back."
+                        "The original cover could not be put back.",
+                        recovery_required=True,
                     ) from rollback_exc
             elif intent_recorded and not terminal_recorded:
                 self._record(
@@ -897,7 +905,8 @@ class ArtworkMutationExecutor:
                     )
                     raise ArtworkMutationError(
                         f'Undo could not put "{receipt.source_path}" back. Check the song and '
-                        f'the copy at "{committed_backup}".'
+                        f'the copy at "{committed_backup}".',
+                        recovery_required=True,
                     ) from rollback_exc
             elif intent_recorded and not terminal_recorded:
                 self._record(

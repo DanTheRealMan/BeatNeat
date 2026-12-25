@@ -13,7 +13,9 @@
   `position`, `chunk_operation_id`: the chunk's bulk or single-file transaction, `provider`,
   `file_count`, `created_at`), recorded right after the chunk commits by the recorder
   `automation/chunked_runs.chunked_write` gives `write_isolating`. Direct, synchronous calls
-  record nothing. **Retention:** the rows are kept like the journals (no pruning; they hold ids
+  record nothing, except an Artist names call whose playlist lines need more than one transaction.
+  The Undo of a playlist that several chunks share reads the run's other chunks here.
+  **Retention:** the rows are kept like the journals (no pruning; they hold ids
   only).
 - **One action, one Undo.** `chunked_runs.undo_run(service, operation_id, undo_chunk)`: given any
   chunk's id, every chunk of its run through the tool's own single-chunk Undo, newest first,

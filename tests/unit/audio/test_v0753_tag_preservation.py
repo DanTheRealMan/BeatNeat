@@ -229,7 +229,12 @@ def test_before_state_document_is_bounded_and_validated() -> None:
 
 
 def _rich_mp3(
-    tmp_path: Path, *, version: int = 4, v1_comment: bytes | None = None, musicians: bool = True
+    tmp_path: Path,
+    *,
+    version: int = 4,
+    v1_comment: bytes | None = None,
+    musicians: bool = True,
+    artists: bool = True,
 ) -> Path:
     path = write_mp2(tmp_path / "source.mp3", layer=3, tags={"title": "Song", "artist": "Act"})
     tags = ID3(path)
@@ -253,7 +258,7 @@ def _rich_mp3(
         APIC(encoding=3, mime="image/jpeg", type=3, desc="front", data=_JPEG),
         APIC(encoding=3, mime="image/jpeg", type=4, desc="back", data=_BACK),
     ):
-        if musicians or frame.FrameID != "TMCL":
+        if (musicians or frame.FrameID != "TMCL") and (artists or frame.HashKey != "TXXX:ARTISTS"):
             tags.add(frame)
     tags.save(path, v2_version=version)
     if v1_comment is not None:
@@ -272,9 +277,13 @@ def _rich_mp3(
     return path
 
 
-def test_an_id3_write_keeps_every_frame_it_does_not_manage(tmp_path: Path) -> None:
-    # Musician credits (TMCL) exist only in ID3v2.4 and would keep that version (0.9.8).
-    source = _rich_mp3(tmp_path, v1_comment=b"ripped by me", musicians=False)
+@pytest.mark.parametrize(("artists", "version"), [(True, 4), (False, 3)])
+def test_an_id3_write_keeps_every_frame_it_does_not_manage(
+    tmp_path: Path, artists: bool, version: int
+) -> None:
+    # Musician credits (TMCL) exist only in ID3v2.4 and would keep that version (0.9.8). So does
+    # the list of separate artists since 0.9.9: ID3v2.3 would join its names.
+    source = _rich_mp3(tmp_path, v1_comment=b"ripped by me", musicians=False, artists=artists)
     staged = tmp_path / ".song.stage.mp3"
     values = _values(source, title="Thank You Boys", album="Nothing's Shocking")
     scope = metadata_scope(values, read_id3_metadata(source))
@@ -283,9 +292,10 @@ def test_an_id3_write_keeps_every_frame_it_does_not_manage(tmp_path: Path) -> No
 
     assert _unmanaged(staged, ".mp3", scope) == _unmanaged(source, ".mp3", scope)
     written = ID3(staged, translate=False)
-    assert written.version == (2, 3, 0)
-    # Several values stay several values in the ID3v2.3 tag (they were joined with "/").
-    assert written["TXXX:ARTISTS"].text == ["Perry Farrell", "Dave Navarro"]
+    assert written.version == (2, version, 0)
+    # Several values stay several values, also in an ID3v2.3 tag (they were joined with "/").
+    if artists:
+        assert written["TXXX:ARTISTS"].text == ["Perry Farrell", "Dave Navarro"]
     assert written["TSOP"].text == ["Farrell, Perry", "Navarro, Dave"]
     assert written["TCOM"].text == ["Composer One", "Composer Two"]
     assert [frame.type for frame in written.getall("APIC")] == [3, 4]
@@ -345,16 +355,24 @@ def test_a_combined_tag_and_cover_write_keeps_the_back_cover(tmp_path: Path) -> 
     assert [frame.type for frame in ID3(staged).getall("APIC")] == [3, 4]
 
 
-def test_managed_musicbrainz_ids_keep_their_id3v23_form(tmp_path: Path) -> None:
-    source = _rich_mp3(tmp_path, musicians=False)
+@pytest.mark.parametrize("artists", [True, False])
+def test_managed_musicbrainz_ids_take_the_form_of_the_written_version(
+    tmp_path: Path, artists: bool
+) -> None:
+    """Joined in ID3v2.3. A list of separate artists keeps ID3v2.4, which stores each ID alone."""
+    source = _rich_mp3(tmp_path, musicians=False, artists=artists)
     staged = tmp_path / ".mb.stage.mp3"
     plan = MusicBrainzTags(artist_ids=(_ARTIST_ID_A, _ARTIST_ID_B))
 
     stage_id3_copy(source, staged, _values(source, musicbrainz=plan))
 
     written = ID3(staged, translate=False)
-    assert written["TXXX:MusicBrainz Artist Id"].text == [f"{_ARTIST_ID_A}/{_ARTIST_ID_B}"]
-    assert written["TXXX:ARTISTS"].text == ["Perry Farrell", "Dave Navarro"]
+    ids = written["TXXX:MusicBrainz Artist Id"].text
+    if artists:
+        assert ids == [_ARTIST_ID_A, _ARTIST_ID_B]
+        assert written["TXXX:ARTISTS"].text == ["Perry Farrell", "Dave Navarro"]
+    else:
+        assert ids == [f"{_ARTIST_ID_A}/{_ARTIST_ID_B}"]
 
 
 def test_musician_credits_keep_an_id3v24_tag_and_every_frame(tmp_path: Path) -> None:

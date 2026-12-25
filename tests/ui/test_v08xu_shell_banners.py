@@ -473,7 +473,7 @@ def test_the_read_only_banners_take_over_writing_starts_the_existing_flow(
 @dataclass
 class _Writer:
     state: str = "read_only"
-    holder: str | None = "automation API server (process 4242)"
+    holder: str | None = "background server (process 4242)"
     recovery_error: str | None = None
 
 

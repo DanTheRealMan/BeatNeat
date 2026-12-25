@@ -17,6 +17,14 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 
+# The files that declare the tool pages' texts (0.9.9), beside ``review_messages.py``.
+TOOL_FILES = (
+    "messages_tools_shared",
+    "messages_tools_plex",
+    "messages_tools_tags",
+    "messages_tools_audio",
+)
+_MESSAGE_FILES = ("review_messages", *TOOL_FILES)
 _DISPLAY = frozenset(
     [
         "QLabel",
@@ -99,22 +107,22 @@ def _contains_words(node: ast.expr) -> bool:
 class _PythonChecks(ast.NodeVisitor):
     def __init__(self) -> None:
         self.found: list[Finding] = []
-        self.modules = {"words", "review_messages"}
+        self.modules = {"words", *_MESSAGE_FILES}
         self.functions = {"_", "tr", "translate", "gettext", "ngettext", "pgettext", "npgettext"}
         self.aliases: dict[str, str] = {}
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
-            if alias.name.endswith(".review_messages") and alias.asname:
+            if alias.name.rpartition(".")[2] in _MESSAGE_FILES and alias.asname:
                 self.modules.add(alias.asname)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         for alias in node.names:
             if node.module == "gettext" and alias.name in self.functions:
                 self.functions.add(alias.asname or alias.name)
-            elif alias.name == "review_messages":
+            elif alias.name in _MESSAGE_FILES:
                 self.modules.add(alias.asname or alias.name)
-            elif (node.module or "").endswith("review_messages"):
+            elif (node.module or "").rpartition(".")[2] in _MESSAGE_FILES:
                 self.functions.add(alias.asname or alias.name)
 
     def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:

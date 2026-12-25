@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextvars import ContextVar
+from functools import partial
 from pathlib import Path
 
 from sqlalchemy import select
@@ -42,11 +43,13 @@ from beatneat.application.mutation_plan import (
     undo_staging_paths,
 )
 from beatneat.application.playlist_file_transactions import (
+    clear_shared_undo_stages,
     playlist_backup,
     playlist_stage,
     playlist_stage_is_intact,
     require_playlist_backup,
     require_playlist_publication,
+    require_shared_undo_stage,
     require_written_playlist,
     settle_review_playlist_swaps,
 )
@@ -195,6 +198,9 @@ def _finish_move(
         _require(target, before)
     if event.event_type == "TARGET_PROMOTED":
         event = _record(files, event, "SOURCE_REMOVAL_INTENT")
+    for swap in swaps:
+        # 0.9.9: an Undo that puts back only its own lines checks its staged bytes first.
+        require_shared_undo_stage(swap)
     # A kill between retiring the old playlist and publishing the new one leaves
     # both exact stages. A missing playlist by itself never authorizes a rewrite.
     if any(
@@ -307,6 +313,13 @@ def _clear_intent_playlists(
         edit = swap.edit
         saved = playlist_backup(backup.parent, edit)
         require_playlist_backup(edit, saved)
+        if edit.shared and clear_shared_undo_stages(
+            edit,
+            head.operation_id,
+            saved,
+            partial(files.shared_playlist_lines, member.operation_id, edit),
+        ):
+            continue
         # A fresh Undo checks the applied bytes. A new file object may
         # already have held them when the listener requested this Undo.
         # Only its private duplicates are eligible here, never the playlist.
@@ -418,7 +431,7 @@ def describe_member(
             try:
                 executor = MetadataMutationExecutor(event_store=files)
                 executor._require_single_undo(member)
-                executor.require_undo_layout(member)
+                executor.require_undo_layout(member, shared_lines=files.shared_playlist_lines)
             except (OSError, ValueError, RuntimeError):
                 pass
             else:

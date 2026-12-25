@@ -147,3 +147,50 @@ def test_conversion_leaves_only_the_playlist_that_could_not_be_read(
         assert ready.read_bytes() == b"Track.wav\n"
         assert blocked.read_bytes() == original_blocked
         assert source.read_bytes() == audio
+
+
+@pytest.mark.parametrize("undo", [False, True], ids=["conversion", "undo"])
+@pytest.mark.parametrize("step", ["_publish_without_replace", "_settle_conversion_playlists"])
+def test_a_later_start_settles_the_song_and_its_playlist_together(
+    conversion_library, monkeypatch: pytest.MonkeyPatch, step: str, undo: bool
+) -> None:
+    """0.9.9: the last step fails, and so does each try to settle it. Later it works again."""
+    from beatneat.application import format_conversion_transactions as conversions
+
+    def refuse(*_arguments: object, **_options: object) -> None:
+        raise ValueError("The drive can't do that now.")
+
+    source = conversion_library.media_directory / "Track.wav"
+    write_wav(source)
+    audio, playlist = source.read_bytes(), source.with_name("Order.m3u")
+    playlist.write_bytes(b"Track.wav\n")
+    with closing(AutomationService.open(conversion_library.app_paths)) as service:
+        preview = _preview(service, source)
+        transactions = conversions.FormatConversionTransactions(service.session_factory)
+        with monkeypatch.context() as fails:
+            if not undo:
+                fails.setattr(conversions, step, refuse)
+            (result,) = _execute(service, preview)
+            if undo:
+                fails.setattr(conversions, step, refuse)
+                result = service.invoke(
+                    "library.convert_formats.undo", {"operation_id": result["id"]}
+                )
+            held = transactions.journal.entry(result["id"])
+            assert held is not None
+            assert held.state == ("UNDO_FAILED" if undo else "RECOVERY_REQUIRED"), result
+            transactions.recover_pending()
+            assert transactions.journal.entry(result["id"]) == held
+        assert transactions.recover_pending() == 1
+        settled = transactions.journal.entry(result["id"])
+        assert settled is not None
+        converted = not undo and step == "_settle_conversion_playlists"
+        assert settled.state == ("COMMITTED" if converted else "UNDONE" if undo else "FAILED")
+        assert source.exists() is not converted
+        assert source.with_suffix(".flac").exists() is converted
+        assert playlist.read_bytes() == (b"Track.flac\n" if converted else b"Track.wav\n")
+        if converted:
+            service.invoke("library.convert_formats.undo", {"operation_id": result["id"]})
+        assert source.read_bytes() == audio
+        assert playlist.read_bytes() == b"Track.wav\n"
+    assert not list(source.parent.glob(".*"))

@@ -18,6 +18,7 @@ from mutagen.mp4._atom import AtomError, Atoms
 from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 
+from beatneat.audio.id3_version import is_v24
 from beatneat.audio.release_identity import TAG_SYSTEM_KEYS, field_of_key
 from beatneat.domain.song_artists import ID3V23_REASON, valid_artist_text, valid_ids, valid_names
 
@@ -42,12 +43,19 @@ class StoredSongArtists:
     display: str | None = None
     protected: bool = False
     secondary_artist: bool = False
+    # An MP3 without an ID3v2 tag reads as ID3v2.3, the version a new tag gets.
+    tagged: bool = True
+
+
+def _plain_name(key: str) -> str:
+    """The field's name without punctuation, so "ALBUM ARTISTS" and "Album_Artists" agree."""
+    return re.sub(r"[\W_]", "", key.rsplit(":", 1)[-1]).casefold()
 
 
 def _slot(key: str) -> str | None:
     """Recognize non-native spellings as occupied, never as writable slots."""
 
-    name = re.sub(r"[\W_]", "", key.rsplit(":", 1)[-1]).casefold()
+    name = _plain_name(key)
     if name in {"artists", "songartists", "trackartists"}:
         return "names"
     if key.casefold() == "©art" or name in {"artist", "tpe1", "songartist", "trackartist"}:
@@ -134,7 +142,7 @@ def _read_id3(data: bytes) -> StoredSongArtists:
 
     if not data:
         # A new tag follows the existing writer's default version.
-        return StoredSongArtists("id3v23")
+        return StoredSongArtists("id3v23", tagged=False)
     version, frames = _raw_id3_frames_in(io.BytesIO(data))
     if version not in {3, 4}:
         return StoredSongArtists("unsupported", protected=True)
@@ -253,10 +261,16 @@ def prepare_song_artists(path: Path, values: ManagedID3Values) -> StoredSongArti
     if not fill and not (plan and plan.changes()):
         return None
     current = read_song_artists(path)
-    if current.native == "id3v23" and (
+    # Only the confirmed plan can move a tag to ID3v2.4, and only from the version it shows.
+    switch = plan.switch_from if plan else None
+    if switch is not None:
+        if current.native != "id3v23" or current.tagged != (switch == "id3v23"):
+            raise ID3WriteError("The tag version changed after the preview.")
+    elif current.native == "id3v23" and (
         fill or plan is None or plan.status != "cleared" or not values.keep_artist_list_version
     ):
         raise ID3WriteError(ID3V23_REASON)
+    native = "id3v24" if switch is not None else current.native
     if current.native == "unsupported" or current.protected:
         raise ID3WriteError("The file's song artist tags cannot be safely changed.")
     if fill:
@@ -275,7 +289,7 @@ def prepare_song_artists(path: Path, values: ManagedID3Values) -> StoredSongArti
             )
         ):
             raise ID3WriteError("Fill needs an empty list and matching song artist IDs.")
-        return replace(current, names=fill)
+        return replace(current, native=native, names=fill)
     ids = values.musicbrainz.artist_ids if values.musicbrainz else None
     if (
         plan is None
@@ -286,7 +300,7 @@ def prepare_song_artists(path: Path, values: ManagedID3Values) -> StoredSongArti
         or (current.artist_ids if ids is None else ids) != plan.artist_ids
     ):
         raise ID3WriteError("The song credit, artist IDs or previous list differ from the plan.")
-    return StoredSongArtists(current.native, plan.values, plan.artist_ids, plan.display)
+    return StoredSongArtists(native, plan.values, plan.artist_ids, plan.display)
 
 
 def verify_song_artists(expected: StoredSongArtists | None, path: Path, *, suffix: str) -> None:
@@ -304,13 +318,26 @@ def verify_rendered_song_artists(expected: StoredSongArtists | None, data: bytes
 
 
 def _native_id3(tags: Any) -> str:
-    return "id3v24" if tags.size and tags.version[1] == 4 else "id3v23"
+    return "id3v24" if is_v24(tags) else "id3v23"
 
 
 def keep_id3_version(tags: Any, enabled: bool) -> None:
     """Keep an existing v2.4 tag so even a solo song can take a list on a later write."""
     if enabled and _native_id3(tags) == "id3v24":
         tags._beatneat_keep_version = True
+
+
+def holds_separate_names(tags: Any) -> bool:
+    """Whether an ID3 tag lists several separate artists of the song or the album.
+
+    ID3v2.3 keeps the names separate in the file as well, but some servers then combine them into
+    one artist. One name, or several in one text such as "A; B", reads the same in both versions.
+    """
+    return any(
+        sum(bool(str(text).strip()) for text in frame.text) > 1
+        and (_slot(frame.HashKey) == "names" or _plain_name(frame.HashKey) == "albumartists")
+        for frame in tags.getall("TXXX")
+    )
 
 
 def _entries(tags: Any, kind: str) -> StoredSongArtists:
@@ -365,7 +392,7 @@ def write_song_artists(tags: Any, names: tuple[str, ...], *, kind: str, fill: bo
 def apply_song_artists(tags: Any, values: ManagedID3Values, *, kind: str) -> None:
     plan = values.song_artists
     if plan is not None and plan.changes() and values.tag_patch is None:
-        if plan.native == "id3v23":
+        if plan.native == "id3v23" and plan.switch_from is None:
             from beatneat.audio.id3_writer import ID3WriteError
 
             # prepare_song_artists checked the original names and IDs. The write may

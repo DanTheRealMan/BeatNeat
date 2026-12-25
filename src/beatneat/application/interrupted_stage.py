@@ -190,6 +190,7 @@ def set_aside_interrupted_stage(
     remove: FileRemover,
     kind: str = "staged_copy",
     inspected: InspectedCopy | None = None,
+    made_at: Path | None = None,
 ) -> InterruptedStageDisposal | None:
     """Move one proven staged copy into the managed recovery folder; ``None`` when it cannot.
 
@@ -199,6 +200,8 @@ def set_aside_interrupted_stage(
     failure leaves the staged copy where it is (a recovery copy already written stays too).
     0.8.67: a recovery that meets a copy in use waits and goes on from here at the next try. A
     part that an earlier recovery left in the folder stays, and the copy gets the next free name.
+    ``made_at``: the place that the receipt names, when a recovery that stopped moved the copy to
+    a folder of its own since (0.9.9).
     """
 
     try:
@@ -219,7 +222,7 @@ def set_aside_interrupted_stage(
         recovery_path = _copy_into(folder, staged, size, digest)
         receipt_path, earlier = read_receipt(folder)
         disposal = InterruptedStageDisposal(
-            staged=str(staged),
+            staged=str(made_at or staged),
             recovery_path=str(recovery_path),
             receipt_path=str(receipt_path),
             size_bytes=size,

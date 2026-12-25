@@ -6,7 +6,13 @@ import pytest
 from pytestqt.qtbot import QtBot
 from tests.ui.test_v0775_background_reloads import _QueueReads, _settle, _window
 
+from beatneat.application.research_outcomes import (
+    ResearchReport,
+    ResearchState,
+    ResearchTrack,
+)
 from beatneat.messages import load_catalog, using_catalog
+from beatneat.ui import review_messages as words
 from beatneat.ui.research_page import ResearchPage
 from beatneat.ui.table_widgets import EmptyStateOverlay
 
@@ -63,9 +69,11 @@ def test_review_only_reports_an_empty_queue_after_a_successful_read(
         assert overlay.showing()
 
 
-def test_only_saved_results_open_even_if_a_song_is_named_research_pending(
+def test_only_saved_results_open_even_if_a_song_is_named_like_a_state(
     qtbot: QtBot, tmp_path: Path
 ) -> None:
+    """What a row opens follows its state, never its words."""
+
     with using_catalog(load_catalog("fr")):
         page = ResearchPage(lambda: [])
         qtbot.addWidget(page)
@@ -73,55 +81,26 @@ def test_only_saved_results_open_even_if_a_song_is_named_research_pending(
         page.proposal_requested.connect(opened.append)
         path = tmp_path / "synthetic.mp3"
         page.set_pending_tracks((path,))
-        title = page.results_model.item(0, 1)
-        pending = title.text()
-        title.setText("Un autre titre")
-        page.refresh_job()
-        page._open_selected_proposal()
+        assert page.chips.value() == "waiting"
+        page.results_table.activated.emit(page.results_model.index(0, 0))
         assert opened == []
-        assert not page.open_proposal_button.isEnabled()
-        assert pending == "Recherche en attente"
-
-        for name in ("Research pending", pending):
-            page.set_results(
-                ((str(path), name, "Artist", "Album", "2026", "95%", "", "Source", "Detail"),)
-            )
-            assert page.results_model.item(0, 1).text() == name
-            assert page.open_proposal_button.isEnabled()
-            page.open_proposal_button.click()
+        for name in (words.RESEARCH_WAITING(), "Research pending"):
+            page.set_report(ResearchReport((ResearchTrack(path, ResearchState.READY, name),)))
+            assert name in page.results_model.text_for_paint(0, 2)
+            page.results_table.activated.emit(page.results_model.index(0, 0))
             assert opened == [str(path)]
             opened.clear()
-            page.set_pending_tracks((path,))
-            assert not page.open_proposal_button.isEnabled()
 
 
-def test_research_headings_and_details_keep_provider_words(qtbot: QtBot, tmp_path: Path) -> None:
+def test_research_results_keep_provider_words(qtbot: QtBot, tmp_path: Path) -> None:
     with using_catalog(load_catalog("fr")):
         page = ResearchPage(lambda: [])
         qtbot.addWidget(page)
         path = tmp_path / "Artist.mp3"
-        page.set_pending_tracks((path,))
-        assert page.results_model.horizontalHeaderItem(1).text() == "Titre proposé"
-        assert page.results_model.item(0, 6).text() == "En attente"
-        assert page.results_model.item(0, 0).text() == "Artist.mp3"
-        page.set_results(
-            (
-                (
-                    str(path),
-                    "Pending",
-                    "Artist",
-                    "Album",
-                    "2026",
-                    "95%",
-                    "Cover art",
-                    "Verified",
-                    "Evidence",
-                ),
-            )
-        )
-        assert page.detail_artwork.text() == "Cover art"
-        assert page.results_model.item(0, 1).text() == "Pending"
-        assert "Confiance 95% · Durée Voir les indices" in page.detail_evidence.text()
-        assert page.detail_evidence.text().endswith("Evidence")
-        page.set_results(())
-        assert page.detail_title.text() == "Aucune proposition actuelle"
+        change = ("title", "Pending", "Cover art")
+        track = ResearchTrack(path, ResearchState.READY, "Artist — Pending", (change,))
+        page.set_report(ResearchReport((track,)))
+        assert page.results_model.text_for_paint(0, 0) == "Artist.mp3"
+        assert "Artist — Pending" in page.results_model.text_for_paint(0, 2)
+        assert "Pending" in page.card.table_text()[1][2]
+        assert "Cover art" in page.card.table_text()[1][2]

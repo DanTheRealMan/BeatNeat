@@ -648,7 +648,8 @@ class AuditResult:
         return {**self.counts.document(), "merge": self.merge_counts.document()}
 
     def ordered(self) -> list[ItemAnalysis]:
-        """Items needing attention first (by class order), then by title and key."""
+        """Items needing attention first (by class order), then by title and key. Of those that
+        agree, the ones with tracks that could not be compared come first (0.9.9)."""
 
         order = {
             "title_differs": 0,
@@ -663,6 +664,7 @@ class AuditResult:
             self.analyses.values(),
             key=lambda analysis: (
                 order.get(analysis.item_class, 9),
+                analysis.item_class == "ok" and not analysis.classification.unknown,
                 analysis.facts.title.casefold(),
                 rating_key_order(analysis.facts.rating_key),
             ),

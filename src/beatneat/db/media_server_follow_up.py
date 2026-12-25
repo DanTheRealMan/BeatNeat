@@ -178,6 +178,43 @@ class MediaServerFollowUpJournal:
         entries = self.journal.head_entries((*OPEN_STATES, *_STEPS))
         return tuple(entry for entry in entries if scope is None or entry.scope == scope)
 
+    def interrupted_entries(self) -> tuple[JournalEntry, ...]:
+        """0.9.9: the follow-ups that may have left a change half done: a send that runs, stopped
+        or was cancelled, and an Undo that isn't finished. Of every address: a server's address
+        changes, and what a change left half done stays so."""
+
+        entries = list(
+            self.journal.head_entries(("STOPPED", *_STEPS, "UNDO_STARTED", *_UNDO_STEPS))
+        )
+        with self._factory() as session:
+            cancelled = session.scalars(
+                text(
+                    "SELECT follow_up_id FROM media_server_follow_up_events "
+                    "WHERE event_type = 'COMPLETED' "
+                    "AND json_extract(payload_document, '$.details.cancelled') = 1 "
+                    "ORDER BY sequence"
+                )
+            ).all()
+        found = (self.entry(identifier) for identifier in cancelled)
+        entries += [entry for entry in found if entry is not None and entry.state == "COMPLETED"]
+        return tuple(entries)
+
+    def entries_at(self, address: str) -> tuple[JournalEntry, ...]:
+        """0.9.9: the follow-ups of another address that went on, or were undone, at this one
+        (``address`` in an event's details): BeatNeat proved then that it is the same library."""
+
+        with self._factory() as session:
+            found = session.scalars(
+                text(
+                    "SELECT DISTINCT follow_up_id FROM media_server_follow_up_events "
+                    "WHERE event_type IN ('STOPPED', 'UNDO_STARTED') "
+                    "AND json_extract(payload_document, '$.details.address') = :address"
+                ),
+                {"address": address},
+            ).all()
+        entries = (self.entry(identifier) for identifier in found)
+        return tuple(entry for entry in entries if entry is not None)
+
     def stop_interrupted(self, entry: JournalEntry) -> None:
         """Give a cut-off send the same durable boundary as an explicit pause."""
 

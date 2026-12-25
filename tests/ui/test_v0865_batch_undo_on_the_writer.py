@@ -331,7 +331,7 @@ def test_activity_repair_undo_follows_one_run_with_the_exact_receipt(
     def local_service() -> None:
         pytest.fail("The desktop without the writer lease must delegate Undo.")
 
-    update = "Update the automation server."
+    update = "Update the background server."
     probes: list[bool] = []
     lease = SimpleNamespace(
         tool_server_holder=lambda: holder,

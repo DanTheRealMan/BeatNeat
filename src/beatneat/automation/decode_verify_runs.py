@@ -193,9 +193,10 @@ from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final, overload
 from uuid import uuid4
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from beatneat.application.gui_yield import pause_for_gui
+from beatneat.application.home_overview import plural
 from beatneat.application.parallel_work import WORKER_LOST, ordered_map, read_lanes
 from beatneat.application.unreadable_files import scan_error_note
 from beatneat.audio.decode_verify import (
@@ -232,6 +233,8 @@ from beatneat.db.decode_verify_repository import (
     header_wrong_in,
     verification_key,
 )
+from beatneat.db.left_out_files import UNUSABLE_STATES, LeftOut, LeftOutFiles
+from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import normalize_path
 from beatneat.domain.decode_verify import (
     CURRENT_VERSIONS,
@@ -1002,6 +1005,30 @@ class DecodeVerifyRuns:
         selected.sort(key=lambda item: item[0])
         return [file for _key, file in selected], unknown, scan_errors
 
+    def _left_out(
+        self, *, paths: Sequence[Path] | None, roots: Sequence[Path] | None
+    ) -> LeftOutFiles:
+        """0.9.9: the audio files of the same choice that the last scan did not find: the check
+        never opens them, so its result names them (``db/left_out_files``)."""
+
+        record = InventoryRecordModel
+        named = None if paths is None else {normalize_path(Path(path)) for path in paths}
+        folders = [normalize_path(Path(root)).rstrip("\\/") + os.sep for root in roots or ()]
+        with self._service.session_factory() as session:
+            left_out = LeftOut.of(session)
+            for key, status, message in session.execute(
+                select(record.normalized_path, record.status, record.error_message).where(
+                    record.status.in_(UNUSABLE_STATES), record.status != "error"
+                )
+            ):
+                if (
+                    os.path.splitext(key)[1].casefold() in AUDIO_SUFFIXES
+                    and (named is None or key in named)
+                    and (not folders or any(key.startswith(folder) for folder in folders))
+                ):
+                    left_out.add(key, status, message)
+        return left_out.numbers()
+
     def _to_verify(
         self,
         files: Sequence[_File],
@@ -1411,6 +1438,7 @@ class DecodeVerifyRuns:
             # counted before a pause may be read once more, which costs time, not correctness.
             chosen = chosen[: int(limit)]
         workers = int(settings.decode_verify_workers)
+        missed = self._left_out(paths=paths, roots=roots)
         base: dict[str, Any] = {
             "mode": mode,
             "since": since_text,
@@ -1429,6 +1457,10 @@ class DecodeVerifyRuns:
             "not_current_inventory": unknown,
             "scan_errors": scan_errors,
             "scan_error_note": scan_error_note(scan_errors),
+            # 0.9.9: the files no check opens: their folder could not be reached at the last scan,
+            # or they are gone.
+            "not_found": missed.unreachable,
+            "gone": missed.gone,
             "sensitivity": sensitivity,
             "rejudged": rejudged,
             "pruned": pruned,
@@ -1604,9 +1636,9 @@ class DecodeVerifyRuns:
                     else:
                         left_unsaved(entry.path, scan=why == NEEDS_SCAN)
             entries.clear()
-            report(f"Checked {done:,} of {len(chosen):,} file(s).")
+            report(f"Checked {done:,} of {plural(len(chosen), 'file')}.")
 
-        report(f"Verifying {len(chosen):,} file(s) by a full decode.")
+        report(f"Verifying {plural(len(chosen), 'file')} by a full decode.")
         with _Verifier(
             workers=min(workers, len(chosen)),
             ffmpeg=ffmpeg,
@@ -1699,7 +1731,7 @@ class DecodeVerifyRuns:
                     save(entries)
                 finally:
                     self._service.activity.end(activity_id)
-                report(f"Checked {done:,} of {len(chosen):,} file(s).")
+                report(f"Checked {done:,} of {plural(len(chosen), 'file')}.")
                 if cancelled():
                     stop_reason = "cancelled"
                     break
@@ -2082,9 +2114,9 @@ class DecodeVerifyRuns:
                         full = full or given_up is None
                         read_again.add(key)
             walked.clear()
-            report(f"Checked {done:,} of {len(candidates):,} MP3(s) for glitches.")
+            report(f"Checked {done:,} of {plural(len(candidates), 'MP3')} for glitches.")
 
-        report(f"Checking {len(candidates):,} MP3(s) for glitches without decoding them.")
+        report(f"Checking {plural(len(candidates), 'MP3')} for glitches without decoding them.")
         # Review T1008r: a share that did not answer the check on disk pauses the run at once.
         not_answering = stop_reason == SHARE_UNAVAILABLE
         for start in range(0, len(candidates), CHUNK):
@@ -2177,7 +2209,7 @@ class DecodeVerifyRuns:
                 save(walked)
             finally:
                 self._service.activity.end(activity_id)
-            report(f"Checked {done:,} of {len(candidates):,} MP3(s) for glitches.")
+            report(f"Checked {done:,} of {plural(len(candidates), 'MP3')} for glitches.")
             if stop_reason is not None:
                 break
             if cancelled():

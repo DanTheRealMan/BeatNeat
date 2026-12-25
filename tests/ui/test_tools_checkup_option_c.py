@@ -1,88 +1,18 @@
-"""The approved check-up hub keeps findings primary and the catalog on demand."""
+"""The check-up ranks its findings; it runs by itself and offers its deep check."""
 
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtWidgets import QGridLayout, QLabel, QLineEdit, QPushButton, QToolButton, QWidget
+from PySide6.QtWidgets import QPushButton, QWidget
 
-from beatneat.application.library_checkup import CHECKUP_TOOLS, CheckupRunOverview
+from beatneat.application.library_checkup import CheckupRunOverview
 from beatneat.application.tool_states import ToolState
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.ui_state_repository import ToolAuditRecord
-from beatneat.ui.design_system import StateBadge
-from beatneat.ui.tool_catalog import TOOLS_BY_KEY
 from beatneat.ui.tools_checkup import LibraryCheckup
 from beatneat.ui.tools_workspace import ToolsCallbacks, ToolsWorkspace
-
-
-@pytest.mark.parametrize(("width", "columns", "tiles"), [(1140, 5, 10), (1692, 6, 12)])
-def test_checkup_grid_limits_tiles_and_moves_the_remaining_findings_to_overflow(
-    qtbot: Any, width: int, columns: int, tiles: int
-) -> None:
-    reviewed: list[str] = []
-    panel = LibraryCheckup(lambda: None, reviewed.append)
-    qtbot.addWidget(panel)
-    panel.resize(width, 680)
-    panel.show()
-    now = datetime.now(UTC)
-    keys = tuple(key for key in TOOLS_BY_KEY if key in CHECKUP_TOOLS)[:13]
-    states = {
-        key: ToolState("ready", "To fix", audit=ToolAuditRecord(now, count, "Example finding."))
-        for count, key in enumerate(keys, 1)
-    }
-    panel.show_results(states, plex_enabled=True)
-
-    grid = panel.findChild(QGridLayout, "toolsFindingGrid")
-    assert grid is not None
-    assert grid.count() == tiles
-    assert grid.itemAtPosition(0, columns - 1) is not None
-    assert grid.itemAtPosition(0, columns) is None
-    first = grid.itemAtPosition(0, 0).widget()
-    assert first.objectName() == f"toolsFinding_{keys[-1]}"
-    review = first.findChild(QPushButton)
-    assert review.text() == "Review 13 \u203a"
-    review.click()
-    assert reviewed == [keys[-1]]
-    overflow = panel.findChild(QWidget, "toolsOverflow")
-    assert overflow is not None
-    assert len(overflow.findChildren(QPushButton)) == len(keys) - tiles
-    assert panel.findChild(QLabel, "toolsCheckupHeading").text() == "Needs attention · 13"
-
-
-def test_tools_catalog_starts_collapsed_and_search_reveals_matches(
-    qtbot: Any, tmp_path: Path
-) -> None:
-    engine = create_database(tmp_path / "catalog.sqlite3")
-    workspace = ToolsWorkspace(
-        create_session_factory(engine),
-        lambda: object(),
-        ToolsCallbacks(lambda _key: None, lambda _topic: None, lambda: None, lambda _key: None),
-        plex_enabled=lambda: False,
-        defer_reads=lambda: False,
-    )
-    qtbot.addWidget(workspace)
-    workspace.resize(1140, 680)
-    workspace.show()
-    try:
-        catalog = workspace.findChild(QToolButton, "toolsCatalogToggle")
-        finder = workspace.findChild(QLineEdit, "toolsFinder")
-        assert catalog is not None and catalog.text().startswith("All tools (")
-        assert not workspace.list_widget.isVisibleTo(workspace)
-        finder.setText("audio format")
-        assert workspace.list_widget.isVisibleTo(workspace)
-        assert workspace.rows["lossless"].isVisibleTo(workspace)
-        assert not workspace.rows["release_ids"].isVisibleTo(workspace)
-        finder.clear()
-        assert not workspace.list_widget.isVisibleTo(workspace)
-        catalog.click()
-        assert workspace.rows["release_ids"].isVisibleTo(workspace)
-        catalog.click()
-        assert not workspace.list_widget.isVisibleTo(workspace)
-    finally:
-        workspace.shutdown()
-        engine.dispose()
 
 
 def test_first_tools_open_and_successful_scan_request_background_checkups(
@@ -136,23 +66,20 @@ def test_checkup_keeps_measurements_separate_even_with_saved_runs(qtbot: Any) ->
         for key in ("audio_leveling", "tempo_key", "mood", "decode_verify")
     }
     panel.show_results(states, plex_enabled=False)
-    tiles = panel.findChild(QGridLayout, "toolsFindingGrid")
-    assert [tiles.itemAt(index).widget().objectName() for index in range(tiles.count())] == [
-        "toolsFinding_decode_verify"
-    ]
-    outside = panel.findChild(QWidget, "toolsOutside")
-    assert "BPM and key · measures audio" in {
-        badge.text() for badge in outside.findChildren(StateBadge)
-    }
+    assert [row.objectName() for row in panel._visible_rows()] == ["toolsFinding_decode_verify"]
+    assert (
+        "Audio leveling, BPM and key, Mood: they measure audio" in panel._outside_row.words.text()
+    )
 
 
-def test_first_checkup_shows_its_background_message_before_the_status_rows(qtbot: Any) -> None:
+def test_first_checkup_says_what_it_does_before_the_status_rows(qtbot: Any) -> None:
     panel = LibraryCheckup(lambda: None, lambda _key: None, automatic=lambda: True)
     qtbot.addWidget(panel)
     panel.show()
     panel.show_results({}, plex_enabled=False, overview=CheckupRunOverview(scope_tracks=32))
     assert not panel.findChild(QWidget, "toolsOutside").isVisibleTo(panel)
-    assert "first check-up runs in the background" in panel._empty.text()
+    assert panel._empty.isVisibleTo(panel) and "your 32 tracks" in panel._empty_words.text()
+    assert "runs by itself after scans" in panel._by_itself.text()
 
     panel.show_results(
         {
@@ -163,8 +90,8 @@ def test_first_checkup_shows_its_background_message_before_the_status_rows(qtbot
         plex_enabled=False,
     )
     outside = panel.findChild(QWidget, "toolsOutside")
-    assert outside.isVisibleTo(panel)
-    assert "Release IDs" in " ".join(badge.text() for badge in outside.findChildren(StateBadge))
+    assert outside.isVisibleTo(panel) and not panel._empty.isVisibleTo(panel)
+    assert "Release IDs" in panel._outside_row.words.text()
 
 
 def test_writer_desktop_offers_a_due_deep_check_as_a_manual_job(
@@ -205,6 +132,7 @@ def test_writer_desktop_offers_a_due_deep_check_as_a_manual_job(
     workspace.show()
     try:
         workspace.refresh_states()
+        workspace.show_checkup()
         button = workspace.findChild(QPushButton, "toolsDeepCheckNow")
         qtbot.waitUntil(lambda: button.isVisibleTo(workspace) and button.isEnabled())
         assert scheduler_threads and gui_thread not in scheduler_threads

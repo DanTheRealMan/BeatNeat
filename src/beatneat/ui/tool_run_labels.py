@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from beatneat.ui import review_messages as words
 from beatneat.ui.cover_labels import cover_text
+from beatneat.ui.tool_texts import is_tool_text, tool_text
 from beatneat.ui.tool_words import tool_name
 
 
@@ -421,6 +422,8 @@ def adapter_error(adapter: object, original: str) -> str:
 
 def adapter_text(adapter: object, original: str) -> str:
     """Localize built-in controls. User values and saved device names bypass the lookup."""
+    if getattr(adapter, "page_style", "") == "scope" and is_tool_text(original):
+        return tool_text(original)
     key = getattr(adapter, "key", None)
     if key in ("cover_only", "folder_art"):
         return cover_text(key, original)

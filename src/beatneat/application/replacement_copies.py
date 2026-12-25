@@ -36,6 +36,7 @@ from typing import Any, Final
 from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 
+from beatneat.application.audio_origins import AudioOrigins, ScannedFile
 from beatneat.application.video_tracks import LEAVE_OUT, VideoTrackIndex
 from beatneat.db.audio_quality_repository import AudioQualityStore, profile_key
 from beatneat.db.compressed_text import inventory_fingerprint_sql
@@ -126,6 +127,7 @@ def replacement_candidates(
     entries: list[dict[str, Any]] = []
     store = AudioQualityStore(session_factory)
     videos = VideoTrackIndex(session_factory, policy=video_tracks)
+    origins = AudioOrigins(session_factory)
     with session_factory() as session:
         for path in list(dict.fromkeys(damaged))[:MAX_SOURCES]:
             row = _record(session, path)
@@ -181,20 +183,37 @@ def replacement_candidates(
                         "proof": proof,
                         **({"bit_error_rate": rate} if rate is not None else {}),
                         "duration_seconds": other[4],
-                        "bitrate_kbps": other[6],
+                        "bitrate_kbps": None if not other[6] else round(other[6] / 1000),
                         "lossless": Path(str(other[1])).suffix.casefold() in _LOSSLESS_SUFFIXES,
                         "integrity": other[7],
                         "_identity": (str(other[1]), int(other[8] or 0), int(other[9] or 0)),
+                        "_record_id": int(other[0]),
                     }
                 )
             profiles = store.current([candidate["_identity"] for candidate in found])
             for candidate in found:
-                profile = profiles.get(profile_key(candidate.pop("_identity")[0]))
+                found_path, size, modified = candidate.pop("_identity")
+                scanned = ScannedFile(
+                    candidate.pop("_record_id"),
+                    found_path,
+                    size,
+                    modified,
+                    candidate["duration_seconds"],
+                )
+                profile = profiles.get(profile_key(found_path))
                 if profile is not None:
                     candidate["lossless"] = profile.header.lossless
                     candidate["bitrate_kbps"] = profile.header.bitrate_kbps
                     candidate["bitrate_mode"] = profile.header.bitrate_mode
                     candidate["quality_profile"] = profile.status
+                if candidate["lossless"]:
+                    # 0.9.9: a file made from a lossy one is offered as what it holds.
+                    made = origins.of(scanned)
+                    if made is not None and made.certain:
+                        candidate["lossless"] = False
+                        candidate["bitrate_kbps"] = made.origin.bitrate_kbps
+                        candidate["bitrate_mode"] = made.origin.bitrate_mode
+                        candidate["made_from"] = made.origin.document()
             ranked = sorted(found, key=_rank)[:MAX_CANDIDATES]
             entry["candidates"] = ranked
             if recovery_folders:

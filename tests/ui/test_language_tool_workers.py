@@ -18,7 +18,8 @@ def test_credits_worker_localizes_cells_only(qtbot: QtBot, language: str) -> Non
         "path": "Credits lost.mp3",
         "status": "lost",
         "repairable": True,
-        "evidence": {"kind": "retained_backup"},
+        "evidence": {"kind": "retained_backup", "occurred_at": "2026-03-12T18:00:00+00:00"},
+        "planned": {"changes": [{"field": "publisher", "before": [], "after": ["Credits lost"]}]},
     }
     queried = []
 
@@ -47,14 +48,16 @@ def test_credits_worker_localizes_cells_only(qtbot: QtBot, language: str) -> Non
         page.open_tool(tool, last_audit=None)
         page.audit()
         _wait_idle(qtbot, page)
-        assert queried == [["lost"]]
-        assert saved == [("credits", 1, "1 file to look at, 1 repairable")]
+        assert "lost" in queried[0]
+        assert saved == [("credits", 1, "1 file to repair")]
         assert page.job.label == tool.name == "Credits"
-        assert created == ["en"]
-        assert "1 with credits lost (1 repairable)" in page.log.toPlainText()
+        # The check, its scope and its kind of Undo are read by workers, always in English.
+        assert created and set(created) == {"en"}
         assert page.table.item(0, 1).text() == "Credits lost.mp3"
-        assert page.table.item(0, 3).text() == words.COVERS_CREDIT_BACKUP()
-        assert page.table.item(0, 5).text() == words.COVERS_CREDIT_LOST()
+        label = words.COVERS_CREDIT_LABEL()
+        assert page.table.item(0, 2).text() == label[:1].upper() + label[1:]
+        [(name, change)] = tool.why(page.rows[0]).changes
+        assert name == label[:1].upper() + label[1:] and change.after == "Credits lost"
         row = page.checked_rows()[0]
         assert row.key == item["path"] and row.payload is item and item["status"] == "lost"
 

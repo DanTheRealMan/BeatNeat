@@ -1,28 +1,85 @@
-"""The desktop displays exact order before requesting a Plex playlist write."""
+"""0.9.9: Plex playlists is a recipe builder on the shared tool page.
+
+The preview follows the edits and stores nothing; one confirmation shows exactly the change the
+page showed; Undo acts on one named change.
+"""
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
+import pytest
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLabel
+from tests.ui.plex_playlist_page import (
+    AFTER,
+    BEFORE,
+    LATE,
+    MORNING,
+    PlaylistService,
+    change,
+    playlist_page,
+    settle,
+    song,
+)
 
 from beatneat.audio.mood_profile import CALIBRATION
 from beatneat.config import UserSettings
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.ui import mood_settings
-from beatneat.ui.plex_playlists_dialog import PlexPlaylistsDialog
+from beatneat.ui import review_messages as words
+from beatneat.ui.action_availability import ReadOnlyReason
+from beatneat.ui.playlist_comparison import (
+    AFTER as AFTER_COLUMN,
+)
+from beatneat.ui.playlist_comparison import (
+    ARTIST,
+    BPM,
+    CHANGE,
+    ENERGY,
+    KEY,
+    NOW,
+    TRACK,
+    compare_orders,
+)
 from beatneat.ui.theme import stylesheet_for_theme
+from beatneat.ui.tool_steps import PAGE_CHECK, PAGE_DONE, PAGE_REVIEW, PAGE_SCOPE
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from pytest import MonkeyPatch
     from pytestqt.qtbot import QtBot
 
-    from beatneat.automation.service import AutomationService
+
+def _open_late(qtbot: QtBot, service: PlaylistService, **options: Any) -> Any:
+    page, asked = playlist_page(qtbot, service, **options)
+    page.recipe.setCurrentIndex(page.recipe.findData(LATE))
+    settle(qtbot, page)
+    return page, asked
+
+
+def _rows(page: Any) -> list[tuple[str, ...]]:
+    model = page.comparison.table.model()
+    return [
+        tuple(str(model.index(row, column).data()) for column in (NOW, AFTER_COLUMN, TRACK, CHANGE))
+        for row in range(model.rowCount())
+    ]
+
+
+def _write_off(page: Any, asked: list[tuple[str, Any]]) -> None:
+    def blocked(action: str, retry: Any) -> str:
+        reason = ReadOnlyReason("Another window writes to the library.", action)
+        reason.ask = lambda: asked.append((action, retry))
+        return reason
+
+    page.write_blocker = blocked
+
+
+# -- the mood settings of playlists ------------------------------------------------------------
 
 
 def test_mood_range_policy_settings_row_loads_and_collects_value(
@@ -41,465 +98,583 @@ def test_mood_range_policy_settings_row_loads_and_collects_value(
     assert not group.values()[key]
 
 
-def test_playlist_editor_shows_validated_cutoffs_and_round_trips_exact_ranges(
-    qtbot: QtBot,
+# -- comparing two orders ----------------------------------------------------------------------
+
+
+def test_only_the_songs_that_changed_places_are_called_moved() -> None:
+    before = [song(number) for number in range(6)]
+    # 5 goes to the front; the others only shift by one.
+    rows, counts = compare_orders(before, [before[5], *before[:5]])
+    assert counts == {"added": 0, "removed": 0, "moved": 1, "kept": 5}
+    assert (rows[0].kind, rows[0].now, rows[0].after) == ("moved", 6, 1)
+    assert [row.kind for row in rows[1:]] == ["kept"] * 5
+
+
+def test_songs_that_leave_stand_where_they_were() -> None:
+    rows, counts = compare_orders(BEFORE, AFTER)
+    assert counts == {"added": 2, "removed": 2, "moved": 1, "kept": 5}
+    assert [(row.kind, row.now, row.after) for row in rows] == [
+        ("kept", 1, 1),
+        ("moved", 8, 2),
+        ("removed", 2, None),
+        ("kept", 3, 3),
+        ("kept", 4, 4),
+        ("added", None, 5),
+        ("kept", 5, 6),
+        ("removed", 6, None),
+        ("kept", 7, 7),
+        ("added", None, 8),
+    ]
+    everything = compare_orders(BEFORE, [])[0]
+    assert [row.kind for row in everything] == ["removed"] * len(BEFORE)
+    assert compare_orders([], [])[0] == []
+
+
+def test_a_playlist_file_is_compared_by_path_as_the_system_tells_files_apart(
+    tmp_path: Path,
 ) -> None:
-    recipe = {
-        "recipe_id": "1" * 32,
-        "name": "Measured Valence",
-        "rule": {
-            "energy": "High",
-            "valence_range": {"min": -0.1979539394378662, "max": 0.4},
-        },
+    before = [{"path": str(tmp_path / "Blue Oak.mp3"), "title": "Blue Oak"}]
+    after = [{"path": str(tmp_path / "Blue Oak.mp3").upper(), "title": "Blue Oak"}]
+    # Another case is the same file on Windows, and another one on Linux.
+    assert compare_orders(before, after)[1]["kept"] == int(sys.platform == "win32")
+    assert compare_orders(before, before)[1]["kept"] == 1
+
+
+# -- opening -----------------------------------------------------------------------------------
+
+
+def test_the_page_opens_on_a_new_recipe_and_previews_nothing(qtbot: QtBot) -> None:
+    service = PlaylistService()
+    page, _ = playlist_page(qtbot, service)
+    assert [name.rsplit(".", 1)[1] for name, _ in service.calls] == ["list"]
+    assert page.badge.isVisible() and page.badge.text() == "New recipe, not saved"
+    assert not page.apply_button.isEnabled() and not page.save_button.isEnabled()
+    assert "Add a rule" in page.bar.why_label.text()
+    assert not page.delete_button.isVisible()
+    assert page.steps.current == PAGE_SCOPE
+
+
+def test_an_unfinished_change_is_announced_on_opening_with_undo_and_keep(qtbot: QtBot) -> None:
+    broken = change(5, state="EDIT_STEP", recipe=None)
+    service = PlaylistService(changes=[change(7), broken])
+    page, asked = playlist_page(qtbot, service)
+    assert "Sunday kitchen" in page.outcome.message_label.text()
+    assert "did not finish" in page.outcome.message_label.text()
+    names = [button.text() for button in page.outcome.buttons]
+    assert names == ["Undo this change…", "Keep it as it is…"]
+    page.outcome.buttons[1].click()
+    settle(qtbot, page)
+    assert [spec.title for spec in asked] == ["Keep the list and close this change"]
+    assert service.named(".undo") == [
+        {"change_id": broken["id"], "mode": "preview_keep"},
+        {"change_id": broken["id"], "mode": "keep", "confirmation_id": "keep-confirmation"},
+    ]
+    assert "stays in Plex" in page.outcome.message_label.text()
+
+
+def test_undo_of_an_unfinished_change_acts_on_that_change_only(qtbot: QtBot) -> None:
+    broken = change(5, state="FAILED", recipe=None)
+    service = PlaylistService(changes=[change(7), broken, change(3)])
+    page, _ = playlist_page(qtbot, service)
+    page.outcome.buttons[0].click()
+    settle(qtbot, page)
+    assert service.named(".undo") == [{"change_id": broken["id"]}]
+
+
+def test_without_plex_the_page_explains_the_setup_and_can_open_it(qtbot: QtBot) -> None:
+    refusal = "Enable Plex integration in Settings before synchronizing."
+    page, _ = playlist_page(qtbot, PlaylistService(errors={"list": refusal}))
+    opened: list[str] = []
+    page.settings_requested.connect(opened.append)
+    assert page.setup_panel.isVisible()
+    assert not page.builder.isVisible() and not page.bar.isVisible()
+    assert page.outcome.isHidden()
+    page.setup_button.click()
+    page.setup_file_button.click()
+    assert opened == ["plex_enabled", "media_server_navidrome"]
+
+
+def test_another_list_error_keeps_its_words_and_can_be_tried_again(qtbot: QtBot) -> None:
+    service = PlaylistService(errors={"list": "Plex did not answer in time."})
+    page, _ = playlist_page(qtbot, service)
+    assert page.outcome.message_label.text() == "Plex did not answer in time."
+    assert not page.setup_panel.isVisible()
+    service.errors.clear()
+    page.outcome.buttons[0].click()
+    settle(qtbot, page)
+    assert page.recipe.count() == 2 and page.outcome.isHidden()
+
+
+def test_the_message_about_too_many_tracks_stays_past_the_first_read(qtbot: QtBot) -> None:
+    service = PlaylistService()
+    page, _ = playlist_page(qtbot, service)
+    page.reload_scope((), from_selection=False)
+    page.show_notice("A playlist of selected tracks takes 500 tracks at most.")
+    settle(qtbot, page)
+    assert "500 tracks" in page.outcome.message_label.text()
+    assert page.source.value() == "rules"
+    chosen = page.source.buttons["selected"]
+    assert not chosen.isEnabled()
+    assert chosen.toolTip() == "Select tracks in Library first."
+
+
+# -- the preview that follows the edits ----------------------------------------------------------
+
+
+def test_the_preview_follows_an_edit_and_stores_nothing(qtbot: QtBot) -> None:
+    service = PlaylistService()
+    page, _ = _open_late(qtbot, service)
+    assert service.named(".preview")[-1]["recipe_id"] == LATE
+    before = len(service.named(".preview"))
+    low, _high = page.rules.bpm
+    page.rules.open_row(page.rules.rows["bpm"])
+    low.setValue(70)
+    assert not page.apply_button.isEnabled()  # what is shown is not what would be written
+    settle(qtbot, page)
+    previews = service.named(".preview")
+    assert len(previews) == before + 1
+    assert previews[-1]["recipe"]["rule"]["bpm_min"] == 70
+    assert set(previews[-1]) == {"recipe", "recipe_id"}
+    assert service.writes == []
+    assert page.badge.text() == "Unsaved edits" and page.badge.isVisible()
+    assert page.apply_button.isEnabled()
+    assert page.apply_button.text() == "Save and update playlist…"
+
+
+def test_the_page_shows_counts_rows_and_why_a_song_leaves(qtbot: QtBot) -> None:
+    page, _ = _open_late(qtbot, PlaylistService())
+    assert page.summary.headline_label.text() == "8 tracks match · 5 changes"
+    assert _rows(page)[:4] == [
+        ("1", "1", "Lantern Song", "Kept"),
+        ("8", "2", "River Dock", "Moved"),
+        ("2", "—", "Slow Harbor", "Removed"),
+        ("3", "3", "Tidewater", "Kept"),
+    ]
+    chips = page.comparison.chips
+    chips.buttons["removed"].click()
+    assert [row[2] for row in _rows(page)] == ["Slow Harbor", "Cinder"]
+    page.comparison.table.selectRow(0)
+    assert "Slow Harbor" in page.comparison.caption.text()
+    assert "2" in page.comparison.caption.text()
+    chips.buttons["moved"].click()
+    page.comparison.table.selectRow(0)
+    assert "River Dock" in page.comparison.caption.text()
+    assert page.steps.current == PAGE_REVIEW
+    assert "Late night" in page.bar.selection_label.text()
+    assert "5 changes" in page.bar.selection_label.text()
+
+
+def test_a_name_that_is_missing_or_taken_does_not_stop_the_preview(qtbot: QtBot) -> None:
+    service = PlaylistService()
+    page, asked = playlist_page(qtbot, service)
+    page.rules.add_rule("decade")
+    decade = page.rules.decade
+    decade.setCurrentIndex(decade.findData(1990))
+    settle(qtbot, page)
+    sent = service.named(".preview")[-1]["recipe"]
+    assert sent["name"].startswith("BeatNeat ") and sent["rule"]["decade"] == 1990
+    assert len(_rows(page)) == len(AFTER)
+    assert not page.apply_button.isEnabled()
+    assert "name" in page.bar.why_label.text()
+    page.destination.name.setText("sunday Kitchen")
+    settle(qtbot, page)
+    assert page.destination.name_note.isVisible()
+    assert not page.apply_button.isEnabled()
+    assert page.bar.why_label.text() == "Choose a name that is free."
+    page.destination.name.setText("Nineties walk")
+    settle(qtbot, page)
+    # A name changes no song, so the preview stays and Plex is asked nothing.
+    assert len(service.named(".preview")) == 1
+    assert page.apply_button.text() == "Save and create playlist…"
+    assert page.apply_button.isEnabled()
+    assert page.comparison.table.isColumnHidden(NOW)
+    assert not page.comparison.chips.isVisible()
+    assert service.writes == []
+    page.apply_button.click()
+    settle(qtbot, page)
+    assert asked[0].title == "Create “Nineties walk” in Plex"
+    assert service.named(".save")[0]["recipe"]["name"] == "Nineties walk"
+    assert len(service.named(".execute")) == 1
+
+
+def test_a_range_that_is_the_wrong_way_round_is_explained_and_not_saved(qtbot: QtBot) -> None:
+    service = PlaylistService()
+    recipe = service.recipes[0]["rule"] = {
+        "energy": "High",
+        "valence_range": {"min": -0.1979539394378662, "max": 0.4},
     }
-    saved: list[dict[str, Any]] = []
-
-    def invoke(operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        if operation.endswith(".list"):
-            return {"recipes": [recipe], "targets": [], "changes": []}
-        if operation.endswith(".preview"):
-            return {"status": "ready", "unmeasured_valence": 1}
-        assert operation.endswith(".save")
-        saved.append(arguments)
-        return {"recipe_id": recipe["recipe_id"], **arguments["recipe"]}
-
-    service = SimpleNamespace(
-        invoke=invoke, operation_runs=SimpleNamespace(background=False, stop=lambda: None)
-    )
-    dialog = PlexPlaylistsDialog(lambda: cast("AutomationService", service))
-    dialog.setStyleSheet(stylesheet_for_theme("light", "medium"))
-    qtbot.addWidget(dialog)
-    dialog.show()
-    qtbot.waitUntil(lambda: dialog.recipe.count() == 1)
-    dialog.recipe.setCurrentIndex(0)
-    qtbot.waitUntil(lambda: dialog.height() <= 700)
-    energy = dialog.rule_text["energy"]
+    page, _ = _open_late(qtbot, service)
+    energy = page.rules.pickers["energy"]
     assert energy.currentData() == "High"
     assert f"{CALIBRATION.energy_sign_split:.2f}" in energy.currentText()
-    min_valence, max_valence = dialog.range_fields["valence"]
-    assert min_valence.isVisible()
-    assert min_valence.text() == str(CALIBRATION.valence_sign_split)
-    assert "less certain" in dialog.range_note.text()
-    assert dialog.range_note.isVisible()
-    # The genre loader and the first read run in the background first; a click on
-    # the still-disabled Preview would be lost on a slow computer (0.8.61 Linux CI).
-    qtbot.waitUntil(dialog.preview_button.isEnabled)
-    qtbot.mouseClick(dialog.preview_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(dialog.change_summary.isVisible)
-    assert dialog.change_summary.text().endswith("Valence score unavailable on 1 track")
-    energy.setCurrentIndex(energy.findData("Unknown"))
-    assert energy.currentText() == "No confirmed band"
-    assert dialog.no_band_note.isVisible()
-    assert "below 80%" in dialog.no_band_note.text()
-    energy.setCurrentIndex(energy.findData("High"))
+    low, high = page.rules.ranges["valence"]
+    assert low.text() == str(CALIBRATION.valence_sign_split)
+    low.setText("1")
+    settle(qtbot, page)
+    assert "minimum at or below the maximum" in page.summary.note_label.text()
+    assert not page.apply_button.isEnabled() and page.steps.current == PAGE_CHECK
+    low.setText(str(recipe["valence_range"]["min"]))
+    high.setText("0.45")
+    settle(qtbot, page)
+    page.save_button.click()
+    settle(qtbot, page)
+    (saved,) = service.named(".save")
+    assert saved["recipe"]["rule"]["valence_range"]["max"] == 0.45
+    assert saved["recipe"]["rule"]["energy"] == "High"
+    assert "valence" not in saved["recipe"]["rule"]
+    assert page.badge.isHidden()
+    assert page.apply_button.text() == "Update playlist…"
 
-    minimum_entered = min_valence.text()
-    min_valence.setText("1")
-    qtbot.mouseClick(dialog.save_button, Qt.MouseButton.LeftButton)
-    assert not saved
-    assert "minimum at or below the maximum" in dialog.status.text()
-    min_valence.setText(minimum_entered)
-    max_valence.setText("0.45")
-    qtbot.mouseClick(dialog.save_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: bool(saved))
-    assert saved[0]["recipe"]["rule"]["valence_range"] == {
-        "min": CALIBRATION.valence_sign_split,
-        "max": 0.45,
+
+def test_a_preview_error_is_shown_and_can_be_tried_again(qtbot: QtBot) -> None:
+    service = PlaylistService(errors={"preview": "Plex did not answer in time."})
+    page, _ = _open_late(qtbot, service)
+    assert page.summary.note_label.text() == "Plex did not answer in time."
+    assert page.steps.stopped and page.steps.current == PAGE_CHECK
+    assert not page.apply_button.isEnabled()
+    service.errors.clear()
+    page.summary.check_button.click()
+    settle(qtbot, page)
+    assert page.apply_button.isEnabled()
+
+
+def test_an_outdated_preview_never_replaces_the_newer_one(qtbot: QtBot) -> None:
+    started, release = Event(), Event()
+    service = PlaylistService()
+    page, _ = _open_late(qtbot, service)
+
+    def hold(operation: str, arguments: dict[str, Any]) -> None:
+        if arguments.get("recipe", {}).get("rule", {}).get("bpm_min") == 71:
+            started.set()
+            release.wait(10)
+
+    service.on_call = hold
+    low, _high = page.rules.bpm
+    low.setValue(71)
+    qtbot.waitUntil(started.is_set)
+    service.after = AFTER[:3]
+    low.setValue(72)
+    assert page.comparison.changes == 5 and not page.apply_button.isEnabled()
+    release.set()
+    settle(qtbot, page)
+    assert service.named(".preview")[-1]["recipe"]["rule"]["bpm_min"] == 72
+    assert page.summary.headline_label.text().startswith("3 tracks match")
+
+
+def test_an_unchanged_playlist_has_nothing_to_apply(qtbot: QtBot) -> None:
+    page, _ = _open_late(qtbot, PlaylistService(after=list(BEFORE)))
+    assert not page.apply_button.isEnabled()
+    assert page.bar.why_label.text() == page.summary.headline_label.text().split(" · ", 1)[1]
+
+
+def test_an_order_by_key_and_energy_shows_its_measurements(qtbot: QtBot) -> None:
+    after = [
+        song(0, camelot_key="1A", musical_key="Abm", bpm=120.5, energy=-0.2),
+        song(1, camelot_key="1B", bpm=122, energy=-0.12, measured=["bpm"]),
+        song(2, camelot_key="12A", bpm=None, energy=None),
+    ]
+    summary = {
+        "compatible_transitions": 1,
+        "measured_transitions": 1,
+        "max_bpm_change": 1.5,
+        "max_energy_change": 0.08,
+        "missing_tracks": 1,
     }
-    assert saved[0]["recipe"]["rule"]["energy"] == "High"
-    assert "valence" not in saved[0]["recipe"]["rule"]
-
-
-def test_playlist_dialog_shows_both_orders_and_requires_confirmation(qtbot: QtBot) -> None:
-    recipe_id = "1" * 32
-    playlist = {"rating_key": "42", "title": "Evening drive"}
-    recipe = {
-        "recipe_id": recipe_id,
-        "name": "Evening drive",
-        "playlist_key": "42",
-        "rule": {"genre_branch": "Folk", "decade": 1990},
-    }
-    calls: list[tuple[str, dict[str, Any]]] = []
-
-    def invoke(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        calls.append((name, arguments))
-        if name.endswith(".list"):
-            return {"recipes": [recipe], "targets": [playlist], "changes": []}
-        if name.endswith(".preview"):
-            return {
-                "name": "Evening drive",
-                "before": [{"rating_key": "101", "title": "River dock", "artist": "Wide Sky"}],
-                "after": [{"rating_key": "102", "title": "Blue oak", "artist": "Wide Sky"}],
-                "confirmation_id": "synthetic-confirmation",
-                "status": "ready",
-            }
-        assert name.endswith(".execute")
-        return {"status": "applied"}
-
-    result = SimpleNamespace(
-        invoke=invoke, operation_runs=SimpleNamespace(background=False, stop=lambda: None)
-    )
-    allow = [False, True]
-    dialog = PlexPlaylistsDialog(
-        lambda: cast("AutomationService", result), confirm=lambda _parent, _spec: allow.pop(0)
-    )
-    qtbot.addWidget(dialog)
-    dialog.show()
-    qtbot.waitUntil(lambda: dialog.recipe.count() == 1)
-    dialog.recipe.setCurrentIndex(0)
-    # The genre loader and the first read run in the background first; a click on
-    # the still-disabled Preview would be lost on a slow computer (0.8.61 Linux CI).
-    qtbot.waitUntil(dialog.preview_button.isEnabled)
-    qtbot.mouseClick(dialog.preview_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(dialog.apply_button.isEnabled)
-    assert dialog.before.item(0, 1).text() == "River dock"
-    assert dialog.before.item(0, 2).text() == "Wide Sky"
-    assert dialog.after.item(0, 1).text() == "Blue oak"
-    assert dialog.change_summary.text() == "1 added · 1 removed · 0 kept · 0 moved"
-    assert "Removed" in dialog.before.item(0, 3).text()
-    assert "Added" in dialog.after.item(0, 3).text()
-    assert not dialog.before.item(0, 3).icon().isNull()
-    assert not dialog.after.item(0, 3).icon().isNull()
-    assert not dialog.days.isEnabled()
-    dialog.fixed.setChecked(True)
-    assert dialog.days.isEnabled()
-    dialog.fixed.setChecked(False)
-    assert not dialog.days.isEnabled()
-    dialog.recipe.setCurrentIndex(-1)
-    dialog.recipe.setCurrentIndex(0)
-    # The genre loader and the first read run in the background first; a click on
-    # the still-disabled Preview would be lost on a slow computer (0.8.61 Linux CI).
-    qtbot.waitUntil(dialog.preview_button.isEnabled)
-    qtbot.mouseClick(dialog.preview_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(dialog.apply_button.isEnabled)
-    qtbot.mouseClick(dialog.apply_button, Qt.MouseButton.LeftButton)
-    assert not any(name.endswith(".execute") for name, _ in calls)
-    qtbot.mouseClick(dialog.apply_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: any(name.endswith(".execute") for name, _ in calls))
-    qtbot.waitUntil(dialog.close_button.isEnabled)
-    assert next(args for name, args in calls if name.endswith(".execute")) == {
-        "recipe_id": recipe_id,
-        "confirmation_id": "synthetic-confirmation",
-    }
-
-
-def test_playlist_order_is_saved_and_preview_shows_transitions_and_limit(
-    qtbot: QtBot, tmp_path: Path
-) -> None:
-    recipe = {"recipe_id": "1" * 32, "name": "Mix", "playlist_key": "42", "rule": {"decade": 1990}}
-    help_topics: list[str] = []
-    saved: list[dict[str, Any]] = []
-
-    def invoke(operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        if operation.endswith(".list"):
-            return {
-                "recipes": [recipe],
-                "targets": [{"rating_key": "42", "title": "Mix"}],
-                "changes": [],
-            }
-        if operation.endswith(".save"):
-            saved.append(arguments["recipe"])
-            return {"recipe_id": recipe["recipe_id"], **saved[-1]}
-        assert operation.endswith(".preview")
-        return {
-            "status": "ready",
-            "before": [],
-            "after": [
-                {
-                    "rating_key": "101",
-                    "title": "Oak",
-                    "camelot_key": "1A",
-                    "bpm": 120.5,
-                    "energy": -0.2,
-                },
-                {
-                    "rating_key": "103",
-                    "title": "Ivy",
-                    "camelot_key": "1B",
-                    "bpm": 122,
-                    "energy": -0.12,
-                },
-                {
-                    "rating_key": "102",
-                    "title": "Beech",
-                    "camelot_key": "12A",
-                    "bpm": None,
-                    "energy": None,
-                },
-            ],
-            "order_summary": {
-                "compatible_transitions": 1,
-                "measured_transitions": 1,
-                "max_bpm_change": 1.5,
-                "max_energy_change": 0.08,
-                "missing_tracks": 1,
-            },
+    service = PlaylistService(
+        after=after,
+        report={
+            "order_summary": summary,
             "omitted_tracks": 2,
             "match_count": 5,
-            "kept_count": 3,
             "missing_order_tags": 1,
-            "read_tags_operation": "plex.playlists.tags.read",
-        }
-
-    service = SimpleNamespace(
-        invoke=invoke, operation_runs=SimpleNamespace(background=False, stop=lambda: None)
+        },
     )
-    engine = create_database(tmp_path / "inventory.sqlite3")
-    first = QWidget()
-    first._session_factory = create_session_factory(engine)  # type: ignore[attr-defined]
-    qtbot.addWidget(first)
-    dialog = PlexPlaylistsDialog(
-        lambda: cast("AutomationService", service), parent=first, show_help=help_topics.append
-    )
-    dialog.show()
-    qtbot.waitUntil(lambda: dialog.recipe.count() == 1)
-    dialog.recipe.setCurrentIndex(0)
-    assert dialog.playlist_order.currentText() == "As listed"
-    assert dialog.order_info.accessibleName() == "About playlist order"
-    assert not dialog.order_info.isCheckable()
-    # The focus arrives with the window's activation, which a busy machine can deliver late
-    # (0.8.61 Linux CI: more than 5 s on a loaded runner), so activate it and allow longer.
-    # The first background read disables the editor for a moment, and a disabled button takes no
-    # focus (0.8.65 Linux CI), so ask again once it is enabled.
-    dialog.activateWindow()
-
-    def order_info_focused() -> bool:
-        if dialog.order_info.isEnabled() and not dialog.order_info.hasFocus():
-            dialog.order_info.setFocus()
-        return dialog.order_info.hasFocus()
-
-    qtbot.waitUntil(order_info_focused, timeout=20_000)
-    qtbot.keyClick(dialog.order_info, Qt.Key.Key_Space)
-    assert help_topics == ["plex"]
-    dialog.playlist_order.setCurrentIndex(dialog.playlist_order.findData("key_and_energy"))
-    # 0.9.7: unsaved edits can be previewed; Apply waits for Save and a fresh preview.
-    assert dialog.preview_button.isEnabled()
-    assert not dialog.apply_button.isEnabled()
-    qtbot.mouseClick(dialog.save_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(dialog.preview_button.isEnabled)
-    assert saved[-1]["rule"]["order"] == "key_and_energy"
-    # The genre loader and the first read run in the background first; a click on
-    # the still-disabled Preview would be lost on a slow computer (0.8.61 Linux CI).
-    qtbot.waitUntil(dialog.preview_button.isEnabled)
-    qtbot.mouseClick(dialog.preview_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: dialog.after.rowCount() == 3)
-    header = {
-        dialog.after.horizontalHeaderItem(index).text(): index
-        for index in range(dialog.after.columnCount())
-    }
-    assert dialog.after.item(0, header["Key"]).text() == "1A"
-    assert dialog.after.item(0, header["BPM"]).text() == "120.5"
-    assert dialog.after.item(0, header["Energy"]).text() == "-0.2"
-    assert dialog.after.item(2, header["Energy"]).text() == "Unknown"
-    assert "1 of 1 measured transition" in dialog.order_summary.text()
-    assert "1 track at the end" in dialog.order_summary.text()
-    assert "2 tracks left out" in dialog.order_summary.text()
-    assert "5 matches" in dialog.change_summary.text()
-    assert "3 in proposed order" in dialog.change_summary.text()
-    assert dialog.read_button.isVisible() and dialog.read_button.isEnabled()
-    assert "1 track" in dialog.warning_text.text()
-    assert dialog.after.mapTo(dialog, QPoint()).y() > dialog.before.mapTo(dialog, QPoint()).y()
-    dialog.resize(1600, 700)
-    qtbot.waitUntil(
-        lambda: (
-            dialog.after.mapTo(dialog, QPoint()).y() == dialog.before.mapTo(dialog, QPoint()).y()
-        )
-    )
-
-    bpm, energy = header["BPM"], header["Energy"]
-    order = dialog.after.horizontalHeader()
-    dialog.after.setColumnWidth(bpm, 242)
-    order.moveSection(order.visualIndex(energy), 1)
-    dialog.close()
-
-    second = QWidget()
-    second._session_factory = create_session_factory(engine)  # type: ignore[attr-defined]
-    qtbot.addWidget(second)
-    reopened = PlexPlaylistsDialog(lambda: cast("AutomationService", service), parent=second)
-    assert reopened.after.isColumnHidden(bpm)
-    reopened.target.addItem("Mix", "42")
-    reopened.target.setCurrentIndex(reopened.target.findData("42"))
-    reopened._preview = {"order_summary": {}}
-    reopened._layout_orders()
-    assert reopened.after.columnWidth(bpm) == 242
-    assert reopened.after.horizontalHeader().visualIndex(energy) == 1
-    reopened.close()
+    page, _ = _open_late(qtbot, service)
+    order = page.order.order
+    order.setCurrentIndex(order.findData("key_and_energy"))
+    settle(qtbot, page)
+    sent = service.named(".preview")[-1]["recipe"]
+    assert sent["rule"]["order"] == "key_and_energy" and "sort" not in sent
+    model, table = page.comparison.table.model(), page.comparison.table
+    assert not any(table.isColumnHidden(column) for column in (KEY, BPM, ENERGY))
+    first = next(row for row in range(model.rowCount()) if _rows(page)[row][1] == "1")
+    assert [model.index(first, column).data() for column in (KEY, BPM, ENERGY)] == [
+        "1A",
+        "120.5",
+        "-0.2",
+    ]
+    assert "Abm" in model.index(first, KEY).data(Qt.ItemDataRole.ToolTipRole)
+    text = page.comparison.order_label.text()
+    assert "1 of 1 measured transition" in text and "1 track at the end" in text
+    assert "2 tracks left out" in text
+    assert page.warning.isVisible() and "1 track" in page.warning.text.text()
 
 
-def test_blocked_preview_allows_read_pause_continue_and_cancel(qtbot: QtBot) -> None:
-    from beatneat.ui.job_choices import answer_with
-
-    recipe_id = "1" * 32
-    run_id = "2" * 32
-    recipe = {
-        "recipe_id": recipe_id,
-        "name": "Fast folk",
-        "rule": {"bpm_min": 119.5, "bpm_max": 129.5},
-    }
-    calls: list[str] = []
-    run = {
-        "run_id": run_id,
-        "status": "running",
-        "progress": {"percent": 25, "eta_seconds": 11},
-        "controls": {"pause": True, "cancel": True},
-    }
-
-    def invoke(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        calls.append(name)
-        if name.endswith(".list"):
-            return {"recipes": [recipe], "targets": [], "changes": []}
-        if name.endswith(".preview"):
-            return {"status": "blocked", "unindexed": 2, "confirmation_id": None}
-        if name.endswith("tags.read"):
-            return run
-        assert arguments == {"run_id": run_id}
-        if name.endswith(".pause"):
-            return {**run, "status": "paused", "controls": {"resume": True}}
-        if name.endswith(".cancel"):
-            return {**run, "status": "cancelled", "controls": {}}
-        return run
-
-    service = SimpleNamespace(
-        invoke=invoke, operation_runs=SimpleNamespace(background=False, stop=lambda: None)
-    )
-    dialog = PlexPlaylistsDialog(lambda: cast("AutomationService", service))
-    qtbot.addWidget(dialog)
-    dialog.show()
-    qtbot.waitUntil(lambda: dialog.recipe.count() == 1)
-    dialog.recipe.setCurrentIndex(0)
-    assert dialog.rule_number["bpm_min"].value() == 119.5
-    # The genre loader and the first read run in the background first; a click on
-    # the still-disabled Preview would be lost on a slow computer (0.8.61 Linux CI).
-    qtbot.waitUntil(dialog.preview_button.isEnabled)
-    qtbot.mouseClick(dialog.preview_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(dialog.read_button.isVisible)
-    assert not dialog.apply_button.isEnabled()
-    assert not dialog.warning_icon.pixmap().isNull()
-    empty = dialog._empty_orders["before"]
-    assert empty.isVisible() and empty.parentWidget() is dialog.before.viewport()
-    qtbot.mouseClick(dialog.read_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(dialog.pause_button.isEnabled)
-    assert dialog.progress.value() == 25
-    assert "less than a minute left" in dialog.status.text()
-    assert not hasattr(dialog, "stop_button")
-    qtbot.mouseClick(dialog.pause_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(dialog.resume_button.isVisible)
-    qtbot.mouseClick(dialog.resume_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: dialog.cancel_button.isVisible() and dialog.cancel_button.isEnabled())
-    assert dialog.cancel_button.text() == "Cancel…"
-    with answer_with(cancel=True) as asked:
-        qtbot.mouseClick(dialog.cancel_button, Qt.MouseButton.LeftButton)
-    assert "is discarded" in asked[0].text
-    qtbot.waitUntil(lambda: "cancelled" in dialog.status.text())
-    # A cancelled read can't continue; Read starts it again from the beginning.
-    assert not dialog.resume_button.isVisible()
-    assert {
-        "operations.runs.pause",
-        "operations.runs.resume",
-        "operations.runs.cancel",
-    }.issubset(calls)
-
-
-def test_delete_recipe_confirms_the_exact_saved_recipe(qtbot: QtBot) -> None:
-    recipe_id = "1" * 32
-    recipe = {"recipe_id": recipe_id, "name": "Evening folk", "rule": {"decade": 1990}}
-    calls: list[tuple[str, dict[str, Any]]] = []
-    choices = [False, True]
-
-    def invoke(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        calls.append((name, arguments))
-        if name.endswith(".list"):
-            return {"recipes": [recipe] if recipe else [], "targets": [], "changes": []}
-        if name.endswith(".delete.preview"):
-            assert arguments == {"recipe_id": recipe_id}
-            return {**recipe, "confirmation_id": "synthetic-confirmation"}
-        assert name.endswith(".delete")
-        assert arguments == {"recipe_id": recipe_id, "confirmation_id": "synthetic-confirmation"}
-        recipe.clear()
-        return {"recipe_id": recipe_id, "status": "deleted"}
-
-    service = SimpleNamespace(
-        invoke=invoke, operation_runs=SimpleNamespace(background=False, stop=lambda: None)
-    )
-    dialog = PlexPlaylistsDialog(
-        lambda: cast("AutomationService", service), confirm=lambda _parent, _spec: choices.pop(0)
-    )
-    qtbot.addWidget(dialog)
-    dialog.show()
-    qtbot.waitUntil(lambda: dialog.recipe.count() == 1)
-    assert not dialog.delete_recipe_button.isEnabled()
-    dialog.recipe.setCurrentIndex(0)
-    qtbot.mouseClick(dialog.delete_recipe_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: len(choices) == 1)
-    assert not any(name.endswith(".delete") for name, _ in calls)
-    qtbot.mouseClick(dialog.delete_recipe_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: dialog.recipe.count() == 0)
-    assert not dialog.delete_recipe_button.isEnabled()
-    assert not dialog.apply_button.isEnabled()
-    qtbot.keyClicks(dialog.name, "New draft")
-    qtbot.mouseClick(dialog.new_recipe_button, Qt.MouseButton.LeftButton)
-    assert dialog.name.text() == ""
-
-
-def test_new_playlist_order_reselects_randomize_and_opens_help(qtbot: QtBot) -> None:
-    help_topics: list[str] = []
+def test_the_drawn_order_is_new_each_time_randomize_is_chosen(qtbot: QtBot) -> None:
     seeds = iter((31, 85))
-    calls: list[dict[str, Any]] = []
+    service = PlaylistService()
+    page, _ = _open_late(qtbot, service, shuffle_seed=lambda: next(seeds))
+    topics: list[str] = []
+    page.help_requested.connect(topics.append)
+    page.order.info_button.click()
+    assert topics == ["plex"]
+    order = page.order.order
+    choice = order.findData("random")
+    order.setCurrentIndex(choice)
+    order.activated.emit(choice)
+    settle(qtbot, page)
+    assert service.named(".preview")[-1]["recipe"]["sort"]["seed"] == 31
+    order.activated.emit(choice)
+    settle(qtbot, page)
+    assert service.named(".preview")[-1]["recipe"]["sort"]["seed"] == 85
+    order.setCurrentIndex(order.findData("field"))
+    page.order.field.setCurrentIndex(page.order.field.findData("decade"))
+    page.order.direction.setCurrentIndex(1)
+    settle(qtbot, page)
+    sort = service.named(".preview")[-1]["recipe"]["sort"]
+    assert (sort["field"], sort["descending"], sort["seed"]) == ("decade", True, None)
 
-    def invoke(operation: str, args: dict[str, Any]) -> dict[str, Any]:
-        if operation.endswith(".list"):
-            return {"recipes": [], "targets": [], "changes": []}
-        assert operation.endswith(".save")
-        calls.append(args["recipe"])
-        return {"recipe_id": "1" * 32, **args["recipe"]}
 
-    service = SimpleNamespace(
-        invoke=invoke, operation_runs=SimpleNamespace(background=False, stop=lambda: None)
+# -- saving and changing ------------------------------------------------------------------------
+
+
+def test_apply_confirms_the_shown_change_then_saves_and_writes_it(qtbot: QtBot) -> None:
+    service = PlaylistService()
+    page, asked = _open_late(qtbot, service)
+    page.rules.bpm[0].setValue(70)
+    settle(qtbot, page)
+    page.apply_button.click()
+    settle(qtbot, page)
+    (spec,) = asked
+    assert spec.title == "Update “Late night” in Plex"
+    shown = {(row.field, row.before, row.after) for row in spec.rows}
+    assert shown == {
+        ("Added", None, "2"),
+        ("Removed", None, "2"),
+        ("Moved", None, "1"),
+        ("Track count", "8", "8"),
+    }
+    assert service.writes == ["save", "preview", "execute"]
+    assert service.named(".save")[0]["recipe"]["rule"]["bpm_min"] == 70
+    assert service.named(".execute") == [
+        {"recipe_id": LATE, "confirmation_id": "synthetic-confirmation"}
+    ]
+    assert "Late night" in page.outcome.message_label.text()
+    assert "8" in page.outcome.message_label.text()
+    assert page.bar.done.isVisible() and page.steps.current == PAGE_DONE
+    assert page.badge.isHidden()
+
+
+def test_declining_the_confirmation_saves_and_writes_nothing(qtbot: QtBot) -> None:
+    service = PlaylistService()
+    page, asked = _open_late(qtbot, service, answer=False)
+    page.rules.bpm[0].setValue(70)
+    settle(qtbot, page)
+    page.apply_button.click()
+    settle(qtbot, page)
+    assert len(asked) == 1 and service.writes == []
+    assert "Nothing was changed" in page.outcome.message_label.text()
+    assert page.badge.text() == "Unsaved edits" and page.apply_button.isEnabled()
+
+
+def test_a_playlist_that_changed_since_the_preview_is_not_written(qtbot: QtBot) -> None:
+    service = PlaylistService()
+
+    def someone_edits(_spec: object) -> bool:
+        service.before = [*BEFORE, song(11)]
+        return True
+
+    page, _ = _open_late(qtbot, service, answer=someone_edits)
+    page.rules.bpm[0].setValue(70)
+    settle(qtbot, page)
+    page.apply_button.click()
+    settle(qtbot, page)
+    assert service.writes == ["save", "preview"]  # the recipe is kept, Plex is untouched
+    assert "changed" in page.outcome.message_label.text()
+    assert not page.bar.done.isVisible()
+    assert page.badge.isHidden() and page.comparison.changes == 6
+
+
+def test_an_edit_while_the_confirmation_is_open_stops_the_change(qtbot: QtBot) -> None:
+    service = PlaylistService()
+    pages: list[Any] = []
+
+    def edit(_spec: object) -> bool:
+        pages[0].rules.bpm[0].setValue(90)
+        return True
+
+    page, _ = _open_late(qtbot, service, answer=edit)
+    pages.append(page)
+    page.apply_button.click()
+    settle(qtbot, page)
+    assert service.writes == []
+
+
+def test_a_failed_change_keeps_the_saved_recipe_and_says_what_happened(qtbot: QtBot) -> None:
+    service = PlaylistService(errors={"execute": "Plex stopped answering."})
+    page, _ = _open_late(qtbot, service)
+    page.rules.bpm[0].setValue(70)
+    settle(qtbot, page)
+    page.apply_button.click()
+    settle(qtbot, page)
+    assert page.outcome.message_label.text() == "Plex stopped answering.\nThe recipe is saved."
+    assert page.badge.isHidden() and not page.bar.done.isVisible()
+
+
+def test_saving_the_recipe_only_changes_no_playlist(qtbot: QtBot) -> None:
+    service = PlaylistService()
+    page, asked = _open_late(qtbot, service)
+    assert not page.save_button.isEnabled()  # it is saved as it is
+    page.rules.bpm[0].setValue(70)
+    settle(qtbot, page)
+    page.save_button.click()
+    settle(qtbot, page)
+    assert service.writes == ["save"] and asked == []
+    assert not page.save_button.isEnabled() and page.apply_button.isEnabled()
+    assert "Late night" in page.outcome.message_label.text()
+
+
+def test_a_playlist_file_is_confirmed_with_its_exact_path(qtbot: QtBot, tmp_path: Path) -> None:
+    target = str(tmp_path / "Evening.m3u")
+    note = "Navidrome picks up the playlist file at its next scan."
+    service = PlaylistService(
+        recipes=[
+            {"recipe_id": LATE, "name": "Evening", "rule": {"decade": 1990}, "file_path": target}
+        ],
+        before=[{"title": "First", "path": str(tmp_path / "First.mp3")}],
+        after=[{"title": "Second", "path": str(tmp_path / "Second.mp3")}],
+        report={"note": note},
+        changes=[],
     )
-    dialog = PlexPlaylistsDialog(
-        lambda: cast("AutomationService", service),
-        show_help=help_topics.append,
-        shuffle_seed=lambda: next(seeds),
-    )
-    qtbot.addWidget(dialog)
-    dialog.show()
-    qtbot.waitUntil(lambda: dialog.available and dialog.target.count() == 1)
-    assert dialog.target.currentText() == "New playlist"
-    assert dialog.recipe.findText("New recipe") < 0
-    assert not dialog.after.isVisible()
-    dialog.order_info.click()
-    assert help_topics == ["plex"]
-    dialog.name.setText("Morning tracks")
-    dialog.decade.addItem("1990s", 1990)
-    dialog.decade.setCurrentIndex(dialog.decade.findData(1990))
-    chooser = dialog.create_order
-    choice = chooser.findData("random")
-    chooser.setCurrentIndex(choice)
-    chooser.activated.emit(choice)
-    dialog.save_button.click()
-    qtbot.waitUntil(lambda: len(calls) == 1 and dialog.available)
-    assert calls[0]["sort"]["seed"] == 31
-    chooser.activated.emit(choice)
-    dialog.save_button.click()
-    qtbot.waitUntil(lambda: len(calls) == 2 and dialog.available)
-    assert calls[1]["sort"]["seed"] == 85
-    chooser.setCurrentIndex(chooser.findData("decade"))
-    dialog.order_direction.setCurrentIndex(1)
-    dialog.save_button.click()
-    qtbot.waitUntil(lambda: len(calls) == 3 and dialog.available)
-    assert calls[2]["sort"]["field"] == "decade"
-    assert calls[2]["sort"]["descending"] is True
-    chooser.setCurrentIndex(chooser.findData("key_and_energy"))
-    assert not dialog.order_direction.isEnabled()
-    dialog.save_button.click()
-    qtbot.waitUntil(lambda: len(calls) == 4 and dialog.available)
-    assert calls[3]["rule"]["order"] == "key_and_energy"
-    assert "sort" not in calls[3]
-    assert chooser.currentText() == "By key and energy"
+    page, asked = _open_late(qtbot, service)
+    assert page.destination.path.isVisible() and page.destination.path.text() == target
+    assert target in page.summary.note_label.text()
+    page.apply_button.click()
+    settle(qtbot, page)
+    assert asked[0].rows[0].after == target and asked[0].kind == "write"
+    assert note in asked[0].steps
 
 
-def test_fixed_selection_starts_in_current_order(qtbot: QtBot, tmp_path: Path) -> None:
-    from beatneat.db.engine import create_database, create_session_factory
+def test_deleting_a_recipe_asks_and_keeps_the_playlist(qtbot: QtBot) -> None:
+    service = PlaylistService()
+    answers = [False, True]
+    page, asked = _open_late(qtbot, service, answer=lambda _spec: answers.pop(0))
+    page.delete_button.click()
+    settle(qtbot, page)
+    assert service.named("recipes.delete") == []
+    page.delete_button.click()
+    settle(qtbot, page)
+    assert service.named("recipes.delete") == [
+        {"recipe_id": LATE, "confirmation_id": "delete-confirmation"}
+    ]
+    assert len(asked) == 2 and page.recipe.findData(LATE) < 0
+    assert page.badge.text() == "New recipe, not saved" and page.destination.name.text() == ""
+
+
+# -- Undo and the history ------------------------------------------------------------------------
+
+
+def test_undo_after_a_change_acts_on_that_change(qtbot: QtBot) -> None:
+    service = PlaylistService()
+    page, asked = _open_late(qtbot, service)
+    page.apply_button.click()
+    settle(qtbot, page)
+    # Another playlist's change is selected in the history: the page's own Undo ignores it.
+    page.view.buttons["history"].click()
+    page.history.select(change(3)["id"])
+    page.bar.undo_button.click()
+    settle(qtbot, page)
+    assert service.named(".undo") == [{"change_id": change(9)["id"]}]
+    assert asked[-1].summary == "Late night"
+    assert not page.bar.done.isVisible()
+
+
+def test_the_history_shows_a_recipes_own_changes_and_undoes_the_selected_one(
+    qtbot: QtBot,
+) -> None:
+    other = change(8, recipe=MORNING)
+    service = PlaylistService(changes=[other, change(3), change(2, state="UNDONE")])
+    page, asked = _open_late(qtbot, service)
+    page.view.buttons["history"].click()
+    history = page.history
+    assert history.table.rowCount() == 2 and history.current()["id"] == change(3)["id"]
+    assert [history.table.item(row, 3).text() for row in range(2)] == ["Applied", "Undone"]
+    assert history.table.item(0, 2).text() == "48 → 47 songs"
+    history.table.selectRow(1)
+    assert not history.undo_button.isEnabled()
+    assert "undone" in history.why_label.text().lower()
+    history.chips.buttons["all"].click()
+    assert history.table.rowCount() == 3
+    assert history.current() is None and not history.undo_button.isEnabled()
+    history.table.selectRow(0)
+    assert history.current()["id"] == other["id"]
+    history.undo_button.click()
+    settle(qtbot, page)
+    assert service.named(".undo") == [{"change_id": other["id"]}]
+    assert asked[0].summary == "Sunday kitchen"
+
+
+def test_a_recipe_without_changes_selects_no_change_of_another_playlist(qtbot: QtBot) -> None:
+    page, _ = playlist_page(qtbot, PlaylistService(changes=[change(3)]))
+    page.recipe.setCurrentIndex(page.recipe.findData(MORNING))
+    settle(qtbot, page)
+    page.view.buttons["history"].click()
+    assert page.history.current() is None
+    assert not page.history.undo_button.isEnabled()
+    assert "Select" in page.history.why_label.text()
+
+
+# -- a window that only reads --------------------------------------------------------------------
+
+
+def test_a_read_only_window_previews_and_every_write_button_asks(qtbot: QtBot) -> None:
+    service = PlaylistService(writes_allowed=False)
+    page, confirmed = _open_late(qtbot, service)
+    asked: list[tuple[str, Any]] = []
+    _write_off(page, asked)
+    page.rules.bpm[0].setValue(70)
+    settle(qtbot, page)
+    assert page.apply_button.isEnabled() and _rows(page)
+    page.save_button.click()
+    page.apply_button.click()
+    page.delete_button.click()
+    page.view.buttons["history"].click()
+    page.history.undo_button.click()
+    assert [action for action, _ in asked] == [
+        "save playlist recipes",
+        "change Plex playlists",
+        "delete playlist recipes",
+        "undo a playlist change",
+    ]
+    assert service.writes == [] and confirmed == []
+    # The window writes now: the same click goes on.
+    service.writes_allowed = True
+    page.write_blocker = lambda _action, _retry: None
+    asked[1][1]()
+    settle(qtbot, page)
+    assert len(confirmed) == 1 and service.writes == ["save", "preview", "execute"]
+
+
+def test_losing_writing_in_the_confirmation_stops_the_change(qtbot: QtBot) -> None:
+    service = PlaylistService()
+    asked: list[tuple[str, Any]] = []
+    pages: list[Any] = []
+
+    def lose_it(_spec: object) -> bool:
+        _write_off(pages[0], asked)
+        return True
+
+    page, _ = _open_late(qtbot, service, answer=lose_it)
+    pages.append(page)
+    page.apply_button.click()
+    settle(qtbot, page)
+    assert service.writes == [] and [action for action, _ in asked] == ["change Plex playlists"]
+
+
+# -- selected tracks -----------------------------------------------------------------------------
+
+
+def test_a_fixed_selection_keeps_its_order(qtbot: QtBot, tmp_path: Path) -> None:
     from beatneat.db.repositories import InventoryRepository
 
     factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
@@ -508,273 +683,271 @@ def test_fixed_selection_starts_in_current_order(qtbot: QtBot, tmp_path: Path) -
         repository = InventoryRepository(session)
         ids = tuple(
             repository.upsert_discovered_file(
-                path=path,
-                size_bytes=100,
-                modified_time_ns=1,
-                status="ok",
+                path=path, size_bytes=100, modified_time_ns=1, status="ok"
             ).id
             for path in reversed(paths)
         )
-    saved = []
+    service = PlaylistService()
+    service.session_factory = factory  # type: ignore[attr-defined]
+    page, _ = playlist_page(qtbot, service, paths=paths, from_selection=True)
+    assert page.source.value() == "selected"
+    assert page.source.buttons["selected"].text() == "Selected tracks (2)"
+    assert service.named(".preview")[-1]["recipe"]["track_ids"] == list(reversed(ids))
+    order = page.order.order
+    assert not order.model().item(order.findData("key_and_energy")).isEnabled()
+    page.destination.name.setText("Night and dawn")
+    settle(qtbot, page)
+    page.save_button.click()
+    settle(qtbot, page)
+    assert service.named(".save")[0]["recipe"]["track_ids"] == list(reversed(ids))
 
-    def invoke(operation: str, args: dict[str, Any]) -> dict[str, Any]:
-        if operation.endswith(".list"):
-            return {"recipes": [], "targets": [], "changes": []}
-        assert operation.endswith(".save")
-        saved.append(args["recipe"])
-        return {"recipe_id": "1" * 32, **args["recipe"]}
 
-    service = SimpleNamespace(
-        invoke=invoke,
-        operation_runs=SimpleNamespace(background=False, stop=lambda: None),
-        session_factory=factory,
+# -- reading tags --------------------------------------------------------------------------------
+
+
+def test_unread_tags_stop_apply_and_can_be_read_paused_and_cancelled(qtbot: QtBot) -> None:
+    from beatneat.ui.job_choices import answer_with
+
+    service = PlaylistService(
+        report={"status": "blocked", "unindexed": 59103, "before": [], "after": []}
     )
-    dialog = PlexPlaylistsDialog(
-        lambda: cast("AutomationService", service), paths=paths, from_selection=True
+    page, _ = _open_late(qtbot, service)
+    button = page.warning.button
+    assert page.warning.isVisible() and not page.apply_button.isEnabled()
+    assert button.text() in page.warning.text.text() and "59,103" in page.warning.text.text()
+    assert not page.warning.icon.pixmap().isNull()
+    button.click()
+    qtbot.waitUntil(lambda: page.run_line.pause_button.isEnabled() and page._reading_tags)
+    assert page.run_line.progress_bar.value() == 25
+    assert "less than a minute left" in page.run_line.progress_label.text()
+    assert not page.recipe_panel.isEnabled() and page._running() and not page.writing
+    page.run_line.pause_button.click()
+    qtbot.waitUntil(page.run_line.continue_button.isVisible)
+    page.run_line.continue_button.click()
+    qtbot.waitUntil(lambda: page._reading_tags and page.run_line.cancel_button.isEnabled())
+    assert page.run_line.cancel_button.text() == "Cancel…"
+    with answer_with(cancel=True) as asked:
+        page.run_line.cancel_button.click()
+    assert "is discarded" in asked[0].text
+    settle(qtbot, page)
+    assert "cancelled" in page.outcome.message_label.text()
+    assert not page.run_line.isVisible() and page.recipe_panel.isEnabled()
+
+
+def test_the_tag_warning_keeps_its_button_on_screen_when_narrow(qtbot: QtBot) -> None:
+    service = PlaylistService(
+        report={"status": "blocked", "unindexed": 59103, "before": [], "after": []}
     )
-    qtbot.addWidget(dialog)
-    dialog.show()
-    qtbot.waitUntil(lambda: dialog.before.rowCount() == 2 and dialog.available, timeout=30_000)
-    assert [dialog.before.item(index, 1).text() for index in range(2)] == [
-        "Night Harbor",
-        "Dawn Lights",
-    ]
-    assert not dialog.after.isVisible()
-    assert dialog.source.currentData() == "selection"
-    dialog.name.setText("Night and dawn")
-    dialog.save_button.click()
-    qtbot.waitUntil(lambda: len(saved) == 1 and dialog.available)
-    assert saved[0]["track_ids"] == list(reversed(ids))
+    page, _ = _open_late(qtbot, service)
+    page.setStyleSheet(stylesheet_for_theme("light", "medium"))
+    row, button = page.warning, page.warning.button
+    for width in (1900, 1150, 900, 740):
+        page.resize(width, 700)
+        qtbot.wait(30)
+        left = button.mapTo(page, QPoint()).x()
+        assert left >= 0 and left + button.width() <= page.width(), width
+        assert button.width() >= button.sizeHint().width(), width
+    assert row.button_beside
+    row.setParent(None)
+    qtbot.addWidget(row)
+    row.resize(row.minimumSizeHint().width(), 200)
+    row.show()
+    qtbot.waitUntil(lambda: not row.button_beside)
+    assert button.geometry().right() < row.width()
 
 
-def test_plex_playlists_reports_the_preview_that_is_already_running(qtbot: QtBot) -> None:
-    from threading import Event
+# -- the keyboard, the layout and closing ----------------------------------------------------------
 
+
+def test_a_recipe_is_made_and_applied_with_the_keyboard_only(qtbot: QtBot) -> None:
+    service = PlaylistService()
+    page, _ = playlist_page(qtbot, service)
+    page.activateWindow()
+    qtbot.waitUntil(page.isActiveWindow)
+    page.rules.actions_by_key["decade"].trigger()
+    decade = page.rules.decade
+    qtbot.waitUntil(decade.hasFocus)
+    QTest.keyClick(decade, Qt.Key.Key_Down)
+    page.destination.name.setFocus()
+    QTest.keyClicks(page.destination.name, "Eighties")
+    settle(qtbot, page)
+    page.apply_button.setFocus()
+    QTest.keyClick(page.apply_button, Qt.Key.Key_Space)
+    settle(qtbot, page)
+    assert service.writes == ["save", "preview", "execute"]
+    assert service.named(".save")[0]["recipe"]["name"] == "Eighties"
+    focus, seen = page.source.buttons["rules"], set()
+    focus.setFocus()
+    for _ in range(40):
+        QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Tab)
+        seen.add(QApplication.focusWidget())
+    assert {page.save_button, page.apply_button, page.comparison.table} & seen
+
+
+def test_the_recipe_stands_above_the_result_in_a_narrow_window(qtbot: QtBot) -> None:
+    page, _ = _open_late(qtbot, PlaylistService())
+    page.resize(1900, 800)
+    qtbot.waitUntil(lambda: page.builder.wide)
+    # The builder counts in letters, and a font with narrow ones still fits side by side at 740.
+    letters = page.builder.WIDE_LETTERS * page.builder.fontMetrics().averageCharWidth()
+    page.resize(min(740, letters - 1), 700)
+    qtbot.waitUntil(lambda: not page.builder.wide)
+    table, panel = page.comparison.table, page.recipe_panel
+    assert table.mapTo(page, QPoint()).x() < panel.width()
+    assert page.minimumSizeHint().width() <= 740
+
+
+def test_a_step_that_runs_is_named_and_a_second_one_waits(qtbot: QtBot) -> None:
     started, release = Event(), Event()
-    service = SimpleNamespace(operation_runs=SimpleNamespace(background=False, stop=lambda: None))
-    dialog = PlexPlaylistsDialog(lambda: cast("AutomationService", service))
-    dialog._initial_read.stop()
-    qtbot.addWidget(dialog)
-    dialog.show()
-    qtbot.waitUntil(lambda: dialog.available)
-    dialog.recipe.addItem("Synthetic mix", "1" * 32)
-    dialog.recipe.setCurrentIndex(dialog.recipe.count() - 1)
-    dialog._dirty = False
-    dialog._controls()
-    assert dialog.preview_button.isEnabled()
+    service = PlaylistService()
+    page, _ = _open_late(qtbot, service)
 
-    def hold(_progress: object) -> tuple[Any, dict[str, Any]]:
-        started.set()
-        if not release.wait(10):
-            raise RuntimeError("The synthetic playlist preview did not finish.")
-        return service, {"status": "blocked", "reason": "Synthetic preview finished."}
+    def hold(operation: str, _arguments: dict[str, Any]) -> None:
+        if operation.endswith(".execute"):
+            started.set()
+            release.wait(10)
 
-    assert dialog._runner.start("preview", hold)
+    service.on_call = hold
+    page.apply_button.click()
+    qtbot.waitUntil(started.is_set)
     try:
-        qtbot.waitUntil(started.is_set)
-        assert not dialog.preview_button.isEnabled()
-        assert "playlist preview" in dialog.preview_button.toolTip()
-        for action in (dialog._make_preview, dialog._save, dialog._preview_delete, dialog._apply):
-            action()
-            assert "playlist preview" in dialog.status.text()
+        assert page.writing and page._running()
+        assert page.run_line.isVisible() and "Late night" in page.run_line.title_label.text()
+        assert not page.apply_button.isEnabled() and not page.recipe_panel.isEnabled()
+        left: list[bool] = []
+        page.back_requested.connect(lambda: left.append(True))
+        QTest.keyClick(page, Qt.Key.Key_Escape)
+        assert left == []
+        page.reload_scope((), from_selection=False)
+        assert "waits" in page.outcome.message_label.text()
     finally:
         release.set()
-        qtbot.waitUntil(lambda: dialog.available)
-    assert dialog.preview_button.isEnabled()
+    settle(qtbot, page)
+    assert page._recipe_id is None and page.recipe.currentIndex() < 0
 
 
-def test_playlist_file_shows_both_orders_and_confirms_exact_destination(
-    qtbot: QtBot, tmp_path: Path
-) -> None:
-    target = str(tmp_path / "Evening.m3u")
-    recipe = {
-        "recipe_id": "1" * 32,
-        "name": "Evening",
-        "rule": {"decade": 1990},
-        "file_path": target,
-    }
-    before = {"title": "First", "path": str(tmp_path / "First.mp3")}
-    after = {"title": "Second", "path": str(tmp_path / "Second.mp3")}
-    calls: list[tuple[str, dict[str, Any]]] = []
-    confirmations = []
-    note = "Navidrome picks up the playlist file at its next scan."
+def test_ten_thousand_rows_are_compared_and_shown_quickly(qtbot: QtBot) -> None:
+    from time import perf_counter
 
-    def invoke(operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        calls.append((operation, arguments))
-        if operation.endswith(".list"):
-            return {
-                "recipes": [recipe],
-                "targets": [],
-                "changes": [],
-                "file_destination_available": True,
-                "default_file_folder": str(tmp_path),
-            }
-        if operation.endswith(".preview"):
-            return {
-                "name": "Evening",
-                "before": [before],
-                "after": [after],
-                "file_path": target,
-                "confirmation_id": "exact-file-preview",
-                "status": "ready",
-                "note": note,
-            }
-        assert operation.endswith(".execute")
-        return {"status": "applied", "file_path": target}
-
-    def confirm(_parent, spec):
-        confirmations.append(spec)
-        return len(confirmations) == 2
-
-    result = SimpleNamespace(
-        invoke=invoke, operation_runs=SimpleNamespace(background=False, stop=lambda: None)
-    )
-    dialog = PlexPlaylistsDialog(lambda: cast("AutomationService", result), confirm=confirm)
-    qtbot.addWidget(dialog)
-    dialog.show()
-    qtbot.waitUntil(lambda: dialog.recipe.count() == 1)
-    assert dialog.target.currentData() is None
-    dialog.recipe.setCurrentIndex(0)
-    qtbot.waitUntil(dialog.preview_button.isEnabled)
-    assert dialog.file_target.isVisible() and dialog.file_target.text() == target
-    assert dialog.file_target.accessibleName() == "Playlist file path"
-    qtbot.mouseClick(dialog.preview_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(dialog.apply_button.isEnabled)
-    assert dialog.before.item(0, 1).text() == "First"
-    assert dialog.after.item(0, 1).text() == "Second"
-    assert target in dialog.status.text()
-
-    qtbot.mouseClick(dialog.apply_button, Qt.MouseButton.LeftButton)
-    assert not any(operation.endswith(".execute") for operation, _ in calls)
-    qtbot.mouseClick(dialog.apply_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: any(operation.endswith(".execute") for operation, _ in calls))
-    assert confirmations[-1].rows[0].after == target
-    assert note in confirmations[-1].steps
-    qtbot.waitUntil(dialog.close_button.isEnabled)
+    page, _ = playlist_page(qtbot, PlaylistService())
+    before = [song(number) for number in range(10_000)]
+    after = [*before[5000:], *(song(number) for number in range(10_000, 12_000)), *before[:3000]]
+    begin = perf_counter()
+    page.comparison.show_orders(before, after, heading="Now in Plex → After", empty="")
+    page.comparison.chips.buttons["moved"].click()
+    page.comparison.chips.buttons["all"].click()
+    assert page.comparison.table.model().rowCount() == 12_000
+    assert perf_counter() - begin < 5.0
 
 
-def _recipe_service(
-    recipes: list[dict[str, Any]], preview: dict[str, Any], calls: list[tuple[str, Any]]
-) -> SimpleNamespace:
-    def invoke(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        calls.append((name, arguments))
-        if name.endswith(".list"):
-            return {"recipes": recipes, "targets": [], "changes": []}
-        if name.endswith(".preview"):
-            return preview
-        raise AssertionError(f"Unexpected call {name}")
-
-    return SimpleNamespace(
-        invoke=invoke, operation_runs=SimpleNamespace(background=False, stop=lambda: None)
-    )
+def test_closing_the_page_drops_what_still_runs(qtbot: QtBot) -> None:
+    service = PlaylistService()
+    page, _ = _open_late(qtbot, service)
+    page.rules.bpm[0].setValue(70)
+    page.shutdown()
+    count = len(service.calls)
+    qtbot.wait(50)
+    assert len(service.calls) == count
 
 
-def test_preview_shows_the_unsaved_rules_without_saving_them(qtbot: QtBot) -> None:
-    """0.9.7: Preview works before Save and on unsaved edits; Save stays a separate step."""
-
-    preview = {
-        "status": "ready",
-        "unsaved": True,
-        "recipe_id": None,
-        "confirmation_id": None,
-        "name": "Draft tempo",
-        "mode": "create",
-        "match_count": 1,
-        "kept_count": 1,
-        "before": [],
-        "after": [{"id": 5, "path": "C:/Synthetic/Blue oak.mp3", "title": "Blue oak"}],
-    }
-    calls: list[tuple[str, Any]] = []
-    service = _recipe_service([], preview, calls)
-    dialog = PlexPlaylistsDialog(lambda: cast("AutomationService", service))
-    qtbot.addWidget(dialog)
-    dialog.show()
-    qtbot.waitUntil(lambda: any(name.endswith(".list") for name, _ in calls))
-    qtbot.waitUntil(lambda: dialog.available and dialog.editor.isEnabled())
-    dialog.name.setText("Draft tempo")
-    dialog.rule_number["bpm_min"].setValue(120)
-    qtbot.waitUntil(dialog.preview_button.isEnabled)
-    qtbot.mouseClick(dialog.preview_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: dialog.before.rowCount() == 1)
-    previews = [arguments for name, arguments in calls if name.endswith(".preview")]
-    assert len(previews) == 1 and set(previews[0]) == {"recipe"}
-    assert previews[0]["recipe"]["name"] == "Draft tempo"
-    assert previews[0]["recipe"]["rule"]["bpm_min"] == 120
-    assert not any(name.endswith(".save") for name, _ in calls)
-    assert not dialog.apply_button.isEnabled()
-    assert "Save" in dialog.status.text() and "unsaved" in dialog.status.text()
-    assert dialog.before.item(0, 1).text() == "Blue oak"
+@pytest.mark.parametrize("artist", ["Mara Quill", ""])
+def test_a_song_without_an_artist_leaves_its_cell_empty(qtbot: QtBot, artist: str) -> None:
+    page, _ = _open_late(qtbot, PlaylistService(after=[{**song(0), "artist": artist}]))
+    assert page.comparison.table.model().index(0, ARTIST).data() == artist
 
 
-def test_preview_of_an_edited_saved_recipe_uses_the_unsaved_rules(qtbot: QtBot) -> None:
-    recipe = {"recipe_id": "1" * 32, "name": "Fast folk", "rule": {"bpm_min": 120}}
-    calls: list[tuple[str, Any]] = []
-    preview = {"status": "ready", "confirmation_id": "synthetic", "before": [], "after": []}
-    service = _recipe_service([recipe], preview, calls)
-    dialog = PlexPlaylistsDialog(lambda: cast("AutomationService", service))
-    qtbot.addWidget(dialog)
-    dialog.show()
-    qtbot.waitUntil(lambda: dialog.recipe.count() == 1)
-    dialog.recipe.setCurrentIndex(0)
-    qtbot.waitUntil(dialog.preview_button.isEnabled)
-    qtbot.mouseClick(dialog.preview_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: sum(name.endswith(".preview") for name, _ in calls) == 1)
-    assert calls[-1][1] == {"recipe_id": "1" * 32}
-    qtbot.waitUntil(dialog.apply_button.isEnabled)
-    dialog.rule_number["bpm_min"].setValue(130)
-    assert not dialog.apply_button.isEnabled()
-    qtbot.waitUntil(dialog.preview_button.isEnabled)
-    preview.update(unsaved=True, confirmation_id=None, recipe_id=None)
-    qtbot.mouseClick(dialog.preview_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: sum(name.endswith(".preview") for name, _ in calls) == 2)
-    # The edits of the saved recipe, previewed as that recipe.
-    assert set(calls[-1][1]) == {"recipe", "recipe_id"}
-    assert calls[-1][1]["recipe_id"] == "1" * 32
-    assert calls[-1][1]["recipe"]["rule"]["bpm_min"] == 130
-    assert not any(name.endswith(".save") for name, _ in calls)
-    qtbot.waitUntil(lambda: "unsaved" in dialog.status.text())
-    assert not dialog.apply_button.isEnabled()
+def test_the_page_takes_a_service_without_a_permit_check(qtbot: QtBot) -> None:
+    service = SimpleNamespace(invoke=PlaylistService().invoke, operation_runs=SimpleNamespace())
+    page, _ = playlist_page(qtbot, service)  # type: ignore[arg-type]
+    assert page.recipe.count() == 2
 
 
-def test_unread_tag_warning_names_its_button_and_keeps_it_on_screen_when_narrow(
-    qtbot: QtBot,
-) -> None:
-    """0.9.7: the warning says which button reads the tags, and the button stays visible
-    inside a narrow window."""
+def test_a_cancel_between_the_preview_and_the_change_is_never_lost(qtbot: Any) -> None:
+    """The fresh preview has ended and the change has not begun: nothing says "can be cancelled"
+    then, and a click used to be dropped without a word."""
 
-    recipe = {"recipe_id": "1" * 32, "name": "Rock in F minor", "rule": {"musical_key": "Fm"}}
-    calls: list[tuple[str, Any]] = []
-    preview = {"status": "blocked", "unindexed": 59103, "confirmation_id": None}
-    service = _recipe_service([recipe], preview, calls)
-    dialog = PlexPlaylistsDialog(lambda: cast("AutomationService", service))
-    dialog.setStyleSheet(stylesheet_for_theme("light", "medium"))
-    qtbot.addWidget(dialog)
-    dialog.show()
-    qtbot.waitUntil(lambda: dialog.recipe.count() == 1)
-    dialog.recipe.setCurrentIndex(0)
-    qtbot.waitUntil(dialog.preview_button.isEnabled)
-    narrowest = dialog.minimumSizeHint().width()
-    qtbot.mouseClick(dialog.preview_button, Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(dialog.read_button.isVisible)
-    button = dialog.read_button.text()
-    assert button == "Read BPM, key and mood tags"
-    assert button in dialog.warning_text.text()
-    assert "59,103" in dialog.warning_text.text()
-    # The warning never makes the window wider than it already had to be.
-    assert dialog.minimumSizeHint().width() <= narrowest
-    arrangements = set()
-    for width in (1600, 1150, 900, narrowest):
-        dialog.resize(width, 700)
-        qtbot.waitUntil(lambda width=width: dialog.width() == width)
-        QApplication.processEvents()
-        QApplication.processEvents()
-        arrangements.add(dialog.warning.button_beside)
-        left = dialog.read_button.mapTo(dialog, QPoint())
-        assert dialog.read_button.isVisible()
-        assert left.x() >= 0
-        assert left.x() + dialog.read_button.width() <= dialog.width(), width
-        assert dialog.read_button.width() >= dialog.read_button.sizeHint().width(), width
-        inside = dialog.read_button.mapTo(dialog.warning, QPoint())
-        assert inside.x() + dialog.read_button.width() <= dialog.warning.width(), width
-    # Beside the text when there is room, under it when there is not.
-    assert arrangements == {True, False}
+    service = PlaylistService()
+    page, _asked = playlist_page(qtbot, service)
+    page.recipe.setCurrentIndex(0)
+    settle(qtbot, page)
+    entered, release = Event(), Event()
+
+    def hold(operation: str, arguments: dict[str, Any]) -> None:
+        if operation.endswith("recipes.preview") and "recipe" not in arguments:
+            entered.set()
+            assert release.wait(10)
+
+    service.on_call = hold
+    page.apply_button.click()
+    qtbot.waitUntil(entered.is_set, timeout=5_000)
+    page._can_cancel.clear()
+    page.run_line.cancel_button.click()
+    release.set()
+    settle(qtbot, page)
+    assert not service.named("execute")
+    assert page.outcome.message_label.text() == words.RECIPE_EDITOR_CANCELLED()
+
+
+def test_a_server_that_does_not_answer_is_never_called_a_change(qtbot: Any) -> None:
+    """The last check before the change got no answer: nothing was started, and nobody knows
+    whether anything changed."""
+
+    from beatneat.automation.desktop_server import DesktopRunUnconfirmed
+    from beatneat.ui.tool_server_service import ToolServerService
+
+    local, sent = PlaylistService(), []
+
+    class Server:
+        def run_operation(self, operation: str, _arguments: Any, **_more: Any) -> Any:
+            sent.append(operation.rsplit(".", 1)[1])
+            raise DesktopRunUnconfirmed("The run could not be confirmed.")
+
+        def call(self, operation: str, arguments: Any, **_more: Any) -> Any:
+            return local.invoke(operation, arguments)
+
+    page, asked = playlist_page(qtbot, ToolServerService(local, Server()))  # type: ignore[arg-type]
+    page.recipe.setCurrentIndex(0)
+    settle(qtbot, page)
+    page.apply_button.click()
+    settle(qtbot, page)
+    assert len(asked) == 1 and sent == ["preview"]
+    assert page.outcome.message_label.text() == words.PLEX_PLAYLISTS_NO_ANSWER()
+
+
+def test_a_renamed_playlist_is_not_changed_under_its_old_name(qtbot: Any) -> None:
+    service = PlaylistService()
+    page, _asked = playlist_page(qtbot, service)
+    page.recipe.setCurrentIndex(0)
+    settle(qtbot, page)
+    service.report = {**service.report, "name": "Another name"}
+    page.apply_button.click()
+    settle(qtbot, page)
+    assert not service.named("execute")
+    assert page.outcome.message_label.text() == words.PLEX_PLAYLISTS_OUTDATED()
+
+
+def test_undoing_a_new_playlist_says_that_it_leaves_plex(qtbot: Any) -> None:
+    service = PlaylistService(changes=[])
+    page, asked = playlist_page(qtbot, service)
+    page.recipe.setCurrentIndex(page.recipe.findData(MORNING))
+    settle(qtbot, page)
+    service._undo = lambda arguments: {"status": "undone", **arguments}  # type: ignore[method-assign]
+    page._done_id = change(9)["id"]
+    page._done_item = change(9, recipe=MORNING, created=True)
+    page._undo_done()
+    settle(qtbot, page)
+    (spec,) = asked
+    assert spec.title == words.M3U_REMOVE() and spec.steps == (words.M3U_UNDO(),)
+    assert [(row.field, row.before, row.after) for row in spec.rows] == [
+        (words.RECIPE_EDITOR_PLAYLIST(), "Sunday kitchen", None)
+    ]
+    assert page.outcome.message_label.text() == words.M3U_REMOVED()
+
+
+def test_the_page_says_that_activity_has_its_undo_too(qtbot: Any) -> None:
+    page, asked = _open_late(qtbot, PlaylistService())
+    chips = [chip.toolTip() for chip in page.header.findChildren(QLabel) if chip.toolTip()]
+    assert words.TOOL_PAGE_CAN_UNDO_TIP() in chips
+    page.apply_button.click()
+    settle(qtbot, page)
+    assert asked[0].item_heading == words.RECIPE_EDITOR_PLAYLIST()

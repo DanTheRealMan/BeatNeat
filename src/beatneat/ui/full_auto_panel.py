@@ -25,11 +25,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.application.home_overview import plural
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import set_action_icon
 from beatneat.ui.album_notes import full_auto_album_notes
 from beatneat.ui.join_status import display_status, recording_progress
 from beatneat.ui.song_artists import recorded_artist_plan, song_artist_note
+from beatneat.ui.table_fit import explain_cut_titles
 from beatneat.ui.window_text import folder_art_attention_notice
 
 _FIELDS = (
@@ -188,6 +190,7 @@ class FullAutoDecisionPanel(QFrame):
         self.queue_table.verticalHeader().setVisible(False)
         self.queue_table.verticalHeader().setDefaultSectionSize(28)
         queue_header = self.queue_table.horizontalHeader()
+        explain_cut_titles(queue_header)
         queue_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         queue_header.setStretchLastSection(False)
         queue_header.setSortIndicatorShown(True)
@@ -306,7 +309,7 @@ class FullAutoDecisionPanel(QFrame):
         self.progress.setValue(0)
         self.progress.setFormat(f"0 / {len(paths):,}")
         self._set_state("Preparing", "running")
-        self.summary_label.setText(f"Preparing {len(paths):,} exact selected track(s)…")
+        self.summary_label.setText(f"Preparing {plural(len(paths), 'exact selected track')}…")
         self._set_controls("running")
         self.show()
         if paths:
@@ -347,7 +350,7 @@ class FullAutoDecisionPanel(QFrame):
         self.progress.setValue(min(done, total))
         self.progress.setFormat(f"{done:,} / {total:,}")
         self._set_state("Paused", "attention")
-        where = " on the automation server" if on_server else ""
+        where = " on the background server" if on_server else ""
         self.summary_label.setText(
             f"Paused{where} · {done:,} of {total:,} tracks done. Continue asks you to confirm "
             f"the {len(left):,} tracks left. Cancel ends this run."
@@ -493,17 +496,19 @@ class FullAutoDecisionPanel(QFrame):
                 else ""
             )
             + (
-                f" · {choices_not_applied:,} reviewed cover(s) not embedded"
+                f" · {plural(choices_not_applied, 'reviewed cover')} not embedded"
                 if choices_not_applied
                 else ""
             )
             + (
-                f" · {albums_deferred:,} album change(s) deferred, cover unavailable (not written)"
+                f" · {plural(albums_deferred, 'album change')} deferred, "
+                "cover unavailable (not written)"
                 if albums_deferred
                 else ""
             )
             + (
-                f" · {covers_on_hold:,} held track(s) got their reviewed cover (cover only)"
+                f" · {plural(covers_on_hold, 'held track')} got "
+                f"{'its' if covers_on_hold == 1 else 'their'} reviewed cover (cover only)"
                 if covers_on_hold
                 else ""
             )

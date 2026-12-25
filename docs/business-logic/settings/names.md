@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Albums and releases, continued](albums-compilations.md) · Next: [Covers and art](covers.md)
 
-What can change in tags, file and folder names, credits and genres. This page explains the 86 settings of **Settings > Tags and names**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+What can change in tags, file and folder names, credits and genres. This page explains the 87 settings of **Settings > Tags and names**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 86 Tags and names settings at a glance</summary>
+<summary>The 87 Tags and names settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -45,6 +45,7 @@ What can change in tags, file and folder names, credits and genres. This page ex
 | `tranche_filename_collisions` | [Tags and names → File and folder names → Advanced → Taken file names](#setting-tranche-filename-collisions) | Duplicates lane or a numbered name | `report_duplicates` · `attention_only` | Choose how a batch handles a generated file name already in use. | yes |
 | `fill_missing_sort_names` | [Tags and names → Artist names → Advanced → Fill missing sort names](#setting-fill-missing-sort-names) | Off | On · Off | Fill empty artist and album artist sort names from the approved release. | yes |
 | `fill_missing_song_artists` | [Tags and names → Artist names → Advanced → Save each song artist separately](#setting-fill-missing-song-artists) | Off | On · Off | Save the names on a collaboration as a list alongside the usual Artist tag. | yes |
+| `song_artists_id3v24` | [Tags and names → Artist names → Advanced → Change older MP3 tags for the list](#setting-song-artists-id3v24) | Off | On · Off | Move an ID3v2.3 tag to ID3v2.4 when it gets the list of separate artists. | yes |
 | `artist_names_alphabet` | [Tags and names → Artist names → Advanced → Artist names in your alphabet](#setting-artist-names-alphabet) | Off | On · Off | Write names from other alphabets in yours, using MusicBrainz's name for your language. | yes |
 | `artist_names_alphabet_languages` | [Tags and names → Artist names → Advanced → Language of the names](#setting-artist-names-alphabet-languages) | en | en (default) · Language codes | List language codes such as en or de, your first choice first. | yes |
 | `artist_names_alphabet_scripts` | [Tags and names → Artist names → Advanced → Alphabets you read](#setting-artist-names-alphabet-scripts) | Latin | Latin (default) · Several | Names written only in these alphabets never change. | yes |
@@ -392,7 +393,7 @@ A playlist in the folder gets entries that fit the new place. A cue sheet or log
 - **On**: Include matching playlist lines in the same Apply preview and Undo.
 - **Off**: Keep existing playlist files as they are when changing track paths.
 
-**Default.** On. Reviewed moves, renames and removals keep local playlist paths current, except moves by Library \> Artist names: its preview names the playlists whose lines will stop working.
+**Default.** On. Reviewed moves, renames and removals, and the moves of Library \> Artist names, keep local playlist paths current.
 
 **Example.** Rename Old.mp3 to New.mp3 and keep its place in a local favorites playlist.
 
@@ -745,7 +746,7 @@ The automatic rewrites (the genre repair, the artist-name unification, the credi
 <details>
 <summary><b>Use the playlist index</b> · <code>playlist_index_enabled</code> · default: On</summary>
 
-**What it decides.** How a reviewed move, rename or removal finds the local playlists (M3U and M3U8) that name the file before Preview shows their lines: in Review's Apply, Rename, duplicate removals, format replacement and Full Auto, in the desktop and in the automation server. On, BeatNeat keeps a playlist index: for every library folder, its subfolders, its playlists and when it last changed; for every playlist, the tracks it names. Each search asks every folder whether it changed since the last search, lists only the folders that did, reads only new or changed playlists, and then reads only the playlists that name the file. Off, every search lists every library folder and reads every playlist, and nothing is kept.
+**What it decides.** How a reviewed move, rename or removal finds the local playlists (M3U and M3U8) that name the file before Preview shows their lines: in Review's Apply, Rename, duplicate removals, format replacement and Full Auto, in the desktop and in the background server. On, BeatNeat keeps a playlist index: for every library folder, its subfolders, its playlists and when it last changed; for every playlist, the tracks it names. Each search asks every folder whether it changed since the last search, lists only the folders that did, reads only new or changed playlists, and then reads only the playlists that name the file. Off, every search lists every library folder and reads every playlist, and nothing is kept.
 
 **Choices and their effect**
 
@@ -812,7 +813,7 @@ The index is a file beside the database that any BeatNeat window or server on th
 
 **Works with other settings.** Used only while Use the playlist index is on. When the last whole check is older than 24 hours, or there has never been one, an Apply checks the whole library first as before; Review's progress line then offers Skip, which uses the playlists known from the last check (History notes it). Preview says when the playlists were last checked.
 
-The desktop and the automation server follow the same choice, and only one of them checks the whole library at a time. A whole check that finds a new or changed playlist still naming a song's old place lists it on Home as Playlists to catch up. Choose Preview… to check the entries, then Catch up or Cancel.
+The desktop and the background server follow the same choice, and only one of them checks the whole library at a time. A whole check that finds a new or changed playlist still naming a song's old place lists it on Home as Playlists to catch up. Choose Preview… to check the entries, then Catch up or Cancel.
 
 **When to change it.** Choose Before each Apply to have every Apply see playlists made a moment ago in any folder. Choose Only after scans and when asked on a busy network share.
 
@@ -1019,9 +1020,9 @@ Fill only adds missing names. Undo requires a retained backup. Database history 
 
 **Works with other settings.** Only collaborations get a list. Full Auto adds one when it already has other tags to write. For a finished song, Fill needs the matching IDs in the file and an empty list.
 
-It never changes IDs. With this option on, MP3 and MP2 files with ID3v2.4 keep that version on every edit, even for solo songs.
+It never changes IDs. With this option on, MP3 and MP2 files with ID3v2.4 keep that version on every edit, even for solo songs. Files that have the list keep the newer version with the option off too.
 
-With ID3v2.3, Apply can remove an outdated list but cannot add a new one. Preview again if you change the option.
+With ID3v2.3, Apply can remove an outdated list but cannot add a new one, unless you turn on Change older MP3 tags for the list. Preview again if you change the option.
 
 **When to change it.** Navidrome, Kodi, Music Assistant and Emby read this list. Jellyfin reads it when its library option Prefer non-standard artists tag is on. Plex ignores it. Emby reads only the first name in M4A files.
 
@@ -1030,6 +1031,35 @@ With ID3v2.3, Apply can remove an outdated list but cannot add a new one. Previe
 A new list follows your backup setting. Choose full backups for Undo.
 
 *Settings → Tags and names → Artist names → Advanced → Save each song artist separately · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-song-artists-id3v24"></a>
+<details>
+<summary><b>Change older MP3 tags for the list</b> · <code>song_artists_id3v24</code> · default: Off</summary>
+
+**What it decides.** What happens when a song should get a list of separate artists, but its MP3 or MP2 tag is ID3v2.3. Some servers combine the names of such a list into one artist.
+
+**Choices and their effect**
+
+- **On**: Change the tag to ID3v2.4 in the same write that adds the list.
+- **Off**: Keep the tag's version and leave the list out.
+
+**Default.** Off. Some old car stereos and older Windows versions show ID3v2.4 files without title or artist.
+
+**Example.** The Alders feat. The Feathers is an MP3 with ID3v2.3. The preview shows both names under Separate artists and ID3v2.3 → ID3v2.4 under Tag version.
+
+**Works with other settings.** It needs Save each song artist separately. A song that gets no list keeps its version. So does a tag that holds data without an exact place in ID3v2.4, such as a damaged field.
+
+Every other field is carried over with the same value. The preview has its own Tag version line and counts these files. Files that have the list keep the newer version on every later edit, whatever you choose here, so an album can hold both versions.
+
+Turning the options off only stops new lists and version changes. Preview again if you change the option.
+
+**When to change it.** Turn it on when your server reads the list and every player you use reads ID3v2.4. Try one song in your car or on an older computer first.
+
+**What never changes.** Apply and Full Auto keep the original of each changed file, even with Database history only. Fill needs full backups and otherwise leaves the list out. Undo brings back the exact original file.
+
+*Settings → Tags and names → Artist names → Advanced → Change older MP3 tags for the list · exported and imported with settings profiles.*
 
 </details>
 
@@ -1114,7 +1144,7 @@ Full Auto converts a name only in a song it writes anyway, the album artist with
 <details>
 <summary><b>Band's preferred spellings</b> · <code>artist_name_preferred_spellings</code> · default: 98 Degrees = 98°</summary>
 
-**What it decides.** The band's preferred spelling of its name, ahead of every other source of the artist-name authority (an override, Plex's matched artist, MusicBrainz, the majority). By default "98°", not "98 Degrees". Each pair names a variant and the preferred spelling; every spelling of the variant (its identity: case, punctuation, a leading "The" aside) joins the preferred spelling's identity, whose canonical spelling is the preferred one. Library \> Artist Names (artist names check, unification preview, unification confirmation) writes it library-wide as an automatic variant; approvals, Apply and Full Auto converge to it.
+**What it decides.** The band's preferred spelling of its name, ahead of every other source of the artist-name authority (Plex's matched artist, MusicBrainz, the majority) except your own choice for the artist. By default "98°", not "98 Degrees". Each pair names a variant and the preferred spelling; every spelling of the variant (its identity: case, punctuation, a leading "The" aside) joins the preferred spelling's identity, whose canonical spelling is the preferred one. Library \> Artist Names (artist names check, unification preview, unification confirmation) writes it library-wide as an automatic variant; approvals, Apply and Full Auto converge to it.
 
 **Choices and their effect**
 
@@ -1126,7 +1156,7 @@ Full Auto converts a name only in a song it writes anyway, the album artist with
 
 **Example.** A library holds hundreds of files tagged "98 Degrees" and a few tagged "98°", and Plex's matched artist says "98 Degrees". With the default the audit plans "98 Degrees" -\> "98°" for every file (class auto, kind preferred\_spelling), the unification writes it, and a new approval writes 98°. Without the pair the two stay separate artists.
 
-**Works with other settings.** An explicit override of the same identity (Library \> Artist Names) gives way to the preferred spelling; distinct MusicBrainz artists still keep two identities apart. Artist name spelling decides every artist without a pair. Bound into the Full Auto preview when changed; the audit's model is rebuilt when it changes.
+**Works with other settings.** Your own choice for the same artist (Tools \> Artist names) comes before the preferred spelling; distinct MusicBrainz artists still keep two identities apart. Artist name spelling decides every artist without a pair. Bound into the Full Auto preview when changed; the audit's model is rebuilt when it changes.
 
 **When to change it.** Add a pair for every act whose own spelling differs from what Plex or MusicBrainz show; empty it to let the authority decide.
 
@@ -2065,7 +2095,7 @@ Select Only songs I approved myself to exclude Full Auto approvals in Fill. Appl
 <details>
 <summary><b>Genre order</b> · <code>genre_hierarchy</code> · default: Keep the current order</summary>
 
-**What it decides.** With More specific genres first, Audit genre order in Tools \> Genres lists where a narrower genre such as Shoegaze could precede a broader one like Rock, without changing any file.
+**What it decides.** With More specific genres first, Tools \> Genres can check the order of several genres. It lists where a narrower genre such as Shoegaze could precede a broader one like Rock, without changing any file.
 
 **Choices and their effect**
 
@@ -2076,7 +2106,7 @@ Select Only songs I approved myself to exclude Full Auto approvals in Fill. Appl
 
 **Example.** A track tagged Rock and Shoegaze can list Shoegaze first while keeping both genres.
 
-**Works with other settings.** Open Tools \> Genres and choose Audit genre order after enabling it.
+**Works with other settings.** After enabling it, open Tools \> Genres and choose The order of several genres under Fix.
 
 **When to change it.** Choose More specific genres first to inspect alternative orders.
 

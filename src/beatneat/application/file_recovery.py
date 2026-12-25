@@ -8,7 +8,7 @@ import re
 import stat
 from collections.abc import Sequence
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -53,15 +53,20 @@ from beatneat.application.playlist_file_transactions import (
     PLAYLIST_SWAP_EVIDENCE,
     PlaylistSwap,
     discard_prepared_playlist_swaps,
+    discard_unrecorded_stages,
     playlist_backup,
     playlist_before_is_intact,
     playlist_stage,
     playlist_swaps_from_evidence,
+    playlist_was_never_published,
     require_playlist_backup,
     require_playlist_publication,
+    require_shared_undo_stage,
     settle_review_playlist_swaps,
+    unrecorded_playlist_stages,
 )
 from beatneat.application.playlist_file_updates import require_playlist_roots
+from beatneat.application.plex_nfo_planning import NfoFileSnapshot
 from beatneat.application.recovery_availability import check_read
 from beatneat.application.recovery_memo import RecoveryMemo
 from beatneat.application.superseded_after_promotion import (
@@ -1279,6 +1284,10 @@ def _classify(event: FileTransactionEvent, event_store: FileTransactionEventStor
             require_companion_layout(
                 manifest, at_target=applying, allow_restored_predecessors=not applying
             )
+            if not applying:
+                # 0.9.9: an Undo that puts back only its own lines checks its staged bytes first.
+                for swap in playlist_swaps:
+                    require_shared_undo_stage(swap)
             if not settle_review_playlist_swaps(playlist_swaps, event.operation_id, commit=True):
                 return "RECOVERY_REQUIRED"
             return _committed(event, source, before)
@@ -1304,7 +1313,7 @@ def _classify(event: FileTransactionEvent, event_store: FileTransactionEventStor
                 ):
                     return "RECOVERY_REQUIRED"
             else:
-                if not all(playlist_before_is_intact(swap) for swap in playlist_swaps):
+                if not all(playlist_was_never_published(swap) for swap in playlist_swaps):
                     return "RECOVERY_REQUIRED"
                 require_companion_layout(
                     manifest, at_target=not applying, allow_restored_predecessors=not applying
@@ -1330,7 +1339,7 @@ def _classify(event: FileTransactionEvent, event_store: FileTransactionEventStor
             and _matches_identity(base_identity, before)
             and destination_identity is None
         ):
-            if not all(playlist_before_is_intact(swap) for swap in playlist_swaps):
+            if not all(playlist_was_never_published(swap) for swap in playlist_swaps):
                 return "RECOVERY_REQUIRED"
             require_companion_layout(
                 manifest, at_target=not applying, allow_restored_predecessors=not applying
@@ -1369,6 +1378,8 @@ class _IntentAssessment:
     # Apply's or an Undo's), an Apply's partial backup, or an Undo's partial safety copy.
     artifact_kind: str = "staged_copy"
     inspected: InspectedCopy | None = None
+    # 0.9.9: the playlist copies it had prepared and not recorded (the playlists are untouched).
+    playlist_stages: tuple[NfoFileSnapshot, ...] = ()
 
 
 def _classify_intent(
@@ -1392,6 +1403,8 @@ def _classify_intent(
     if not assessment.not_promoted or assessment.manifest is None:
         return "RECOVERY_REQUIRED", None
     manifest = assessment.manifest
+    if not discard_unrecorded_stages(assessment.playlist_stages, event.operation_id):
+        return "RECOVERY_REQUIRED", None
     backup_root = platform_paths.managed_path(manifest.backup_path).parent.parent
     if assessment.staged is not None and assessment.stage_reason is not None:
         disposal = set_aside_interrupted_stage(
@@ -1505,18 +1518,45 @@ def recorded_copies(event: FileTransactionEvent) -> list[tuple[Path, str]]:
 
 
 def _assess_intent(event: FileTransactionEvent) -> _IntentAssessment:
-    """Read-only evidence of an intent-only checkpoint (``_IntentAssessment``)."""
+    """Read-only evidence of an intent-only checkpoint (``_IntentAssessment``).
+
+    0.9.9: also the playlist copies the operation had prepared. Before, any such copy left the
+    song waiting for a person, and with it every song its group had already moved: their lines
+    in the playlist named files that were gone."""
+
+    assessment = _assess_song_intent(event)
+    manifest = assessment.manifest
+    if manifest is None or not assessment.not_promoted:
+        return assessment
+    recovery = platform_paths.managed_path(manifest.backup_path).parent
+    changes: dict[Path, Path | None] = {
+        manifest.source.path: manifest.target_path,
+        **{move.source.path: move.target_path for move in manifest.playlist_departures},
+    }
+    try:
+        stages = [
+            stage
+            for edit in manifest.playlist_edits
+            for stage in unrecorded_playlist_stages(
+                edit,
+                event.operation_id,
+                playlist_backup(recovery, edit),
+                changes,
+                undo=event.transaction_kind == "file_undo",
+            )
+        ]
+    except (CompanionFileError, MetadataMutationError, OSError, ValueError) as error:
+        check_read(error)
+        return _IntentAssessment(not_promoted=False)
+    return replace(assessment, playlist_stages=tuple(stages))
+
+
+def _assess_song_intent(event: FileTransactionEvent) -> _IntentAssessment:
+    """What an intent-only checkpoint's song and its copies prove."""
 
     manifest, before, staged, base, destination = _intent_paths(event)
     backup = manifest.backup_path
     refused = _IntentAssessment(not_promoted=False)
-    if any(
-        path_present(playlist_stage(edit, event.operation_id, marker))
-        for edit in manifest.playlist_edits
-        for marker in ("next", "prior")
-    ):
-        # An intent alone cannot identify the object in a prepared pathname.
-        return refused
     # Sizes first: a file written again since is refused without hashing.
     base_size = _optional_size(base)
     if base_size != before.size_bytes or not _matches_identity(_optional_identity(base), before):
@@ -1701,6 +1741,10 @@ def _intent_stage_reason(staged: Path, manifest: MutationManifest) -> str | None
     it is not a complete verified result (``not_a_verified_result``: its audio payload is not the
     source's or the managed values do not read back). A larger copy that verifies completely is
     a finished write that lost its checkpoint, and stays for attention.
+
+    0.9.9: not for an Apply that changes playlist lines (``finished_but_not_recorded``). The
+    other songs of its group wait for this one, and until they go back, or it is written, the
+    playlist's lines for them are wrong.
     """
 
     try:
@@ -1731,6 +1775,8 @@ def _intent_stage_reason(staged: Path, manifest: MutationManifest) -> str | None
             return "not_larger_than_source"
         if not _staged_copy_verifies(staged, manifest):
             return "not_a_verified_result"
+        if manifest.playlist_edits or manifest.playlist_bulk_undo:
+            return "finished_but_not_recorded"
     except (MetadataMutationError, OSError, ValueError) as error:
         check_read(error)
         return None

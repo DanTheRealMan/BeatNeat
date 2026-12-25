@@ -126,6 +126,26 @@ class WorkflowActivityEventStore:
         with self._session_factory() as session:
             return tuple(_event(model) for model in session.scalars(query))
 
+    def unfinished(
+        self, operation_kind: WorkflowOperationKind
+    ) -> tuple[WorkflowActivityEvent, ...]:
+        """The operations of one kind that started and have no end, oldest first."""
+        started = WorkflowActivityEventModel
+        terminal = aliased(WorkflowActivityEventModel)
+        query = (
+            select(started)
+            .where(
+                started.operation_kind == operation_kind,
+                started.event_type == "STARTED",
+                ~select(terminal.sequence)
+                .where(terminal.operation_id == started.operation_id, terminal.event_index > 0)
+                .exists(),
+            )
+            .order_by(started.sequence)
+        )
+        with self._session_factory() as session:
+            return tuple(_event(model) for model in session.scalars(query))
+
     def historical_seconds_per_item(
         self,
         profile: WorkflowTimingProfile,

@@ -86,6 +86,8 @@ def _repair(operation, service, files):
     options = {}
     if operation in (ReleaseIdOperations, ArtistNameOperations):
         repair._preview_document = Mock(return_value=plan)
+    if operation is ArtistNameOperations:
+        plan["playlists"] = None  # 0.9.9: no playlist names these songs
     if operation is PlexAgentFileIdsOperations:
         options.update(from_ids=["old"], to_id="new")
     repair.execute(paths=[file.path for file in files], confirmation_id="confirmed", **options)

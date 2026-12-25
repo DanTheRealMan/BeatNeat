@@ -53,6 +53,7 @@ from beatneat.ui.desktop_writer import (
 )
 
 SERVER_KIND = "automation API server"
+SERVER_NAME = "background server"  # as a person reads the kind (0.9.9)
 
 
 # --- helpers ---------------------------------------------------------------------------------
@@ -390,7 +391,7 @@ def test_a_desktop_started_beside_a_live_server_leaves_its_work_alone(harness: _
             assert window.writer is not None
             observed["state"] = window.writer.state
             observed["refusal"] = window.writer.refusal()
-            with pytest.raises(WriterLeaseUnavailableError, match=SERVER_KIND) as refused:
+            with pytest.raises(WriterLeaseUnavailableError, match=SERVER_NAME) as refused:
                 _write_scratch(window.session_factory, 1)
             observed["message"] = str(refused.value)
 
@@ -402,7 +403,7 @@ def test_a_desktop_started_beside_a_live_server_leaves_its_work_alone(harness: _
         assert _work_states(server_factory, job_id, run_id) == ("running", "queued")
         window = harness.windows[-1]
         assert observed["state"] == "read_only"
-        assert SERVER_KIND in observed["refusal"]
+        assert SERVER_NAME in observed["refusal"]
         assert "read-only" in observed["message"]
         assert not window.inspected  # the server's open transactions would be listed
         assert window.resumed is None
@@ -410,8 +411,8 @@ def test_a_desktop_started_beside_a_live_server_leaves_its_work_alone(harness: _
         assert warning
         # 0.8.x (unreleased; part Y): the title says plainly who is writing; the holder's
         # process and id are in the details.
-        assert title == "Read-only: the automation server on this computer is writing"
-        assert SERVER_KIND in message and "Startup recovery was left to that process" in message
+        assert title == "Read-only: the background server on this computer is writing"
+        assert SERVER_NAME in message and "Startup recovery was left to that process" in message
         # The server still holds the lease; the desktop never took it.
         assert _lease_row(server_engine) == (server.holder, SERVER_KIND)
         assert server.renew()
@@ -540,7 +541,7 @@ def test_a_read_only_start_opens_the_windows_own_notice_with_its_take_over(
 
 
 def server_holder_text(lease: WriterLease) -> str:
-    return f"{SERVER_KIND} (process {os.getpid()}, {lease.holder})"
+    return f"{SERVER_NAME} (process {os.getpid()}, {lease.holder})"
 
 
 def test_unreachable_drive_does_not_delay_window_or_admit_writes(harness: _Harness) -> None:
@@ -886,7 +887,7 @@ def test_a_later_change_takes_the_lease_and_recovery_runs_before_any_write(
         writer.add_listener(lambda: changes.append(writer.state))
         assert writer.start() is False
         assert writer.state == "read_only" and writer.recovery_runs == 0
-        with pytest.raises(WriterLeaseUnavailableError, match=SERVER_KIND):
+        with pytest.raises(WriterLeaseUnavailableError, match=SERVER_NAME):
             _write_scratch(pair.desktop_factory, 1)
 
         pair.server.stop()  # the server exits (a deploy, or the user stopped it)
@@ -1136,9 +1137,9 @@ def test_a_scheduled_restore_is_postponed_while_a_live_server_holds_the_lease(
         titles = [title for title, _message, _warning in harness.windows[-1].notices]
         assert titles == [
             "Database restore postponed",
-            "Read-only: the automation server on this computer is writing",
+            "Read-only: the background server on this computer is writing",
         ]
-        assert SERVER_KIND in harness.windows[-1].notices[0][1]
+        assert SERVER_NAME in harness.windows[-1].notices[0][1]
     finally:
         server.stop()
         server_engine.dispose()
@@ -1177,7 +1178,7 @@ def test_a_postponed_restore_is_a_need_home_lists(harness: _Harness) -> None:
         assert window.health_notices == ["Database restore postponed"]
         # The read-only notice is the window's own state, not a Home-only need.
         assert [title for title, _message, _warning in window.notices] == [
-            "Read-only: the automation server on this computer is writing"
+            "Read-only: the background server on this computer is writing"
         ]
     finally:
         server.stop()
@@ -1207,7 +1208,7 @@ def test_the_lease_probe_reads_without_writing(
         _insert_lease(engine, holder="another-computer:7:remote00", process_id=7, heartbeat=now)
         before = database.stat().st_mtime_ns
         holder = writer_lease_module.live_holder(database)
-        assert holder == f"{SERVER_KIND} (process 7, another-computer:7:remote00)"
+        assert holder == f"{SERVER_NAME} (process 7, another-computer:7:remote00)"
         assert database.stat().st_mtime_ns == before
         assert writer_lease_module.live_holder(database, now=now + timedelta(seconds=91)) is None
         with engine.begin() as connection:
@@ -1238,7 +1239,7 @@ def test_a_change_that_writes_files_first_is_refused_while_read_only(tmp_path: P
         assert writer.start() is False
 
         refusal = writer.check_change()
-        assert refusal is not None and SERVER_KIND in refusal
+        assert refusal is not None and SERVER_NAME in refusal
         assert recovery.threads == []
 
         # The server stops: the check takes the lease at once and recovery runs before the change.

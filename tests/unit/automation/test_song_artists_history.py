@@ -15,6 +15,7 @@ from tests.unit.automation.test_sort_names_apply import _confirm, _preview
 from beatneat.application import uat_seed
 from beatneat.application.fingerprint_service import FingerprintService
 from beatneat.application.identification_service import IdentificationService
+from beatneat.audio import song_artists as artist_tags
 from beatneat.audio.song_artists import read_song_artists
 from beatneat.automation.service import AutomationService
 
@@ -163,8 +164,11 @@ def test_downgraded_proven_list_can_only_be_removed_on_a_new_credit(
             "path": str(path),
             "actions": [{"action": "set", "field": "genre", "value": "Folk"}],
         }
-        preview = service.invoke("library.tags.preview", {"tracks": [track]})
-        service.invoke("library.tags.apply", {"confirmation_id": preview["confirmation_id"]})
+        with monkeypatch.context() as earlier:
+            # Since 0.9.9 the list keeps ID3v2.4. Files saved by 0.9.5 to 0.9.8 are still v2.3.
+            earlier.setattr(artist_tags, "holds_separate_names", lambda _tags: False)
+            preview = service.invoke("library.tags.preview", {"tracks": [track]})
+            service.invoke("library.tags.apply", {"confirmation_id": preview["confirmation_id"]})
         original = path.read_bytes()
         before = read_song_artists(path)
         assert before.native == "id3v23" and before.names == NAMES and before.artist_ids == IDS

@@ -24,7 +24,7 @@ The 33 operations of this area, generated from the code like the rest of the [op
 | [`media_servers.jriver.playlists.repair.undo`](#op-media_servers-jriver-playlists-repair-undo) | writes database | yes | `operation_id` | Undo one JRiver playlist repair: each repaired playlist is rebuilt exactly from the order journaled just before its change (Playlist/Clear, then Playlist/AddFiles in that order) and read back. |
 | [`media_servers.jriver.playlists.journal`](#op-media_servers-jriver-playlists-journal) | read-only |  | — | Read the JRiver playlist repair journal. |
 | [`media_servers.kodi.test`](#op-media_servers-kodi-test) | read-only | yes | — | Test one Kodi device's connection: for an HTTPS address its certificate (SHA-256 fingerprint, subject, validity, the names it was issued for and whether it is trusted), Kodi's version and interface and whether they are in the tested range, the web-server user, and a folder mapping suggested from a few songs Kodi names (never saved on its own). |
-| [`media_servers.kodi.check`](#op-media_servers-kodi-check) | read-only | yes | — | Compare one Kodi device's library with BeatNeat's, in pages of songs: the version, Kodi's Update library on startup (keep it off) and Allow remote control from applications on other systems, whether the device shares its library with an earlier one, each music source as this computer sees it (its folder here, its songs on disk; Kodi 22 lists no folder, so a folder Kodi won't list is never called unreachable), counts (songs, matched, songs whose files are gone, songs outside the mapped folders, library files Kodi lacks) with samples, and whether Kodi: Playlist folder is set, reachable from this computer and has playlists (it is listed once; no playlist is read). |
+| [`media_servers.kodi.check`](#op-media_servers-kodi-check) | read-only | yes | — | Compare one Kodi device's library with BeatNeat's, in pages of songs: the version, Kodi's Update library on startup (keep it off) and Allow remote control from applications on other systems, whether the device shares its library with an earlier one, each music source as this computer sees it (its folder here, its songs on disk; Kodi 22 lists no folder, so a folder Kodi won't list is never called unreachable), counts (songs, matched, songs whose files are gone, songs whose files could not be read, songs outside the mapped folders, library files Kodi lacks) with samples, and whether Kodi: Playlist folder is set, reachable from this computer and has playlists (it is listed once; no playlist is read). |
 | [`media_servers.kodi.album_covers.check`](#op-media_servers-kodi-album_covers-check) | read-only |  | — | Check saved Review covers for one mapped Kodi device. |
 | [`media_servers.kodi.album_covers.preview`](#op-media_servers-kodi-album_covers-preview) | writes database |  | `preview_id` | Review one shared album cover file. |
 | [`media_servers.kodi.album_covers.execute`](#op-media_servers-kodi-album_covers-execute) | writes media and database |  | `preview_id` | Save the confirmed album picture. |
@@ -49,7 +49,8 @@ The 33 operations of this area, generated from the code like the rest of the [op
 - **Arguments:** `operation_ids`, *`folder`*. `operation_ids` contains 1 to 256 exact write receipt
   IDs. Optional `folder` limits those changes to one absolute local folder tree.
 - **Result:** verified receipt IDs, file and folder counts, mapped changes, planned requests by
-  server, the latest saved server-wide replies, and receipts left out.
+  server, the latest saved server-wide replies, and receipts left out (`left_out`; of these,
+  `in_other_folders` changed files, but none in `folder`).
 - **Safety:** read-only. The preview does not connect to any server.
 - **Effect:** preview.
 - **Interfaces:** MCP `media_servers_refresh_preview` · HTTP `POST
@@ -146,7 +147,8 @@ then read again in full. Submit as a run to cancel the wait.
 <summary><code>media_servers.waiting</code>: List the media server changes waiting to be sent (a program was closed, or JRiver: Update mode or Kodi: Update mode is On request): each follow-up's state (<code>waiting</code>, <code>previewed</code>, <code>stopped</code>), its change and receipt counts and how many entries are done (Kodi's per device).</summary>
 
 Navidrome has no list: `change_count` says how many committed file changes it hasn't read yet, with
-`reason` and `message` after a failed attempt.
+`reason` and `message` after a failed attempt. JRiver's `unfinished_playlists` names the playlists
+that a stopped change left without some of their songs, whatever address JRiver had then.
 
 - **Arguments:** none.
 - **Result:** `servers` by program (`jriver`, `kodi`, `navidrome`).
@@ -276,7 +278,8 @@ Submit as a run for Pause, Continue and Cancel.
 Each place goes to the retained copy `duplicate_copies_playlist_target` chooses, at the same
 position (`replace`), or goes when the playlist already holds that copy (`remove_stale`); a kept
 copy without a JRiver entry (`target_not_in_jriver`) or without a current retained copy
-(`no_retained_copy`) is reported. Smartlists are listed and never read or edited.
+(`no_retained_copy`) is reported, and so is each place of a playlist that needs more changes than
+one repair takes (`too_many_changes`). Smartlists are listed and never read or edited.
 
 - **Arguments:** *`all_removals`*, *`playlist_ids`*. optional `playlist_ids`, optional
   `all_removals` (check every past removal again; default false).
@@ -285,7 +288,10 @@ copy without a JRiver entry (`target_not_in_jriver`) or without a current retain
   (`since_last_repair`, the default: only the removals since the last finished repair are checked,
   or `all` with `all_removals` true) and `removals_note`, `items`, `not_changed`, `playlists`,
   `smartlists` with `smartlist_note` (their rules are not read: check rules that name a folder
-  yourself), `counts`, `confirmation_id`. Submit as a run for progress, Pause, Continue and Cancel.
+  yourself), `unreadable_playlists`, `unfinished_playlists` (an earlier send or Undo stopped inside
+  them, so songs can be missing: continue or undo that one first), `counts` (`removals_not_mapped`:
+  removed copies outside JRiver's folder mappings, whose places nobody looked for),
+  `confirmation_id`. Submit as a run for progress, Pause, Continue and Cancel.
 - **Safety:** read-only; uses the network.
 - **Effect:** preview; uses the network; an execute echoes its preview's `preview_id`.
 - **Interfaces:** MCP `media_servers_jriver_playlists_repair_preview` · HTTP `POST
@@ -307,7 +313,9 @@ that separate, previewed step under `jriver_old_entries` = `remove`.
 
 - **Arguments:** `confirmation_id`, *`all_removals`*, *`playlist_ids`*. `confirmation_id`, the
   preview's optional `playlist_ids` and `all_removals`. Submit as a run for Pause, Continue and
-  Cancel: Continue picks up at the first unfinished playlist.
+  Cancel: Continue picks up at the first unfinished playlist. When JRiver stops between Clear and
+  AddFiles, the run pauses itself with `stop_reason` `jriver_playlist_short`, and Continue fills
+  that playlist first.
 - **Result:** `status`, `counts`, the repair's `operation_id` and `undo`.
 - **Safety:** destructive, because it rewrites JRiver playlists (a place may be dropped so no
   playlist holds a copy twice); refused until the JRiver build is verified for playlist edits;
@@ -324,11 +332,13 @@ that separate, previewed step under `jriver_old_entries` = `remove`.
 <details>
 <summary><code>media_servers.jriver.playlists.repair.undo</code>: Undo one JRiver playlist repair: each repaired playlist is rebuilt exactly from the order journaled just before its change (Playlist/Clear, then Playlist/AddFiles in that order) and read back.</summary>
 
-A playlist changed in JRiver since, or one holding an entry that is gone from JRiver, is left alone
-and reported.
+A playlist that the repair emptied and didn't fill again is BeatNeat's own change and is rebuilt
+too. A playlist changed in JRiver since, or one holding an entry that is gone from JRiver, is left
+alone and reported.
 
 - **Arguments:** `operation_id`. `operation_id` (the repair's).
-- **Result:** `status`, `undone_count`, `left_alone`.
+- **Result:** `status` (`already_undone` for a repair undone before), `undone_count`, `left_alone`,
+  and `unfinished`, the playlists still short of songs: undo again to fill them.
 - **Safety:** changes JRiver playlists only; no media file changes.
 - **Effect:** writes database; uses the network; an execute echoes its preview's `operation_id`.
 - **Interfaces:** MCP `media_servers_jriver_playlists_repair_undo` · HTTP `POST
@@ -342,7 +352,11 @@ and reported.
 <summary><code>media_servers.jriver.playlists.journal</code>: Read the JRiver playlist repair journal.</summary>
 
 - **Arguments:** *`limit`*, *`operation_id`*. optional `operation_id`, `limit`.
-- **Result:** the recent repairs, each with its follow-ups and playlists and each playlist's state.
+- **Result:** the recent repairs, each with its follow-ups and playlists, each playlist's `state`
+  (`cut_off` when JRiver stopped inside its rebuild), `short` (songs are missing there now) and
+  `undo` (whether Undo puts it back), and `continue`, the operation and `confirmation_id` a stopped
+  repair goes on with. `former_address`: a repair that left a playlist short when JRiver had another
+  address; Continue and Undo first make sure that it is the same library.
 - **Safety:** read-only; contacts no server.
 - **Effect:** read-only.
 - **Interfaces:** MCP `media_servers_jriver_playlists_journal` · HTTP `GET
@@ -370,7 +384,7 @@ and reported.
 
 <a id="op-media_servers-kodi-check"></a>
 <details>
-<summary><code>media_servers.kodi.check</code>: Compare one Kodi device's library with BeatNeat's, in pages of songs: the version, Kodi's Update library on startup (keep it off) and Allow remote control from applications on other systems, whether the device shares its library with an earlier one, each music source as this computer sees it (its folder here, its songs on disk; Kodi 22 lists no folder, so a folder Kodi won't list is never called unreachable), counts (songs, matched, songs whose files are gone, songs outside the mapped folders, library files Kodi lacks) with samples, and whether Kodi: Playlist folder is set, reachable from this computer and has playlists (it is listed once; no playlist is read).</summary>
+<summary><code>media_servers.kodi.check</code>: Compare one Kodi device's library with BeatNeat's, in pages of songs: the version, Kodi's Update library on startup (keep it off) and Allow remote control from applications on other systems, whether the device shares its library with an earlier one, each music source as this computer sees it (its folder here, its songs on disk; Kodi 22 lists no folder, so a folder Kodi won't list is never called unreachable), counts (songs, matched, songs whose files are gone, songs whose files could not be read, songs outside the mapped folders, library files Kodi lacks) with samples, and whether Kodi: Playlist folder is set, reachable from this computer and has playlists (it is listed once; no playlist is read).</summary>
 
 - **Arguments:** *`device`*. optional `device`. Submit as a run for Pause, Continue and Cancel, a
   percentage and a time left.
@@ -378,10 +392,10 @@ and reported.
   `version`, `settings`, `shared_library`, `sources` (`count`, `kodi_lists_folders`, `missing`,
   `unknown_to_library` (sources with songs Kodi's own library no longer knows), and `details`: each
   source folder's `kodi` (`listed` or `cant_tell`), `library` (its musicdb://sources/ address) and
-  `here` (`reachable`, `unmapped`, `not_reachable` or `no_songs_on_disk`)), `playlist_folder`
-  (`state`: `not_set`, `reachable`, `unreachable` only when that is known, `refused`, `unknown`,
-  `not_folder`, `link` or `too_many`; the `folder`, the `playlists` and `smart_playlists` counted
-  and a `message`), `counts`, `samples`, `warnings` and `notes`.
+  `here` (`reachable`, `unmapped`, `not_reachable`, `no_songs_on_disk` or `few_songs_on_disk`)),
+  `playlist_folder` (`state`: `not_set`, `reachable`, `unreachable` only when that is known,
+  `refused`, `unknown`, `not_folder`, `link` or `too_many`; the `folder`, the `playlists` and
+  `smart_playlists` counted and a `message`), `counts`, `samples`, `warnings` and `notes`.
 - **Safety:** read-only.
 - **Effect:** read-only; uses the network.
 - **Interfaces:** MCP `media_servers_kodi_check` · HTTP `GET /v1/media-servers/kodi/check` ·
@@ -396,8 +410,9 @@ and reported.
 - **Arguments:** `device`. Use the saved name for `device`.
 - **Result:** each item's album, source track, target, sizes, state and reason. Proposals list the
   pictures Kodi ignores in `ignored_names`. BeatNeat can add `folder.jpg` or a free `cover.jpg`
-  beside them. The check returns `count`, `total` and `cancelled`. Submit a run to follow progress
-  and cancel between folders.
+  beside them. The check returns `count`, `total`, `cancelled` and `not_mapped`, the albums with a
+  saved cover in no folder this device shares. An item is `unread` when its folder or picture could
+  not be read. Submit a run to follow progress and cancel between folders.
 - **Safety:** reuses scanned tags while size and date match. No song data is read, no files are
   changed and Kodi is not contacted.
 - **Effect:** read-only.
@@ -558,8 +573,9 @@ For replacements use a cache refresh instead.
 Preview exact replacements proved by unique current inventory matches in path history.
 
 - **Arguments:** `device`. Use the saved name for `device`.
-- **Result:** the device, folder, mappings, each playlist with old and new lines, unresolved
-  entries, and the `confirmation_id`.
+- **Result:** the device, folder, mappings, each playlist with old and new lines, unresolved entries
+  (`unlisted_problems` counts those beyond the list), `unread_playlists`, which were not checked to
+  their end, and the `confirmation_id`.
 - **Safety:** read-only, no Kodi request.
 - **Effect:** preview.
 - **Interfaces:** MCP `media_servers_kodi_playlists_repair_preview` · HTTP `POST
@@ -590,15 +606,22 @@ Preview exact replacements proved by unique current inventory matches in path hi
 <summary><code>media_servers.kodi.clean.preview</code>: Preview Kodi's Clean on request: the exact songs whose files are gone, with their ratings and plays.</summary>
 
 Refused (with each reason) when Kodi: Clean the library is Never, when a mapped folder is not
-reachable on this computer, when a Kodi music source looks missing from it (its folder isn't
-reachable here, or none of its songs is on disk), when Kodi's own library no longer knows a music
-source that has songs (its musicdb://sources/ address doesn't answer), when Kodi lists songs outside
-the mapped folders, when its version is not tested, or when the device shares its library with an
-earlier one.
+reachable on this computer, when that folder or a Kodi music source looks missing from it (it isn't
+reachable here, none of its songs is on disk, or more than half and at least 20 are not), when a
+folder could not be read (access denied, no answer in time: only a clear not found means deleted),
+when Kodi's own library no longer knows a music source that has songs (its musicdb://sources/
+address doesn't answer), when Kodi lists songs outside the mapped folders, when its version is not
+tested, or when the device shares its library with an earlier one.
 
-- **Arguments:** *`device`*. optional `device`.
-- **Result:** `status` (`ready`, `refused`, `nothing_to_clean`, `not_answering`), `count`, `lines`,
-  `confirmation_id`, `expires_at` (one hour), `reasons`.
+- **Arguments:** *`device`*, *`every_song`*. optional `device`, optional `every_song` (true lists
+  every song in `lines`, otherwise the first 100 with `more` for the rest). Submit as a run for
+  progress and Cancel.
+- **Result:** `status` (`ready`, `refused`, `nothing_to_clean`, `stopped`, `not_answering` with
+  `reason` `credential_rejected` for a refused password), `count`, `lines`, `more`, `gone_folders`
+  (each `folder` in a mapped one with 20 `songs` or more and none of them on disk: it was deleted,
+  or its drive is off), `small_folders` (the `count`, the `songs` and the `folders` with fewer
+  songs), `confirmation_id`, `expires_at` (one hour), and when refused `reasons` and `listed`, the
+  number of songs Kodi has.
 - **Safety:** reads Kodi and journals the preview.
 - **Effect:** writes database; uses the network.
 - **Interfaces:** MCP `media_servers_kodi_clean_preview` · HTTP `POST
@@ -611,15 +634,19 @@ earlier one.
 <details>
 <summary><code>media_servers.kodi.clean</code>: Run a previewed Kodi Clean.</summary>
 
-Just before it is sent every folder and source is checked again and the songs it would remove are
-read again; when they differ from the preview it is refused. Their ratings and plays are journaled
-first; BeatNeat waits until Kodi is not scanning (Kodi ignores a Clean during a scan), sends it,
-waits for it, checks each song is gone and counts the songs Kodi still lists.
+Every folder and source is checked again and the songs it would remove are read again; when they
+differ from the preview it is refused. Their ratings and plays are journaled first; BeatNeat waits
+until Kodi is not scanning (Kodi ignores a Clean during a scan) and looks a last time: when a folder
+went off or the songs differ by then, nothing is sent and the preview is used up. Then it sends the
+Clean, waits for it, checks each song is gone and counts the songs Kodi still lists.
 
-- **Arguments:** `confirmation_id`. `confirmation_id` from `media_servers.kodi.clean.preview`.
-  Submit as a run for Pause, Continue and Cancel.
-- **Result:** `status` (`partial` when a song stayed or Kodi removed songs the preview didn't list),
-  `removed`, `kept`, `beyond_preview`.
+- **Arguments:** `confirmation_id`, *`deleted_folders`*. `confirmation_id` from
+  `media_servers.kodi.clean.preview`; `deleted_folders`: every `folder` of the preview's
+  `gone_folders`, exactly, when a person has confirmed that they were really deleted (needed when it
+  has any; refused when the names differ). Submit as a run for Pause, Continue and Cancel.
+- **Result:** `status` (`partial` when a song stayed or Kodi removed songs the preview didn't list;
+  `refused` with `reasons`, and with `reason` `confirm_folders` when `deleted_folders` doesn't
+  match), `removed`, `kept`, `beyond_preview`.
 - **Safety:** changes Kodi's library only; no media file changes. Kodi can't put removed songs back,
   so it has no Undo.
 - **Effect:** writes database; uses the network; an execute echoes its preview's `preview_id`.
@@ -635,8 +662,13 @@ waits for it, checks each song is gone and counts the songs Kodi still lists.
 Refresh a replacement. Scan the folder to show a new picture.
 
 - **Arguments:** `folder`, *`device`*. `folder` (an absolute local folder), optional `device`.
-- **Result:** `status` (`ready` or `nothing_cached`), `lines` (file, picture address, cached
-  picture), `confirmation_id`.
+  Submit as a run for progress and Cancel.
+- **Result:** `status` (`ready`, `nothing_cached`, `stopped`, `not_answering` when no device
+  answered, or `not_checked` when none could be read for other reasons), `lines` (file, picture
+  address, cached picture), `not_checked` (what was not looked at, each with a `message` and a
+  `reason`: a `device` that is `not_answering`, `credential_rejected`, `version_not_tested`,
+  `not_configured` or `not_mapped`; without a device `folder_unread`, or `too_many_files` with
+  `count` and `limit`), `confirmation_id`.
 - **Safety:** reads Kodi and journals the preview.
 - **Settings:** `kodi_refresh_covers`.
 - **Effect:** writes database; uses the network.

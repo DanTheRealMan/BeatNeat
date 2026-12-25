@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.application.home_overview import plural
 from beatneat.application.plugin_signing import (
     PublicKey,
     SigningError,
@@ -349,8 +350,8 @@ class ReviewedListDialog(QDialog):
             f"{preview['issued']})"
         )
         self.status.setText(
-            f"{len(preview['plugins'])} plugin version(s) would be signed. Check each one, then "
-            "Sign."
+            f"{plural(len(preview['plugins']), 'plugin version')} would be signed. "
+            "Check each one, then Sign."
         )
         self.sign_button.setEnabled(True)
 

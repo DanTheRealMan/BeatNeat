@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 
 _GROUPS = {
     "identification": words.SETTINGS_GROUP_IDENTIFICATION,
+    "automation": words.SETTINGS_GROUP_AUTOMATION,
     "audio": words.SETTINGS_GROUP_AUDIO,
     "ai": words.SETTINGS_GROUP_AI,
     "safety": words.SETTINGS_GROUP_SAFETY,
@@ -26,6 +27,8 @@ _SECTIONS = {
     ("ai", "ai_apps"): words.SETTINGS_SECTION_AI_APPS,
     ("safety", "backups"): words.SETTINGS_SECTION_BACKUPS,
     ("safety", "limits"): words.SETTINGS_SECTION_LIMITS,
+    ("safety", "writes"): words.SETTINGS_SECTION_WRITES,
+    ("automation", "full_auto"): words.SETTINGS_SECTION_FULL_AUTO,
     ("safety", "database"): words.SETTINGS_SECTION_DATABASE,
     ("updates", "diagnostics"): words.SETTINGS_SECTION_DIAGNOSTICS,
     ("identification", "review"): words.REVIEW_NAME,
@@ -41,8 +44,20 @@ _FIELDS = {
     "fill_missing_disc_titles": words.SETTINGS_DISC_TITLES,
     "fill_missing_sort_names": words.FILL_SORT_NAMES_FIELD,
     "fill_missing_song_artists": words.FILL_SONG_ARTISTS_FIELD,
+    "song_artists_id3v24": words.SONG_ARTISTS_ID3V24_FIELD,
     "local_lyrics_enabled": words.LOCAL_LYRICS_TITLE,
     "backup_strategy": words.SETTINGS_FIELD_BACKUP_STRATEGY,
+    "approved_layer_ii_handling": words.SETTINGS_FIELD_APPROVED_LAYER_II,
+    "credits_restore_genres": words.SETTINGS_FIELD_CREDITS_RESTORE_GENRES,
+    "credits_restore_id3v1_comment": words.SETTINGS_FIELD_CREDITS_RESTORE_COMMENT,
+    "comment_frames_restore_trailer": words.SETTINGS_FIELD_COPIED_COMMENT,
+    "plex_various_artists_tag_authority": words.SETTINGS_FIELD_VARIOUS_ALBUMS,
+    "plex_playlist_repeat_write_enabled": words.SETTINGS_FIELD_PLAYLIST_REPEATS,
+    "plex_playlist_repeat_keep": words.SETTINGS_FIELD_REPEAT_KEEP,
+    "copy_shared_album_images": words.SETTINGS_FIELD_COPY_SHARED_IMAGES,
+    "review_evidence_drawer": words.SETTINGS_FIELD_REVIEW_EVIDENCE,
+    "duplicate_copies_carry_user_data": words.SETTINGS_FIELD_COPIES_USER_DATA,
+    "reviewer_decision_stale_route": words.SETTINGS_FIELD_STALE_DECISIONS,
     "frames_only_backup": words.SETTINGS_FIELD_FRAMES_ONLY_BACKUP,
     "library_manifest_decoded_md5": words.SETTINGS_FIELD_LIBRARY_MANIFEST_DECODED_MD5,
     "library_manifest_scope": words.SETTINGS_FIELD_LIBRARY_MANIFEST_SCOPE,
@@ -69,6 +84,11 @@ _FIELDS = {
 }
 
 _CHOICES = {
+    ("apply_changes_immediately", "switch"): words.SETTINGS_SWITCH_APPLY_AT_ONCE,
+    (
+        "duplicate_copies_carry_user_data",
+        "carry_best_effort",
+    ): words.SETTINGS_CHOICE_CARRY_BEST_EFFORT,
     ("fill_missing_conductor", "switch"): words.FILL_CONDUCTOR_SWITCH,
     ("fill_missing_conductor", "accessible"): words.FILL_CONDUCTOR_FIELD,
     ("fill_missing_orchestra", "switch"): words.FILL_ORCHESTRA_SWITCH,
@@ -77,6 +97,8 @@ _CHOICES = {
     ("fill_missing_soloists", "accessible"): words.FILL_SOLOISTS_FIELD,
     ("fill_missing_song_artists", "switch"): words.FILL_SONG_ARTISTS_SWITCH,
     ("fill_missing_song_artists", "accessible"): words.FILL_SONG_ARTISTS_FIELD,
+    ("song_artists_id3v24", "switch"): words.SONG_ARTISTS_ID3V24_SWITCH,
+    ("song_artists_id3v24", "accessible"): words.SONG_ARTISTS_ID3V24_FIELD,
     ("fill_missing_disc_titles", "switch"): words.SETTINGS_FILL_DISC_TITLES,
     ("fill_missing_disc_titles", "accessible"): words.SETTINGS_DISC_TITLES_ACCESS,
     ("backup_strategy", "full_file"): words.SETTINGS_CHOICE_BACKUP_STRATEGY_FULL_FILE,
@@ -142,6 +164,15 @@ def group_caption(group: SettingsGroup) -> str:
 def section_caption(group: str, section: SettingsSection) -> str:
     message = _SECTIONS.get((group, section.key))
     return message() if message is not None else section.label
+
+
+def advanced_caption(group: SettingsGroup, count: int = 0) -> str:
+    """The Advanced fold's label: "Advanced · 34 rules", or only its name."""
+
+    if not count:
+        return words.SETTINGS_ADVANCED()
+    rules = group.advanced_noun[0] == "rule"
+    return (words.SETTINGS_ADVANCED_RULES if rules else words.SETTINGS_ADVANCED_SETTINGS)(n=count)
 
 
 def field_caption(field: str, english: str) -> str:

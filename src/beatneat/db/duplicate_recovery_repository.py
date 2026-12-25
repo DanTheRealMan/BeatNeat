@@ -399,6 +399,27 @@ class DuplicateRecoveryEventStore:
                 )
         return found
 
+    def completed_for_batches(
+        self, batch_operation_ids: Iterable[str]
+    ) -> tuple[DuplicateRecoveryEvent, ...]:
+        """The completed folder-image removals and restores of these batches (0.9.9, indexed)."""
+
+        model = DuplicateRecoveryEventModel
+        batches = list(dict.fromkeys(batch_operation_ids))
+        with self._session_factory() as session:
+            return tuple(
+                _event(row)
+                for start in range(0, len(batches), 400)
+                for row in session.scalars(
+                    select(model).where(
+                        payload_path("$.details.batch_operation_id").in_(
+                            batches[start : start + 400]
+                        ),
+                        model.event_type == "COMPLETED",
+                    )
+                )
+            )
+
     def completed_for_batch(self, batch_operation_id: str) -> tuple[DuplicateRecoveryEvent, ...]:
         """Completed folder-art quarantine events of one batch, oldest first (0.7.43, indexed)."""
 

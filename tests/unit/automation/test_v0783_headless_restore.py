@@ -257,5 +257,5 @@ def test_a_scheduled_restore_says_where_it_applies(scheduled: AppPaths, tmp_path
         )
     finally:
         service.close()
-    assert "automation server" in result["applies"]
+    assert "background server" in result["applies"]
     assert "restore-apply" in result["applies"]

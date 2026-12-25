@@ -26,6 +26,7 @@ from beatneat.application import activity_feed, earlier_failures
 from beatneat.db.engine import SessionFactory
 from beatneat.ui import review_messages as msg
 from beatneat.ui.service_task import Progress, TaskRunner
+from beatneat.ui.table_fit import explain_cut_titles
 from beatneat.ui.window_text import format_duration, local_stamp
 
 
@@ -87,6 +88,7 @@ class EarlierFailuresDialog(QDialog):
         self.table.setModel(self.model)
         self.table.verticalHeader().hide()
         header = self.table.horizontalHeader()
+        explain_cut_titles(header)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         for column in (1, 2):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)

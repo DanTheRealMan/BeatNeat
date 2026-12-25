@@ -1,10 +1,6 @@
-"""Desktop: Tools > Plex > Plex artist items, the audit and confirmed repair of Plex artist items
-(0.7.62), driven against a fake automation service; and Settings > Integrations > Plex artist
-repair.
-
-0.8.37 (part RD2): the Plex Artists window retired onto the five-step
-tool page, with every option it had (the class filter, the title filter, the item in full, the
-merge of duplicate items); these tests drive the page."""
+"""Desktop: Plex artist items (0.7.62): the full account of an item, the way in from Library, and
+Settings > Integrations > Plex artist repair. The page itself is driven in
+``test_v099e_plex_artists.py`` (0.9.9); the fake service here also serves the Pause tests."""
 
 from __future__ import annotations
 
@@ -13,15 +9,13 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtWidgets import QComboBox, QLineEdit, QPushButton
-from tests.ui.tool_pages import audit, cell, headers, idle, log, open_page, preview
+from PySide6.QtWidgets import QPushButton
 
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.plex_details import item_details_text, plan_text
-from beatneat.ui.tool_adapters_plex import PlexArtistsTool
 
 BATCH = "b" * 32
 JAY_STYLED = "JA" + chr(0x178) + "-Z"
@@ -205,73 +199,6 @@ class FakePlexArtistsService:
             "item_count": 1,
             "undone_count": 1,
         }
-
-
-def test_page_audits_previews_repairs_and_undoes(qtbot: Any) -> None:
-    service = FakePlexArtistsService()
-    page, specs = open_page(qtbot, service, PlexArtistsTool())
-    assert page.title_label.text() == "Plex artist items"
-    classes = page.findChild(QComboBox, "toolRunFilter_classes")
-    assert isinstance(classes, QComboBox) and classes.currentData() is None
-    title = page.findChild(QLineEdit, "toolRunFilter_title")
-    assert isinstance(title, QLineEdit) and "title contains" in title.placeholderText()
-    assert page.full_tool_button.isHidden()
-
-    audit(qtbot, page, 3)
-    assert threading.get_ident() not in service.threads
-    assert service.calls[0][1]["classes"] is None
-    assert headers(page) == [
-        "",
-        "Plex artist",
-        "Class",
-        "Title is",
-        "Tracks",
-        "Match",
-        "Repair / why not",
-    ]
-    assert cell(page, 0, 1) == JAY_STYLED
-    assert cell(page, 0, 2) == "Title differs"
-    assert cell(page, 0, 3) == "diacritics"
-    assert cell(page, 0, 5) == "agent"
-    assert cell(page, 0, 6) == f"title -> {JAY} (locked)"
-    assert cell(page, 1, 4) == "3 (1 unknown)"
-    assert cell(page, 2, 6) == "not repaired: various artists container"
-    assert "2 repairable" in log(page)
-    # The item that cannot be repaired is listed but cannot be checked.
-    assert [row.selectable for row in page.rows] == [True, True, False]
-
-    title.setText("yarrow")
-    assert page.table.rowCount() == 1
-    title.setText("")
-
-    assert page.select_key("185471")
-    details = page.details.toPlainText()
-    assert "online agent" in details and f"set the title to {JAY!r}, locked" in details
-
-    preview(qtbot, page, ["185471", "500"])
-    assert service.calls[1] == ("preview", {"rating_keys": ["185471", "500"]})
-    page.apply_button.click()
-    idle(qtbot, page, lambda: page.undo_button.isVisible())
-    [spec] = specs
-    assert spec.title == "Repair 1 Plex artist item" and spec.eyebrow == "Changes Plex"
-    assert spec.rows[0].after == f"title -> {JAY} (locked)"
-    assert any("unknown tracks present" in problem for problem in spec.problems)
-    assert "media files" in spec.unchanged
-    execute = next(arguments for name, arguments in service.calls if name == "execute")
-    assert execute == {"rating_keys": ["185471", "500"], "confirmation_id": "c" * 64}
-    assert "Repaired 1 artist item in Plex" in page.message_label.text()
-    assert f"{JAY_STYLED} (185471): verified" in log(page)
-
-    page.undo_button.click()
-    idle(qtbot, page, lambda: "1 of 1 artist item" in page.message_label.text())
-    assert any(
-        name == "undo" and arguments["operation_id"] == BATCH for name, arguments in service.calls
-    )
-
-    classes.setCurrentIndex(1)
-    audit(qtbot, page, 2)
-    assert service.calls[-1][1]["repairable_only"] is True
-    assert service.calls[-1][1]["classes"] is None
 
 
 def test_text_helpers_name_the_repair_and_the_reasons() -> None:

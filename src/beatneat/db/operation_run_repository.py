@@ -21,6 +21,8 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import OperationalError
 
+from beatneat.process_alive import program_still_runs
+
 if TYPE_CHECKING:
     from .browser_apply_repository import BrowserApplyConsentRepository
 
@@ -1196,7 +1198,7 @@ class OperationRunRepository:
                     and type(row.owner_process_id) is int
                     and row.owner_process_id > 0
                     and holder.casefold() == host.casefold()
-                    and not process_exists(row.owner_process_id)
+                    and not program_still_runs(row.owner, row.owner_process_id, process_exists)
                 )
                 if ended:
                     if row.control == "cancel":

@@ -350,7 +350,7 @@ details = [
     "Rows are only ever added: triggers refuse an update, a delete, a gap in `event_index` or a transition the journal does not allow.",
 ]
 written_by = ["playlists"]
-read_by = ["playlists", "analytics"]
+read_by = ["history", "playlists", "analytics"]
 retention = "Kept for good: the journal is append-only."
 
 [tables.plex_playlist_repair_events.columns]
@@ -465,7 +465,7 @@ details = [
     "Recipe deletion leaves the playlist and its journal available.",
 ]
 written_by = ["playlists"]
-read_by = ["playlists"]
+read_by = ["history", "playlists"]
 retention = "Kept for good. Downgrade past 0179 is refused once a write intent has been recorded."
 
 [tables.playlist_file_events.columns]
@@ -499,7 +499,7 @@ details = [
     "Rows are only ever added: triggers refuse an update, a delete, a gap in `event_index` or a transition the journal does not allow.",
 ]
 written_by = ["playlists"]
-read_by = ["playlists"]
+read_by = ["history", "playlists"]
 retention = "Kept for good: the journal is append-only."
 
 [tables.plex_playlist_recipe_events.columns]
@@ -560,7 +560,7 @@ details = [
     "Rows are only ever added: triggers refuse an update, a delete, an event out of order, and a check's event in a removal or the reverse.",
 ]
 written_by = ["playlists"]
-read_by = ["playlists"]
+read_by = ["history", "playlists"]
 retention = "Kept for good: the journal is append-only."
 
 [tables.plex_playlist_repeat_events.columns]
@@ -624,7 +624,7 @@ details = [
     "It holds no password or token: the connection is named by a digest of its program and address.",
 ]
 written_by = ["media-servers"]
-read_by = ["media-servers", "runs"]
+read_by = ["history", "media-servers", "runs"]
 retention = "Kept for good: the journal is append-only. While a database holds one, it cannot be downgraded below migration 0150."
 
 [tables.media_server_follow_up_events.columns]

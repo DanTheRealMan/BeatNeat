@@ -58,6 +58,7 @@ from beatneat.application.fingerprint_service import (
     FingerprintService,
     configure_decode_fallback,
 )
+from beatneat.application.home_overview import plural
 from beatneat.application.unreadable_files import scan_error_note
 from beatneat.audio.fingerprint import ChromaprintAdapter
 from beatneat.automation.lanes import LaneUnavailableError
@@ -412,7 +413,7 @@ class MissingFingerprints:
             kind = getattr(record, "fingerprint_failure_kind", None)
             return path, state, None if state == "ready" else (reason or state), kind
 
-        report(f"Fingerprinting {len(files):,} file(s) never fingerprinted.")
+        report(f"Fingerprinting {plural(len(files), 'file')} never fingerprinted.")
         for start in range(0, len(files), chunk_size):
             if cancelled():
                 stop_reason = "cancelled"
@@ -447,7 +448,7 @@ class MissingFingerprints:
                             )
             finally:
                 self._service.activity.end(admitted[0])
-            report(f"Fingerprinted {done:,} of {len(files):,} file(s).")
+            report(f"Fingerprinted {done:,} of {plural(len(files), 'file')}.")
             if cancelled():
                 stop_reason = "cancelled"
                 break

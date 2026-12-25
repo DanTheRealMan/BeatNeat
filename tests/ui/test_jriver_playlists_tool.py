@@ -1,11 +1,11 @@
-"""Tools > JRiver playlists: the repair's preview, confirmation, run and Undo (0.8.64)."""
+"""Media servers > JRiver: the repair's check, confirmation, run and Undo (0.8.64)."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from beatneat.ui.jriver_playlists_tool import EXECUTE, PREVIEW, UNDO, WAITS, JRiverPlaylistsTool
-from beatneat.ui.tool_catalog import TOOL_GROUPS
+from beatneat.ui.tool_catalog import TOOL_ALIASES, TOOLS_BY_KEY
 
 
 class Service:
@@ -14,7 +14,9 @@ class Service:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.runs: list[tuple[str, dict[str, Any], str]] = []
 
-    def invoke(self, operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def invoke(
+        self, operation: str, arguments: dict[str, Any], *, controls: Any = None
+    ) -> dict[str, Any]:
         self.calls.append((operation, arguments))
         if operation == PREVIEW:
             return self.preview
@@ -25,7 +27,7 @@ class Service:
                 {
                     "operation_id": "c" * 32,
                     "follow_ups": [{"state": "COMPLETED"}],
-                    "playlists": [{}, {}],
+                    "playlists": [{"undo": True}, {"undo": True}],
                 }
             ]
         }
@@ -61,8 +63,8 @@ def _progress(_done: int, _total: int | None, _text: str) -> None:
 
 
 def test_the_tool_is_on_the_tools_page() -> None:
-    keys = {entry.key for group in TOOL_GROUPS for entry in group.tools}
-    assert "jriver_playlists" in keys
+    assert TOOL_ALIASES["jriver_playlists"].key == "media_servers"
+    assert "JRiver playlists" in TOOLS_BY_KEY["media_servers"].search_aliases
 
 
 def test_a_ready_repair_is_confirmed_and_submitted_as_a_run() -> None:
@@ -70,9 +72,8 @@ def test_a_ready_repair_is_confirmed_and_submitted_as_a_run() -> None:
     service = Service(_preview("ready", "a" * 32))
     audit = tool.audit(service, _progress, lambda: False)
     (row,) = audit.rows
-    assert row.cells == ("Road trip", "2", "01.mp3", "01.flac") and row.selectable
-    assert any("Smartlists, never touched: Top rated" in line for line in audit.lines)
-    assert "Smartlist rules aren't read; check rules that name a folder yourself." in audit.lines
+    assert row.cells == ("Road trip", "2", "01.mp3 → 01.flac") and row.selectable
+    assert "Smartlists are never changed: Top rated." in audit.read_note
     assert audit.recent_undo is not None and audit.recent_undo.undo_operation_id == "c" * 32
     preview = tool.preview(service, audit.rows)
     assert preview.spec is not None and preview.spec.kind == "change"
@@ -81,7 +82,9 @@ def test_a_ready_repair_is_confirmed_and_submitted_as_a_run() -> None:
     assert service.runs == [
         (EXECUTE, {"confirmation_id": "a" * 32, "all_removals": False}, "desktop")
     ]
-    assert "Pause, Continue and" in applied.message
+    # Nothing has changed yet: Activity shows the job.
+    assert "Pause and Cancel" in applied.message and applied.count == 0
+    assert applied.next_step is not None and applied.next_step.text == "Open Activity"
     undone = tool.undo(service, "c" * 32)
     assert service.calls[-1] == (UNDO, {"operation_id": "c" * 32})
     assert "Rebuilt 2 playlists" in undone.message
@@ -92,7 +95,7 @@ def test_an_unverified_build_shows_the_plan_but_offers_no_start() -> None:
     tool = JRiverPlaylistsTool()
     service = Service(_preview("waits_for_verification", None))
     audit = tool.audit(service, _progress, lambda: False)
-    assert audit.read_note == WAITS
+    assert WAITS in audit.read_note
     assert not audit.rows[0].selectable
     preview = tool.preview(service, audit.rows)
     assert preview.spec is None and preview.message == WAITS
@@ -127,21 +130,17 @@ def test_repair_click_requires_consent_for_the_exact_preview(qtbot: Any) -> None
     page = ToolRunPage(lambda: service, confirm=confirm)
     qtbot.addWidget(page)
     page.open_tool(JRiverPlaylistsTool(), last_audit=None)
-    for button in (page.audit_button, page.preview_button, page.apply_button):
+    for button in (page.audit_button, page.apply_button):
         assert button.isEnabled()
         button.click()
         qtbot.waitUntil(lambda: not page.busy)
     assert service.runs == [] and len(asked) == 1
     assert asked[0].eyebrow == "Changes JRiver's playlists"
-    # 0.9.8: a button named for its action ("Repair…") is not called Apply when declined.
-    assert page.message_label.text() == "Cancelled · nothing was changed."
     page.apply_button.click()
     qtbot.waitUntil(lambda: not page.busy)
     assert len(asked) == 2 and service.runs == []
-    assert "preview changed" in page.message_label.text()
-    for button in (page.preview_button, page.apply_button):
-        button.click()
-        qtbot.waitUntil(lambda: not page.busy)
+    page.apply_button.click()
+    qtbot.waitUntil(lambda: not page.busy)
     assert len(asked) == 3
     assert service.runs == [
         (EXECUTE, {"confirmation_id": "a" * 32, "all_removals": False}, "desktop")

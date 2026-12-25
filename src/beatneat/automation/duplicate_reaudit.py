@@ -158,6 +158,7 @@ from beatneat.application.duplicate_copies import (
     TagInfo,
     load_rows,
     print_agreement,
+    unproven_replacement,
 )
 from beatneat.application.duplicate_patterns import PAST_PATTERNS, pattern_from_stage
 from beatneat.application.duplicate_recycle import removal_destination
@@ -899,6 +900,8 @@ def _brief(member: Member, *, repair: bool) -> dict[str, Any]:
     if not summary:
         kind = row.suffix.lstrip(".").upper()
         summary = "lossless" if member.lossless else f"{kind} {kbps} kbps" if kbps else kind
+        if member.origin is not None:
+            summary = f"{kind} {member.origin.phrase}"
     return {
         "path": row.path,
         "format": row.suffix.lstrip("."),
@@ -1938,9 +1941,12 @@ class DuplicateReaudit:
             if id(member) in stand_ins:
                 # 0.8.59: a backup original has its older tags, never reviewed.
                 member.tags = TagInfo(status="none", reason="not_reviewed")
-            auditor.copy_facts(member)
-            if id(member) in stand_ins:
-                member.lossless = _stand_in_lossless(auditor, member.row, sources[id(member)])
+            auditor.copy_facts(
+                member,
+                lossless=_stand_in_lossless(auditor, member.row, sources[id(member)])
+                if id(member) in stand_ins
+                else None,
+            )
         # 0.8.36 part DQ: the removed copy's integrity verdict as its removal recorded it (its
         # own record forgot it). 0.8.59: a backup original has its own, measured.
         for removal, member in removed_members:
@@ -2149,6 +2155,10 @@ class DuplicateReaudit:
             # 0.7.90 (part A): with the truncated final frames repaired, the decision stands.
             item.verdict = "truncated_frame_only"
             item.reason = rules.kept_because(ranked)
+            return
+        if (doubt := _unproven_swap(members, losing, settings)) is not None:
+            item.verdict = "kept"
+            item.reason = doubt
             return
         item.restore = winners
         keep_both = not losing
@@ -2454,6 +2464,19 @@ class DuplicateReaudit:
             )
             item.members.extend(extra_members)
             return
+        current = {albums.path_key(member.row.path): member for member in kept_members}
+        pairs = [
+            (member, current.get(albums.path_key(item.kept_for_removal[removal.operation_id].path)))
+            for removal, member in winning_members
+            if removal.operation_id in item.kept_for_removal
+        ]
+        for back, now in pairs:
+            code = None if now is None else unproven_replacement(back, now, settings)
+            if code is not None:
+                item.verdict = "kept"
+                item.restore = []
+                item.reason = _UNPROVEN_SWAPS[code]
+                return
         item.verdict = "album_swap"
         item.remove = list(kept_unit.paths)
         item.reason = (
@@ -3966,6 +3989,41 @@ def _removal_state(removal: Removal, restored: set[str]) -> str | None:
         return "recovery_changed"
     if not removal.path or os.path.exists(removal.path):
         return "target_occupied"
+    return None
+
+
+# 0.9.9: why a past removal stands although the removed copy ranks first now.
+_UNPROVEN_SWAPS: Final[Mapping[str, str]] = {
+    "kept_copy_lossy": (
+        "The removed copy is lossy, and the copy in your Library is lossless. The removal stands."
+    ),
+    "kept_copy_origin_unclear": (
+        "The removed copy ranks first now, but nothing shows for certain that it is better: it may "
+        "come from a file of lower quality, such as an MP3, or the recording itself has no "
+        "higher frequencies. "
+        "The removal stands."
+    ),
+    "kept_copy_detail_unproven": (
+        "The removed copy ranks first now only by its higher bit depth or sample rate, and "
+        "nothing measured shows that the extra detail is real. The removal stands."
+    ),
+}
+
+
+def _unproven_swap(
+    members: Sequence[Member], losing: Sequence[Member], settings: AuditSettings
+) -> str | None:
+    """Why a copy in the Library is not swapped for a removed one that nothing proves better."""
+
+    by_path = {member.row.path: member for member in members}
+    for member in losing:
+        ranked = member.ranked
+        better = None if ranked is None else by_path.get(ranked.successor or "")
+        if ranked is None or better is None:
+            continue
+        code = unproven_replacement(better, member, settings, deciding_stage=ranked.deciding_stage)
+        if code is not None:
+            return _UNPROVEN_SWAPS[code]
     return None
 
 

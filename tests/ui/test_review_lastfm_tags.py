@@ -189,7 +189,7 @@ def test_lastfm_credit_follows_the_reviewed_cover_and_batch_confirmation(tmp_pat
     old = {"provider_key": "deezer", "cohort_count": 1, "cohort_paths": ["other.mp3"]}
     reviewed = _reviewed({}, document, cover_image(42, size=150), tmp_path / "example.mp3", "Cover")
     assert reviewed.lastfm_source == _SOURCE
-    batch = _confirmation((old, document), 2)
+    batch = _confirmation((old, document), 2, {})
     assert batch.credit is not None
     assert ("Data from Last.fm", _SOURCE) in batch.credit.links
 
@@ -201,7 +201,7 @@ def test_folder_artwork_credits_visible_lastfm_pictures_only(qtbot: QtBot, tmp_p
 
     from beatneat.ui.folder_art_panel import FolderArtworkPanel
     from beatneat.ui.folder_art_review import FolderReview, _picture
-    from beatneat.ui.tool_adapters_folder_art import FolderArtworkTool
+    from beatneat.ui.tool_adapters_folder_art import FolderArtworkTool, review_row
     from beatneat.ui.tool_run import ToolRunPage
 
     page = ToolRunPage(lambda: None)
@@ -214,9 +214,15 @@ def test_folder_artwork_credits_visible_lastfm_pictures_only(qtbot: QtBot, tmp_p
     )
     assert picture is not None
     offer = replace(picture, offer=_lastfm_candidate())
-    panel._review = FolderReview(
+    review = FolderReview(
         tmp_path,
-        {"album_count": 1, "classification": "single_album"},
+        {
+            "album_count": 1,
+            "classification": "single_album",
+            "manual_lane": False,
+            "untitled_track_count": 0,
+            "unread_track_count": 0,
+        },
         (picture.path,),
         None,
         (offer,),
@@ -229,10 +235,7 @@ def test_folder_artwork_credits_visible_lastfm_pictures_only(qtbot: QtBot, tmp_p
         False,
         False,
     )
-    try:
-        panel._show_pictures()
-        assert _SOURCE in panel.lastfm_credit.text()
-    finally:
-        panel._review = None
-    panel._show_pictures()
+    panel._show_review(review_row(review))
+    assert _SOURCE in panel.lastfm_credit.text()
+    panel._show_review(None)
     assert panel.lastfm_credit.isHidden()

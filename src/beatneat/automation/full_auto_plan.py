@@ -55,6 +55,7 @@ from beatneat.application.album_name_parts import (
 )
 from beatneat.application.cue_sheets import CueSheetPlan
 from beatneat.application.metadata_comparison import metadata_write_differs
+from beatneat.application.song_artists import song_artist_preview, tag_version_preview
 from beatneat.application.write_readiness import identity_write_refusal
 from beatneat.automation.full_auto_folders import FullAutoFolders
 from beatneat.db.rehearsal import is_busy_error, rehearse
@@ -392,6 +393,9 @@ class FullAutoPlanner:
             "items": items,
             "count": len(items),
             "planned_count": sum(1 for item in items if item.get("route") != "lossless_conversion"),
+            **tag_version_preview(
+                sum("tag_version" in item.get("fields", {}).get("write", ()) for item in items)
+            ),
             "counts": {
                 "tier": {tier: sum(item.get("tier") == tier for item in items) for tier in TIERS},
                 "route": counted("route"),
@@ -663,8 +667,6 @@ class FullAutoPlanner:
                 if sorts:
                     item["sort_names"] = sorts
                 if artists:
-                    from beatneat.application.song_artists import song_artist_preview
-
                     item["song_artists"] = song_artist_preview(artists)
                     item["artist_changes"] = artists.changes()
             outcome = (

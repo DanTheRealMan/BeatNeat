@@ -467,7 +467,8 @@ def test_the_genre_repair_joins_the_activity_strip_with_the_shared_controls(
             PAUSE_TEXT,
             f"{CANCEL_TEXT}…",
         ]
-        assert dialog.continue_button.objectName() == "genresContinueButton"
+        # 0.9.9: they are the shared page's own controls.
+        assert dialog.continue_button is dialog.run_line.continue_button
         surface = window.job_surface_controller
         assert dialog.job in surface.strip_order_jobs()
         # While it runs, the strip's line names it and its controls act on it.
@@ -657,7 +658,9 @@ def test_home_continue_opens_existing_look_alikes_work(window: MainWindow) -> No
 def test_home_continue_opens_stopped_selected_track_research(
     window: MainWindow, qtbot: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    from beatneat.application.research_outcomes import ResearchScope
     from beatneat.ui.background_workers import IdentificationWorker
+    from beatneat.ui.research_page import CHOSEN
 
     def stop_without_provider(worker: IdentificationWorker) -> None:
         worker._cancellation_token.request_stop_after_current()
@@ -669,7 +672,9 @@ def test_home_continue_opens_stopped_selected_track_research(
     window._research_paths = paths
     window.tools_wiring.show_research_page(Workspace.REVIEW)
     controller = window.identification_controller
-    controller._research_scope_ready("research_scope", (paths, True))
+    controller._scope_kind = CHOSEN
+    controller._start_when_read = True
+    controller._research_scope_ready("research_scope", (CHOSEN, ResearchScope(paths)))
     job = controller.job
     qtbot.waitUntil(job.can_continue)
 

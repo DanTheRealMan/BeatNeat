@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
+from functools import cached_property, partial
+from hashlib import sha256
 from pathlib import Path
-from typing import Any, Protocol
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, Final, Protocol
 from uuid import uuid4
 
 from mutagen import MutagenError
@@ -15,6 +19,7 @@ from mutagen import MutagenError
 from beatneat import platform_paths
 from beatneat.application import exact_files, navidrome_moves
 from beatneat.application import recovery_availability as availability
+from beatneat.application.audio_origins import conversion_mark, flac_stream
 from beatneat.application.companion_files import (
     CompanionFileError,
     folder_paths,
@@ -27,7 +32,9 @@ from beatneat.application.filename_rename import (
     _publish_without_replace,
     _remove_verified_source,
 )
+from beatneat.application.filesystem_safety import remove_verified_file_by_handle
 from beatneat.application.format_conversion_preview import ConversionPreviewItem
+from beatneat.application.interrupted_stage import set_aside_interrupted_stage
 from beatneat.application.metadata_mutation import (
     MetadataMutationError,
     _assert_no_reparse_components,
@@ -46,6 +53,7 @@ from beatneat.application.playlist_file_transactions import (
     settle_review_playlist_swaps,
 )
 from beatneat.application.playlist_file_updates import require_playlist_roots
+from beatneat.application.recovery_retirement import PRIVATE_FOLDER
 from beatneat.audio.decoded_audio import DecodeUnavailableError
 from beatneat.audio.fingerprint import FingerprintGenerationError
 from beatneat.audio.format_conversion_codec import ConversionEncoding, conversion_encoding
@@ -55,13 +63,18 @@ from beatneat.audio.format_conversion_verification import (
 )
 from beatneat.audio.id3_writer import ID3WriteError
 from beatneat.audio.lossless_codec import LosslessCodecError
+from beatneat.audio.media import media_audio_payload_digest
 from beatneat.audio.wavpack_media import wavpack_path_change_refusal
 from beatneat.db.audio_leveling_repository import AudioLevelingStore
 from beatneat.db.engine import SessionFactory
 from beatneat.db.format_conversion_repository import (
     FORMAT_CONVERSION_SPEC,
     FormatConversionPlaylistStore,
+    active_runs,
+    has_twin,
 )
+from beatneat.db.inventory_path_history import found_since, places_since
+from beatneat.db.inventory_scope import MISSING_FROM_SCAN_REASON
 from beatneat.db.plex_repair_journal import (
     JournalEntry,
     NewJournalEvent,
@@ -76,8 +89,42 @@ from beatneat.domain.format_conversion import (
 )
 from beatneat.domain.path_limits import bounded_operation_name
 
+if TYPE_CHECKING:
+    from beatneat.application.recovery_memo import RecoveryMemo
+
 RECOVERY_NAMESPACE = "format-conversion-recovery"
+_COMPANION: Final = ".companion-"
 _ALBUM_COMPENSATION = "leveling_album_compensation"
+# Why recovery closes a conversion that never got into place. Its original is there.
+INTERRUPTED: Final = "The conversion was interrupted."
+ORIGINAL_BACK: Final = "The original is at its place."
+# 0.9.9: what the row of an entry that is not settled says of its song, in the entry's outcome.
+# Neither file is at its place: BeatNeat puts the original back (True), or the person took the
+# file away, and only an Undo does (``_TAKEN``).
+SONG_AWAY: Final = "song_away"
+_TAKEN: Final = "taken"
+# The new version is there, at its place or renamed since. Nothing waits for a recovery.
+NEW_STAYS: Final = "new_version_stays"
+# Where it was then, when that was not its place.
+_NOW_AT: Final = "new_version_now_at"
+# Undo found the place of the new version empty. BeatNeat had not taken it away.
+_MISSED: Final = "new_version_missed"
+# The recovery folder was there and had no whole copy of the original.
+ORIGINAL_GONE: Final = "original_gone"
+# A file or the recovery folder could not be read when the row was written. The next start looks
+# again.
+UNREAD: Final = "unread"
+_SAID: Final = (SONG_AWAY, NEW_STAYS, _NOW_AT, _MISSED, ORIGINAL_GONE, UNREAD)
+_ELSEWHERE: Final = "The new version was not at its place, so it may be there under another name."
+# The steps that a stopped program or a drive that went away leaves. Each start looks at them.
+_WAITING: Final = ("STARTED", "STAGED", "UNDO_STARTED")
+# 0.9.9: what an earlier start could not settle. Before, no later start looked at it again.
+_HELD: Final = ("RECOVERY_REQUIRED", "UNDO_FAILED")
+# 0.9.9: the results that Undo takes: a converted file, and one that stopped in the middle.
+UNDOABLE: Final = ("COMMITTED", "STAGED", "UNDO_STARTED", *_HELD)
+_DRIVE_AWAY: Final = (
+    "A drive with files of this conversion doesn't answer. Connect it, then try again."
+)
 _CHECK_ERRORS = (
     OSError,
     ValueError,
@@ -91,6 +138,11 @@ _CHECK_ERRORS = (
     ID3WriteError,
     MutagenError,
 )
+
+
+class _AsItStands(ValueError):
+    """0.9.9: a file that is not BeatNeat's to touch has the place, the new version is somewhere
+    else, or no copy of the original is there. The sentences of :class:`_Now` say which."""
 
 
 class ConversionCodec(Protocol):
@@ -150,6 +202,9 @@ class StageAudioProof:
     method: str
     output_pcm_sha256: str
     output_true_peak_dbtp: float | None = None
+    # 0.9.9: the lossy source's codec, bitrate and sample rate. The journal keeps them, so the
+    # duplicate ranking counts the new file as its source for good (``audio_origins``).
+    made_from: dict[str, Any] | None = None
 
 
 type StageVerifier = Callable[[], StageAudioProof]
@@ -342,10 +397,11 @@ class FormatConversionTransactions:
         """Encode and verify a conversion using the common staged write path."""
 
         def prepare(backup: Path, stage: Path) -> StageVerifier:
+            audio = codec.probe(backup)
             recipe = conversion_encoding(
                 backup,
                 stage,
-                codec.probe(backup),
+                audio,
                 options,
                 source_sha256=work.original.sha256_hex,
             )
@@ -356,7 +412,11 @@ class FormatConversionTransactions:
 
             def verify() -> StageAudioProof:
                 result = codec.verify(backup, stage, recipe)
-                return StageAudioProof(result.method, result.output_pcm_sha256)
+                return StageAudioProof(
+                    result.method,
+                    result.output_pcm_sha256,
+                    made_from=None if audio.lossless else conversion_mark(backup),
+                )
 
             return verify
 
@@ -396,6 +456,12 @@ class FormatConversionTransactions:
             }
             if verified.output_true_peak_dbtp is not None:
                 proof["output_true_peak_dbtp"] = verified.output_true_peak_dbtp
+            if verified.made_from is not None:
+                proof["made_from"] = verified.made_from
+            if paths.target.suffix.casefold() == ".flac" and (stream := flac_stream(paths.stage)):
+                # What the file says of its own audio: it stays when another program edits its
+                # tags or moves it.
+                proof["stream_md5"], proof["stream_seconds"] = stream
             return ConversionStage(work, proof)
         except _CHECK_ERRORS as error:
             for index in range(len(work.companions)):
@@ -410,7 +476,7 @@ class FormatConversionTransactions:
         if proof is None or stage.error:
             return stage
         current_stage = paths.stage
-        tagged_stage = current_stage.with_name(f"leveling-tags{current_stage.suffix}")
+        tagged_stage = _tagged_stage(paths)
         folder_stat = None
         try:
             _assert_no_reparse_components(current_stage)
@@ -591,6 +657,8 @@ class FormatConversionTransactions:
         if state == "pending" and all(entry.state == "COMMITTED" for entry in entries):
             self.album_store.advance_album(album_id, prior="pending", state="complete")
             return entries
+        if state == "pending" and any(entry.state in _WAITING for entry in entries):
+            return entries  # a drive doesn't answer: the album waits for it as a whole
         if state == "pending":
             self.album_store.advance_album(album_id, prior="pending", state="aborting")
         restored = tuple(
@@ -612,16 +680,35 @@ class FormatConversionTransactions:
         entry = self._entry(operation_id)
         if entry.state == "UNDONE":
             return entry
-        if entry.state not in {"COMMITTED", "UNDO_FAILED"}:
-            raise ValueError("This conversion is unavailable for Undo.")
         if entry.outcome.get(_ALBUM_COMPENSATION) is not None:
             raise ValueError("This write still needs its interrupted album recovery.")
+        if entry.state in {"STAGED", "RECOVERY_REQUIRED", "UNDO_STARTED"}:
+            entry = self._settle_for_undo(entry)
+            if entry.state in {"FAILED", "UNDONE"}:
+                return entry  # the original is at its place
+        if entry.state not in {"COMMITTED", "UNDO_FAILED"}:
+            raise ValueError("This conversion is unavailable for Undo.")
+        if not availability.drives_answer(entry.started, entry.outcome, again=True):
+            raise ValueError(_DRIVE_AWAY)
         paths = _Paths.from_entry(entry)
         from beatneat.application.filename_playlist_recovery import guard_rename_paths
 
         guard_rename_paths(self._sessions, (paths.source, paths.target, paths.backup))
+        now = self._now(entry, undo=True)
+        if now.moved is not None or now.unsure is not None or now.last_one:
+            if now.unsure is not None and not availability.drives_answer(
+                [str(now.unsure)], again=True
+            ):
+                raise ValueError(_DRIVE_AWAY)
+            if entry.state == "UNDO_FAILED":
+                self._leave(entry)  # its row says how it was at the last try
+            raise ValueError(f"Undo changed nothing. {now.sentences(puts_back=False)}")
         saved_output = paths.backup.with_name(f"converted{paths.target.suffix}")
-        if check_capacity is not None and not path_present(saved_output):
+        if (
+            check_capacity is not None
+            and path_present(paths.target)
+            and not path_present(saved_output)
+        ):
             companion_sizes = [int(item["size"]) for item in entry.outcome.get("companions", ())]
             check_capacity(
                 paths.recovery_root,
@@ -634,7 +721,7 @@ class FormatConversionTransactions:
             entry.run_id,
             entry.scope,
             "Undo of the conversion started.",
-            entry.outcome,
+            {**_proof(entry), **({_MISSED: True} if now.missed else {})},
         )
         with navidrome_moves.move_intent(
             self._sessions,
@@ -672,7 +759,7 @@ class FormatConversionTransactions:
                 self.journal.append(event)
         return self._settle_undo(self._entry(operation_id))
 
-    def recover_pending(self) -> int:
+    def recover_pending(self, memo: RecoveryMemo | None = None) -> int:
         album_receipts: set[str] = set()
         for batch in self.album_store.pending_albums():
             album_receipts.update(batch.operation_ids)
@@ -681,20 +768,224 @@ class FormatConversionTransactions:
                 [(entry.started, entry.outcome) for entry in map(self._entry, batch.operation_ids)]
             ):
                 self.settle_leveling_album(batch.album_id)
-        entries = self.journal.head_entries(("STARTED", "STAGED", "UNDO_STARTED"))
         examined = len(album_receipts)
-        for entry in entries:
-            if entry.entry_id in album_receipts or not availability.drives_answer(
-                entry.started, entry.outcome
+        for entry in self.journal.head_entries((*_WAITING, *_HELD)):
+            if (
+                entry.entry_id in album_receipts
+                or entry.outcome.get(_ALBUM_COMPENSATION) is not None
+                or not availability.drives_answer(entry.started, entry.outcome)
+                or (entry.state in _HELD and self._stays(entry, memo))
             ):
                 continue
-            if entry.state == "UNDO_STARTED":
-                if entry.outcome.get(_ALBUM_COMPENSATION) is None:
-                    self._settle_undo(entry)
-            else:
-                self._settle_forward(entry, reason="The conversion was interrupted.")
+            self.settle(entry)
             examined += 1
         return examined
+
+    def settle(self, entry: JournalEntry) -> JournalEntry:
+        """One conversion as its files stand: what a stopped program or a drive that went away left
+        in the middle is finished or taken back. Each start does it, and a run that goes on. While
+        a drive doesn't answer, the entry stays as it is."""
+
+        if entry.state not in (*_WAITING, *_HELD) or not availability.drives_answer(
+            entry.started, entry.outcome, again=True
+        ):
+            return entry
+        if entry.state in {"UNDO_STARTED", "UNDO_FAILED"}:
+            return self._settle_undo(entry)
+        return self._settle_forward(entry, reason=INTERRUPTED)
+
+    def _settle_for_undo(self, entry: JournalEntry) -> JournalEntry:
+        """The person asks for the original of a conversion that is not finished: settle it first.
+        What still can't be settled says where the original is."""
+
+        if active_runs(self._sessions, (entry.run_id,)):
+            raise ValueError("This conversion is still running. Undo it when it has finished.")
+        settled = self.settle(entry)
+        if settled.state in {"STAGED", "RECOVERY_REQUIRED", "UNDO_STARTED"}:
+            raise ValueError(what_it_says(settled))
+        return settled
+
+    def _stays(self, entry: JournalEntry, memo: RecoveryMemo | None) -> bool:
+        """0.9.9: whether an entry that an earlier start could not settle is left as it is: another
+        file has the place, or only the person can know why the song is gone. Its row then says
+        where the original is."""
+
+        name = ("format_conversion", entry.entry_id)
+        if memo is not None:
+            try:
+                if memo.unchanged(*name, memo.fingerprint(self._judged(entry))):
+                    return True
+            except _CHECK_ERRORS:
+                return True  # a file can't be read now: the next start looks again
+        now = self._now(entry)
+        if "unread" in (now.new, now.old) or now.unsure is not None:
+            return True
+        left = self._left_alone(entry, now)
+        if left is None:
+            return False
+        if left and not self._leave(entry, puts_back=left != _TAKEN):
+            return True
+        if memo is not None:
+            with suppress(*_CHECK_ERRORS):
+                judged = self._judged(self._entry(entry.entry_id))
+                memo.remember(*name, memo.fingerprint(judged))
+        return True
+
+    def _left_alone(self, entry: JournalEntry, now: _Now) -> str | None:
+        """Whether BeatNeat leaves this entry alone: None when it can settle it, "" when its row is
+        right (a refused Undo whose song is there), else how its row has to be written again."""
+
+        paths = now.paths
+        if not now.proof:
+            return None
+        if now.new == "new" and not now.undo:
+            return None
+        if now.stays:
+            wrong = any(entry.outcome.get(said) for said in (SONG_AWAY, _NOW_AT, UNREAD))
+            back = entry.outcome.get(ORIGINAL_GONE) and now.backup == "original"
+            return "again" if wrong or back or now.moved or not now.undo else ""
+        if now.new == "other":
+            free = paths.retire_source and not now.old and not now.undo and now.stage == "new"
+            return None if free else "again"
+        if not paths.retire_source or now.old == "original":
+            return None
+        if now.old:
+            return "again"
+        # Neither file is there. BeatNeat puts the song back only when it took it away itself: the
+        # new file still waits in its hidden folder, or the Undo left a trace.
+        if now.undo:
+            its_own = (
+                entry.outcome.get(SONG_AWAY) is True
+                or now.hidden == "original"
+                # The row of 0.9.8 doesn't say who took it. Later ones do, or that it was there.
+                or (
+                    not (entry.outcome.get(NEW_STAYS) or entry.outcome.get(SONG_AWAY))
+                    and self._library_has(paths.target)
+                )
+            )
+        else:
+            its_own = now.stage == "new"
+        return None if its_own else _TAKEN
+
+    def _now(self, entry: JournalEntry, *, undo: bool | None = None) -> _Now:
+        return _Now(
+            entry, partial(self._new_place, entry), partial(self._old_place, entry), undo=undo
+        )
+
+    def _old_places(self, entry: JournalEntry) -> list[Path]:
+        """0.9.9: where an original that its conversion kept can be: at its place, and where a
+        rename of BeatNeat took it. Any file there can be another song."""
+
+        paths = _Paths.from_entry(entry)
+        with self._sessions() as session:
+            renamed = places_since(session, paths.source, entry.started_at)
+        return [place for place in (paths.source, *renamed) if place != paths.target]
+
+    def _old_place(self, entry: JournalEntry) -> tuple[Path | None, Path | None]:
+        """0.9.9: where the original is that its conversion kept: a file that holds the bytes that
+        the conversion began with, or their sound with other tags. The second path is a file that
+        can't be read now: only a later look can tell."""
+
+        backup, original = _Paths.from_entry(entry).backup, entry.started["source_bytes"]
+        unsure = None
+        for place in self._old_places(entry):
+            try:
+                if path_present(place):
+                    if _matches_bytes(place, original) or _same_sound(place, backup, original):
+                        return place, None
+                    continue
+                away = not availability.drives_answer([str(place)], again=True)
+            except _CHECK_ERRORS:
+                away = True
+            if away:
+                unsure = unsure or place
+        return None, unsure
+
+    def _places(self, entry: JournalEntry) -> dict[Path, bool]:
+        """0.9.9: the files that may be the new version when it left its place: those that BeatNeat
+        renamed from there (True), and those of its size that the Library found since the
+        conversion. Any of them can be another song."""
+
+        proof, paths = _proof(entry), _Paths.from_entry(entry)
+        if not proof:
+            return {}
+        with self._sessions() as session:
+            renamed = places_since(session, paths.target, entry.started_at)
+            found = found_since(session, int(proof["size"]), entry.started_at)
+        places = dict.fromkeys(renamed, True)
+        for place in found:
+            places.setdefault(place, False)
+        places.pop(paths.source, None)
+        return places
+
+    def _has_twin(self, entry: JournalEntry) -> bool:
+        with self._sessions() as session:
+            return has_twin(session, entry.entry_id, str(_proof(entry)["sha256"]))
+
+    def _new_place(self, entry: JournalEntry) -> tuple[Path | None, Path | None]:
+        """0.9.9: where the new version is when it left its place: a file that holds the bytes that
+        BeatNeat wrote, read now. If another conversion wrote them as well, only the file itself
+        counts: a copy may be the other one's. The second path is a file that BeatNeat renamed and
+        that can't be read now: only a later look can tell."""
+
+        proof, unsure = _proof(entry), None
+        for place, renamed in self._places(entry).items():
+            try:
+                if path_present(place):
+                    if (
+                        place.lstat().st_size == proof["size"]
+                        and _matches_bytes(place, proof)
+                        and (_is_the_file(place, proof) or not self._has_twin(entry))
+                    ):
+                        return place, None
+                    continue
+                away = not availability.drives_answer([str(place)], again=True)
+            except _CHECK_ERRORS:
+                away = True
+            if away and renamed:
+                unsure = unsure or place
+        return None, unsure
+
+    def _judged(self, entry: JournalEntry) -> tuple[SimpleNamespace]:
+        """What decides about an entry, as the memo of the recovery reads it: no file is read."""
+
+        paths, places = _Paths.from_entry(entry), self._places(entry)
+        may_be = any(path_present(p) and p.lstat().st_size == _proof(entry)["size"] for p in places)
+        return (
+            SimpleNamespace(
+                sequence=(entry.last_sequence, may_be and self._has_twin(entry)),
+                event_type=entry.state,
+                payload={
+                    "source_path": str(paths.source),
+                    "target_path": str(paths.target),
+                    "stage_path": str(paths.stage),
+                    "backup_path": str(paths.backup),
+                    "restore_path": str(_staged_original(paths, entry.entry_id)),
+                    "new_path": [str(place) for place in places],
+                    "old_path": []
+                    if paths.retire_source
+                    else [str(place) for place in self._old_places(entry)],
+                },
+            ),
+        )
+
+    def _library_has(self, path: Path) -> bool:
+        """Whether the Library still lists a file here. A Rename, a removal and an Undo that
+        finished take its row away; a scan that misses the file only marks it."""
+
+        with self._sessions() as session:
+            row = InventoryRepository(session).get_by_path(path)
+        return row is not None and (
+            row.status != "unavailable" or row.error_message == MISSING_FROM_SCAN_REASON
+        )
+
+    def original_identity(self, entry: JournalEntry) -> PathIdentity | None:
+        """The original at its place, when it holds exactly the bytes its conversion began with."""
+
+        try:
+            return _matching_identity(Path(entry.scope), entry.started["source_bytes"])
+        except _CHECK_ERRORS:
+            return None  # the conversion looks at the file again, and says what is wrong
 
     def _leveling_album_entries(
         self, operation_ids: tuple[str, ...], *, run_id: str | None = None
@@ -753,6 +1044,8 @@ class FormatConversionTransactions:
                 raise ValueError("This receipt does not support automated album recovery.")
             if not _matches_bytes(paths.backup, original):
                 raise ValueError("The verified original recovery copy is unavailable.")
+            if (now := self._now(entry)).moved is not None or now.unsure is not None:
+                raise _AsItStands
             target_is_output = _owns(paths.target, proof)
             source_is_original = _matches_bytes(paths.source, original)
             if path_present(paths.source) and not (
@@ -771,13 +1064,15 @@ class FormatConversionTransactions:
                     proof["inode"],
                 ) or _bytes(identity) != {"size": proof["size"], "sha256": proof["sha256"]}:
                     raise ValueError("The generated audio changed before album recovery.")
+                if not source_is_original:
+                    _stage_original(paths, entry.entry_id, original)
                 _remove_verified_source(
                     paths.target, identity, attributes, operation_id=entry.entry_id
                 )
             restored = (
                 _matching_identity(paths.source, original)
                 if path_present(paths.source)
-                else _restore(paths.backup, paths.source, original)
+                else _restore(paths, entry.entry_id, original)
             )
             if restored is None:
                 raise ValueError("The recovered original could not be verified.")
@@ -789,93 +1084,153 @@ class FormatConversionTransactions:
                 verified_file=restored,
             )
         except _CHECK_ERRORS as error:
-            self._add(
-                entry.entry_id,
-                "UNDO_FAILED",
-                f"The interrupted album needs recovery. {error}",
-                proof,
-            )
+            _discard_staged_original(paths, entry.entry_id, original, proof)
+            self._leave(entry, error)
         return self._entry(entry.entry_id)
 
+    def _leave(
+        self, entry: JournalEntry, error: Exception | None = None, *, puts_back: bool = True
+    ) -> bool:
+        """What can't be settled now. While a drive doesn't answer, a missing file proves nothing:
+        the entry stays open for the next start. Otherwise its row says why, what is really there
+        now, and what to do. Each start looks at it again (:meth:`recover_pending`); False when it
+        has to, because not every file could be read."""
+
+        if not availability.drives_answer(entry.started, entry.outcome, again=True):
+            return False
+        now, details = self._now(entry), _proof(entry)
+        if now.unsure is not None:
+            return False
+        puts_back = puts_back and (now.undo or now.stage == "new")
+        where = now.sentences(puts_back=puts_back)
+        if entry.outcome.get(_ALBUM_COMPENSATION) is not None:
+            what = "The interrupted album needs recovery."
+        elif now.undo:
+            what = "Undo changed nothing." if now.stays else "Undo could not finish."
+        else:
+            what = "The conversion needs recovery."
+        if entry.outcome.get(_ALBUM_COMPENSATION) is None:
+            if now.undo and now.away:
+                details[SONG_AWAY] = True if puts_back else _TAKEN
+            if now.stays and (now.undo or now.new == "copy" or now.changed or now.moved):
+                details[NEW_STAYS] = True
+            if now.moved is not None:
+                details[_NOW_AT] = str(now.moved)
+            elif not now.new and now.seen:
+                details[_MISSED] = True
+            if now.gone:
+                details[ORIGINAL_GONE] = True
+            if now.unread:
+                details[UNREAD] = True
+        state = "UNDO_FAILED" if now.undo else "RECOVERY_REQUIRED"
+        message = " ".join(f"{what} {error or ''} {where}".split())[:4096]
+        head = self._entry(entry.entry_id)
+        same = head.message == message or (
+            error is None and head.message.endswith(" ".join(where.split()))
+        )
+        if not same or (head.state, head.outcome) != (state, details):
+            self._add(entry.entry_id, state, message, details)
+        return not now.unread
+
+    def _go_on(
+        self, entry: JournalEntry, state: str, paths: _Paths, swaps: tuple[PlaylistSwap, ...]
+    ) -> None:
+        """An entry that an earlier start left is settled now: its files are. The journal goes on
+        from the step where it stopped, with the same playlist files."""
+
+        if entry.state not in _HELD:
+            return
+        event = NewJournalEvent(
+            entry.entry_id, state, entry.run_id, entry.scope, "BeatNeat went on.", _proof(entry)
+        )
+        if entry.started.get("playlist_bound") is True:
+            self.playlists.append(
+                event, swaps, target=paths.target, recovery_root=paths.recovery_root
+            )
+        else:
+            self.journal.append(event)
+
+    def _look_again(self, entry: JournalEntry) -> None:
+        """Before a missing file counts as gone: Windows says so of a drive that went away, too."""
+
+        if not availability.drives_answer(entry.started, entry.outcome, again=True):
+            raise ValueError(_DRIVE_AWAY)
+
     def _settle_forward(self, entry: JournalEntry, *, reason: str) -> JournalEntry:
-        paths = _Paths.from_entry(entry)
+        paths, proof = _Paths.from_entry(entry), _proof(entry)
         source_bytes = entry.started["source_bytes"]
         swaps: tuple[PlaylistSwap, ...] = ()
+        identity, original_there, now = None, False, self._now(entry)
         try:
-            if entry.state == "STAGED":
+            if proof:
                 swaps = self.playlists.swaps(entry, required=False)
-            if entry.state == "STAGED" and (
-                identity := _owned_identity(paths.target, entry.outcome)
-            ):
-                if not _matches_bytes(paths.backup, source_bytes):
-                    raise ValueError("The exact original recovery copy could not be verified.")
-                if (
-                    paths.retire_source
-                    and not paths.replaced_in_place
-                    and path_present(paths.source)
-                ):
-                    raise ValueError("A file appeared at the original's path.")
+                identity = _owned_identity(paths.target, proof)
+                if identity is None and (now.moved is not None or now.unsure is not None):
+                    raise _AsItStands
+                if identity is None:
+                    original_there = _matches_bytes(paths.source, source_bytes)
+                    if not original_there and now.only_the_new_one:
+                        self._look_again(entry)
+                        _publish_without_replace(paths.stage, paths.target)
+                        identity = _owned_identity(paths.target, proof)
+            if proof and identity is not None:
+                # The checked new file is at its place: that is the end, whatever else is there.
+                done, said = self._now(entry).finished()
                 if entry.started.get("playlist_bound") is True and not swaps:
                     raise ValueError("The conversion lacks its exact playlist publication proof.")
-                _publish_companions(paths, entry.outcome)
+                _publish_companions(paths, proof)
                 _settle_conversion_playlists(swaps, entry.entry_id, commit=True)
-                _clean_verified_stage(paths.stage, entry.outcome, entry.entry_id)
+                _clean_verified_stage(paths.stage, proof, entry.entry_id)
+                _discard_staged_original(paths, entry.entry_id, source_bytes, proof)
+                self._go_on(entry, "STAGED", paths, swaps)
                 self._add(
                     entry.entry_id,
                     "COMMITTED",
-                    "Recovered the verified conversion.",
-                    entry.outcome,
-                    verified_file=_published_snapshot(identity, entry.outcome),
+                    done,
+                    {**proof, **said},
+                    verified_file=_published_snapshot(identity, proof),
                 )
                 discard_prepared_playlist_swaps(swaps, entry.entry_id)
                 return self._entry(entry.entry_id)
-            if entry.state == "STAGED":
-                if paths.retire_source and not path_present(paths.source):
-                    _restore(paths.backup, paths.source, source_bytes)
-                if paths.retire_source and not _matches_bytes(paths.source, source_bytes):
-                    raise ValueError(
-                        f'Another file is at "{paths.source}" now, and it stays. '
-                        + (
-                            f'The original is at "{paths.backup}".'
-                            if _matches_bytes(paths.backup, source_bytes)
-                            else "The copy of the original could not be verified."
-                        )
-                    )
-                if (
-                    not paths.replaced_in_place
-                    and not path_present(paths.stage)
-                    and path_present(paths.target)
-                ):
-                    raise ValueError("The output's ownership could not be verified.")
-                for index, companion in enumerate(entry.outcome.get("companions", ())):
+            if proof:
+                if not paths.replaced_in_place and path_present(paths.target) and now.stays:
+                    raise _AsItStands  # the new version was changed since: it is the song now
+                there, published = path_present(paths.source), not path_present(paths.stage)
+                if there and not paths.retire_source:
+                    there = now.kept[0] is not None  # another song can be there
+                if published and (not there or path_present(paths.stage.parent)):
+                    reason = f"{reason} {_ELSEWHERE}"
+                if there:
+                    if paths.retire_source and not original_there:
+                        raise _AsItStands
+                elif not now.whole and (paths.retire_source or not published):
+                    raise _AsItStands  # the only whole file there is stays where it is
+                elif paths.retire_source:
+                    _restore(paths, entry.entry_id, source_bytes)
+                for index, companion in enumerate(proof.get("companions", ())):
                     target = Path(companion["target"])
                     if _owns(target, companion):
                         raise ValueError("A published companion needs recovery with its track.")
                     _clean_verified_stage(_companion_stage(paths, index), companion, entry.entry_id)
-                _clean_verified_stage(paths.stage, entry.outcome, entry.entry_id)
-            elif path_present(paths.stage.parent):
-                raise ValueError("The interrupted stage has no verified file identity.")
+                _clean_verified_stage(paths.stage, proof, entry.entry_id)
+                _discard_staged_original(paths, entry.entry_id, source_bytes, proof)
+            else:
+                _set_unfinished_aside(paths, entry.entry_id)
             _settle_conversion_playlists(swaps, entry.entry_id, commit=False)
-            self._add(entry.entry_id, "FAILED", reason)
+            self._look_again(entry)
+            self._add(entry.entry_id, "FAILED", f"{reason}{now.deleted()}")
             discard_prepared_playlist_swaps(swaps, entry.entry_id)
         except _CHECK_ERRORS as error:
-            self._add(
-                entry.entry_id,
-                "RECOVERY_REQUIRED",
-                f"The conversion needs recovery. {error}",
-                entry.outcome,
-            )
+            self._leave(entry, error)
         return self._entry(entry.entry_id)
 
     def _settle_undo(self, entry: JournalEntry) -> JournalEntry:
         paths = _Paths.from_entry(entry)
-        proof = entry.outcome
+        proof = _proof(entry)
         original = entry.started["source_bytes"]
         saved_output = paths.backup.with_name(f"converted{paths.target.suffix}")
         try:
             swaps = self.playlists.swaps(entry, undo=True)
-            if not _matches_bytes(paths.backup, original):
-                raise ValueError("The verified original recovery copy is unavailable.")
             target_is_output = _owns(paths.target, proof)
             restored = None
             if (
@@ -884,7 +1239,24 @@ class FormatConversionTransactions:
                 and not (paths.replaced_in_place and target_is_output)
                 and (restored := _matching_identity(paths.source, original)) is None
             ):
-                raise ValueError("The original path is occupied by another file.")
+                raise _AsItStands
+            # 0.9.9: when the person deleted the new file, nothing stands in the original's place.
+            gone, now = not path_present(paths.target), self._now(entry)
+            if now.moved is not None or now.unsure is not None or now.last_one:
+                raise _AsItStands
+            done = " ".join(("The conversion was undone.", *([_ELSEWHERE] if now.missed else [])))
+            if not (gone or target_is_output or (paths.replaced_in_place and restored)):
+                raise _AsItStands
+            # The new file only goes while the copy in recovery is whole. Once it is gone, that copy
+            # isn't needed when the original is back, stays out, or waits hidden beside its place.
+            finished = (gone or paths.replaced_in_place) and (restored or not paths.retire_source)
+            staged = _staged_original(paths, entry.entry_id)
+            if not (
+                finished
+                or (gone and _matches_bytes(staged, original))
+                or _matches_bytes(paths.backup, original)
+            ):
+                raise ValueError("The verified original recovery copy is unavailable.")
             _prepare_companion_undo(paths, proof)
             if target_is_output:
                 for swap in swaps:
@@ -897,28 +1269,32 @@ class FormatConversionTransactions:
                     _copy_exact(paths.target, saved_output, proof)
                 elif not _matches_bytes(saved_output, proof):
                     raise ValueError("The Undo recovery file does not match the converted file.")
+                if paths.retire_source and restored is None:
+                    _stage_original(paths, entry.entry_id, original)
+                    if not paths.replaced_in_place and path_present(paths.source):
+                        raise _AsItStands  # it came while the original was copied: the song stays
                 _remove_verified_source(
                     paths.target, identity, attributes, operation_id=entry.entry_id
                 )
-            elif not _matches_bytes(saved_output, proof) or (
-                path_present(paths.target)
-                and not (paths.replaced_in_place and _matches_bytes(paths.target, original))
-            ):
-                raise ValueError("The converted file is missing or changed.")
-            if paths.retire_source and not path_present(paths.source):
-                restored = _restore(paths.backup, paths.source, original)
+            if paths.retire_source and restored is None:
+                # A file that another program wrote there meanwhile is never replaced.
+                restored = _restore(paths, entry.entry_id, original)
             _retire_companions(paths, proof, entry.entry_id)
             _settle_conversion_playlists(swaps, entry.entry_id, commit=True)
+            _discard_staged_original(paths, entry.entry_id, original, proof)
+            self._look_again(entry)
+            self._go_on(entry, "UNDO_STARTED", paths, swaps)
             self._add(
                 entry.entry_id,
                 "UNDONE",
-                "The conversion was undone.",
+                f"{done}{now.deleted()}",
                 proof,
                 verified_file=restored,
             )
             discard_prepared_playlist_swaps(swaps, entry.entry_id)
         except _CHECK_ERRORS as error:
-            self._add(entry.entry_id, "UNDO_FAILED", f"Undo could not finish. {error}", proof)
+            _discard_staged_original(paths, entry.entry_id, original, proof)
+            self._leave(entry, error)
         return self._entry(entry.entry_id)
 
     @staticmethod
@@ -967,7 +1343,11 @@ def _settle_conversion_playlists(
 
 
 def _companion_stage(paths: _Paths, index: int) -> Path:
-    return paths.stage.parent / f".companion-{index}"
+    return paths.stage.parent / f"{_COMPANION}{index}"
+
+
+def _tagged_stage(paths: _Paths) -> Path:
+    return paths.stage.with_name(f"leveling-tags{paths.stage.suffix}")
 
 
 def _require_companion_destinations(paths: _Paths, moves: tuple[CompanionMove, ...]) -> None:
@@ -1037,8 +1417,8 @@ def _prepare_companion_undo(paths: _Paths, proof: dict[str, Any]) -> None:
         if path_present(target) and not _owns(target, companion):
             raise ValueError("A converted companion changed after publication.")
         if not path_present(saved):
-            if not _owns(target, companion):
-                raise ValueError("A converted companion could not be recovered for Undo.")
+            if not path_present(target):
+                continue  # 0.9.9: deleted since. It was a copy, and its original stayed.
             _copy_exact(target, saved, companion)
         if not _matches_bytes(saved, companion):
             raise ValueError("The converted companion recovery copy did not verify.")
@@ -1048,6 +1428,8 @@ def _retire_companions(paths: _Paths, proof: dict[str, Any], operation_id: str) 
     for index, companion in enumerate(proof.get("companions", ())):
         target = Path(companion["target"])
         saved = paths.backup.with_name(f"converted-companion-{index}{target.suffix}")
+        if not path_present(saved) and not path_present(target):
+            continue
         if not _matches_bytes(saved, companion):
             raise ValueError("The converted companion recovery copy changed.")
         if path_present(target):
@@ -1122,20 +1504,591 @@ def _copy_exact(source: Path, destination: Path, expected: dict[str, Any]) -> No
         raise ValueError("A recovery copy failed exact byte verification.")
 
 
-def _restore(backup: Path, target: Path, expected: dict[str, Any]) -> PathIdentity:
-    if not _matches_bytes(backup, expected):
-        raise ValueError("The original recovery copy no longer verifies.")
-    stage = target.with_name(
+def _staged_original(paths: _Paths, operation_id: str) -> Path:
+    """The hidden copy of the original on its way back. 0.9.9: it has this conversion's id in its
+    name, so that the next start finds what a stopped program left of it. Before, it stayed in the
+    music folder for good."""
+
+    target = paths.source
+    return target.with_name(
         bounded_operation_name(
-            stem=target.stem, token=uuid4().hex, marker="conversion-restore", parent=target.parent
+            stem=target.stem, token=operation_id, marker="conversion-restore", parent=target.parent
         )
     )
-    _copy_exact(backup, stage, expected)
+
+
+def _stage_original(paths: _Paths, operation_id: str, expected: dict[str, Any]) -> Path:
+    """The original's exact copy beside its place. An Undo makes it before the new file goes: the
+    original is often larger, and on a full disk the song would have no file at all."""
+
+    stage = _staged_original(paths, operation_id)
+    if path_present(stage):
+        if _matches_bytes(stage, expected):
+            return stage
+        _set_aside(paths, stage, operation_id)
+    if not _matches_bytes(paths.backup, expected):
+        raise ValueError("The original recovery copy no longer verifies.")
+    _copy_exact(paths.backup, stage, expected)
+    return stage
+
+
+def _discard_staged_original(
+    paths: _Paths, operation_id: str, expected: dict[str, Any], proof: dict[str, Any]
+) -> None:
+    """The hidden copy of the original goes away again when the song is at its place: the new file
+    after an Undo that changed nothing, or the original. Otherwise it stays for the next try."""
+
+    with suppress(*_CHECK_ERRORS):
+        stage = _staged_original(paths, operation_id)
+        if path_present(stage) and (
+            _owns(paths.target, proof) or _matches_bytes(paths.source, expected)
+        ):
+            attributes = checked_source_status(stage)
+            identity = _matching_identity(stage, expected)
+            if identity is not None:
+                _remove_verified_source(stage, identity, attributes, operation_id=operation_id)
+
+
+def _restore(paths: _Paths, operation_id: str, expected: dict[str, Any]) -> PathIdentity:
+    """The original back at its place, from its verified copy."""
+
+    target = paths.source
+    stage = _stage_original(paths, operation_id, expected)
+    if path_present(target):
+        raise _AsItStands
     _publish_without_replace(stage, target)
     identity = _matching_identity(target, expected)
     if identity is None:
         raise ValueError("The restored original did not verify.")
     return identity
+
+
+def _proof(entry: JournalEntry) -> dict[str, Any]:
+    """What the journal knows of the new file; empty before it was checked."""
+
+    return {key: value for key, value in entry.outcome.items() if key not in _SAID}
+
+
+def _same_sound(path: Path, copy: Path, original: dict[str, Any]) -> bool:
+    """Whether a file has exactly the audio of the original and only its tags differ. The whole copy
+    in recovery tells that. A program can write another song into the same file, so the file's
+    number alone proves nothing."""
+
+    try:
+        if not _matches_bytes(copy, original):
+            return False
+        sound = media_audio_payload_digest(copy)
+    except _CHECK_ERRORS:
+        return False
+    try:
+        return media_audio_payload_digest(path) == sound
+    except OSError:
+        raise
+    except _CHECK_ERRORS:
+        return False
+
+
+def _same_file(path: Path, proof: dict[str, Any]) -> bool:
+    """Whether the file that BeatNeat wrote is still at its place, whatever it holds now."""
+
+    try:
+        found = path.lstat()
+    except OSError:
+        return False
+    return (found.st_dev, found.st_ino) == (proof.get("device"), proof.get("inode"))
+
+
+def _is_the_file(path: Path, proof: dict[str, Any]) -> bool:
+    """Whether this is the very file that BeatNeat wrote, under another name. Linux gives the
+    number of a deleted file to the next one at once, so the file's time has to be right too."""
+
+    written = proof.get("modified_time_ns")
+    return _same_file(path, proof) and written in {None, path.lstat().st_mtime_ns}
+
+
+class _Now:
+    """0.9.9: what is really there now, and the sentences about it.
+
+    Each place and each copy is looked at when it is asked for, and only once. It holds nothing
+    (""), the "new" file that BeatNeat wrote, the "original", a "copy" of the new file that BeatNeat
+    did not write, an "other" file, or a file that is "unread": another program or its drive keeps
+    it from being read. ``find`` looks for a new version that left its place
+    (``FormatConversionTransactions._new_place``), and ``find_original`` for an original that the
+    conversion kept (``_old_place``)."""
+
+    def __init__(
+        self,
+        entry: JournalEntry,
+        find: Callable[[], tuple[Path | None, Path | None]],
+        find_original: Callable[[], tuple[Path | None, Path | None]],
+        *,
+        undo: bool | None = None,
+    ) -> None:
+        self.paths, self.proof = _Paths.from_entry(entry), _proof(entry)
+        self.undo = entry.state in {"UNDO_STARTED", "UNDO_FAILED"} if undo is None else undo
+        self._id, self._original, self._find = entry.entry_id, entry.started["source_bytes"], find
+        self._find_original = find_original
+        # An earlier look found the new version at its place, or missed it there.
+        self.seen = any(entry.outcome.get(said) is True for said in (NEW_STAYS, _MISSED))
+
+    def _at(self, path: Path) -> str:
+        try:
+            if not path_present(path):
+                return ""
+            found = _bytes(capture_file_identity(path))
+        except _CHECK_ERRORS:
+            return "unread"
+        new = all(found[key] == self.proof.get(key) for key in found)
+        if new and _same_file(path, self.proof):
+            return "new"
+        if all(found[key] == self._original.get(key) for key in found):
+            return "original"
+        return "copy" if new else "other"
+
+    @cached_property
+    def new(self) -> str:
+        return self._at(self.paths.target)
+
+    @cached_property
+    def old(self) -> str:
+        if self.paths.replaced_in_place:
+            return self.new
+        found = self._at(self.paths.source)
+        # An original that the conversion left where it was is the person's: only it matters here.
+        return found if self.paths.retire_source or found == "original" else ""
+
+    @property
+    def moved(self) -> Path | None:
+        """Where the new version is now when it is not at its place. None while BeatNeat itself took
+        it away or did not put it there yet, and when nobody knows."""
+
+        return self._elsewhere[0]
+
+    @property
+    def unsure(self) -> Path | None:
+        """A file that may be the new version, or the original that Undo would leave alone. It can't
+        be read now, so nothing is done yet, and nothing is said of what it is."""
+
+        return self._elsewhere[1] or (self.kept[1] if self.last_one else None)
+
+    @cached_property
+    def _elsewhere(self) -> tuple[Path | None, Path | None]:
+        if _same_file(self.paths.target, self.proof) or self.new not in {"", "other"}:
+            return None, None
+        if self.undo:
+            saved = self.paths.backup.with_name(f"converted{self.paths.target.suffix}")
+            its_own = self.hidden == "original" or (self.old == "original" and path_present(saved))
+        else:
+            its_own = self.stage == "new"
+        return (None, None) if its_own else self._find()
+
+    @cached_property
+    def missed(self) -> bool:
+        """Undo: the new version is not at its place, and BeatNeat didn't take it away."""
+
+        saved = self.paths.backup.with_name(f"converted{self.paths.target.suffix}")
+        return (
+            self.undo
+            and not _same_file(self.paths.target, self.proof)
+            and self.new in {"", "original"}
+            and self.hidden != "original"
+            and (self.seen or not path_present(saved))
+        )
+
+    @cached_property
+    def last_one(self) -> bool:
+        """Undo of a conversion that kept the original would take the song out of the Library: the
+        person deleted that original since, another song is there now, or nobody can read it."""
+
+        if not self.undo or self.paths.retire_source or self.new != "new":
+            return False
+        return self.kept[0] is None
+
+    @cached_property
+    def kept(self) -> tuple[Path | None, Path | None]:
+        """Where the original is that the conversion kept, and a file that can't be read now and may
+        be it. No path at all: only other files are there, or none."""
+
+        return (self.paths.source, None) if self.old == "original" else self._find_original()
+
+    def deleted(self) -> str:
+        """What the end says of an original that the conversion kept, when the person deleted it, or
+        when another file is at its place."""
+
+        if self.paths.retire_source:
+            return ""
+        if not path_present(self.paths.source):
+            return f' Nothing is at "{self.paths.source}" now. {self._copies()}'
+        if self.old == "original" or self.kept != (None, None):
+            return ""
+        return f" {self._not_the_original()} {self._copies()}"
+
+    @cached_property
+    def missing_folder(self) -> Path | None:
+        """The recovery folder of this conversion, or the one above it, when it is not there."""
+
+        root, folder = self.paths.recovery_root, self.paths.backup.parent
+        places = (root, root / RECOVERY_NAMESPACE, folder)
+        return next((place for place in places if not path_present(place)), None)
+
+    @cached_property
+    def backup(self) -> str:
+        """What the recovery folder has. Without that folder nobody knows: "no folder"."""
+
+        try:
+            if self.missing_folder is not None:
+                return "no folder"
+            next(self.paths.backup.parent.iterdir(), None)
+        except OSError:
+            return "unread"
+        return self._at(self.paths.backup)
+
+    @property
+    def whole(self) -> bool:
+        """Whether a whole copy of the original is there."""
+
+        return "original" in (self.backup, self.hidden)
+
+    @property
+    def gone(self) -> bool:
+        """The recovery folder can be read, and its copy of the original is gone or damaged."""
+
+        return self.backup not in {"original", "unread", "no folder"}
+
+    @property
+    def only_the_new_one(self) -> bool:
+        """The one rule for a conversion that ends with its new file alone: the recovery folder can
+        be read and has no whole copy, nothing is at the new file's place, the checked new file
+        waits in its hidden folder, and the original is gone: its place is empty, or the conversion
+        kept it and another file is there."""
+
+        return (
+            self.gone
+            and self.hidden not in {"original", "unread"}
+            and not path_present(self.paths.target)
+            and self.stage == "new"
+            and (
+                not path_present(self.paths.source)
+                or (not self.paths.retire_source and self.kept == (None, None))
+            )
+        )
+
+    def finished(self) -> tuple[str, dict[str, Any]]:
+        """What the end of a conversion says whose new file is at its place."""
+
+        said, details = "Recovered the verified conversion.", dict[str, Any]()
+        old = "" if self.paths.replaced_in_place else self.old
+        if self.gone:
+            details[ORIGINAL_GONE] = True
+            said = f"The new version is at its place. {self._copies()}"
+            if old != "original":
+                said = f"{said[:-1]}, so Undo can't bring it back."
+        elif self.backup != "original":
+            details[UNREAD] = True
+            was = (
+                f'the recovery folder "{self.missing_folder}" was not there'
+                if self.backup == "no folder"
+                else f'the copy of the original at "{self.paths.backup}" could not be read'
+            )
+            said = f"{said} When BeatNeat looked, {was}. Undo needs it."
+        if old and self.paths.retire_source:
+            said = f"{said} {self._at_the_old_place()}"
+        return said, details
+
+    @cached_property
+    def hidden(self) -> str:
+        return self._at(_staged_original(self.paths, self._id))
+
+    @cached_property
+    def stage(self) -> str:
+        return self._at(self.paths.stage)
+
+    @cached_property
+    def changed(self) -> bool:
+        """The new version was changed since. While BeatNeat has the song in its own hands it is a
+        file of another program instead: an Undo has its hidden copy of the original then, and a
+        conversion its hidden new file."""
+
+        if self.new != "other":
+            return False
+        busy = self.hidden == "original" if self.undo else self.stage == "new"
+        return _same_file(self.paths.target, self.proof) or not busy
+
+    @property
+    def stays(self) -> bool:
+        """The new version is there: at its place, changed or not, or renamed since."""
+
+        if self.new == "unread":
+            return _same_file(self.paths.target, self.proof)
+        return self.new in {"new", "copy"} or self.changed or self.moved is not None
+
+    @property
+    def away(self) -> bool:
+        """Neither file is at its place. Undo of a conversion that kept the original where it was
+        puts nothing back, so there it doesn't matter."""
+
+        if not self.paths.retire_source and (self.undo or path_present(self.paths.source)):
+            return False
+        return not (self.stays or self.new == "unread" or self.old in {"original", "unread"})
+
+    @property
+    def unread(self) -> bool:
+        return "unread" in (self.new, self.old, self.backup) or self.backup == "no folder"
+
+    def sentences(self, *, puts_back: bool) -> str:
+        """Which file is where, with full paths, and what to do. ``puts_back``: whether the next
+        start puts the song back by itself. A copy is never advised to a path that has a file."""
+
+        said = [self._at_its_place()]
+        if self.away and not puts_back and not self.new and not self.old:
+            said.append("The new version may be there under another name.")
+        if self.old != "original":
+            said.append(self._copies())
+        if self.unsure is not None:
+            said.append(f'The file at "{self.unsure}" could not be read now.')
+        said.append(self._advice(puts_back=puts_back))
+        return " ".join(sentence for sentence in said if sentence)
+
+    def _at_the_old_place(self) -> str:
+        source = f'"{self.paths.source}"'
+        if self.old == "original":
+            return f"The original is at its place, {source}."
+        if self.old == "unread":
+            return f"The file at {source} could not be read now."
+        if self.new or (self.undo and self.hidden == "original"):
+            return f"Another file is at {source} now, and it stays."
+        return self._not_the_original()
+
+    def _at_its_place(self) -> str:
+        target = f'"{self.paths.target}"'
+        said = []
+        if self.moved is not None:
+            said.append(f'The new version is now "{self.moved}".')
+            if self.new:
+                said.append(f"Another file is at {target} now, and it stays.")
+        elif self.new == "new":
+            said.append(f"The new version is at its place, {target}.")
+            if self.last_one and self.unsure is None:
+                said.append(
+                    self._not_the_original()
+                    if path_present(self.paths.source)
+                    else f'The original is no longer at its place, "{self.paths.source}", so the '
+                    "new version may be the last one in the Library."
+                )
+        elif self.new == "copy":
+            said.append(
+                f"The file at {target} has the content of the new version, but it is not the file "
+                "that the conversion wrote. It stays."
+            )
+        elif self.new == "unread":
+            said.append(
+                f"The new version is at its place, {target}, but it could not be read now."
+                if self.stays
+                else f"The file at {target} could not be read now."
+            )
+        elif self.changed:
+            said.append(f"The song at {target} was changed since the conversion, so it stays.")
+        elif self.new == "other" and (self.undo or not self.paths.replaced_in_place):
+            said.append(f"Another file is at {target} now, and it stays.")
+        elif self.new == "other":
+            said.append(self._not_the_original())
+        if self.old == "original" or (self.old and not self.paths.replaced_in_place):
+            said.append(self._at_the_old_place())
+        elif not self.new and not self.old and self.moved is None:
+            said.append(
+                "Neither file is at its place now."
+                if path_present(self.paths.source.parent)
+                else f'The folder "{self.paths.source.parent}" is not there now.'
+            )
+        return " ".join(said)
+
+    def _not_the_original(self) -> str:
+        """Nobody can know whether the person changed the song or another file took its place."""
+
+        return (
+            f'The file at "{self.paths.source}" is not the original, or it was changed since. '
+            "It stays."
+        )
+
+    def _copies(self) -> str:
+        backup, hidden = self.paths.backup, _staged_original(self.paths, self._id)
+        if self.backup == "original":
+            said = f'The original is in recovery at "{backup}".'
+            if self.away and self.hidden == "original":
+                said += f' Its hidden copy "{hidden}" waits for the next try.'
+            return said
+        state = "could not be read now" if self.backup == "unread" else "is gone or damaged"
+        said = (
+            f'The recovery folder "{self.missing_folder}" is not there now.'
+            if self.backup == "no folder"
+            else f'The copy of the original at "{backup}" {state}.'
+        )
+        saved = backup.with_name(f"converted{self.paths.target.suffix}")
+        if not self.away:
+            return said
+        if self.hidden == "original":
+            return f'{said} A whole copy is at "{hidden}".'
+        if self.stage == "new":
+            return f'{said} The new version was checked and is at "{self.paths.stage}".'
+        if self._at(saved) == "copy":
+            return f'{said} A copy of the new version is at "{saved}".'
+        return said
+
+    def _advice(self, *, puts_back: bool) -> str:
+        later = "Choose Undo again later." if self.undo else "Each start of BeatNeat looks again."
+        if "unread" in (self.new, self.old) or self.unsure is not None:
+            return f"Another program may use it. {later}"
+        folder = "When that folder is back,"
+        if self.last_one:
+            other = path_present(self.paths.source)
+            if other and self.backup == "unread":
+                return later
+            if other and self.backup == "no folder":
+                return f"{folder} choose Undo again."
+            if self.backup != "original":
+                return ""
+            if other:
+                return "To use the original, copy it to another name or folder."
+            return (
+                f'To undo the conversion, copy it to "{self.paths.source}" first. Then choose Undo '
+                "again."
+            )
+        if self.stays:
+            if self.old == "original" or (self.moved is not None and (self.old or self.new)):
+                return ""
+            if self.backup == "no folder" and self.new in {"", "new"}:
+                return f"{folder} choose Undo again."
+            if not self.whole:
+                return ""
+            if self.new != "new":
+                return "To use it, copy it to another name or folder."
+            if self.old and not self.paths.replaced_in_place:
+                return "Move that file to another place. Then choose Undo again."
+            return ""
+        if not self.away:
+            return ""
+        its_place = self.paths.source if self.whole else self.paths.target
+        if self.new or self.old:
+            if not self.whole:
+                return ""
+            if self._not_the_original() in self._at_its_place():
+                return "To use the original, copy it to another name or folder."
+            who = "Undo, or the next start of BeatNeat," if puts_back else "Undo"
+            return f"Move that file to another place. {who} then puts the original back."
+        if not path_present(its_place.parent):
+            return "When the folder is back, Undo puts the song back."
+        if self.backup == "no folder" and not self.whole:
+            who = "Undo, or the next start of BeatNeat," if puts_back else "Undo"
+            then = f"{folder} {who} puts the original back."
+            if self.stage != "new":
+                return then
+            return f'{then} You can also copy the new version to "{its_place}" yourself.'
+        if not self.whole and self.stage != "new":
+            if self.backup == "unread":
+                return later
+            saved = self.paths.backup.with_name(f"converted{self.paths.target.suffix}")
+            return (
+                f'You can copy it to "{its_place}" yourself.' if self._at(saved) == "copy" else ""
+            )
+        who = "Each start of BeatNeat tries to put it back." if puts_back else "Undo puts it back."
+        return f'{who} You can also copy it to "{its_place}" yourself.'
+
+
+def what_it_says(entry: JournalEntry) -> str:
+    """The sentence of an entry's row. One that waits has only its last step in the journal."""
+
+    if entry.state not in _WAITING:
+        return entry.message
+    if entry.state == "STARTED":
+        return f'Not finished. The original is at its place, "{entry.scope}".'
+    return (
+        "Not finished: BeatNeat stopped, or a drive doesn't answer. The original is at "
+        f'"{entry.started.get("backup", "")}". Connect the drive, then choose Undo or start '
+        "BeatNeat again."
+    )
+
+
+def taken_back(entry: JournalEntry) -> str:
+    """What an Undo answers for a conversion that was never finished. One that keeps the original
+    doesn't put it back: the person can have edited or deleted it, so the row says what is known."""
+
+    return ORIGINAL_BACK if entry.started["retire_source"] is True else entry.message
+
+
+def _set_unfinished_aside(paths: _Paths, operation_id: str) -> None:
+    """0.9.9: take away what a stopped program was still making.
+
+    The journal has only the start, so nothing was put in place and the original was never touched.
+    The hidden folder has this conversion's own id in its name. Its files are not checked, so they
+    go to the recovery folder (``application/interrupted_stage``) and are not deleted. On Linux and
+    macOS, a file that BeatNeat was taking away waits in a private folder of its own there.
+    Anything that can't go keeps the conversion open. A file that BeatNeat doesn't write there
+    keeps all of them where they are."""
+
+    folder = paths.stage.parent
+    if not path_present(folder):
+        return
+    private: list[Path] = [folder]
+    files: list[Path] = []
+    for held in private:
+        _assert_no_reparse_components(held)
+        for path in sorted(held.iterdir()):
+            (private if _is_private(path) else files).append(path)
+    for path in files:
+        if not _is_unfinished(paths, path):
+            raise ValueError(
+                f'BeatNeat did not write "{path}", so it moved nothing there. Move it to another '
+                "place. The next start of BeatNeat then goes on."
+            )
+    for path in files:
+        _set_aside(paths, path, operation_id)
+    for path in reversed(private):
+        path.rmdir()
+
+
+def _is_private(path: Path) -> bool:
+    """A folder in which BeatNeat holds a file while it takes it away (``recovery_retirement``)."""
+
+    name = path.name.removeprefix(PRIVATE_FOLDER)
+    return name != path.name and re.fullmatch("[0-9a-f]{32}", name) is not None and path.is_dir()
+
+
+def _is_unfinished(paths: _Paths, path: Path) -> bool:
+    """Whether a conversion or a leveling writes a file of this name in its hidden folder."""
+
+    if path.name.startswith(_COMPANION):
+        return path.name.removeprefix(_COMPANION).isdecimal() and path.is_file()
+    return path.name in {paths.stage.name, _tagged_stage(paths).name} and path.is_file()
+
+
+def _set_aside(paths: _Paths, unfinished: Path, operation_id: str) -> None:
+    """Move an unfinished file of this conversion to the recovery folder."""
+
+    first, place = unfinished.name == paths.stage.name, unfinished.parent
+    while _is_private(place):
+        place = place.parent
+    moved = set_aside_interrupted_stage(
+        staged=unfinished,
+        backup_root=paths.recovery_root,
+        # Each one has a folder and a receipt of its own there.
+        operation_id=operation_id
+        if first
+        else sha256(f"{operation_id}:{unfinished.name}".encode()).hexdigest()[:32],
+        manifest_id=operation_id,
+        source=paths.source,
+        # A start that ended here wrote the receipt before the file went to its private folder.
+        made_at=place / unfinished.name,
+        reason="The conversion stopped while this file was made.",
+        remove=remove_verified_file_by_handle,
+    )
+    if moved is None:
+        raise ValueError("An unfinished file could not be moved to the recovery folder.")
+
+
+def was_interrupted(entry: JournalEntry) -> bool:
+    """Whether a conversion was taken back only because its program stopped: it can run again."""
+
+    return entry.state == "FAILED" and entry.message == INTERRUPTED
 
 
 def _remove_empty_stage_folder(stage: Path) -> None:

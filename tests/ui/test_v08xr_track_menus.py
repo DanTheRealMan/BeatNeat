@@ -631,7 +631,7 @@ def test_verified_server_routes_sync_and_full_auto_for_the_library_selection(
     assert sync is not None and sync.isEnabled()
     assert sync.property("changes") == "records"
     assert menu_action(menu, "full_auto").isEnabled()
-    assert "verified automation server" in menu_action(menu, "full_auto").toolTip()
+    assert "verified background server" in menu_action(menu, "full_auto").toolTip()
 
 
 def test_several_tracks_say_how_many_and_items_for_one_track_are_off(window: MainWindow) -> None:
@@ -966,7 +966,8 @@ def test_the_retired_tool_windows_rows_play_and_show_their_files_on_the_page(
         "show_in_albums",
         "copy_path",
     ]
-    menu = menu_for("comment_frames", ToolRow(str(song), ("song.mp3", "", "", "", ""), "why"))
+    copied = {"path": str(song), "status": "copied", "repairable": True}
+    menu = menu_for("comment_frames", ToolRow(str(song), ("song.mp3", ""), "why", payload=copied))
     assert menu is not None and menu.property("trackList") == "toolRun"
     assert menu_groups(menu) == [files]
     assert "duplicate_copies" not in ADAPTERS

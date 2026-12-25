@@ -35,8 +35,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QAbstractButton, QMessageBox, QWidget
 
 from beatneat.db.writer_lease import LeaseHolder
+from beatneat.messages import viewing_draft
 from beatneat.ui import review_messages as words
-from beatneat.ui.action_availability import ReadOnlyReason, WriterOffer, ask_at_click
+from beatneat.ui.action_availability import ReadOnlyReason, ShownAction, WriterOffer, ask_at_click
 from beatneat.ui.desktop_writer import DESKTOP_WRITER_KIND
 from beatneat.ui.writer_takeover import API_SERVER_KIND, MCP_SERVER_KIND
 
@@ -63,11 +64,11 @@ __all__ = [
 ]
 
 QUESTION_NAME: Final = "writeAccessQuestion"
-QUESTION_TITLE: Final = "This window is read-only"
-SWITCH_QUESTION: Final = "Switch this window to writing?"
-WAIT_SWITCH_TEXT: Final = "Switch when the server is idle"
-NOW_RUNNING_TEXT: Final = "Switch now: stop the server's running work"
-NOW_QUIET_TEXT: Final = "Switch now, without waiting"
+QUESTION_TITLE: Final = words.WRITE_ASK_TITLE
+SWITCH_QUESTION: Final = words.WRITE_ASK_SWITCH
+WAIT_SWITCH_TEXT: Final = words.WRITE_ASK_WAIT
+NOW_RUNNING_TEXT: Final = words.WRITE_ASK_NOW_RUNNING
+NOW_QUIET_TEXT: Final = words.WRITE_ASK_NOW_QUIET
 
 
 class WriteRefusal(Protocol):
@@ -130,29 +131,23 @@ class WriteAccessAsk:
 
     @property
     def text(self) -> str:
-        action = self.action.strip() or "make this change"
-        return f"To {action}, BeatNeat must write to the library. {who_writes(self.holder)}"
+        # Most callers name their action in English: a translation says the rest without it.
+        if isinstance(self.action, ShownAction) or not viewing_draft():
+            needs = words.WRITE_ASK_NEEDS(action=self.action.strip() or "make this change")
+        else:
+            needs = words.WRITE_ASK_NEEDS_PLAIN()
+        return f"{needs} {who_writes(self.holder)}"
 
     @property
     def informative(self) -> str:
         if self.can_switch:
-            then = (
-                "this window then continues where you clicked."
-                if self.continues
-                else "you can then start it again here."
-            )
+            then = words.WRITE_ASK_CONTINUES() if self.continues else words.WRITE_ASK_AGAIN()
             # The details name the two ways to switch when the server has work in flight.
-            how = "" if self.waits else "Yes: the server stops and this window writes. "
+            how = "" if self.waits else f"{words.WRITE_ASK_YES()} "
             details = f"{self.details}\n\n" if self.details else ""
-            return (
-                f"{SWITCH_QUESTION}\n\n{details}{how}Once this window writes, {then}\n"
-                "No: nothing changes."
-            )
+            return f"{SWITCH_QUESTION()}\n\n{details}{how}{then}\n{words.WRITE_ASK_NO()}"
         if self.unreadable:
-            return (
-                "Its status could not be read, so this window can't switch to writing now: "
-                f"{self.unreadable}"
-            )
+            return words.WRITE_ASK_UNREADABLE(reason=self.unreadable)
         return {
             WriterOffer.HELPER: words.WRITER_HELPER,
             WriterOffer.WINDOW: words.WRITER_WINDOW,
@@ -165,30 +160,34 @@ class WriteAccessAsk:
 
     @property
     def now_text(self) -> str:
-        return NOW_RUNNING_TEXT if self.running else NOW_QUIET_TEXT
+        return NOW_RUNNING_TEXT() if self.running else NOW_QUIET_TEXT()
 
 
 def who_writes(holder: LeaseHolder | None, *, host: str | None = None) -> str:
     """Which program writes the library now, in plain words (one sentence)."""
 
     if holder is None:
-        return "Another BeatNeat program writes it now, so this window only reads."
-    process = f"process {holder.process_id}" if holder.process_id else "its process"
+        return words.WRITE_ASK_WRITES_NOW(program=words.WRITE_ASK_PROGRAM())
+    process = (
+        words.WRITE_ASK_PROCESS(id=str(holder.process_id))
+        if holder.process_id
+        else words.WRITE_ASK_ITS_PROCESS()
+    )
     if holder.kind == API_SERVER_KIND:
         here = socket.gethostname() if host is None else host
         if holder.host and holder.host.casefold() != here.casefold():
-            name = f"The background server on {holder.host} ({process})"
+            name = words.WRITE_ASK_SERVER_ON(host=holder.host, process=process)
         else:
-            name = f"The background server ({process})"
+            name = words.WRITE_ASK_SERVER(process=process)
     elif holder.kind == MCP_SERVER_KIND:
-        name = f"An AI app's helper ({process})"
+        name = words.WRITE_ASK_HELPER(process=process)
     elif holder.kind == DESKTOP_WRITER_KIND:
-        name = f"Another BeatNeat window ({process})"
+        name = words.WRITE_ASK_WINDOW(process=process)
     else:
-        name = f"Another BeatNeat program ({holder.kind}, {process})"
-    sentence = f"{name} writes it now, so this window only reads."
+        name = words.WRITE_ASK_PROGRAM_NAMED(kind=holder.kind, process=process)
+    sentence = words.WRITE_ASK_WRITES_NOW(program=name)
     if holder.quiet_since:
-        sentence += f" It has not answered since {holder.quiet_since}."
+        sentence += f" {words.WRITE_ASK_QUIET(when=str(holder.quiet_since))}"
     return sentence
 
 
@@ -201,31 +200,41 @@ class WriteAccessDialogs:
             (QMessageBox.Icon.Warning if ask.waits else QMessageBox.Icon.Question)
             if ask.can_switch
             else QMessageBox.Icon.Information,
-            QUESTION_TITLE,
+            QUESTION_TITLE(),
             ask.text,
             parent=parent,
         )
         box.setObjectName(QUESTION_NAME)
         box.setInformativeText(ask.informative)
         if ask.can_switch and ask.waits:
-            wait = box.addButton(WAIT_SWITCH_TEXT, QMessageBox.ButtonRole.AcceptRole)
+            wait = box.addButton(WAIT_SWITCH_TEXT(), QMessageBox.ButtonRole.AcceptRole)
             wait.setObjectName("writeAccessWaitButton")
             now = box.addButton(ask.now_text, QMessageBox.ButtonRole.DestructiveRole)
             now.setObjectName("writeAccessNowButton")
             keep = box.addButton(QMessageBox.StandardButton.No)
+            keep.setText(f"&{words.WRITE_ASK_NO_BUTTON()}")
             keep.setObjectName("writeAccessKeepButton")
             box.setDefaultButton(keep)
             box.setEscapeButton(keep)
         elif ask.can_switch:
             box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-            box.button(QMessageBox.StandardButton.Yes).setObjectName("writeAccessSwitchButton")
-            box.button(QMessageBox.StandardButton.No).setObjectName("writeAccessKeepButton")
+            # The question's text names both buttons, so they speak its language.
+            for button, name, text in (
+                (
+                    QMessageBox.StandardButton.Yes,
+                    "writeAccessSwitchButton",
+                    words.WRITE_ASK_YES_BUTTON,
+                ),
+                (QMessageBox.StandardButton.No, "writeAccessKeepButton", words.WRITE_ASK_NO_BUTTON),
+            ):
+                box.button(button).setObjectName(name)
+                box.button(button).setText(f"&{text()}")
             # As the take-over's confirmation: Enter asks nothing of the server.
             box.setDefaultButton(QMessageBox.StandardButton.No)
             box.setEscapeButton(QMessageBox.StandardButton.No)
         else:
             box.setStandardButtons(QMessageBox.StandardButton.Ok)
-        box.setAccessibleName(QUESTION_TITLE)
+        box.setAccessibleName(QUESTION_TITLE())
         box.setAccessibleDescription(f"{ask.text} {ask.informative}")
         return box
 

@@ -266,12 +266,11 @@ def test_approve_all_skips_damaged_sources(
     window.review_approvals_controller.approve_all_proposals()
 
     qtbot.waitUntil(  # type: ignore[attr-defined]
-        lambda: window.status_label.text().startswith("Approved 1 proposals"), timeout=15_000
+        lambda: window.status_label.text().startswith("Approved 1 proposal"), timeout=15_000
     )
-    assert "1 damaged source(s) are skipped" in prompts[0]
+    assert "1 damaged source is skipped" in prompts[0]
     assert window.status_label.text() == (
-        "Approved 1 proposals · no MP3 files were changed · 1 damaged source(s) left for "
-        "manual review"
+        "Approved 1 proposal · no MP3 files were changed · 1 damaged source left for manual review"
     )
     with session_factory() as session:
         states = {
@@ -310,16 +309,15 @@ def test_multi_row_approval_skips_and_approve_and_apply_stops_for_damaged(
 
     window.review_approvals_controller.approve_and_apply_selected()
     assert window.review_page.review_action_status.text() == (
-        "Approve & Apply stopped · 1 selected track(s) are damaged sources; deselect them or "
-        "handle each one on its own · no file changed"
+        "Approve & Apply stopped · 1 selected track is a damaged source; deselect it or "
+        "handle it on its own · no file changed"
     )
     assert damaged_proposal.exists() is False and healthy.exists() is False
 
     select_both()
     window.approve_selected_candidate()
     assert window.review_page.review_action_status.text() == (
-        "Approved 1 proposals · current tags unchanged · 1 damaged source(s) skipped for "
-        "manual review"
+        "Approved 1 proposal · current tags unchanged · 1 damaged source skipped for manual review"
     )
     with session_factory() as session:
         states = {

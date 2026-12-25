@@ -488,7 +488,7 @@ The journal of playlist repairs after duplicate removals. A playlist entry can s
 | | |
 |---|---|
 | **Written by** | [Playlists](how-data-is-used.md#playlists) |
-| **Read by** | [Playlists](how-data-is-used.md#playlists), [Home and Analytics](how-data-is-used.md#home-and-analytics) |
+| **Read by** | [History and Activity](how-data-is-used.md#history-and-activity), [Playlists](how-data-is-used.md#playlists), [Home and Analytics](how-data-is-used.md#home-and-analytics) |
 | **Kept** | Kept for good: the journal is append-only. |
 
 **Columns**
@@ -658,7 +658,7 @@ Append-only evidence for writing an M3U file from a saved playlist rule.
 | | |
 |---|---|
 | **Written by** | [Playlists](how-data-is-used.md#playlists) |
-| **Read by** | [Playlists](how-data-is-used.md#playlists) |
+| **Read by** | [History and Activity](how-data-is-used.md#history-and-activity), [Playlists](how-data-is-used.md#playlists) |
 | **Kept** | Kept for good. Downgrade past 0179 is refused once a write intent has been recorded. |
 
 **Columns**
@@ -706,7 +706,7 @@ The journal of Plex playlist changes from recipes and M3U files. Each entry reco
 | | |
 |---|---|
 | **Written by** | [Playlists](how-data-is-used.md#playlists) |
-| **Read by** | [Playlists](how-data-is-used.md#playlists) |
+| **Read by** | [History and Activity](how-data-is-used.md#history-and-activity), [Playlists](how-data-is-used.md#playlists) |
 | **Kept** | Kept for good: the journal is append-only. |
 
 **Columns**
@@ -790,7 +790,7 @@ The journal of playlist-repeat changes and of the server check that allows them.
 | | |
 |---|---|
 | **Written by** | [Playlists](how-data-is-used.md#playlists) |
-| **Read by** | [Playlists](how-data-is-used.md#playlists) |
+| **Read by** | [History and Activity](how-data-is-used.md#history-and-activity), [Playlists](how-data-is-used.md#playlists) |
 | **Kept** | Kept for good: the journal is append-only. |
 
 **Columns**
@@ -876,7 +876,7 @@ The journal of follow-ups on JRiver Media Center and Kodi. After BeatNeat rename
 | | |
 |---|---|
 | **Written by** | [JRiver and Kodi](how-data-is-used.md#jriver-and-kodi) |
-| **Read by** | [JRiver and Kodi](how-data-is-used.md#jriver-and-kodi), [Operation runs](how-data-is-used.md#operation-runs) |
+| **Read by** | [History and Activity](how-data-is-used.md#history-and-activity), [JRiver and Kodi](how-data-is-used.md#jriver-and-kodi), [Operation runs](how-data-is-used.md#operation-runs) |
 | **Kept** | Kept for good: the journal is append-only. While a database holds one, it cannot be downgraded below migration 0150. |
 
 **Columns**

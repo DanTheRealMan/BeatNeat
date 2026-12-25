@@ -393,7 +393,6 @@ CONTROL_TOPICS: dict[str, str] = {
     "fingerprintSelectedButton": "fingerprinting",
     "identifySelectedButton": "providers",
     "researchSelectedButton": "deep-research",
-    "researchWorkspace": "deep-research",
     "syncPlexButton": "plex",
     "syncPlexFolderButton": "plex",
     "reviewDamagedSourcesPanel": "damaged-sources",

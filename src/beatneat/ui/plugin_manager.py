@@ -787,7 +787,7 @@ def _receipt_text(result: Mapping[str, Any]) -> str:
 
 
 READ_ONLY: Final = (
-    "This window does not write the library database now (the automation server does), so "
+    "This window does not write the library database now (the background server does), so "
     "plugins are changed there: through the API, MCP or beatneat automation call, or take "
     "over writing in Settings > Automation > Automation access."
 )

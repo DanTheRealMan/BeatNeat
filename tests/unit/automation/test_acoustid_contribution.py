@@ -49,6 +49,7 @@ from beatneat.application.settings_profile import (
     V0950_PROFILE_FIELDS,
     V0960_PROFILE_FIELDS,
     V0980_PROFILE_FIELDS,
+    V0990_PROFILE_FIELDS,
     SettingsProfileService,
 )
 from beatneat.audio.fingerprint import ChromaprintAdapter, FingerprintResult
@@ -381,7 +382,7 @@ def test_contribution_setting_round_trips_without_creating_consent_for_v84(tmp_p
     profiles = SettingsProfileService()
     profiles.export(UserSettings(acoustid_contributions_enabled=True), target)
     exported = json.loads(target.read_text(encoding="utf-8"))
-    assert exported["schema"] == "mp3-cleaner-settings-profile-v115"
+    assert exported["schema"] == "mp3-cleaner-settings-profile-v116"
     assert profiles.preview_import(target, UserSettings()).settings.acoustid_contributions_enabled
 
     exported["schema"] = "mp3-cleaner-settings-profile-v84"
@@ -417,6 +418,7 @@ def test_contribution_setting_round_trips_without_creating_consent_for_v84(tmp_p
         | V0950_PROFILE_FIELDS
         | V0960_PROFILE_FIELDS
         | V0980_PROFILE_FIELDS
+        | V0990_PROFILE_FIELDS
     ):
         del exported["settings"][field]
     exported["preserved_on_import"] = sorted(

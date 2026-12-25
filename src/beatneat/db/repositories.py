@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -61,7 +62,11 @@ from beatneat.db.audit_currency_sql import (
 )
 from beatneat.db.custom_tag_values import CustomTagSnapshot, store_custom_tag_snapshots
 from beatneat.db.identification_carry import SETTLED_IDENTIFICATION_STATES, is_carried
-from beatneat.db.inventory_scope import MISSING_FROM_SCAN_REASON, scope_expressions
+from beatneat.db.inventory_scope import (
+    MISSING_FROM_SCAN_REASON,
+    UNREACHABLE_AT_SCAN_REASON,
+    scope_expressions,
+)
 from beatneat.db.inventory_scope import normalize_path as normalize_path
 from beatneat.db.models import (
     FingerprintModel,
@@ -369,7 +374,7 @@ class RootRepository:
             self._session.add(model)
         model.path = str(root.path)
         model.recursive = root.recursive
-        model.available = available
+        self._set_available(model, available)
         model.last_error = error_message
         self._session.flush()
         return _root_record(model)
@@ -385,8 +390,31 @@ class RootRepository:
         model = self._model_for(root.path)
         if model is not None:
             model.last_scan_finished_at = datetime.now(UTC)
-            model.available = available
+            self._set_available(model, available)
             model.last_error = error
+
+    def _set_available(self, model: ScanRootModel, available: bool) -> None:
+        """0.9.9: when a folder answers again, nobody knows yet whether the files the last scan
+        missed are gone: they stay unreachable until a complete scan has looked."""
+
+        # A new row has no value before it is saved.
+        if available and model.available is False:
+            record = InventoryRecordModel
+            folder = InventoryFilter(
+                scope_roots=(ScanRoot(Path(model.path), recursive=model.recursive),),
+                scope_required=True,
+                include_unavailable=True,
+            )
+            self._session.execute(
+                update(record)
+                .where(
+                    record.status == "unavailable",
+                    record.error_message == MISSING_FROM_SCAN_REASON,
+                    *scope_expressions(folder),
+                )
+                .values(error_message=UNREACHABLE_AT_SCAN_REASON)
+            )
+        model.available = available
 
     def list_roots(self) -> list[RootRecord]:
         models = self._session.scalars(select(ScanRootModel).order_by(ScanRootModel.path)).all()
@@ -890,6 +918,10 @@ class InventoryRepository:
         ".Michael Schenker Group - Into the Arena.<operation>.undo-stage.mp3"). As for a missing
         file, the row keeps its history, loses its current identification, and no media is
         touched.
+
+        0.9.9: the row says whether the file is gone or its folder could not be reached
+        (``db/left_out_files``). A file that an earlier scan could not reach is looked for again.
+        Returns how many rows became unavailable.
         """
 
         if not scope.roots:
@@ -898,6 +930,7 @@ class InventoryRepository:
         # only the rows that change are loaded whole (every row as an object took about 20 s of
         # a 300,000-track rescan); the same rows change, in the same order, with the same values.
         reasons: list[tuple[int, str]] = []
+        absent: list[tuple[int, Path]] = []
         rows = self._session.execute(
             select(
                 InventoryRecordModel.id,
@@ -917,14 +950,11 @@ class InventoryRepository:
             if _hidden_below_scanned_root(path, scope.roots):
                 reasons.append((int(record_id), HIDDEN_OR_STAGING_FILE_REASON))
                 continue
-            # Discovery deliberately skips unreadable directories. Only project a stale row
-            # when the exact formerly inventoried path is now absent, not merely unseen.
-            try:
-                if path.is_file():
-                    continue
-            except OSError:
-                continue
-            reasons.append((int(record_id), MISSING_FROM_SCAN_REASON))
+            absent.append((int(record_id), path))
+        # Discovery deliberately skips unreadable directories. Only project a stale row
+        # when the exact formerly inventoried path is now absent, not merely unseen.
+        reasons.extend(_absence_reasons(absent, scope.roots))
+        self._look_again_for_unreached(scope, seen_normalized_paths)
         for start in range(0, len(reasons), 500):
             batch = dict(reasons[start : start + 500])
             models = {
@@ -941,6 +971,36 @@ class InventoryRepository:
                 _reset_current_identification(model, datetime.now(UTC))
         self._session.flush()
         return len(reasons)
+
+    def _look_again_for_unreached(self, scope: OperationScope, seen: set[str]) -> None:
+        """0.9.9: a file an earlier scan could not reach, whose folder answers now and does not
+        hold it, is gone."""
+
+        record = InventoryRecordModel
+        absent = [
+            (int(record_id), Path(path))
+            for record_id, path, key in self._session.execute(
+                select(record.id, record.path, record.normalized_path).where(
+                    record.status == "unavailable",
+                    func.coalesce(func.nullif(record.error_message, ""), UNREACHABLE_AT_SCAN_REASON)
+                    == UNREACHABLE_AT_SCAN_REASON,
+                )
+            )
+            if key not in seen
+            and is_supported_media_path(Path(path))
+            and _path_is_in_scanned_roots(Path(path), scope.roots)
+        ]
+        gone = [
+            record_id
+            for record_id, reason in _absence_reasons(absent, scope.roots)
+            if reason == MISSING_FROM_SCAN_REASON
+        ]
+        for start in range(0, len(gone), 500):
+            self._session.execute(
+                update(record)
+                .where(record.id.in_(gone[start : start + 500]))
+                .values(error_message=MISSING_FROM_SCAN_REASON)
+            )
 
     def mark_inspected(
         self,
@@ -2641,6 +2701,100 @@ def _hidden_below_scanned_root(path: Path, roots: tuple[ScanRoot, ...]) -> bool:
         ):
             return True
     return False
+
+
+_MOUNTED_ON_FOLDERS: Final = os.name == "posix"
+
+
+def _absence_reasons(
+    files: Sequence[tuple[int, Path]], roots: tuple[ScanRoot, ...]
+) -> list[tuple[int, str]]:
+    """Of files a completed scan did not see, those that are not there, each with the reason: its
+    folder could be looked into, or it could not (0.9.9). The folder is asked before and after its
+    files, so a drive that goes away in between proves nothing."""
+
+    in_folders: dict[Path, list[tuple[int, Path]]] = {}
+    for record_id, path in files:
+        in_folders.setdefault(path.parent, []).append((record_id, path))
+    found: list[tuple[int, str]] = []
+    away: set[str] = set()
+    for folder, members in in_folders.items():
+        answered = _folder_answers(folder, roots, away)
+        missing = []
+        for record_id, path in members:
+            if (proven := _not_there(path)) is not None:
+                missing.append((record_id, proven))
+        if missing:
+            answered = answered and _folder_answers(folder, roots, away)
+            found.extend(
+                (
+                    record_id,
+                    MISSING_FROM_SCAN_REASON if answered and proven else UNREACHABLE_AT_SCAN_REASON,
+                )
+                for record_id, proven in missing
+            )
+    return found
+
+
+def _not_there(path: Path) -> bool | None:
+    """Whether the system says that a file is not there (a folder may have its name now). False:
+    it can't be reached. None: it is there, or it may not be looked at. Each file is asked once."""
+
+    try:
+        return None if stat.S_ISREG(os.stat(path).st_mode) else True
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except (OSError, ValueError):
+        try:
+            return None if path.is_file() else False
+        except OSError:
+            return None
+
+
+def _folder_answers(folder: Path, roots: tuple[ScanRoot, ...], away: set[str]) -> bool:
+    """Whether the scan could look where a file was: in its folder, or, when that was deleted too,
+    in the nearest folder above it up to the scanned one. ``away`` keeps the scanned folders that
+    did not answer, so they are asked once.
+
+    On Linux and macOS a scanned folder without a single entry is no answer: the folder a drive
+    is mounted on stays, and is empty while the drive is away."""
+
+    # The outermost scanned folder: one inside it can be deleted like any other.
+    key = normalize_path(folder) + os.sep
+    above = [
+        root_key
+        for root in roots
+        if key.startswith((root_key := normalize_path(root.path).rstrip("\\/")) + os.sep)
+    ]
+    if not above:
+        return False
+    outermost = min(above, key=len)
+    if outermost in away:
+        return False
+    current = folder
+    while True:
+        at_top = len(normalize_path(current).rstrip("\\/")) <= len(outermost)
+        try:
+            os.stat(current)
+            if at_top and _MOUNTED_ON_FOLDERS and not _has_entries(current):
+                away.add(outermost)
+                return False
+            return True
+        except (FileNotFoundError, NotADirectoryError):
+            # A link whose target is away is still there itself.
+            if os.path.lexists(current):
+                return False
+        except OSError:
+            return False
+        if at_top:
+            away.add(outermost)
+            return False
+        current = current.parent
+
+
+def _has_entries(folder: Path) -> bool:
+    with os.scandir(folder) as entries:
+        return next(iter(entries), None) is not None
 
 
 def _path_is_in_scanned_roots(path: Path, roots: tuple[ScanRoot, ...]) -> bool:

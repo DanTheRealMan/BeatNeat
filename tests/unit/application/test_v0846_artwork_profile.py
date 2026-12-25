@@ -30,6 +30,7 @@ from beatneat.application.settings_profile import (
     V0950_PROFILE_FIELDS,
     V0960_PROFILE_FIELDS,
     V0980_PROFILE_FIELDS,
+    V0990_PROFILE_FIELDS,
     SettingsProfileService,
 )
 from beatneat.config import UserSettings
@@ -38,7 +39,7 @@ from beatneat.config import UserSettings
 def test_artwork_write_settings_round_trip_and_older_profiles_preserve_them(
     tmp_path: Path,
 ) -> None:
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     profiles = SettingsProfileService()
     defaults = UserSettings()
     assert defaults.field_policy_cover == "propose"
@@ -94,6 +95,7 @@ def test_artwork_write_settings_round_trip_and_older_profiles_preserve_them(
         | V0950_PROFILE_FIELDS
         | V0960_PROFILE_FIELDS
         | V0980_PROFILE_FIELDS
+        | V0990_PROFILE_FIELDS
     ):
         del saved["settings"][field]
     del saved["settings"]["field_policy_cover"]

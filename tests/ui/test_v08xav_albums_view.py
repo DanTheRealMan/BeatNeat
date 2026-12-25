@@ -471,7 +471,8 @@ def test_album_card_counts_tagged_positions_and_shows_tracks_below(
 def test_choose_a_cover_opens_write_a_cover_on_the_albums_files(
     qtbot: Any, session_factory: SessionFactory, seeded: list[Path], monkeypatch: Any
 ) -> None:
-    from beatneat.ui.write_cover_page import WriteCoverTool, _ChooseCover, _CoverPanel
+    from beatneat.ui.write_cover_cards import CoverCards
+    from beatneat.ui.write_cover_page import WriteCoverTool, _HeldWrite
 
     window = _window(qtbot, session_factory)
     try:
@@ -484,15 +485,17 @@ def test_choose_a_cover_opens_write_a_cover_on_the_albums_files(
         assert len(page.rows) == 2, page.message_label.text()
         assert {row.payload.album for row in page.rows} == {"Glasshouse"}
         assert seeded[0].absolute() in {row.payload.path for row in page.rows}
-        panel = page.findChild(_CoverPanel, "writeCoverPicturePanel")
-        assert panel is not None
-        panel.change.click()
-        picker = panel.findChild(_ChooseCover, "writeCoverSourceDialog")
-        assert picker is not None
-        assert picker.picker.source() == "discovered"
-        assert picker.picker.album_edit.text() == "Glasshouse"
-        assert picker.picker.album_artist_edit.text() == "Juniper Vale"
-        picker.close()
+        panel = page.picture_panel
+        assert isinstance(panel, CoverCards)
+        ((group, card),) = panel.cards.items()
+        # The library knows these files, but they aren't on this disk: the card says so and
+        # offers no source. A search opened for the album starts from its own names.
+        assert card.sources is None and card.choose.isHidden() and card.hint.text()
+        panel.open_card(group)
+        assert card.sources is not None
+        picker = card.sources.picker
+        assert picker.album_edit.text() == "Glasshouse"
+        assert picker.album_artist_edit.text() == "Juniper Vale"
         # A write marks the album Applied for the rest of the session.
         tool = page.adapter
         assert isinstance(tool, WriteCoverTool)
@@ -504,7 +507,7 @@ def test_choose_a_cover_opens_write_a_cover_on_the_albums_files(
             "backup_retained": False,
         }
         outcome = tool._wait_for_apply(
-            tool.service(),
+            _HeldWrite(tool.service(), (), False),
             {"run_id": "covers", "status": "completed", "result": {"receipts": [receipt]}},
             lambda *_: None,
         )
@@ -927,8 +930,8 @@ def test_cover_facts_enable_small_and_mixed_covers(
         assert fields["Covers read"] == "2 of 2 tracks"
         # Read cover facts… opens part AF's window.
         window.open_cover_facts_dialog()
-        assert window._cover_facts_dialog is not None
-        assert window._cover_facts_dialog.isVisible()
-        window._cover_facts_dialog.close()
+        assert window._cover_facts_page is not None
+        assert window._cover_facts_page.isVisible()
+        window._cover_facts_page.close()
     finally:
         window.close()

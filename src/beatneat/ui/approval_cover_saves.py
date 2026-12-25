@@ -66,13 +66,13 @@ NOT_APPROVED: Final = (
 )
 # 0.8.65 verification: a Cancel or a timeout after the picture went to the server: the server is
 # asked what it saved once that request has ended, and the answer is said.
-ASKING: Final = "Approved · checking with the automation server whether it saved the cover…"
+ASKING: Final = "Approved · checking with the background server whether it saved the cover…"
 SAVED_AFTER_ALL: Final = (
-    "Approved · the automation server had already saved the chosen cover; ready to Apply"
+    "Approved · the background server had already saved the chosen cover; ready to Apply"
 )
-NOT_SAVED_ON_SERVER: Final = "Approved · the automation server did not save the cover."
+NOT_SAVED_ON_SERVER: Final = "Approved · the background server did not save the cover."
 UNKNOWN_ON_SERVER: Final = (
-    "Approved · the automation server could not be asked whether it saved the cover; see the "
+    "Approved · the background server could not be asked whether it saved the cover; see the "
     "track's row in Review."
 )
 

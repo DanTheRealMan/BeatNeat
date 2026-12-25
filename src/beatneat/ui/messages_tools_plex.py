@@ -1,0 +1,6582 @@
+"""English texts of the Plex and media server tools (0.9.9). ``review_messages.py`` offers them too.
+
+Each text has a stable context that starts with ``tools.``, a note for the translator and typed
+fields; its name starts with the tool's name. Render only at display time. The texts every tool
+page shares are in ``messages_tools_shared.py``.
+
+Put a tool's texts under its heading, so additions for other tools merge without a conflict.
+"""
+
+from __future__ import annotations
+
+from beatneat.messages import Message
+
+# Sync to Plex ------------------------------------------------------------------------------------
+
+PLEX_SYNC_SUBTITLE = Message(
+    "tools.plex_sync.subtitle",
+    "Show in Plex what your files say",
+    "Sync to Plex, header or start of the page.",
+)
+PLEX_SYNC_TRACKS_CARD = Message(
+    "tools.plex_sync.tracks_card",
+    "Selected tracks",
+    "Sync to Plex, what to compare.",
+)
+PLEX_SYNC_TRACKS_NOTE = Message(
+    "tools.plex_sync.tracks_note",
+    "selected in Library",
+    "Sync to Plex, small line on a card, after the number of tracks: 24 · selected in Library.",
+)
+PLEX_SYNC_TRACKS_NONE = Message(
+    "tools.plex_sync.tracks_none",
+    "Nothing is selected in Library",
+    "Sync to Plex, what to compare.",
+)
+PLEX_SYNC_FOLDERS_CARD = Message(
+    "tools.plex_sync.folders_card",
+    "Folders in Scan Scope",
+    "Sync to Plex, what to compare.",
+)
+PLEX_SYNC_FOLDERS_NOTE = Message(
+    "tools.plex_sync.folders_note",
+    "in {n} folder",
+    "Sync to Plex, small line on a card, after the number of tracks: 24 · selected in Library.",
+    plural="in {n} folders",
+    fields={"n": "number"},
+)
+PLEX_SYNC_FOLDERS_NONE = Message(
+    "tools.plex_sync.folders_none",
+    "No folder is saved in Scan Scope",
+    "Sync to Plex, what to compare.",
+)
+PLEX_SYNC_LIBRARY_CARD = Message(
+    "tools.plex_sync.library_card",
+    "Whole library",
+    "Sync to Plex, what to compare.",
+)
+PLEX_SYNC_CHOOSE = Message(
+    "tools.plex_sync.choose",
+    "Select tracks in Library, or choose the folders.",
+    "Sync to Plex, what to compare.",
+)
+PLEX_SYNC_TOO_MANY = Message(
+    "tools.plex_sync.too_many",
+    "That is {n} tracks. One comparison takes {limit} at most, so select tracks or folders in "
+    "Library.",
+    "Sync to Plex, what to compare.",
+    fields={"n": "number", "limit": "number"},
+)
+PLEX_SYNC_NO_TRACKS = Message(
+    "tools.plex_sync.no_tracks",
+    "No tracks in these folders yet. Scan them in Library first.",
+    "Sync to Plex, what to compare.",
+)
+PLEX_SYNC_NOT_COMPARED = Message(
+    "tools.plex_sync.not_compared",
+    "Not compared yet",
+    "Sync to Plex, the line with the Compare button.",
+)
+PLEX_SYNC_START = Message(
+    "tools.plex_sync.start",
+    "Compare looks at your files as last scanned, and at Plex. It changes nothing.",
+    "Sync to Plex, the line with the Compare button.",
+)
+PLEX_SYNC_COMPARE = Message(
+    "tools.plex_sync.compare",
+    "Compare with Plex",
+    "Sync to Plex, the line with the Compare button.",
+)
+PLEX_SYNC_COMPARE_TRACKS = Message(
+    "tools.plex_sync.compare_tracks",
+    "Compare {n} track",
+    "Sync to Plex, the line with the Compare button.",
+    plural="Compare {n} tracks",
+    fields={"n": "number"},
+)
+PLEX_SYNC_COMPARE_AGAIN = Message(
+    "tools.plex_sync.compare_again",
+    "Compare again",
+    "Sync to Plex, the line with the Compare button.",
+)
+PLEX_SYNC_COMPARE_TIP = Message(
+    "tools.plex_sync.compare_tip",
+    "Reads your files and Plex. Nothing changes.",
+    "Sync to Plex, the line with the Compare button.",
+)
+PLEX_SYNC_SETUP = Message(
+    "tools.plex_sync.setup",
+    "Set up Plex first.",
+    "Sync to Plex, the line with the Compare button.",
+)
+PLEX_SYNC_PAUSED_UPDATE = Message(
+    "tools.plex_sync.paused_update",
+    "An automatic update of Plex is paused with {n} file left. Continue it, or only compare: "
+    "nothing is sent then.",
+    "Sync to Plex, card shown when Compare is clicked while an automatic update is paused.",
+    plural="An automatic update of Plex is paused with {n} files left. Continue it, or only "
+    "compare: nothing is sent then.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_CONTINUE_UPDATE = Message(
+    "tools.plex_sync.continue_update",
+    "Continue the update",
+    "Sync to Plex, card shown when Compare is clicked while an automatic update is paused.",
+)
+PLEX_SYNC_COMPARE_ONLY = Message(
+    "tools.plex_sync.compare_only",
+    "Compare only",
+    "Sync to Plex, card shown when Compare is clicked while an automatic update is paused.",
+)
+PLEX_SYNC_CONTINUED = Message(
+    "tools.plex_sync.continued",
+    "The automatic update goes on. Compare again when it has ended.",
+    "Sync to Plex, card shown when Compare is clicked while an automatic update is paused.",
+)
+PLEX_SYNC_LOOK_ONLY = Message(
+    "tools.plex_sync.look_only",
+    "Only compared: an automatic update of Plex is paused. Continue or cancel it before you "
+    "update Plex here.",
+    "Sync to Plex, card shown when Compare is clicked while an automatic update is paused.",
+)
+PLEX_SYNC_COMPARING = Message(
+    "tools.plex_sync.comparing",
+    "Comparing with Plex",
+    "Sync to Plex, the running step.",
+)
+PLEX_SYNC_PLANNING_ALL = Message(
+    "tools.plex_sync.planning_all",
+    "Comparing once more before you confirm",
+    "Sync to Plex, the running step.",
+)
+PLEX_SYNC_PLANNING = Message(
+    "tools.plex_sync.planning",
+    "Comparing the {n} chosen track once more",
+    "Sync to Plex, the running step.",
+    plural="Comparing the {n} chosen tracks once more",
+    fields={"n": "number"},
+)
+PLEX_SYNC_UPDATING = Message(
+    "tools.plex_sync.updating",
+    "Updating Plex",
+    "Sync to Plex, the running step.",
+)
+PLEX_SYNC_PAUSED = Message(
+    "tools.plex_sync.paused",
+    "Paused",
+    "Sync to Plex, the running step.",
+)
+PLEX_SYNC_PAUSED_NOTE = Message(
+    "tools.plex_sync.paused_note",
+    "Continue compares again and goes on with what is left.",
+    "Sync to Plex, the running step.",
+)
+PLEX_SYNC_PAUSE_TIP = Message(
+    "tools.plex_sync.pause_tip",
+    "Ends after the current request to Plex. Continue goes on with what is left.",
+    "Sync to Plex, the running step.",
+)
+PLEX_SYNC_CANCEL_TIP = Message(
+    "tools.plex_sync.cancel_tip",
+    "Ends after the current request to Plex. It asks first.",
+    "Sync to Plex, the running step.",
+)
+PLEX_SYNC_SENT = Message(
+    "tools.plex_sync.sent",
+    "This comparison was sent. Compare again to see what is left.",
+    "Sync to Plex, bar with the Update button.",
+)
+PLEX_SYNC_CANCELLED = Message(
+    "tools.plex_sync.cancelled",
+    "Cancelled. Nothing was sent to Plex.",
+    "Sync to Plex, the running step.",
+)
+PLEX_SYNC_CANCELLED_SENT = Message(
+    "tools.plex_sync.cancelled_sent",
+    "Cancelled. Plex keeps what it already received.",
+    "Sync to Plex, the running step.",
+)
+PLEX_SYNC_STOPPED_PART = Message(
+    "tools.plex_sync.stopped_part",
+    "The update stopped before it finished, so Plex may have only some of the changes. "
+    "Compare again to see what is left.",
+    "Sync to Plex, red card after an update that failed.",
+)
+PLEX_SYNC_SERVER_LOST = Message(
+    "tools.plex_sync.server_lost",
+    "The connection to the background server was lost. It may have gone on: look in "
+    "Activity, then compare again.",
+    "Sync to Plex, red card after an update that failed.",
+)
+PLEX_SYNC_FOUND = Message(
+    "tools.plex_sync.found",
+    "{n} track would change in Plex",
+    "Sync to Plex, headline after a comparison.",
+    plural="{n} tracks would change in Plex",
+    fields={"n": "number"},
+)
+PLEX_SYNC_SCANS_ONLY = Message(
+    "tools.plex_sync.scans_only",
+    "The tags already match. Plex can scan the {n} folder for new tracks.",
+    "Sync to Plex, headline after a comparison.",
+    plural="The tags already match. Plex can scan the {n} folders for new tracks.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_SCANS_PART = Message(
+    "tools.plex_sync.scans_part",
+    "Nothing to update. Plex can scan the {n} folder for new tracks.",
+    "Sync to Plex, headline after a comparison. Used when a part was not compared, or "
+    "Plex keeps other values.",
+    plural="Nothing to update. Plex can scan the {n} folders for new tracks.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_MATCHES = Message(
+    "tools.plex_sync.matches",
+    "Plex already matches your {n} track. There is nothing to send.",
+    "Sync to Plex, headline after a comparison.",
+    plural="Plex already matches your {n} tracks. There is nothing to send.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_MATCHES_PART = Message(
+    "tools.plex_sync.matches_part",
+    "Plex matches the {n} track that was compared in full.",
+    "Sync to Plex, headline after a comparison. The number of the others follows.",
+    plural="Plex matches the {n} tracks that were compared in full.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_NOT_COMPARED_N = Message(
+    "tools.plex_sync.not_compared_n",
+    "{n} track could not be compared in full.",
+    "Sync to Plex, headline after a comparison.",
+    plural="{n} tracks could not be compared in full.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_GONE_N = Message(
+    "tools.plex_sync.gone_n",
+    "{n} file was not found at the last scan.",
+    "Sync to Plex, headline after a comparison.",
+    plural="{n} files were not found at the last scan.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_UNSCANNED_N = Message(
+    "tools.plex_sync.unscanned_n",
+    "{n} folder needs a scan first: songs can be missing here.",
+    "Sync to Plex, headline after a comparison.",
+    plural="{n} folders need a scan first: songs can be missing here.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_NOTHING_KEPT = Message(
+    "tools.plex_sync.nothing_kept",
+    "Nothing to send. Plex keeps its own value for {n} track.",
+    "Sync to Plex, headline after a comparison.",
+    plural="Nothing to send. Plex keeps its own value for {n} tracks.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_KEEPS = Message(
+    "tools.plex_sync.keeps",
+    "Plex keeps its own value for {n} track.",
+    "Sync to Plex, headline after a comparison.",
+    plural="Plex keeps its own value for {n} tracks.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_NOTHING_SENT = Message(
+    "tools.plex_sync.nothing_sent",
+    "Nothing to send: tag updates to Plex are off in Settings.",
+    "Sync to Plex, headline after a comparison.",
+)
+PLEX_SYNC_READ_AT = Message(
+    "tools.plex_sync.read_at",
+    "{n} track compared at {time}",
+    "Sync to Plex, headline after a comparison.",
+    plural="{n} tracks compared at {time}",
+    fields={"n": "number", "time": "text"},
+)
+PLEX_SYNC_UPDATES_OFF = Message(
+    "tools.plex_sync.updates_off",
+    "Tag updates to Plex are off (“Reconciliation” in Settings), so Plex keeps its values.",
+    "Sync to Plex, headline after a comparison. The quoted name is a row in "
+    "Settings that stands in English in every language.",
+)
+PLEX_SYNC_TABLE = Message(
+    "tools.plex_sync.table",
+    "Differences: choose the tracks to update",
+    "Sync to Plex, column of the list of differences.",
+)
+PLEX_SYNC_SEARCH = Message(
+    "tools.plex_sync.search",
+    "Find a track",
+    "Sync to Plex, filter above the list of differences.",
+)
+PLEX_SYNC_SEARCH_NONE = Message(
+    "tools.plex_sync.search_none",
+    "No row matches these words.",
+    "Sync to Plex, filter above the list of differences.",
+)
+PLEX_SYNC_ALL = Message(
+    "tools.plex_sync.all",
+    "All changes",
+    "Sync to Plex, filter above the list: every change. What Plex keeps has its own filter.",
+)
+PLEX_SYNC_ALBUM_ARTIST = Message(
+    "tools.plex_sync.album_artist",
+    "Album artist",
+    "Sync to Plex, filter above the list of differences.",
+)
+PLEX_SYNC_DATE = Message(
+    "tools.plex_sync.date",
+    "Date",
+    "Sync to Plex, filter above the list of differences.",
+)
+PLEX_SYNC_COVER = Message(
+    "tools.plex_sync.cover",
+    "Cover",
+    "Sync to Plex, filter above the list of differences.",
+)
+PLEX_SYNC_NEW = Message(
+    "tools.plex_sync.new",
+    "Not in Plex yet",
+    "Sync to Plex, filter above the list of differences.",
+)
+PLEX_SYNC_SPLIT = Message(
+    "tools.plex_sync.split",
+    "Split album",
+    "Sync to Plex, filter above the list of differences.",
+)
+PLEX_SYNC_ARTIST_ITEM = Message(
+    "tools.plex_sync.artist_item",
+    "Plex artist",
+    "Sync to Plex, filter above the list of differences.",
+)
+PLEX_SYNC_KEPT = Message(
+    "tools.plex_sync.kept",
+    "Kept in Plex",
+    "Sync to Plex, filter above the list of differences.",
+)
+PLEX_SYNC_KEPT_TIP = Message(
+    "tools.plex_sync.kept_tip",
+    "The update leaves these as they are.",
+    "Sync to Plex, filter above the list of differences.",
+)
+PLEX_SYNC_UNREAD = Message(
+    "tools.plex_sync.unread",
+    "Not compared",
+    "Sync to Plex, filter above the list of differences.",
+)
+PLEX_SYNC_UNREAD_TIP = Message(
+    "tools.plex_sync.unread_tip",
+    "These could not be compared in full. Each says why.",
+    "Sync to Plex, filter above the list of differences.",
+)
+PLEX_SYNC_TAGS = Message(
+    "tools.plex_sync.tags",
+    "Tags",
+    "Sync to Plex, column Field: all tags of the file.",
+)
+PLEX_SYNC_FOLDER = Message(
+    "tools.plex_sync.folder",
+    "Folder",
+    "Sync to Plex, column Field: the row is a folder, not a track.",
+)
+PLEX_SYNC_NEEDS = Message(
+    "tools.plex_sync.needs",
+    "Needs you",
+    "Sync to Plex, filter above the list of differences.",
+)
+PLEX_SYNC_COLUMN_TRACK = Message(
+    "tools.plex_sync.column_track",
+    "Track",
+    "Sync to Plex, column of the list of differences.",
+)
+PLEX_SYNC_COLUMN_FIELD = Message(
+    "tools.plex_sync.column_field",
+    "Field",
+    "Sync to Plex, column of the list of differences.",
+)
+PLEX_SYNC_COLUMN_FILE = Message(
+    "tools.plex_sync.column_file",
+    "In your file",
+    "Sync to Plex, column of the list of differences.",
+)
+PLEX_SYNC_COLUMN_PLEX = Message(
+    "tools.plex_sync.column_plex",
+    "In Plex now",
+    "Sync to Plex, column of the list of differences.",
+)
+PLEX_SYNC_COLUMN_AFTER = Message(
+    "tools.plex_sync.column_after",
+    "After sync",
+    "Sync to Plex, column of the list of differences.",
+)
+PLEX_SYNC_COLUMN_REASON = Message(
+    "tools.plex_sync.column_reason",
+    "What to know",
+    "Sync to Plex, column of the list of differences.",
+)
+PLEX_SYNC_SAME_TRACK = Message(
+    "tools.plex_sync.same_track",
+    "same track",
+    "Sync to Plex, column of the list of differences.",
+)
+PLEX_SYNC_TRACKS = Message(
+    "tools.plex_sync.tracks",
+    "{n} track",
+    "Sync to Plex, a value in the list of differences.",
+    plural="{n} tracks",
+    fields={"n": "number"},
+)
+PLEX_SYNC_COVER_FILE = Message(
+    "tools.plex_sync.cover_file",
+    "Cover in the file",
+    "Sync to Plex, a value in the list of differences.",
+)
+PLEX_SYNC_COVER_NONE = Message(
+    "tools.plex_sync.cover_none",
+    "No cover",
+    "Sync to Plex, a value in the list of differences.",
+)
+PLEX_SYNC_COVER_PLEX = Message(
+    "tools.plex_sync.cover_plex",
+    "A cover",
+    "Sync to Plex, a value in the list of differences.",
+)
+PLEX_SYNC_COVER_OTHER = Message(
+    "tools.plex_sync.cover_other",
+    "Another picture",
+    "Sync to Plex, a value in the list of differences.",
+)
+PLEX_SYNC_COVER_LOST = Message(
+    "tools.plex_sync.cover_lost",
+    "A cover Plex can't load",
+    "Sync to Plex, a value in the list of differences.",
+)
+PLEX_SYNC_COVER_AFTER = Message(
+    "tools.plex_sync.cover_after",
+    "The file's cover, for the whole album",
+    "Sync to Plex, a value in the list of differences.",
+)
+PLEX_SYNC_NEW_PLEX = Message(
+    "tools.plex_sync.new_plex",
+    "Not listed",
+    "Sync to Plex, a value in the list of differences.",
+)
+PLEX_SYNC_NEW_SEVERAL = Message(
+    "tools.plex_sync.new_several",
+    "Listed more than once",
+    "Sync to Plex, a value in the list of differences.",
+)
+PLEX_SYNC_NEW_OTHER = Message(
+    "tools.plex_sync.new_other",
+    "Another file",
+    "Sync to Plex, a value in the list of differences.",
+)
+PLEX_SYNC_NEW_AFTER = Message(
+    "tools.plex_sync.new_after",
+    "Scan folder, then update",
+    "Sync to Plex, a value in the list of differences.",
+)
+PLEX_SYNC_NEW_AFTER_SCAN = Message(
+    "tools.plex_sync.new_after_scan",
+    "Scan folder",
+    "Sync to Plex, a value in the list of differences.",
+)
+PLEX_SYNC_SPLIT_ONE = Message(
+    "tools.plex_sync.split_one",
+    "One album",
+    "Sync to Plex, a value in the list of differences.",
+)
+PLEX_SYNC_SPLIT_MANY = Message(
+    "tools.plex_sync.split_many",
+    "{n} albums",
+    "Sync to Plex, a value in the list of differences.",
+    plural="{n} albums",
+    fields={"n": "number"},
+)
+PLEX_SYNC_ARTIST_AFTER = Message(
+    "tools.plex_sync.artist_after",
+    "Checked after the update",
+    "Sync to Plex, a value in the list of differences.",
+)
+PLEX_SYNC_KEPT_BLANK = Message(
+    "tools.plex_sync.kept_blank",
+    "Kept: blank in your file",
+    "Sync to Plex, in the column After sync of a row the update leaves alone.",
+)
+PLEX_SYNC_KEPT_OFF = Message(
+    "tools.plex_sync.kept_off",
+    "Kept: tag updates are off",
+    "Sync to Plex, in the column After sync of a row the update leaves alone.",
+)
+PLEX_SYNC_KEPT_UNDECIDED = Message(
+    "tools.plex_sync.kept_undecided",
+    "Kept: not decided yet",
+    "Sync to Plex, in the column After sync of a row the update leaves alone.",
+)
+PLEX_SYNC_UNREADABLE = Message(
+    "tools.plex_sync.unreadable",
+    "File not readable",
+    "Sync to Plex, in the column After sync of a row the update leaves alone.",
+)
+PLEX_SYNC_UNSCANNED_FILE = Message(
+    "tools.plex_sync.unscanned_file",
+    "Not scanned yet",
+    "Sync to Plex, in the column After sync of a row the update leaves alone.",
+)
+PLEX_SYNC_NOT_FOUND = Message(
+    "tools.plex_sync.not_found",
+    "File not found",
+    "Sync to Plex, in the column After sync of a row the update leaves alone.",
+)
+PLEX_SYNC_COVER_UNREAD = Message(
+    "tools.plex_sync.cover_unread",
+    "Cover not compared",
+    "Sync to Plex, in the column After sync of a row the update leaves alone.",
+)
+PLEX_SYNC_NO_ANSWER = Message(
+    "tools.plex_sync.no_answer",
+    "No answer from Plex",
+    "Sync to Plex, in the column After sync of a row the update leaves alone.",
+)
+PLEX_SYNC_UNSCANNED_FOLDER = Message(
+    "tools.plex_sync.unscanned_folder",
+    "Needs a scan first",
+    "Sync to Plex, in the column After sync of a row the update leaves alone.",
+)
+PLEX_SYNC_NOT_READ_BACK = Message(
+    "tools.plex_sync.not_read_back",
+    "Not read back",
+    "Sync to Plex, in the column After sync of a row the update leaves alone.",
+)
+PLEX_SYNC_WHY_FIELD = Message(
+    "tools.plex_sync.why_field",
+    "Plex shows something else than your file. The update sends your file's value and locks it, "
+    "so Plex keeps it.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_WHY_CLEAR = Message(
+    "tools.plex_sync.why_clear",
+    "Your file has no value here. Your setting for blank values clears it in Plex too.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_WHY_COVER = Message(
+    "tools.plex_sync.why_cover",
+    "Plex shows another cover than the one in your file. The update sends the file's cover. An "
+    "album has one cover in Plex, so its cover changes are ticked together.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_WHY_ALBUM = Message(
+    "tools.plex_sync.why_album",
+    "Plex files this track under another album. The update moves it to the album in your file: "
+    "the one Plex already shows, or a new one. Tracks that are not sent stay where they are.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_JOINS = Message(
+    "tools.plex_sync.joins",
+    "joins the album {album} already in Plex",
+    "Sync to Plex, after the new value in the list of differences.",
+    fields={"album": "text"},
+)
+PLEX_SYNC_WHY_NEW = Message(
+    "tools.plex_sync.why_new",
+    "Plex does not list this file yet. Plex scans its folder first. Then BeatNeat compares it and "
+    "sends what differs.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_WHY_SEVERAL = Message(
+    "tools.plex_sync.why_several",
+    "Plex lists this file more than once, so BeatNeat can't tell which entry to update. Remove "
+    "the extra one in Plex.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_WHY_OTHER = Message(
+    "tools.plex_sync.why_other",
+    "Plex shows another file at this place. Check the folder mapping in the Plex settings.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_WHY_SPLIT = Message(
+    "tools.plex_sync.why_split",
+    "Plex shows this album {n} times, with some of its tracks in each. The update merges them. "
+    "Plex has no Undo for that.",
+    "Sync to Plex, why the selected row is listed.",
+    plural="Plex shows this album {n} times, with some of its tracks in each. The update merges "
+    "them. Plex has no Undo for that.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_WHY_ARTIST = Message(
+    "tools.plex_sync.why_artist",
+    "Plex lists this track under another artist. The update checks that artist again. It removes "
+    "Plex's wrong online match only when every track Plex lists there is a file in your library "
+    "with the same album artist as this one. Otherwise it tells you.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_WHY_KEPT = Message(
+    "tools.plex_sync.why_kept",
+    "Your file has no value here, so Plex keeps its own.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_WHY_UNDECIDED = Message(
+    "tools.plex_sync.why_undecided",
+    "Your file says Various Artists, but nobody confirmed that yet, so Plex keeps its "
+    "own album artist. Research the track or confirm its tags in Review.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_WHY_UNREADABLE = Message(
+    "tools.plex_sync.why_unreadable",
+    "The last scan could not read this file, so its tags were not compared. Scan it "
+    "again in Library.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_WHY_UNSCANNED_FILE = Message(
+    "tools.plex_sync.why_unscanned_file",
+    "This file was not scanned yet, so its tags were not compared. Scan it in Library, "
+    "then compare again.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_WHY_NOT_FOUND = Message(
+    "tools.plex_sync.why_not_found",
+    "The last scan did not find this file, so it was not compared. If it is back, scan "
+    "its folder again.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_WHY_COVER_UNREAD = Message(
+    "tools.plex_sync.why_cover_unread",
+    "The cover in your file or the one in Plex could not be read, so the two were not "
+    "compared. Compare again later.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_WHY_NO_ANSWER = Message(
+    "tools.plex_sync.why_no_answer",
+    "Plex gave no answer about the artist it lists this track under. Compare again later.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_WHY_UNSCANNED_FOLDER = Message(
+    "tools.plex_sync.why_unscanned_folder",
+    "No scan has read this whole folder yet, or a new version finds more kinds of files, so "
+    "songs can be missing here. Scan it in Library, then compare again.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_WHY_NOT_READ_BACK = Message(
+    "tools.plex_sync.why_not_read_back",
+    "The update ended before BeatNeat read this track back from Plex. Compare again to see it.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_WHY_OFF = Message(
+    "tools.plex_sync.why_off",
+    "Tag updates to Plex are off (“Reconciliation” in Settings), so Plex keeps this value.",
+    "Sync to Plex, why the selected row is listed. The quoted name is a row in "
+    "Settings that stands in English in every language.",
+)
+PLEX_SYNC_WHY_NEEDS = Message(
+    "tools.plex_sync.why_needs",
+    "The update ran, but this file still needs you.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_TOGETHER = Message(
+    "tools.plex_sync.together",
+    "A ticked track sends all its changes together.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_COMPARED = Message(
+    "tools.plex_sync.compared",
+    "Compared",
+    "Sync to Plex, small line beside the selected row.",
+)
+PLEX_SYNC_BLANKS = Message(
+    "tools.plex_sync.blanks",
+    "Blank values",
+    "Sync to Plex, small line beside the selected row.",
+)
+PLEX_SYNC_BLANKS_KEEP = Message(
+    "tools.plex_sync.blanks_keep",
+    "Plex keeps its value",
+    "Sync to Plex, small line beside the selected row.",
+)
+PLEX_SYNC_BLANKS_CLEAR = Message(
+    "tools.plex_sync.blanks_clear",
+    "Album and date are cleared",
+    "Sync to Plex, small line beside the selected row.",
+)
+PLEX_SYNC_PLEX_ITEM = Message(
+    "tools.plex_sync.plex_item",
+    "Plex item number",
+    "Sync to Plex, small line beside the selected row.",
+)
+PLEX_SYNC_PLEX_PATH = Message(
+    "tools.plex_sync.plex_path",
+    "Path in Plex",
+    "Sync to Plex, small line beside the selected row.",
+)
+PLEX_SYNC_PLEX_FOUND = Message(
+    "tools.plex_sync.plex_found",
+    "How it was found",
+    "Sync to Plex, small line beside the selected row.",
+)
+PLEX_SYNC_PLEX_ARTIST_NOW = Message(
+    "tools.plex_sync.plex_artist_now",
+    "Artist in Plex",
+    "Sync to Plex, small line beside the selected row.",
+)
+PLEX_SYNC_CHOSEN = Message(
+    "tools.plex_sync.chosen",
+    "{n} track chosen",
+    "Sync to Plex, bar with the Update button.",
+    plural="{n} tracks chosen",
+    fields={"n": "number"},
+)
+PLEX_SYNC_CHANGES = Message(
+    "tools.plex_sync.changes",
+    "{n} change",
+    "Sync to Plex, bar with the Update button.",
+    plural="{n} changes",
+    fields={"n": "number"},
+)
+PLEX_SYNC_UPDATE = Message(
+    "tools.plex_sync.update",
+    "Update Plex…",
+    "Sync to Plex, bar with the Update button.",
+)
+PLEX_SYNC_UPDATE_TRACKS = Message(
+    "tools.plex_sync.update_tracks",
+    "Update Plex for {n} track…",
+    "Sync to Plex, bar with the Update button.",
+    plural="Update Plex for {n} tracks…",
+    fields={"n": "number"},
+)
+PLEX_SYNC_SCAN_FOLDERS = Message(
+    "tools.plex_sync.scan_folders",
+    "Scan {n} folder in Plex…",
+    "Sync to Plex, bar with the Update button.",
+    plural="Scan {n} folders in Plex…",
+    fields={"n": "number"},
+)
+PLEX_SYNC_SENDS = Message(
+    "tools.plex_sync.sends",
+    "Plex gets only these fields, locked so it keeps them. Your music files never change.",
+    "Sync to Plex, bar with the Update button.",
+)
+PLEX_SYNC_SENDS_NOTHING = Message(
+    "tools.plex_sync.sends_nothing",
+    "Plex only scans the folders. Your music files never change.",
+    "Sync to Plex, bar with the Update button.",
+)
+PLEX_SYNC_WAITS = Message(
+    "tools.plex_sync.waits",
+    "{n} track waits until Plex has scanned its folder.",
+    "Sync to Plex, bar with the Update button.",
+    plural="{n} tracks wait until Plex has scanned their folders.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_CHOOSE_TRACKS = Message(
+    "tools.plex_sync.choose_tracks",
+    "Tick the tracks to update in Plex.",
+    "Sync to Plex, bar with the Update button.",
+)
+PLEX_SYNC_COMPARE_FIRST = Message(
+    "tools.plex_sync.compare_first",
+    "Compare first to see what would change.",
+    "Sync to Plex, bar with the Update button.",
+)
+PLEX_SYNC_CONFIRM = Message(
+    "tools.plex_sync.confirm",
+    "Update Plex for {n} track",
+    "Sync to Plex, the one confirmation before Plex changes.",
+    plural="Update Plex for {n} tracks",
+    fields={"n": "number"},
+)
+PLEX_SYNC_CONFIRM_SCAN = Message(
+    "tools.plex_sync.confirm_scan",
+    "Scan {n} folder in Plex",
+    "Sync to Plex, the one confirmation before Plex changes.",
+    plural="Scan {n} folders in Plex",
+    fields={"n": "number"},
+)
+PLEX_SYNC_CONFIRM_BUTTON = Message(
+    "tools.plex_sync.confirm_button",
+    "Update Plex",
+    "Sync to Plex, the one confirmation before Plex changes.",
+)
+PLEX_SYNC_CONFIRM_BUTTON_SCAN = Message(
+    "tools.plex_sync.confirm_button_scan",
+    "Scan in Plex",
+    "Sync to Plex, the one confirmation before Plex changes.",
+)
+PLEX_SYNC_CONFIRM_CHANGES = Message(
+    "tools.plex_sync.confirm_changes",
+    "{n} change in Plex, locked so Plex keeps it.",
+    "Sync to Plex, the one confirmation before Plex changes.",
+    plural="{n} changes in Plex, locked so Plex keeps them.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_CONFIRM_NEW = Message(
+    "tools.plex_sync.confirm_new",
+    "{n} track is not in Plex yet: BeatNeat asks Plex to scan its folder, waits, then updates it.",
+    "Sync to Plex, the one confirmation before Plex changes.",
+    plural="{n} tracks are not in Plex yet: BeatNeat asks Plex to scan their folders, waits, then "
+    "updates them.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_CONFIRM_NEW_SCAN = Message(
+    "tools.plex_sync.confirm_new_scan",
+    "{n} track is not in Plex yet: BeatNeat asks Plex to scan its folder and waits.",
+    "Sync to Plex, the one confirmation before Plex changes.",
+    plural="{n} tracks are not in Plex yet: BeatNeat asks Plex to scan their folders and waits.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_CONFIRM_FOLDERS = Message(
+    "tools.plex_sync.confirm_folders",
+    "Plex scans {n} folder first.",
+    "Sync to Plex, the one confirmation before Plex changes.",
+    plural="Plex scans {n} folders first.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_CONFIRM_ONLY = Message(
+    "tools.plex_sync.confirm_only",
+    "Only Plex changes. Your music files and Plex's own library settings stay as they are.",
+    "Sync to Plex, the one confirmation before Plex changes.",
+)
+PLEX_SYNC_NO_UNDO = Message(
+    "tools.plex_sync.no_undo",
+    "No Undo: to change Plex back, change the tags and sync again.",
+    "Sync to Plex, the one confirmation before Plex changes.",
+)
+PLEX_SYNC_STEP_SCAN = Message(
+    "tools.plex_sync.step_scan",
+    "Plex scans the folders. If a scan fails, Plex may scan the whole music library once.",
+    "Sync to Plex, confirmation, one step under How this is done.",
+)
+PLEX_SYNC_STEP_SEND = Message(
+    "tools.plex_sync.step_send",
+    "BeatNeat sends only the listed fields and locks them in Plex.",
+    "Sync to Plex, confirmation, one step under How this is done.",
+)
+PLEX_SYNC_STEP_READ = Message(
+    "tools.plex_sync.step_read",
+    "BeatNeat reads every track back from Plex.",
+    "Sync to Plex, confirmation, one step under How this is done.",
+)
+PLEX_SYNC_STEP_ACTIVITY = Message(
+    "tools.plex_sync.step_activity",
+    "Activity keeps what was sent.",
+    "Sync to Plex, confirmation, one step under How this is done.",
+)
+PLEX_SYNC_KEEPS_FILES = Message(
+    "tools.plex_sync.keeps_files",
+    "Your music files",
+    "Sync to Plex, the one confirmation before Plex changes.",
+)
+PLEX_SYNC_KEEPS_SETTINGS = Message(
+    "tools.plex_sync.keeps_settings",
+    "Plex's library settings",
+    "Sync to Plex, the one confirmation before Plex changes.",
+)
+PLEX_SYNC_DONE = Message(
+    "tools.plex_sync.done",
+    "Plex shows {n} track as your files say.",
+    "Sync to Plex, card after an update.",
+    plural="Plex shows {n} tracks as your files say.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_DONE_NONE = Message(
+    "tools.plex_sync.done_none",
+    "Plex does not show these tracks as your files say yet.",
+    "Sync to Plex, card after an update.",
+)
+PLEX_SYNC_DONE_READ = Message(
+    "tools.plex_sync.done_read",
+    "Read back from Plex at {time}.",
+    "Sync to Plex, card after an update.",
+    fields={"time": "text"},
+)
+PLEX_SYNC_DONE_NEEDS = Message(
+    "tools.plex_sync.done_needs",
+    "{n} needs you.",
+    "Sync to Plex, card after an update.",
+    plural="{n} need you.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_DONE_UNREAD = Message(
+    "tools.plex_sync.done_unread",
+    "{n} track could not be read back in full.",
+    "Sync to Plex, card after an update.",
+    plural="{n} tracks could not be read back in full.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_FINISHED_PART = Message(
+    "tools.plex_sync.finished_part",
+    "Plex Sync finished · {n} track could not be read back in full",
+    "Status line after a sync of Plex.",
+    plural="Plex Sync finished · {n} tracks could not be read back in full",
+    fields={"n": "number"},
+)
+PLEX_SYNC_LINE_VERIFIED = Message(
+    "tools.plex_sync.line_verified",
+    "Plex Sync verified",
+    "Status line after a sync of Plex, first part. The counts follow, for example: 2 root scans.",
+)
+PLEX_SYNC_LINE_NEEDS = Message(
+    "tools.plex_sync.line_needs",
+    "Plex Sync finished, but {n} track still needs you",
+    "Status line after a sync of Plex, first part. The counts follow, for example: 2 root scans.",
+    plural="Plex Sync finished, but {n} tracks still need you",
+    fields={"n": "number"},
+)
+PLEX_SYNC_LINE_FINISHED = Message(
+    "tools.plex_sync.line_finished",
+    "Plex Sync finished",
+    "Status line after a sync of Plex whose requests partly failed, first part. The counts follow.",
+)
+PLEX_SYNC_LINE_SENT = Message(
+    "tools.plex_sync.line_sent",
+    "Plex Sync cancelled · Plex already has {counts}",
+    "Status line after a cancelled sync of Plex. The counts: 2 root scans, 1 artwork refresh.",
+    fields={"counts": "text"},
+)
+PLEX_SYNC_COUNT_SCANS = Message(
+    "tools.plex_sync.count_scans",
+    "{n} root scan",
+    "Status line after a sync of Plex, one of its counts. Every count is named, also 0.",
+    plural="{n} root scans",
+    fields={"n": "number"},
+)
+PLEX_SYNC_COUNT_UPDATES = Message(
+    "tools.plex_sync.count_updates",
+    "{n} direct update",
+    "Status line after a sync of Plex, one of its counts. Every count is named, also 0.",
+    plural="{n} direct updates",
+    fields={"n": "number"},
+)
+PLEX_SYNC_COUNT_ARTWORK = Message(
+    "tools.plex_sync.count_artwork",
+    "{n} artwork refresh",
+    "Status line after a sync of Plex, one of its counts. Every count is named, also 0.",
+    plural="{n} artwork refreshes",
+    fields={"n": "number"},
+)
+PLEX_SYNC_COUNT_FALLBACK = Message(
+    "tools.plex_sync.count_fallback",
+    "{n} library fallback scan",
+    "Status line after a sync of Plex, one of its counts. Every count is named, also 0.",
+    plural="{n} library fallback scans",
+    fields={"n": "number"},
+)
+PLEX_SYNC_COUNT_FAILED = Message(
+    "tools.plex_sync.count_failed",
+    "{n} request failure",
+    "Status line after a sync of Plex, one of its counts. Every count is named, also 0.",
+    plural="{n} request failures",
+    fields={"n": "number"},
+)
+PLEX_SYNC_COUNT_FORMER = Message(
+    "tools.plex_sync.count_former",
+    "{n} former folder scan",
+    "Status line after a sync of Plex: scans of the folders that moved files left.",
+    plural="{n} former folder scans",
+    fields={"n": "number"},
+)
+PLEX_SYNC_SENT_UPDATES = Message(
+    "tools.plex_sync.sent_updates",
+    "{n} direct update completed.",
+    "Notice after a sync of Plex that needs you, first sentence.",
+    plural="{n} direct updates completed.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_STILL_DIFFERS = Message(
+    "tools.plex_sync.still_differs",
+    "{n} track is still missing or different in Plex.",
+    "Notice after a sync of Plex that needs you.",
+    plural="{n} tracks are still missing or different in Plex.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_KEEPS_STEPS = Message(
+    "tools.plex_sync.keeps_steps",
+    "Activity keeps the operation. The first affected tracks and what to do are below.",
+    "Notice after a sync of Plex that needs you, last sentence before the list of tracks.",
+)
+PLEX_SYNC_DONE_FAILED = Message(
+    "tools.plex_sync.done_failed",
+    "{n} request to Plex failed.",
+    "Sync to Plex, card after an update.",
+    plural="{n} requests to Plex failed.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_DONE_KEPT = Message(
+    "tools.plex_sync.done_kept",
+    "Activity keeps this run. A sync has no Undo.",
+    "Sync to Plex, card after an update.",
+)
+PLEX_SYNC_DONE_LIST = Message(
+    "tools.plex_sync.done_list",
+    "{n} result needs you",
+    "Sync to Plex, card after an update.",
+    plural="{n} results need you",
+    fields={"n": "number"},
+)
+PLEX_SYNC_DONE_CLEAR = Message(
+    "tools.plex_sync.done_clear",
+    "Nothing needs you.",
+    "Sync to Plex, card after an update.",
+)
+PLEX_SYNC_STEP_DONE = Message(
+    "tools.plex_sync.step_done",
+    "Read back from Plex",
+    "Sync to Plex, card after an update.",
+)
+PLEX_SYNC_TRY_AGAIN = Message(
+    "tools.plex_sync.try_again",
+    "Try again",
+    "Sync to Plex, card after an update.",
+)
+PLEX_SYNC_OPEN_SETTINGS = Message(
+    "tools.plex_sync.open_settings",
+    "Open Plex settings",
+    "Sync to Plex, card after an update.",
+)
+PLEX_SYNC_OPEN_REVIEW = Message(
+    "tools.plex_sync.open_review",
+    "Open in Review",
+    "Sync to Plex, card after an update.",
+)
+PLEX_SYNC_OPEN_REVIEW_TIP = Message(
+    "tools.plex_sync.open_review_tip",
+    "Shows this song in Review, where you can fix its tags.",
+    "Sync to Plex, card after an update.",
+)
+PLEX_SYNC_LOG = Message(
+    "tools.plex_sync.log",
+    "What the last run did, step by step",
+    "Sync to Plex, card after an update.",
+)
+PLEX_SYNC_ALBUM_TOGETHER = Message(
+    "tools.plex_sync.album_together",
+    "This album's tracks are ticked together: the update also merges the album.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_COVERS_TOGETHER = Message(
+    "tools.plex_sync.covers_together",
+    "The tracks with a cover change for this album are ticked together.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_MERGES_TICKED = Message(
+    "tools.plex_sync.merges_ticked",
+    "Merges {n} split album. Plex has no Undo for a merge.",
+    "Sync to Plex, bar with the Update button.",
+    plural="Merges {n} split albums. Plex has no Undo for a merge.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_MERGES_OTHERS = Message(
+    "tools.plex_sync.merges_others",
+    "{n} split album is not ticked.",
+    "Sync to Plex, bar with the Update button.",
+    plural="{n} split albums are not ticked.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_PARTED = Message(
+    "tools.plex_sync.parted",
+    "Only some tracks of {n} album get another album or album artist, so Plex shows it apart.",
+    "Sync to Plex, bar with the Update button.",
+    plural="Only some tracks of {n} albums get another album or album artist, so Plex shows "
+    "them apart.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_NO_FOLDER_SCAN = Message(
+    "tools.plex_sync.no_folder_scan",
+    "Plex scans the folders only when every change is ticked.",
+    "Sync to Plex, bar with the Update button.",
+)
+PLEX_SYNC_FOLDERS_NOT_SCANNED = Message(
+    "tools.plex_sync.folders_not_scanned",
+    "Plex does not scan the folders this time, because not every change is sent.",
+    "Sync to Plex, the one confirmation before Plex changes.",
+)
+PLEX_SYNC_SOME_FOLDERS = Message(
+    "tools.plex_sync.some_folders",
+    "Plex scans every folder only when every change is ticked.",
+    "Sync to Plex, bar with the Update button. Some folders are scanned: those of new tracks.",
+)
+PLEX_SYNC_FOLDERS_PART = Message(
+    "tools.plex_sync.folders_part",
+    "Plex scans only {n} folder this time, because not every change is sent.",
+    "Sync to Plex, the one confirmation before Plex changes.",
+    plural="Plex scans only {n} folders this time, because not every change is sent.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_BAR_NO_UNDO = Message(
+    "tools.plex_sync.bar_no_undo",
+    "A sync has no Undo.",
+    "Sync to Plex, bar with the Update button.",
+)
+PLEX_SYNC_MERGES_UNTICKED = Message(
+    "tools.plex_sync.merges_unticked",
+    "{n} split album is not ticked: Plex has no Undo for a merge.",
+    "Sync to Plex, bar with the Update button.",
+    plural="{n} split albums are not ticked: Plex has no Undo for a merge.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_CONFIRM_MERGES = Message(
+    "tools.plex_sync.confirm_merges",
+    "{n} split album is merged into one.",
+    "Sync to Plex, the one confirmation before Plex changes.",
+    plural="{n} split albums are merged, each into one.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_LEFT_NOTHING = Message(
+    "tools.plex_sync.left_nothing",
+    "Nothing was sent to Plex.",
+    "Sync to Plex, card after an update.",
+)
+PLEX_SYNC_LEFT_TRACKS = Message(
+    "tools.plex_sync.left_tracks",
+    "{n} track is left out: it changed since the comparison.",
+    "Sync to Plex, card after an update.",
+    plural="{n} tracks are left out: they changed since the comparison.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_LEFT_UNREAD = Message(
+    "tools.plex_sync.left_unread",
+    "{n} track is left out: it could not be compared again.",
+    "Sync to Plex, card after an update.",
+    plural="{n} tracks are left out: they could not be compared again.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_LEFT_ALBUMS = Message(
+    "tools.plex_sync.left_albums",
+    "{n} split album is left out: it changed since the comparison.",
+    "Sync to Plex, card after an update.",
+    plural="{n} split albums are left out: they changed since the comparison.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_LEFT_UNLISTED = Message(
+    "tools.plex_sync.left_unlisted",
+    "{n} track is left out: its change is newer than the list. Compare again to see it.",
+    "Sync to Plex, card after an update.",
+    plural="{n} tracks are left out: their changes are newer than the list. Compare again to see "
+    "them.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_ALREADY = Message(
+    "tools.plex_sync.already",
+    "Plex already matches the {n} ticked track. The other changes are still listed.",
+    "Sync to Plex, card after an update.",
+    plural="Plex already matches the {n} ticked tracks. The other changes are still listed.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_NEW_LIST = Message(
+    "tools.plex_sync.new_list",
+    "Nothing was sent to Plex. This list is new: something changed since the last comparison.",
+    "Sync to Plex, card after an update.",
+)
+PLEX_SYNC_LEFT = Message(
+    "tools.plex_sync.left",
+    "Left out",
+    "Sync to Plex, filter above the list of differences.",
+)
+PLEX_SYNC_LEFT_REASON = Message(
+    "tools.plex_sync.left_reason",
+    "Changed since the comparison",
+    "Sync to Plex, a value in the list of differences.",
+)
+PLEX_SYNC_WHY_LEFT = Message(
+    "tools.plex_sync.why_left",
+    "The file or Plex changed after the comparison, so the update left this out. Compare again to "
+    "see it.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_UNREAD_AGAIN = Message(
+    "tools.plex_sync.unread_again",
+    "Could not be compared again",
+    "Sync to Plex, a value in the list of differences.",
+)
+PLEX_SYNC_WHY_UNREAD_AGAIN = Message(
+    "tools.plex_sync.why_unread_again",
+    "This track could not be compared once more before the update, so the update left it "
+    "out. Compare again later.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_DONE_SPLIT = Message(
+    "tools.plex_sync.done_split",
+    "{n} album is still split.",
+    "Sync to Plex, card after an update.",
+    plural="{n} albums are still split.",
+    fields={"n": "number"},
+)
+PLEX_SYNC_STILL_SPLIT = Message(
+    "tools.plex_sync.still_split",
+    "Still split",
+    "Sync to Plex, filter above the list of differences.",
+)
+PLEX_SYNC_STILL_SPLIT_REASON = Message(
+    "tools.plex_sync.still_split_reason",
+    "Plex still shows this album more than once",
+    "Sync to Plex, a value in the list of differences.",
+)
+PLEX_SYNC_WHY_STILL_SPLIT = Message(
+    "tools.plex_sync.why_still_split",
+    "The update did not merge this album. Show each step has the reason.",
+    "Sync to Plex, why the selected row is listed.",
+)
+PLEX_SYNC_TRACK_OR_ALBUM = Message(
+    "tools.plex_sync.track_or_album",
+    "Track or album",
+    "Sync to Plex, the one confirmation before Plex changes.",
+)
+
+# Plex artist items -------------------------------------------------------------------------------
+
+PLEX_ARTISTS_SUBTITLE = Message(
+    "tools.plex_artists.subtitle",
+    "Artist items in Plex that disagree with their tracks",
+    "Plex artist items, the line below the title.",
+)
+PLEX_ARTISTS_START = Message(
+    "tools.plex_artists.start",
+    "Check reads every artist in Plex and compares it with the tags of its tracks. Nothing "
+    "changes.",
+    "Plex artist items, before the first check.",
+)
+PLEX_ARTISTS_NAMES = Message(
+    "tools.plex_artists.names",
+    "Artists",
+    "Plex artist items, caption of the field for artist names.",
+)
+PLEX_ARTISTS_NAMES_HINT = Message(
+    "tools.plex_artists.names_hint",
+    "Every artist in Plex, or names with ; between them",
+    "Plex artist items, in the empty field for artist names. Keep the semicolon.",
+)
+PLEX_ARTISTS_NAMES_TIP = Message(
+    "tools.plex_artists.names_tip",
+    "Checks only the artists whose name contains what you type. Put a semicolon between two names.",
+    "Plex artist items, tip of the field for artist names.",
+)
+PLEX_ARTISTS_EVERY = Message(
+    "tools.plex_artists.every",
+    "Every artist in Plex",
+    "Plex artist items, the scope when no name is typed.",
+)
+PLEX_ARTISTS_SHOW = Message(
+    "tools.plex_artists.show",
+    "Show",
+    "Plex artist items, spoken name of the filter chips.",
+)
+PLEX_ARTISTS_ALL = Message(
+    "tools.plex_artists.all",
+    "All repairs",
+    "Plex artist items, filter chip.",
+)
+PLEX_ARTISTS_MERGES = Message(
+    "tools.plex_artists.merges",
+    "Merge duplicates",
+    "Plex artist items, filter chip: artists that Plex lists more than once.",
+)
+PLEX_ARTISTS_MERGES_TIP = Message(
+    "tools.plex_artists.merges_tip",
+    "Artists that Plex lists more than once. A merge has no Undo.",
+    "Plex artist items, tip of a filter chip.",
+)
+PLEX_ARTISTS_TITLE = Message(
+    "tools.plex_artists.title",
+    "Title spelled differently",
+    "Plex artist items, filter chip and what is wrong with an artist.",
+)
+PLEX_ARTISTS_OTHER = Message(
+    "tools.plex_artists.other",
+    "Holds another act's tracks",
+    "Plex artist items, filter chip and what is wrong with an artist.",
+)
+PLEX_ARTISTS_SEVERAL = Message(
+    "tools.plex_artists.several",
+    "Several acts",
+    "Plex artist items, filter chip: the item holds tracks of several artists.",
+)
+PLEX_ARTISTS_LEFT = Message(
+    "tools.plex_artists.left",
+    "Not repaired here",
+    "Plex artist items, filter chip.",
+)
+PLEX_ARTISTS_AGREE = Message(
+    "tools.plex_artists.agree",
+    "Agree",
+    "Plex artist items, filter chip: artist items that agree with their tracks.",
+)
+PLEX_ARTISTS_FIND = Message(
+    "tools.plex_artists.find",
+    "Find an artist",
+    "Plex artist items, field above the results that narrows the list at once.",
+)
+PLEX_ARTISTS_COL_ARTIST = Message(
+    "tools.plex_artists.col_artist",
+    "Plex artist",
+    "Plex artist items, column heading.",
+)
+PLEX_ARTISTS_COL_WRONG = Message(
+    "tools.plex_artists.col_wrong",
+    "What is wrong",
+    "Plex artist items, column heading.",
+)
+PLEX_ARTISTS_COL_CHANGE = Message(
+    "tools.plex_artists.col_change",
+    "Now → after",
+    "Plex artist items, column heading. The arrow points from the value now to the value after.",
+)
+PLEX_ARTISTS_COL_TRACKS = Message(
+    "tools.plex_artists.col_tracks",
+    "Tracks",
+    "Plex artist items, column heading: number of tracks.",
+)
+PLEX_ARTISTS_READING = Message(
+    "tools.plex_artists.reading",
+    "Reading Plex artists and their tracks",
+    "Plex artist items, progress while a check runs.",
+)
+PLEX_ARTISTS_READ = Message(
+    "tools.plex_artists.read",
+    "{n} artist item read",
+    "Plex artist items, number of items the check read.",
+    plural="{n} artist items read",
+    fields={"n": "number"},
+)
+PLEX_ARTISTS_NONE_NAMED = Message(
+    "tools.plex_artists.none_named",
+    "No Plex artist has such a name",
+    "Plex artist items, result of a check for typed names.",
+)
+PLEX_ARTISTS_FOUND = Message(
+    "tools.plex_artists.found",
+    "{n} artist to repair or merge",
+    "Plex artist items, headline of a check.",
+    plural="{n} artists to repair or merge",
+    fields={"n": "number"},
+)
+PLEX_ARTISTS_NONE = Message(
+    "tools.plex_artists.none",
+    "Every artist agrees with its tracks",
+    "Plex artist items, headline of a check that found nothing.",
+)
+PLEX_ARTISTS_NO_ARTIST = Message(
+    "tools.plex_artists.no_artist",
+    "Plex has no artist to check",
+    "Plex artist items, headline of a check: the music library of Plex is empty.",
+)
+PLEX_ARTISTS_PARTLY = Message(
+    "tools.plex_artists.partly",
+    "{n} artist has tracks that could not be compared",
+    "Plex artist items, headline of a check: what could not be checked. Other reasons can stand "
+    "beside it: 3 can't be put right here · 1 artist has tracks that could not be compared.",
+    plural="{n} artists have tracks that could not be compared",
+    fields={"n": "number"},
+)
+PLEX_ARTISTS_SOME = Message(
+    "tools.plex_artists.some",
+    "Some tracks could not be compared",
+    "Plex artist items, what is wrong with an artist whose other tracks agree.",
+)
+PLEX_ARTISTS_NOT_COMPARED = Message(
+    "tools.plex_artists.not_compared",
+    "Some of its files have no clear artist tag, or are in a folder that BeatNeat does not know.",
+    "Plex artist items, why an artist could not be checked in full.",
+)
+PLEX_ARTISTS_SORTS = Message(
+    "tools.plex_artists.sorts",
+    "Sorts under another name",
+    "Plex artist items, what is wrong with an artist: its sort title is old.",
+)
+PLEX_ARTISTS_TWICE = Message(
+    "tools.plex_artists.twice",
+    "{n} item for one artist",
+    "Plex artist items, what is wrong: Plex lists the artist more than once.",
+    plural="{n} items for one artist",
+    fields={"n": "number"},
+)
+PLEX_ARTISTS_AGAIN = Message(
+    "tools.plex_artists.again",
+    "Listed more than once",
+    "Plex artist items, what is wrong with an artist.",
+)
+PLEX_ARTISTS_UNKNOWN = Message(
+    "tools.plex_artists.unknown",
+    "BeatNeat knows none of its tracks",
+    "Plex artist items, what is wrong with an artist.",
+)
+PLEX_ARTISTS_EMPTY = Message(
+    "tools.plex_artists.empty",
+    "Has no tracks",
+    "Plex artist items, what is wrong with an artist.",
+)
+PLEX_ARTISTS_RIGHT = Message(
+    "tools.plex_artists.right",
+    "Agrees with its tracks",
+    "Plex artist items, state of an artist.",
+)
+PLEX_ARTISTS_SORT_AS = Message(
+    "tools.plex_artists.sort_as",
+    "Sort as {name}",
+    "Plex artist items, planned change: the new sort title.",
+    fields={"name": "text"},
+)
+PLEX_ARTISTS_MOVE = Message(
+    "tools.plex_artists.move",
+    "Move {n} track to its own artist",
+    "Plex artist items, planned change.",
+    plural="Move {n} tracks to their own artists",
+    fields={"n": "number"},
+)
+PLEX_ARTISTS_MOVE_TO = Message(
+    "tools.plex_artists.move_to",
+    "Move {n} track to {artist}",
+    "Plex artist items, planned change.",
+    plural="Move {n} tracks to {artist}",
+    fields={"n": "number", "artist": "text"},
+)
+PLEX_ARTISTS_UNMATCH = Message(
+    "tools.plex_artists.unmatch",
+    "Remove the online match",
+    "Plex artist items, planned change.",
+)
+PLEX_ARTISTS_THEN = Message(
+    "tools.plex_artists.then",
+    "{first}. Then: {second}",
+    "Plex artist items, two planned changes in order. Each starts with a capital letter.",
+    fields={"first": "text", "second": "text"},
+)
+PLEX_ARTISTS_JOIN = Message(
+    "tools.plex_artists.join",
+    "{n} item joins {artist}",
+    "Plex artist items, planned merge.",
+    plural="{n} items join {artist}",
+    fields={"n": "number", "artist": "text"},
+)
+PLEX_ARTISTS_WHY_TITLE = Message(
+    "tools.plex_artists.why_title",
+    "Its {n} track names this artist {name}.",
+    "Plex artist items, why an artist is listed.",
+    plural="Its {n} tracks name this artist {name}.",
+    fields={"n": "number", "name": "text"},
+)
+PLEX_ARTISTS_WHY_SORT = Message(
+    "tools.plex_artists.why_sort",
+    "The title is right, but Plex still sorts the artist under its old name.",
+    "Plex artist items, why an artist is listed.",
+)
+PLEX_ARTISTS_WHY_OTHER = Message(
+    "tools.plex_artists.why_other",
+    "Its {n} track belongs to {name}, another act.",
+    "Plex artist items, why an artist is listed.",
+    plural="Its {n} tracks belong to {name}, another act.",
+    fields={"n": "number", "name": "text"},
+)
+PLEX_ARTISTS_WHY_SEVERAL = Message(
+    "tools.plex_artists.why_several",
+    "It holds tracks of several artists.",
+    "Plex artist items, why an artist is listed.",
+)
+PLEX_ARTISTS_WHY_TWICE = Message(
+    "tools.plex_artists.why_twice",
+    "Plex lists this artist more than once. One item keeps the tracks, and the others join it.",
+    "Plex artist items, why an artist is listed.",
+)
+PLEX_ARTISTS_WHY_RIGHT = Message(
+    "tools.plex_artists.why_right",
+    "The title and the tags of its tracks agree.",
+    "Plex artist items, why an artist needs no change.",
+)
+PLEX_ARTISTS_KEEPS = Message(
+    "tools.plex_artists.keeps",
+    "Keeps the tracks",
+    "Plex artist items, name of the item the others join.",
+)
+PLEX_ARTISTS_JOINS = Message(
+    "tools.plex_artists.joins",
+    "Joins it",
+    "Plex artist items, name of an item that is merged into another one.",
+)
+PLEX_ARTISTS_STAYS = Message(
+    "tools.plex_artists.stays",
+    "Stays apart",
+    "Plex artist items, name of an item that is not merged.",
+)
+PLEX_ARTISTS_ITEM = Message(
+    "tools.plex_artists.item",
+    "{title} · {tracks} · {match}",
+    "Plex artist items, one Plex item: its title, its number of tracks, its online match.",
+    fields={"title": "text", "tracks": "text", "match": "text"},
+)
+PLEX_ARTISTS_ITEM_REASON = Message(
+    "tools.plex_artists.item_reason",
+    "{title}: {reason}",
+    "Plex artist items, one Plex item and why it stays apart.",
+    fields={"title": "text", "reason": "text"},
+)
+PLEX_ARTISTS_NAME = Message(
+    "tools.plex_artists.name",
+    "Title",
+    "Plex artist items, name of a value that changes.",
+)
+PLEX_ARTISTS_TAGS = Message(
+    "tools.plex_artists.tags",
+    "Its tracks say",
+    "Plex artist items, name of a fact: the artist names in the tags.",
+)
+PLEX_ARTISTS_TAG = Message(
+    "tools.plex_artists.tag",
+    "{name} ({n} track)",
+    "Plex artist items, an artist name in the tags.",
+    plural="{name} ({n} tracks)",
+    fields={"name": "text", "n": "number"},
+)
+PLEX_ARTISTS_MATCH = Message(
+    "tools.plex_artists.match",
+    "Online match",
+    "Plex artist items, name of a fact.",
+)
+PLEX_ARTISTS_MATCHED = Message(
+    "tools.plex_artists.matched",
+    "Matched online",
+    "Plex artist items, Plex found the artist online.",
+)
+PLEX_ARTISTS_LOCAL = Message(
+    "tools.plex_artists.local",
+    "No online match",
+    "Plex artist items, Plex did not find the artist online.",
+)
+PLEX_ARTISTS_SORT_TITLE = Message(
+    "tools.plex_artists.sort_title",
+    "Sorts as",
+    "Plex artist items, name of a fact: the new sort title.",
+)
+PLEX_ARTISTS_MOVES = Message(
+    "tools.plex_artists.moves",
+    "Track to move",
+    "Plex artist items, name of a fact: a track that goes to its own artist.",
+)
+PLEX_ARTISTS_MOVES_TO = Message(
+    "tools.plex_artists.moves_to",
+    "{track} to {artist}",
+    "Plex artist items, a track and the artist it goes to.",
+    fields={"track": "text", "artist": "text"},
+)
+PLEX_ARTISTS_MORE = Message(
+    "tools.plex_artists.more",
+    "and {n} more",
+    "Plex artist items, end of a shortened list.",
+    plural="and {n} more",
+    fields={"n": "number"},
+)
+PLEX_ARTISTS_NOTE_LOCK = Message(
+    "tools.plex_artists.note_lock",
+    "The title is locked, so Plex cannot change it back.",
+    "Plex artist items, hint for a repair.",
+)
+PLEX_ARTISTS_NOTE_MERGE = Message(
+    "tools.plex_artists.note_merge",
+    "Plex cannot split merged items again. There is no Undo.",
+    "Plex artist items, hint for a merge.",
+)
+PLEX_ARTISTS_ACCOUNT = Message(
+    "tools.plex_artists.account",
+    "Everything BeatNeat read",
+    "Plex artist items, name of the folded technical account.",
+)
+PLEX_ARTISTS_NOT_SCAN = Message(
+    "tools.plex_artists.not_scan",
+    "BeatNeat does not know all of its tracks. Scan your library, then check again.",
+    "Plex artist items, why an item is left out.",
+)
+PLEX_ARTISTS_NOT_VARIOUS = Message(
+    "tools.plex_artists.not_various",
+    "Various Artists is never renamed. Sync to Plex moves tracks that are in it by mistake.",
+    "Plex artist items, why an item is left out.",
+)
+PLEX_ARTISTS_NOT_GENERIC = Message(
+    "tools.plex_artists.not_generic",
+    "The tags of its tracks name no real artist. Set their album artist first.",
+    "Plex artist items, why an item is left out.",
+)
+PLEX_ARTISTS_NOT_ALIAS = Message(
+    "tools.plex_artists.not_alias",
+    "Plex and the tags use two names of one artist. Choose one in Artist names.",
+    "Plex artist items, why an item is left out. Artist names is another tool.",
+)
+PLEX_ARTISTS_NOT_PARTIAL = Message(
+    "tools.plex_artists.not_partial",
+    "One name is only a part of the other. Check them in Artist names.",
+    "Plex artist items, why an item is left out. Artist names is another tool.",
+)
+PLEX_ARTISTS_NOT_INVERTED = Message(
+    "tools.plex_artists.not_inverted",
+    "The tags write the name as “Last, First”. Correct the tags, Plex is right.",
+    "Plex artist items, why an item is left out.",
+)
+PLEX_ARTISTS_NOT_ACCENTS = Message(
+    "tools.plex_artists.not_accents",
+    "Plex has the accents of the name, the tags do not. Correct the tags in Artist names.",
+    "Plex artist items, why an item is left out. Artist names is another tool.",
+)
+PLEX_ARTISTS_NOT_JOINT = Message(
+    "tools.plex_artists.not_joint",
+    "Its tracks name several artists together, so they stay here.",
+    "Plex artist items, why an item is left out.",
+)
+PLEX_ARTISTS_NOT_DECIDED = Message(
+    "tools.plex_artists.not_decided",
+    "The spelling is undecided. Choose it in Artist names.",
+    "Plex artist items, why an item is left out. Artist names is another tool.",
+)
+PLEX_ARTISTS_NOT_LOCKED = Message(
+    "tools.plex_artists.not_locked",
+    "Its title was locked in Plex. Unlock it there first.",
+    "Plex artist items, why an item is left out.",
+)
+PLEX_ARTISTS_NOT_HOME = Message(
+    "tools.plex_artists.not_home",
+    "Its title names none of the artists of its tracks. Sync to Plex files them by their tags.",
+    "Plex artist items, why an item is left out. Sync to Plex is another tool.",
+)
+PLEX_ARTISTS_NOT_CREDITS = Message(
+    "tools.plex_artists.not_credits",
+    "The other tracks use other names of this artist. Choose one name in Artist names.",
+    "Plex artist items, why an item is left out. Artist names is another tool.",
+)
+PLEX_ARTISTS_NOT_MOVING = Message(
+    "tools.plex_artists.not_moving",
+    "Moving other acts' tracks is turned off in Settings.",
+    "Plex artist items, why an item is left out.",
+)
+PLEX_ARTISTS_NOT_ALBUM = Message(
+    "tools.plex_artists.not_album",
+    "A track to move has no album tag. Set it first.",
+    "Plex artist items, why an item is left out.",
+)
+PLEX_ARTISTS_NOT_LOOKALIKE = Message(
+    "tools.plex_artists.not_lookalike",
+    "The spelling holds a letter that only looks right. Correct it in Artist names.",
+    "Plex artist items, why an item is left out. Artist names is another tool.",
+)
+PLEX_ARTISTS_NOT_HERE = Message(
+    "tools.plex_artists.not_here",
+    "It cannot be repaired here.",
+    "Plex artist items, why an item is left out.",
+)
+PLEX_ARTISTS_NOT_GONE = Message(
+    "tools.plex_artists.not_gone",
+    "Plex no longer lists it.",
+    "Plex artist items, why an item is left out.",
+)
+PLEX_ARTISTS_NOT_READ = Message(
+    "tools.plex_artists.not_read",
+    "Plex did not return all of its tracks.",
+    "Plex artist items, why an item is left out.",
+)
+PLEX_ARTISTS_NOT_OTHERS = Message(
+    "tools.plex_artists.not_others",
+    "The titles name different artists, so the items stay apart.",
+    "Plex artist items, why an item is left out.",
+)
+PLEX_ARTISTS_NOT_MATCH = Message(
+    "tools.plex_artists.not_match",
+    "Plex matched it to another online artist.",
+    "Plex artist items, why an item is left out.",
+)
+PLEX_ARTISTS_NOT_CLEAN = Message(
+    "tools.plex_artists.not_clean",
+    "It also holds another act's tracks. Repair it first.",
+    "Plex artist items, why an item is left out.",
+)
+PLEX_ARTISTS_NOT_TAGS = Message(
+    "tools.plex_artists.not_tags",
+    "Some of its tracks have another spelling in their tags. Correct them in Artist names.",
+    "Plex artist items, why an item is left out. Artist names is another tool.",
+)
+PLEX_ARTISTS_APPLY = Message(
+    "tools.plex_artists.apply",
+    "Repair {n} artist item…",
+    "Plex artist items, button. The dots say that a question follows.",
+    plural="Repair {n} artist items…",
+    fields={"n": "number"},
+)
+PLEX_ARTISTS_APPLY_MERGE = Message(
+    "tools.plex_artists.apply_merge",
+    "Merge {n} artist…",
+    "Plex artist items, button. The dots say that a question follows.",
+    plural="Merge {n} artists…",
+    fields={"n": "number"},
+)
+PLEX_ARTISTS_REPAIRS = Message(
+    "tools.plex_artists.repairs",
+    "Titles set: {titles} · online matches removed: {matches} · tracks moved: {tracks}. "
+    "Only Plex changes. BeatNeat reads Plex again to check each item.",
+    "Plex artist items, the question before a repair. An online match is the artist Plex found "
+    "on the internet for this item.",
+    fields={"titles": "number", "matches": "number", "tracks": "number"},
+)
+PLEX_ARTISTS_RUNNING = Message(
+    "tools.plex_artists.running",
+    "Changing artists in Plex",
+    "Plex artist items, while the change is written.",
+)
+PLEX_ARTISTS_UNDOING = Message(
+    "tools.plex_artists.undoing",
+    "Putting artists back in Plex",
+    "Plex artist items, while an Undo runs.",
+)
+PLEX_ARTISTS_UNDO = Message(
+    "tools.plex_artists.undo",
+    "Undo repairs…",
+    "Plex artist items, button: takes back the last repairs, never a merge.",
+)
+PLEX_ARTISTS_LEFT_OUT = Message(
+    "tools.plex_artists.left_out",
+    "{n} item left out. {reason}",
+    "Plex artist items, in the question before a change.",
+    plural="{n} items left out. {reason}",
+    fields={"n": "number", "reason": "text"},
+)
+PLEX_ARTISTS_CHANGED = Message(
+    "tools.plex_artists.changed",
+    "{n} artist left out: Plex lists other items or tracks than the check showed. Check again.",
+    "Plex artist items, in the question before a merge.",
+    plural="{n} artists left out: Plex lists other items or tracks than the check showed. "
+    "Check again.",
+    fields={"n": "number"},
+)
+PLEX_ARTISTS_NOT_NEW = Message(
+    "tools.plex_artists.not_new",
+    "Plex added another item for this artist since the check. Check again.",
+    "Plex artist items, why an artist is left out of a merge.",
+)
+PLEX_ARTISTS_ACCEPT = Message(
+    "tools.plex_artists.accept",
+    "I understand that a merge has no Undo",
+    "Plex artist items, check box in the question before a merge.",
+)
+PLEX_ARTISTS_DONE = Message(
+    "tools.plex_artists.done",
+    "Repaired {n} artist item. Plex shows the change.",
+    "Plex artist items, after a repair that was read back.",
+    plural="Repaired {n} artist items. Plex shows the changes.",
+    fields={"n": "number"},
+)
+PLEX_ARTISTS_DONE_MERGE = Message(
+    "tools.plex_artists.done_merge",
+    "Merged {n} artist. Plex shows one item for it.",
+    "Plex artist items, after a merge that was read back.",
+    plural="Merged {n} artists. Plex shows one item for each.",
+    fields={"n": "number"},
+)
+PLEX_ARTISTS_DONE_UNTITLED = Message(
+    "tools.plex_artists.done_untitled",
+    "Merged {n} artist, but Plex refused the title.",
+    "Plex artist items, after a merge: the items are one now, but still with the old spelling.",
+    plural="Merged {n} artists, but Plex refused their titles.",
+    fields={"n": "number"},
+)
+PLEX_ARTISTS_UNTITLED = Message(
+    "tools.plex_artists.untitled",
+    "Merged, but Plex refused the title",
+    "Plex artist items, what is wrong with an artist after a merge.",
+)
+PLEX_ARTISTS_UNTITLED_LEFT = Message(
+    "tools.plex_artists.untitled_left",
+    "It stays in the list.",
+    "Plex artist items, after a merge whose new title Plex refused.",
+    plural="They stay in the list.",
+)
+PLEX_ARTISTS_DONE_KEPT = Message(
+    "tools.plex_artists.done_kept",
+    "Undo repairs still takes back the repairs before this merge.",
+    "Plex artist items, after a merge. Undo repairs is a button.",
+)
+PLEX_ARTISTS_UNSEEN = Message(
+    "tools.plex_artists.unseen",
+    "{n} change is made, but Plex does not show it yet. Check again later.",
+    "Plex artist items, after a change.",
+    plural="{n} changes are made, but Plex does not show them yet. Check again later.",
+    fields={"n": "number"},
+)
+PLEX_ARTISTS_FAILED = Message(
+    "tools.plex_artists.failed",
+    "{n} item was not finished. Check again to see how it is now.",
+    "Plex artist items, after a change.",
+    plural="{n} items were not finished. Check again to see how they are now.",
+    fields={"n": "number"},
+)
+PLEX_ARTISTS_DONE_MOVED = Message(
+    "tools.plex_artists.done_moved",
+    "{n} moved track needs a sync for the date and poster of its new album.",
+    "Plex artist items, after a repair that moved tracks.",
+    plural="{n} moved tracks need a sync for the dates and posters of their new albums.",
+    fields={"n": "number"},
+)
+PLEX_ARTISTS_OPEN_SYNC = Message(
+    "tools.plex_artists.open_sync",
+    "Open Sync to Plex",
+    "Plex artist items, button that opens the tool Sync to Plex.",
+)
+PLEX_ARTISTS_UNDONE = Message(
+    "tools.plex_artists.undone",
+    "{n} artist item is back as it was.",
+    "Plex artist items, after an Undo.",
+    plural="{n} artist items are back as they were.",
+    fields={"n": "number"},
+)
+PLEX_ARTISTS_UNDO_FAILED = Message(
+    "tools.plex_artists.undo_failed",
+    "{n} item changed in Plex since the repair and stays as it is.",
+    "Plex artist items, after an Undo.",
+    plural="{n} items changed in Plex since the repair and stay as they are.",
+    fields={"n": "number"},
+)
+PLEX_ARTISTS_UNDO_GONE = Message(
+    "tools.plex_artists.undo_gone",
+    "{n} item has no repair left to undo, or Plex does not list it any more.",
+    "Plex artist items, after an Undo.",
+    plural="{n} items have no repair left to undo, or Plex does not list them any more.",
+    fields={"n": "number"},
+)
+PLEX_ARTISTS_UNDO_AGAIN = Message(
+    "tools.plex_artists.undo_again",
+    "{n} item is not back yet: Plex did not answer or refused. Undo repairs tries it again.",
+    "Plex artist items, after an Undo. Undo repairs is a button.",
+    plural="{n} items are not back yet: Plex did not answer or refused. Undo repairs tries "
+    "them again.",
+    fields={"n": "number"},
+)
+
+# Duplicate albums --------------------------------------------------------------------------------
+
+ALBUM_DUPLICATES_SUBTITLE = Message(
+    "tools.album_duplicates.subtitle",
+    "The same album listed more than once in Plex",
+    "Duplicate albums, the line below the title.",
+)
+ALBUM_DUPLICATES_START = Message(
+    "tools.album_duplicates.start",
+    "Check reads the albums in Plex and finds those that Plex lists more than once. "
+    "Nothing changes.",
+    "Duplicate albums, before the first check.",
+)
+ALBUM_DUPLICATES_ARTISTS = Message(
+    "tools.album_duplicates.artists",
+    "Artists",
+    "Duplicate albums, caption of the field for artist names.",
+)
+ALBUM_DUPLICATES_ARTISTS_HINT = Message(
+    "tools.album_duplicates.artists_hint",
+    "Whole library, or names with ; between them",
+    "Duplicate albums, in the empty field for artist names. Keep the semicolon.",
+)
+ALBUM_DUPLICATES_ARTISTS_TIP = Message(
+    "tools.album_duplicates.artists_tip",
+    "Checks only the albums of these artists. Type each name as Plex shows it, with a "
+    "semicolon between two names.",
+    "Duplicate albums, tip of the field for artist names.",
+)
+ALBUM_DUPLICATES_LIBRARY = Message(
+    "tools.album_duplicates.library",
+    "Whole library",
+    "Duplicate albums, the scope when no name is typed.",
+)
+ALBUM_DUPLICATES_SPLITS_TOO = Message(
+    "tools.album_duplicates.splits_too",
+    "Also find Various Artists albums that Plex splits",
+    "Duplicate albums, check box.",
+)
+ALBUM_DUPLICATES_SPLITS_TIP = Message(
+    "tools.album_duplicates.splits_tip",
+    "Reads every track in Plex, so the check takes longer. It covers the whole library and "
+    "does nothing when you name artists.",
+    "Duplicate albums, tip of the check box.",
+)
+ALBUM_DUPLICATES_SHOW = Message(
+    "tools.album_duplicates.show",
+    "Show",
+    "Duplicate albums, spoken name of the filter chips.",
+)
+ALBUM_DUPLICATES_MERGE = Message(
+    "tools.album_duplicates.merge",
+    "Can merge",
+    "Duplicate albums, filter chip.",
+)
+ALBUM_DUPLICATES_SEPARATE = Message(
+    "tools.album_duplicates.separate",
+    "Keep separate",
+    "Duplicate albums, filter chip and proposal for an album.",
+)
+ALBUM_DUPLICATES_SPLITS = Message(
+    "tools.album_duplicates.splits",
+    "Various Artists splits",
+    "Duplicate albums, filter chip: compilations that Plex files under the artists of "
+    "their tracks.",
+)
+ALBUM_DUPLICATES_SPLITS_NOTE = Message(
+    "tools.album_duplicates.splits_note",
+    "Filled when you tick “Also find Various Artists albums that Plex splits” before the check.",
+    "Duplicate albums, tip of a filter chip.",
+)
+ALBUM_DUPLICATES_FIND = Message(
+    "tools.album_duplicates.find",
+    "Find an album or artist",
+    "Duplicate albums, field above the results that narrows the list at once.",
+)
+ALBUM_DUPLICATES_COL_ALBUM = Message(
+    "tools.album_duplicates.col_album",
+    "Album",
+    "Duplicate albums, column heading.",
+)
+ALBUM_DUPLICATES_COL_ARTIST = Message(
+    "tools.album_duplicates.col_artist",
+    "Artist",
+    "Duplicate albums, column heading.",
+)
+ALBUM_DUPLICATES_COL_TIMES = Message(
+    "tools.album_duplicates.col_times",
+    "In Plex",
+    "Duplicate albums, column heading: how often Plex lists the album.",
+)
+ALBUM_DUPLICATES_COL_WHY = Message(
+    "tools.album_duplicates.col_why",
+    "Why it shows twice",
+    "Duplicate albums, column heading.",
+)
+ALBUM_DUPLICATES_COL_PROPOSAL = Message(
+    "tools.album_duplicates.col_proposal",
+    "Proposal",
+    "Duplicate albums, column heading.",
+)
+ALBUM_DUPLICATES_READING = Message(
+    "tools.album_duplicates.reading",
+    "Reading the albums in Plex",
+    "Duplicate albums, progress while a check runs.",
+)
+ALBUM_DUPLICATES_COMPARING = Message(
+    "tools.album_duplicates.comparing",
+    "Comparing the copies",
+    "Duplicate albums, progress while a check runs.",
+)
+ALBUM_DUPLICATES_READING_TRACKS = Message(
+    "tools.album_duplicates.reading_tracks",
+    "Reading every track in Plex",
+    "Duplicate albums, progress while a check runs.",
+)
+ALBUM_DUPLICATES_READ = Message(
+    "tools.album_duplicates.read",
+    "{n} Plex album read",
+    "Duplicate albums, number of albums the check read.",
+    plural="{n} Plex albums read",
+    fields={"n": "number"},
+)
+ALBUM_DUPLICATES_READ_SPLITS = Message(
+    "tools.album_duplicates.read_splits",
+    "{albums} · {tracks} under other artists",
+    "Duplicate albums, what the check read, and the number of compilation tracks filed wrongly.",
+    fields={"albums": "text", "tracks": "text"},
+)
+ALBUM_DUPLICATES_FOUND = Message(
+    "tools.album_duplicates.found",
+    "{n} album to put right",
+    "Duplicate albums, headline of a check.",
+    plural="{n} albums to put right",
+    fields={"n": "number"},
+)
+ALBUM_DUPLICATES_NONE = Message(
+    "tools.album_duplicates.none",
+    "No album to put right",
+    "Duplicate albums, headline of a check that found nothing.",
+)
+ALBUM_DUPLICATES_NO_DUPLICATE = Message(
+    "tools.album_duplicates.no_duplicate",
+    "No duplicate album",
+    "Duplicate albums, headline of a check that found nothing and did not look for Various "
+    "Artists splits.",
+)
+ALBUM_DUPLICATES_NO_ALBUM = Message(
+    "tools.album_duplicates.no_album",
+    "Plex has no album to check",
+    "Duplicate albums, headline of a check: the music library of Plex is empty.",
+)
+ALBUM_DUPLICATES_NO_SPLITS = Message(
+    "tools.album_duplicates.no_splits",
+    "Various Artists splits not looked for",
+    "Duplicate albums, line under the headline: the check box “Also find Various Artists albums "
+    "that Plex splits” was off, or artists were named. Follows a middle dot.",
+)
+ALBUM_DUPLICATES_NO_ARTIST = Message(
+    "tools.album_duplicates.no_artist",
+    "{n} album has no artist in Plex",
+    "Duplicate albums, headline of a check: albums that could not be compared.",
+    plural="{n} albums have no artist in Plex",
+    fields={"n": "number"},
+)
+ALBUM_DUPLICATES_UNCOMPARED = Message(
+    "tools.album_duplicates.uncompared",
+    "{n} track could not be compared",
+    "Duplicate albums, headline of a check that also looked for Various Artists splits: tracks "
+    "in Plex whose files BeatNeat does not know or could not read.",
+    plural="{n} tracks could not be compared",
+    fields={"n": "number"},
+)
+ALBUM_DUPLICATES_FILE_UNDECIDED = Message(
+    "tools.album_duplicates.file_undecided",
+    "Its Various Artists tags are not decided yet. Research these tracks first.",
+    "Duplicate albums, why a compilation is left out.",
+)
+PLEX_TOOLS_NAMES_NONE = Message(
+    "tools.album_duplicates.names_none",
+    "{n} name not found in Plex",
+    "Duplicate albums and Plex artist items, headline of a check for typed artist names.",
+    plural="{n} names not found in Plex",
+    fields={"n": "number"},
+)
+PLEX_TOOLS_NAMES_WHICH = Message(
+    "tools.album_duplicates.names_which",
+    "Not found in Plex: {names}",
+    "Duplicate albums and Plex artist items, line under the headline. Artist names as typed.",
+    fields={"names": "text"},
+)
+ALBUM_DUPLICATES_TIMES = Message(
+    "tools.album_duplicates.times",
+    "{n} time",
+    "Duplicate albums, how often Plex lists the album.",
+    plural="{n} times",
+    fields={"n": "number"},
+)
+ALBUM_DUPLICATES_CAUSE_ARTIST = Message(
+    "tools.album_duplicates.cause_artist",
+    "The album artist tags differ",
+    "Duplicate albums, why Plex lists an album more than once.",
+)
+ALBUM_DUPLICATES_CAUSE_TITLE = Message(
+    "tools.album_duplicates.cause_title",
+    "The title is spelled differently",
+    "Duplicate albums, why Plex lists an album more than once.",
+)
+ALBUM_DUPLICATES_CAUSE_DISC = Message(
+    "tools.album_duplicates.cause_disc",
+    "One folder for each disc",
+    "Duplicate albums, why Plex lists an album more than once.",
+)
+ALBUM_DUPLICATES_CAUSE_EDITION = Message(
+    "tools.album_duplicates.cause_edition",
+    "The edition names differ",
+    "Duplicate albums, why Plex lists an album more than once.",
+)
+ALBUM_DUPLICATES_CAUSE_YEAR = Message(
+    "tools.album_duplicates.cause_year",
+    "The years differ",
+    "Duplicate albums, why Plex lists an album more than once.",
+)
+ALBUM_DUPLICATES_CAUSE_NO_YEAR = Message(
+    "tools.album_duplicates.cause_no_year",
+    "Some files have no year",
+    "Duplicate albums, why Plex lists an album more than once.",
+)
+ALBUM_DUPLICATES_CAUSE_FOLDERS = Message(
+    "tools.album_duplicates.cause_folders",
+    "The same album in several folders",
+    "Duplicate albums, why Plex lists an album more than once.",
+)
+ALBUM_DUPLICATES_CAUSE_NONE = Message(
+    "tools.album_duplicates.cause_none",
+    "No difference in the tags",
+    "Duplicate albums, why Plex lists an album more than once.",
+)
+ALBUM_DUPLICATES_CAUSE_SPLIT = Message(
+    "tools.album_duplicates.cause_split",
+    "Plex files each track under its own artist",
+    "Duplicate albums, why Plex lists an album more than once.",
+)
+ALBUM_DUPLICATES_KEEP_TITLE = Message(
+    "tools.album_duplicates.keep_title",
+    "The title is only a placeholder",
+    "Duplicate albums, why the copies of an album stay apart.",
+)
+ALBUM_DUPLICATES_KEEP_RELEASE = Message(
+    "tools.album_duplicates.keep_release",
+    "Two different releases in Plex",
+    "Duplicate albums, why the copies of an album stay apart.",
+)
+ALBUM_DUPLICATES_KEEP_ARTIST = Message(
+    "tools.album_duplicates.keep_artist",
+    "Different album artists",
+    "Duplicate albums, why the copies of an album stay apart.",
+)
+ALBUM_DUPLICATES_KEEP_EDITION = Message(
+    "tools.album_duplicates.keep_edition",
+    "Different editions",
+    "Duplicate albums, why the copies of an album stay apart.",
+)
+ALBUM_DUPLICATES_KEEP_ALBUM = Message(
+    "tools.album_duplicates.keep_album",
+    "Different albums on MusicBrainz",
+    "Duplicate albums, why the copies of an album stay apart.",
+)
+ALBUM_DUPLICATES_KEEP_YEAR = Message(
+    "tools.album_duplicates.keep_year",
+    "Different years, no proof it is one album",
+    "Duplicate albums, why the copies of an album stay apart.",
+)
+ALBUM_DUPLICATES_KEEP_VARIOUS = Message(
+    "tools.album_duplicates.keep_various",
+    "Same title, no proof it is one album",
+    "Duplicate albums, why the copies of an album stay apart.",
+)
+ALBUM_DUPLICATES_KEEP_MANY = Message(
+    "tools.album_duplicates.keep_many",
+    "Too many copies to merge at once",
+    "Duplicate albums, why the copies of an album stay apart.",
+)
+ALBUM_DUPLICATES_KEEP_UNREAD = Message(
+    "tools.album_duplicates.keep_unread",
+    "Plex did not return all of its tracks",
+    "Duplicate albums, why the copies of an album stay apart.",
+)
+ALBUM_DUPLICATES_KEEP_GONE = Message(
+    "tools.album_duplicates.keep_gone",
+    "No longer listed more than once",
+    "Duplicate albums, why the copies of an album stay apart.",
+)
+ALBUM_DUPLICATES_KEEP_OTHER = Message(
+    "tools.album_duplicates.keep_other",
+    "No proof it is one album",
+    "Duplicate albums, why the copies of an album stay apart.",
+)
+ALBUM_DUPLICATES_INTO = Message(
+    "tools.album_duplicates.into",
+    "Merge into {album}",
+    "Duplicate albums, proposal. The album is named by title, year and tracks.",
+    fields={"album": "text"},
+)
+ALBUM_DUPLICATES_BY_FOLDER = Message(
+    "tools.album_duplicates.by_folder",
+    "Merge within each folder, {n} copy stays",
+    "Duplicate albums, proposal: only copies that share a folder are merged. The number is how "
+    "often Plex lists the album after it.",
+    plural="Merge within each folder, {n} copies stay",
+    fields={"n": "number"},
+)
+ALBUM_DUPLICATES_FILE = Message(
+    "tools.album_duplicates.file",
+    "File under Various Artists",
+    "Duplicate albums, proposal for a compilation. Various Artists is Plex's own name.",
+)
+ALBUM_DUPLICATES_FILE_OFF = Message(
+    "tools.album_duplicates.file_off",
+    "“Plex check: Various Artists albums” in Settings lets Plex keep these as they are.",
+    "Duplicate albums, why a compilation is left out. The quoted words name a setting.",
+)
+ALBUM_DUPLICATES_STAYS = Message(
+    "tools.album_duplicates.stays",
+    "Stays",
+    "Duplicate albums, name of the copy the others join.",
+)
+ALBUM_DUPLICATES_JOINS = Message(
+    "tools.album_duplicates.joins",
+    "Joins it",
+    "Duplicate albums, name of a copy that is merged into another one.",
+)
+ALBUM_DUPLICATES_APART = Message(
+    "tools.album_duplicates.apart",
+    "Stays, other folder",
+    "Duplicate albums, name of a copy that is not merged, because no other copy is in its folder.",
+)
+ALBUM_DUPLICATES_COPY = Message(
+    "tools.album_duplicates.copy",
+    "Copy",
+    "Duplicate albums, name of one copy of an album that stays apart.",
+)
+ALBUM_DUPLICATES_MATCHED = Message(
+    "tools.album_duplicates.matched",
+    "matched online",
+    "Duplicate albums, Plex found the album online.",
+)
+ALBUM_DUPLICATES_LOCAL = Message(
+    "tools.album_duplicates.local",
+    "no online match",
+    "Duplicate albums, Plex did not find the album online.",
+)
+ALBUM_DUPLICATES_NO_YEAR = Message(
+    "tools.album_duplicates.no_year",
+    "no year",
+    "Duplicate albums, a copy without a year.",
+)
+ALBUM_DUPLICATES_DIFFER = Message(
+    "tools.album_duplicates.differ",
+    "{field} differs",
+    "Duplicate albums, name of a fact: a tag that is not the same in all files.",
+    fields={"field": "text"},
+)
+ALBUM_DUPLICATES_VALUE = Message(
+    "tools.album_duplicates.value",
+    "{value} on {files}",
+    "Duplicate albums, a tag value and the number of files that have it.",
+    fields={"value": "text", "files": "text"},
+)
+ALBUM_DUPLICATES_EMPTY = Message(
+    "tools.album_duplicates.empty",
+    "(empty)",
+    "Duplicate albums, a tag without a value.",
+)
+ALBUM_DUPLICATES_FIELD_ARTIST = Message(
+    "tools.album_duplicates.field_artist",
+    "Album artist",
+    "Duplicate albums, name of a tag.",
+)
+ALBUM_DUPLICATES_FIELD_ALBUM = Message(
+    "tools.album_duplicates.field_album",
+    "Album title",
+    "Duplicate albums, name of a tag.",
+)
+ALBUM_DUPLICATES_FIELD_YEAR = Message(
+    "tools.album_duplicates.field_year",
+    "Year",
+    "Duplicate albums, name of a tag.",
+)
+ALBUM_DUPLICATES_NOTE_TAGS = Message(
+    "tools.album_duplicates.note_tags",
+    "Correct these tags too, or Plex can split the album again.",
+    "Duplicate albums, hint for a merge.",
+)
+ALBUM_DUPLICATES_NOTE_FOLDERS = Message(
+    "tools.album_duplicates.note_folders",
+    "The copies are in different folders. If they hold the same tracks, the merged album "
+    "lists them twice.",
+    "Duplicate albums, hint for a merge.",
+)
+ALBUM_DUPLICATES_NOTE_PARTS = Message(
+    "tools.album_duplicates.note_parts",
+    "Only copies in the same folder are merged. After that, Plex still lists the album {times}.",
+    "Duplicate albums, hint for a merge. The end reads for example: 2 times.",
+    fields={"times": "text"},
+)
+ALBUM_DUPLICATES_WHY_MERGE = Message(
+    "tools.album_duplicates.why_merge",
+    "The copies are one album. The tracks keep their plays, ratings and playlists.",
+    "Duplicate albums, why an album is listed.",
+)
+ALBUM_DUPLICATES_WHY_SPLIT = Message(
+    "tools.album_duplicates.why_split",
+    "The files belong to Various Artists, but Plex lists the album once for each of its artists.",
+    "Duplicate albums, why a compilation is listed.",
+)
+ALBUM_DUPLICATES_ALBUMS = Message(
+    "tools.album_duplicates.albums",
+    "Albums",
+    "Duplicate albums, name of a fact: the albums in one folder.",
+)
+ALBUM_DUPLICATES_ARTISTS_NOW = Message(
+    "tools.album_duplicates.artists_now",
+    "Filed under",
+    "Duplicate albums, name of a fact: the artists Plex uses now.",
+)
+ALBUM_DUPLICATES_ACCOUNT = Message(
+    "tools.album_duplicates.account",
+    "Everything BeatNeat read",
+    "Duplicate albums, name of the folded technical account.",
+)
+ALBUM_DUPLICATES_OTHERS = Message(
+    "tools.album_duplicates.others",
+    "{names} and others",
+    "Duplicate albums, a shortened list of artists.",
+    fields={"names": "text"},
+)
+ALBUM_DUPLICATES_MORE = Message(
+    "tools.album_duplicates.more",
+    "and {n} more",
+    "Duplicate albums, end of a shortened list.",
+    plural="and {n} more",
+    fields={"n": "number"},
+)
+ALBUM_DUPLICATES_OTHER_ARTISTS = Message(
+    "tools.album_duplicates.other_artists",
+    "Other artists",
+    "Duplicate albums, the question before albums are filed under Various Artists. Where Plex "
+    "lists the album now: under the artists of its tracks.",
+)
+ALBUM_DUPLICATES_APPLY = Message(
+    "tools.album_duplicates.apply",
+    "Merge {n} album…",
+    "Duplicate albums, button. The dots say that a question follows.",
+    plural="Merge {n} albums…",
+    fields={"n": "number"},
+)
+ALBUM_DUPLICATES_APPLY_SPLITS = Message(
+    "tools.album_duplicates.apply_splits",
+    "File {n} album…",
+    "Duplicate albums, button: files compilations under Various Artists. The dots say that "
+    "a question follows.",
+    plural="File {n} albums…",
+    fields={"n": "number"},
+)
+ALBUM_DUPLICATES_RUNNING = Message(
+    "tools.album_duplicates.running",
+    "Changing albums in Plex",
+    "Duplicate albums, while the change is written.",
+)
+ALBUM_DUPLICATES_CONFIRM = Message(
+    "tools.album_duplicates.confirm",
+    "Merge {n} album in Plex",
+    "Duplicate albums, title of the question before a merge.",
+    plural="Merge {n} albums in Plex",
+    fields={"n": "number"},
+)
+ALBUM_DUPLICATES_TOO_MANY = Message(
+    "tools.album_duplicates.too_many",
+    "Name at most {n} artist at once.",
+    "Duplicate albums, when too many names are typed.",
+    plural="Name at most {n} artists at once.",
+    fields={"n": "number"},
+)
+ALBUM_DUPLICATES_NOT_CARRIED = Message(
+    "tools.album_duplicates.not_carried",
+    "The ratings of the joined albums themselves are not carried over.",
+    "Duplicate albums, in the question before a merge.",
+)
+ALBUM_DUPLICATES_LEFT_OUT = Message(
+    "tools.album_duplicates.left_out",
+    "{n} album left out. {reason}.",
+    "Duplicate albums, in the question before a change.",
+    plural="{n} albums left out. {reason}.",
+    fields={"n": "number", "reason": "text"},
+)
+ALBUM_DUPLICATES_CHANGED = Message(
+    "tools.album_duplicates.changed",
+    "{n} album left out: Plex lists other copies or tracks than the check showed. Check again.",
+    "Duplicate albums, in the question before a merge.",
+    plural="{n} albums left out: Plex lists other copies or tracks than the check showed. "
+    "Check again.",
+    fields={"n": "number"},
+)
+ALBUM_DUPLICATES_CHANGED_FOLDERS = Message(
+    "tools.album_duplicates.changed_folders",
+    "{n} folder left out: Plex lists other tracks there than the check showed. Check again.",
+    "Duplicate albums, in the question before compilations are filed.",
+    plural="{n} folders left out: Plex lists other tracks there than the check showed. "
+    "Check again.",
+    fields={"n": "number"},
+)
+ALBUM_DUPLICATES_STILL = Message(
+    "tools.album_duplicates.still",
+    "{n} album has copies in other folders too. They stay, and Plex goes on listing them.",
+    "Duplicate albums, in the question before a merge.",
+    plural="{n} albums have copies in other folders too. They stay, and Plex goes on listing them.",
+    fields={"n": "number"},
+)
+ALBUM_DUPLICATES_ACROSS = Message(
+    "tools.album_duplicates.across",
+    "Merged across folders",
+    "Duplicate albums, in the question before a merge: what happens to copies that are in "
+    "different folders.",
+)
+ALBUM_DUPLICATES_TWICE = Message(
+    "tools.album_duplicates.twice",
+    "Merged across folders: {names}. If the copies hold the same tracks, the album lists them "
+    "twice.",
+    "Duplicate albums, in the question before a merge.",
+    fields={"names": "text"},
+)
+ALBUM_DUPLICATES_APART_NOW = Message(
+    "tools.album_duplicates.apart_now",
+    "The other copies are in different folders. Merging them can list tracks twice.",
+    "Duplicate albums, why an album waits for the person's choice after the copies in one "
+    "folder were merged.",
+)
+ALBUM_DUPLICATES_NO_UNDO = Message(
+    "tools.album_duplicates.no_undo",
+    "There is no automatic Undo, because Plex can't split a merged album reliably. BeatNeat's "
+    "record keeps the old albums, so you can check the merge or split it by hand in Plex Web.",
+    "Duplicate albums, the question before albums are merged in Plex. The record is BeatNeat's own "
+    "list of the albums it merged.",
+)
+ALBUM_DUPLICATES_ACCEPT = Message(
+    "tools.album_duplicates.accept",
+    "I understand that this has no Undo",
+    "Duplicate albums, check box in the question before a merge.",
+)
+ALBUM_DUPLICATES_DONE = Message(
+    "tools.album_duplicates.done",
+    "Merged {n} album. Plex shows it once.",
+    "Duplicate albums, after a merge that was read back.",
+    plural="Merged {n} albums. Plex shows each once.",
+    fields={"n": "number"},
+)
+ALBUM_DUPLICATES_DONE_PARTS = Message(
+    "tools.album_duplicates.done_parts",
+    "Merged {n} album within its folder. Its copies in other folders stay.",
+    "Duplicate albums, after a merge that was read back.",
+    plural="Merged {n} albums within their folders. Their copies in other folders stay.",
+    fields={"n": "number"},
+)
+ALBUM_DUPLICATES_DONE_SPLITS = Message(
+    "tools.album_duplicates.done_splits",
+    "Filed {n} track under Various Artists.",
+    "Duplicate albums, after a change. Various Artists is Plex's own name.",
+    plural="Filed {n} tracks under Various Artists.",
+    fields={"n": "number"},
+)
+ALBUM_DUPLICATES_UNSEEN = Message(
+    "tools.album_duplicates.unseen",
+    "{n} change is made, but Plex does not show it yet. Check again later.",
+    "Duplicate albums, after a change.",
+    plural="{n} changes are made, but Plex does not show them yet. Check again later.",
+    fields={"n": "number"},
+)
+ALBUM_DUPLICATES_FAILED = Message(
+    "tools.album_duplicates.failed",
+    "{n} change was not finished. Check again to see how it is now.",
+    "Duplicate albums, after a change.",
+    plural="{n} changes were not finished. Check again to see how they are now.",
+    fields={"n": "number"},
+)
+PLEX_TOOLS_NONE_DONE = Message(
+    "tools.album_duplicates.none_done",
+    "Plex confirmed no change.",
+    "Duplicate albums, Plex artist items and Plex playlist repeats: a change ended and Plex "
+    "confirmed none of it. What went wrong follows.",
+)
+PLEX_TOOLS_AGAIN_CHANGED = Message(
+    "tools.album_duplicates.again_changed",
+    "Changed in Plex since the check: look again",
+    "Duplicate albums and Plex artist items, why a result comes back after a change left it out.",
+)
+PLEX_TOOLS_AGAIN_UNFINISHED = Message(
+    "tools.album_duplicates.again_unfinished",
+    "Plex did not confirm the last change: look again",
+    "Duplicate albums and Plex artist items, why a result comes back after a change.",
+)
+PLEX_TOOLS_AGAIN_ATTEMPT = Message(
+    "tools.album_duplicates.again_attempt",
+    "{why} · attempt {n}",
+    "Duplicate albums and Plex artist items: a result came back more than once. Why starts with "
+    "a capital and reads for example: Changed in Plex since the check: look again.",
+    fields={"why": "text", "n": "number"},
+)
+PLEX_TOOLS_AGAIN_UNKNOWN = Message(
+    "tools.album_duplicates.again_unknown",
+    "Changed in Plex since the check: check again",
+    "Duplicate albums, why a folder can't be changed before the next check.",
+)
+PLEX_TOOLS_CHANGED_MEANWHILE = Message(
+    "tools.album_duplicates.changed_meanwhile",
+    "Not merged, because Plex changed in the meantime: {names}.",
+    "Duplicate albums and Plex artist items, after a change. Names of albums or artists follow.",
+    fields={"names": "text"},
+)
+ALBUM_DUPLICATES_JOURNAL = Message(
+    "tools.album_duplicates.journal",
+    "Show the merge journal",
+    "Duplicate albums, entry of the More menu.",
+)
+ALBUM_DUPLICATES_JOURNAL_TIP = Message(
+    "tools.album_duplicates.journal_tip",
+    "Lists the newest album merges.",
+    "Duplicate albums, tip of an entry of the More menu.",
+)
+ALBUM_DUPLICATES_JOURNAL_READING = Message(
+    "tools.album_duplicates.journal_reading",
+    "Reading the merge journal",
+    "Duplicate albums, while the journal is read.",
+)
+ALBUM_DUPLICATES_JOURNAL_READ = Message(
+    "tools.album_duplicates.journal_read",
+    "{n} merge is in the journal.",
+    "Duplicate albums, after the journal was read.",
+    plural="{n} merges are in the journal.",
+    fields={"n": "number"},
+)
+
+# Plex playlists ----------------------------------------------------------------------------------
+
+PLEX_PLAYLISTS_SUBTITLE = Message(
+    "tools.plex_playlists.subtitle",
+    "Playlists from rules, a selection or an M3U file",
+    "Plex playlists, the line below the title.",
+)
+PLEX_PLAYLISTS_BUILDER = Message(
+    "tools.plex_playlists.builder",
+    "Builder",
+    "Plex playlists, switch: build a playlist.",
+)
+PLEX_PLAYLISTS_HISTORY = Message(
+    "tools.plex_playlists.history",
+    "History",
+    "Plex playlists, switch: the earlier changes.",
+)
+PLEX_PLAYLISTS_HISTORY_COUNT = Message(
+    "tools.plex_playlists.history_count",
+    "History ({n})",
+    "Plex playlists, switch: the earlier changes and how many there are.",
+    plural="History ({n})",
+    fields={"n": "number"},
+)
+PLEX_PLAYLISTS_VIEW = Message(
+    "tools.plex_playlists.view",
+    "Builder or history",
+    "Plex playlists, spoken name of the switch.",
+)
+PLEX_PLAYLISTS_UNSAVED = Message(
+    "tools.plex_playlists.unsaved",
+    "Unsaved edits",
+    "Plex playlists, badge beside the recipe.",
+)
+PLEX_PLAYLISTS_NOT_SAVED = Message(
+    "tools.plex_playlists.not_saved",
+    "New recipe, not saved",
+    "Plex playlists, badge beside the recipe.",
+)
+PLEX_PLAYLISTS_SOURCE = Message(
+    "tools.plex_playlists.source",
+    "1 · Source",
+    "Plex playlists, heading of a part of the builder.",
+)
+PLEX_PLAYLISTS_RULES_HEADING = Message(
+    "tools.plex_playlists.rules_heading",
+    "2 · Rules · all must match",
+    "Plex playlists, heading of a part of the builder.",
+)
+PLEX_PLAYLISTS_ORDER = Message(
+    "tools.plex_playlists.order",
+    "3 · Order",
+    "Plex playlists, heading of a part of the builder.",
+)
+PLEX_PLAYLISTS_SAVE_TO = Message(
+    "tools.plex_playlists.save_to",
+    "4 · Save to",
+    "Plex playlists, heading of a part of the builder: where the playlist goes.",
+)
+PLEX_PLAYLISTS_SOURCE_RULES = Message(
+    "tools.plex_playlists.source_rules",
+    "Rules",
+    "Plex playlists, source of the tracks.",
+)
+PLEX_PLAYLISTS_SOURCE_SELECTED = Message(
+    "tools.plex_playlists.source_selected",
+    "Selected tracks",
+    "Plex playlists, source of the tracks.",
+)
+PLEX_PLAYLISTS_SOURCE_SELECTED_COUNT = Message(
+    "tools.plex_playlists.source_selected_count",
+    "Selected tracks ({n})",
+    "Plex playlists, source of the tracks, with their number.",
+    plural="Selected tracks ({n})",
+    fields={"n": "number"},
+)
+PLEX_PLAYLISTS_SOURCE_FILE = Message(
+    "tools.plex_playlists.source_file",
+    "M3U file",
+    "Plex playlists, source of the tracks.",
+)
+PLEX_PLAYLISTS_SELECT_FIRST = Message(
+    "tools.plex_playlists.select_first",
+    "Select tracks in Library first.",
+    "Plex playlists, why a source is off.",
+)
+PLEX_PLAYLISTS_FIXED_LIST = Message(
+    "tools.plex_playlists.fixed_list",
+    "{n} track selected in Library becomes a fixed list.",
+    "Plex playlists, below the source.",
+    plural="{n} tracks selected in Library become a fixed list, in the order shown.",
+    fields={"n": "number"},
+)
+PLEX_PLAYLISTS_ADD_RULE = Message(
+    "tools.plex_playlists.add_rule",
+    "Add rule",
+    "Plex playlists, button with a menu of the fields a rule can use.",
+)
+PLEX_PLAYLISTS_MORE_FIELDS = Message(
+    "tools.plex_playlists.more_fields",
+    "Another field",
+    "Plex playlists, submenu of the Add rule button.",
+)
+PLEX_PLAYLISTS_RULE_LIMIT = Message(
+    "tools.plex_playlists.rule_limit",
+    "A recipe takes 25 rules of this kind at most.",
+    "Plex playlists, why the submenu is off.",
+)
+PLEX_PLAYLISTS_REMOVE_RULE = Message(
+    "tools.plex_playlists.remove_rule",
+    "Remove rule: {rule}",
+    "Plex playlists, button beside a rule.",
+    fields={"rule": "text"},
+)
+PLEX_PLAYLISTS_RULE_IS = Message(
+    "tools.plex_playlists.rule_is",
+    "{field} is {value}",
+    "Plex playlists, a rule as a sentence.",
+    fields={"field": "text", "value": "text"},
+)
+PLEX_PLAYLISTS_RULE_CONTAINS = Message(
+    "tools.plex_playlists.rule_contains",
+    "{field} contains {value}",
+    "Plex playlists, a rule as a sentence.",
+    fields={"field": "text", "value": "text"},
+)
+PLEX_PLAYLISTS_RULE_LEAST = Message(
+    "tools.plex_playlists.rule_least",
+    "{field} at least {value}",
+    "Plex playlists, a rule as a sentence.",
+    fields={"field": "text", "value": "text"},
+)
+PLEX_PLAYLISTS_RULE_MOST = Message(
+    "tools.plex_playlists.rule_most",
+    "{field} at most {value}",
+    "Plex playlists, a rule as a sentence.",
+    fields={"field": "text", "value": "text"},
+)
+PLEX_PLAYLISTS_RULE_RANGE = Message(
+    "tools.plex_playlists.rule_range",
+    "{field} {low} to {high}",
+    "Plex playlists, a rule as a sentence.",
+    fields={"field": "text", "low": "text", "high": "text"},
+)
+PLEX_PLAYLISTS_RULE_FIXED = Message(
+    "tools.plex_playlists.rule_fixed",
+    "Fixed in the last {n} day",
+    "Plex playlists, a rule as a sentence: BeatNeat repaired the file lately.",
+    plural="Fixed in the last {n} days",
+    fields={"n": "number"},
+)
+PLEX_PLAYLISTS_RULE_OPEN = Message(
+    "tools.plex_playlists.rule_open",
+    "{field}: choose a value",
+    "Plex playlists, a new rule without a value.",
+    fields={"field": "text"},
+)
+PLEX_PLAYLISTS_RULE_TIP = Message(
+    "tools.plex_playlists.rule_tip",
+    "Click to change this rule.",
+    "Plex playlists, tip of a rule.",
+)
+PLEX_PLAYLISTS_NO_RULES = Message(
+    "tools.plex_playlists.no_rules",
+    "Add a rule to see which tracks match.",
+    "Plex playlists, instead of the rules, while there are none.",
+)
+PLEX_PLAYLISTS_ORDER_FIELD = Message(
+    "tools.plex_playlists.order_field",
+    "By a field…",
+    "Plex playlists, one of the orders.",
+)
+PLEX_PLAYLISTS_ORDER_BY = Message(
+    "tools.plex_playlists.order_by",
+    "Order by",
+    "Plex playlists, spoken name of the list of fields.",
+)
+PLEX_PLAYLISTS_RANDOM_NOTE = Message(
+    "tools.plex_playlists.random_note",
+    "Drawn once and kept with the recipe. Choose Randomize again for a new order.",
+    "Plex playlists, below the order.",
+)
+PLEX_PLAYLISTS_TO_NEW = Message(
+    "tools.plex_playlists.to_new",
+    "New Plex playlist",
+    "Plex playlists, where the playlist goes.",
+)
+PLEX_PLAYLISTS_TO_EXISTING = Message(
+    "tools.plex_playlists.to_existing",
+    "A playlist in Plex",
+    "Plex playlists, where the playlist goes: one that exists.",
+)
+PLEX_PLAYLISTS_TO_FILE = Message(
+    "tools.plex_playlists.to_file",
+    "Playlist file for Navidrome",
+    "Plex playlists, where the playlist goes.",
+)
+PLEX_PLAYLISTS_TO_FILE_WHY = Message(
+    "tools.plex_playlists.to_file_why",
+    "Map a Navidrome folder in Settings first.",
+    "Plex playlists, why a playlist file can't be chosen.",
+)
+PLEX_PLAYLISTS_TO_EXISTING_WHY = Message(
+    "tools.plex_playlists.to_existing_why",
+    "There is no playlist in Plex to update.",
+    "Plex playlists, why this choice is off.",
+)
+PLEX_PLAYLISTS_CHOOSE_PLAYLIST = Message(
+    "tools.plex_playlists.choose_playlist",
+    "Choose a playlist",
+    "Plex playlists, the empty list of playlists.",
+)
+PLEX_PLAYLISTS_MADE_BY = Message(
+    "tools.plex_playlists.made_by",
+    "{name} · made by this recipe",
+    "Plex playlists, the playlist this recipe wrote last.",
+    fields={"name": "text"},
+)
+PLEX_PLAYLISTS_NEW_NAME = Message(
+    "tools.plex_playlists.new_name",
+    "New playlist name",
+    "Plex playlists, caption of the name field.",
+)
+PLEX_PLAYLISTS_RECIPE_NAME = Message(
+    "tools.plex_playlists.recipe_name",
+    "Recipe name",
+    "Plex playlists, caption of the name field, when a playlist in Plex is updated.",
+)
+PLEX_PLAYLISTS_NAME_TAKEN = Message(
+    "tools.plex_playlists.name_taken",
+    "“{name}” is in Plex already. Enter another name, or choose it above to update it.",
+    "Plex playlists, below the name field.",
+    fields={"name": "text"},
+)
+PLEX_PLAYLISTS_NAME_FIRST = Message(
+    "tools.plex_playlists.name_first",
+    "Enter a name first.",
+    "Plex playlists, beside the button that is off.",
+)
+PLEX_PLAYLISTS_CHECKING = Message(
+    "tools.plex_playlists.checking",
+    "Looking for matching tracks…",
+    "Plex playlists, headline while the preview is made.",
+)
+PLEX_PLAYLISTS_LIVE_NOTE = Message(
+    "tools.plex_playlists.live_note",
+    "The preview follows your edits. Nothing is written.",
+    "Plex playlists, below the headline.",
+)
+PLEX_PLAYLISTS_MANY_FOLDERS = Message(
+    "tools.plex_playlists.many_folders",
+    "Plex is asked about {n} folder, so this waits until you pause.",
+    "Plex playlists, below the headline before a long preview.",
+    plural="Plex is asked about {n} folders, so this waits until you pause.",
+    fields={"n": "number"},
+)
+PLEX_PLAYLISTS_ASKING = Message(
+    "tools.plex_playlists.asking",
+    "Finding the songs in Plex: {done} of {total}",
+    "Plex playlists, below the headline while the preview asks Plex.",
+    fields={"done": "number", "total": "number"},
+)
+PLEX_PLAYLISTS_NEW_RANDOM = Message(
+    "tools.plex_playlists.new_random",
+    "The songs already there take a new random order. After this, it stays when songs come or go.",
+    "Plex playlists, below the headline of a preview.",
+)
+PLEX_PLAYLISTS_CHECKED = Message(
+    "tools.plex_playlists.checked",
+    "Checked {when} · Nothing is written before you confirm.",
+    "Plex playlists, below the headline.",
+    fields={"when": "text"},
+)
+PLEX_PLAYLISTS_MATCH = Message(
+    "tools.plex_playlists.match",
+    "{n} track matches",
+    "Plex playlists, headline of the preview.",
+    plural="{n} tracks match",
+    fields={"n": "number"},
+)
+PLEX_PLAYLISTS_LISTED = Message(
+    "tools.plex_playlists.listed",
+    "{n} track in the list",
+    "Plex playlists, headline of the preview of selected tracks.",
+    plural="{n} tracks in the list",
+    fields={"n": "number"},
+)
+PLEX_PLAYLISTS_CHANGES = Message(
+    "tools.plex_playlists.changes",
+    "{n} change",
+    "Plex playlists, how much a playlist changes.",
+    plural="{n} changes",
+    fields={"n": "number"},
+)
+PLEX_PLAYLISTS_CHANGES_IN_PLEX = Message(
+    "tools.plex_playlists.changes_in_plex",
+    "{name} · {n} change in Plex",
+    "Plex playlists, left in the bar.",
+    plural="{name} · {n} changes in Plex",
+    fields={"name": "text", "n": "number"},
+)
+PLEX_PLAYLISTS_CHANGES_IN_FILE = Message(
+    "tools.plex_playlists.changes_in_file",
+    "{name} · {n} change in the playlist file",
+    "Plex playlists, left in the bar.",
+    plural="{name} · {n} changes in the playlist file",
+    fields={"name": "text", "n": "number"},
+)
+PLEX_PLAYLISTS_NEW_IN_PLEX = Message(
+    "tools.plex_playlists.new_in_plex",
+    "{name} · new playlist with {n} track",
+    "Plex playlists, left in the bar.",
+    plural="{name} · new playlist with {n} tracks",
+    fields={"name": "text", "n": "number"},
+)
+PLEX_PLAYLISTS_START = Message(
+    "tools.plex_playlists.start",
+    "Choose a recipe, or build a new one",
+    "Plex playlists, headline before anything is chosen.",
+)
+PLEX_PLAYLISTS_START_NOTE = Message(
+    "tools.plex_playlists.start_note",
+    "The preview on this page follows what you choose. Nothing is written before you confirm.",
+    "Plex playlists, below that headline.",
+)
+PLEX_PLAYLISTS_STOPPED = Message(
+    "tools.plex_playlists.stopped",
+    "The preview is not complete",
+    "Plex playlists, headline after a preview that failed or was refused.",
+)
+PLEX_PLAYLISTS_FACT_RULES = Message(
+    "tools.plex_playlists.fact_rules",
+    "{n} rule",
+    "Plex playlists, small line in the step bar.",
+    plural="{n} rules",
+    fields={"n": "number"},
+)
+PLEX_PLAYLISTS_FACT_TRACKS = Message(
+    "tools.plex_playlists.fact_tracks",
+    "{n} selected track",
+    "Plex playlists, small line in the step bar.",
+    plural="{n} selected tracks",
+    fields={"n": "number"},
+)
+PLEX_PLAYLISTS_FACT_LIVE = Message(
+    "tools.plex_playlists.fact_live",
+    "{n} match · live",
+    "Plex playlists, small line in the step bar: the preview follows the edits.",
+    plural="{n} match · live",
+    fields={"n": "number"},
+)
+PLEX_PLAYLISTS_FACT_UNDO = Message(
+    "tools.plex_playlists.fact_undo",
+    "Undo in History",
+    "Plex playlists, small line in the step bar.",
+)
+PLEX_PLAYLISTS_NOW_AFTER = Message(
+    "tools.plex_playlists.now_after",
+    "Now in Plex → After",
+    "Plex playlists, heading of the comparison.",
+)
+PLEX_PLAYLISTS_NOW_AFTER_FILE = Message(
+    "tools.plex_playlists.now_after_file",
+    "Now in the file → After",
+    "Plex playlists, heading of the comparison of a playlist file.",
+)
+PLEX_PLAYLISTS_NEW_ORDER = Message(
+    "tools.plex_playlists.new_order",
+    "The new playlist",
+    "Plex playlists, heading of the list of a new playlist.",
+)
+PLEX_PLAYLISTS_COMPARE_NONE = Message(
+    "tools.plex_playlists.compare_none",
+    "Now → After",
+    "Plex playlists, heading of the empty comparison.",
+)
+PLEX_PLAYLISTS_COLUMN_NOW = Message(
+    "tools.plex_playlists.column_now",
+    "Now",
+    "Plex playlists, column: the place in the playlist now.",
+)
+PLEX_PLAYLISTS_COLUMN_AFTER = Message(
+    "tools.plex_playlists.column_after",
+    "After",
+    "Plex playlists, column: the place in the playlist afterwards.",
+)
+PLEX_PLAYLISTS_ALL = Message(
+    "tools.plex_playlists.all",
+    "All",
+    "Plex playlists, filter chip.",
+)
+PLEX_PLAYLISTS_WHY_REMOVED = Message(
+    "tools.plex_playlists.why_removed",
+    "“{track}” is number {now} now. This recipe does not pick it, so it leaves "
+    "the playlist. The song stays in your library.",
+    "Plex playlists, about the selected track.",
+    fields={"track": "text", "now": "text"},
+)
+PLEX_PLAYLISTS_WHY_ADDED = Message(
+    "tools.plex_playlists.why_added",
+    "“{track}” matches and is not in the playlist yet. It becomes number {after}.",
+    "Plex playlists, about the selected track.",
+    fields={"track": "text", "after": "text"},
+)
+PLEX_PLAYLISTS_WHY_MOVED = Message(
+    "tools.plex_playlists.why_moved",
+    "“{track}” moves from {now} to {after}, where the chosen order puts it.",
+    "Plex playlists, about the selected track.",
+    fields={"track": "text", "now": "text", "after": "text"},
+)
+PLEX_PLAYLISTS_WHY_KEPT = Message(
+    "tools.plex_playlists.why_kept",
+    "“{track}” stays, in the same order as its neighbors.",
+    "Plex playlists, about the selected track.",
+    fields={"track": "text"},
+)
+PLEX_PLAYLISTS_WHY_NEW = Message(
+    "tools.plex_playlists.why_new",
+    "“{track}” becomes number {after} of the new playlist.",
+    "Plex playlists, about the selected track.",
+    fields={"track": "text", "after": "text"},
+)
+PLEX_PLAYLISTS_SAVE_ONLY = Message(
+    "tools.plex_playlists.save_only",
+    "Save recipe only",
+    "Plex playlists, button: nothing changes in Plex.",
+)
+PLEX_PLAYLISTS_SAVE_ONLY_TIP = Message(
+    "tools.plex_playlists.save_only_tip",
+    "Keeps your rules in BeatNeat. Plex and playlist files stay as they are.",
+    "Plex playlists, tip of that button.",
+)
+PLEX_PLAYLISTS_SAVED_SAME = Message(
+    "tools.plex_playlists.saved_same",
+    "The recipe is saved as it is.",
+    "Plex playlists, why Save is off.",
+)
+PLEX_PLAYLISTS_SAVE_CREATE = Message(
+    "tools.plex_playlists.save_create",
+    "Save and create playlist…",
+    "Plex playlists, the button that writes.",
+)
+PLEX_PLAYLISTS_SAVE_UPDATE = Message(
+    "tools.plex_playlists.save_update",
+    "Save and update playlist…",
+    "Plex playlists, the button that writes.",
+)
+PLEX_PLAYLISTS_CREATE = Message(
+    "tools.plex_playlists.create",
+    "Create playlist…",
+    "Plex playlists, the button that writes, when the recipe is saved.",
+)
+PLEX_PLAYLISTS_UPDATE = Message(
+    "tools.plex_playlists.update",
+    "Update playlist…",
+    "Plex playlists, the button that writes, when the recipe is saved.",
+)
+PLEX_PLAYLISTS_SAVE_FILE = Message(
+    "tools.plex_playlists.save_file",
+    "Save and write file…",
+    "Plex playlists, the button that writes a playlist file.",
+)
+PLEX_PLAYLISTS_WRITE_FILE = Message(
+    "tools.plex_playlists.write_file",
+    "Write playlist file…",
+    "Plex playlists, the button that writes a playlist file, when the recipe is saved.",
+)
+PLEX_PLAYLISTS_WHY_SAVE_UPDATE = Message(
+    "tools.plex_playlists.why_save_update",
+    "Saves the recipe with your edits, then changes the playlist after one confirmation.",
+    "Plex playlists, beside the button.",
+)
+PLEX_PLAYLISTS_WHY_UPDATE = Message(
+    "tools.plex_playlists.why_update",
+    "Shows the change once more before anything is written.",
+    "Plex playlists, beside the button.",
+)
+PLEX_PLAYLISTS_WHY_WAIT = Message(
+    "tools.plex_playlists.why_wait",
+    "Wait until the preview is ready.",
+    "Plex playlists, beside the button that is off.",
+)
+PLEX_PLAYLISTS_WHY_PREVIEW = Message(
+    "tools.plex_playlists.why_preview",
+    "The preview must be complete first.",
+    "Plex playlists, beside the button that is off.",
+)
+PLEX_PLAYLISTS_WHY_TAGS = Message(
+    "tools.plex_playlists.why_tags",
+    "Read the BPM, key and mood tags first, so that no match is missing.",
+    "Plex playlists, beside the button that is off.",
+)
+PLEX_PLAYLISTS_WHY_CHOOSE_FILE = Message(
+    "tools.plex_playlists.why_choose_file",
+    "Choose a playlist file first.",
+    "Plex playlists, beside the button that is off.",
+)
+PLEX_PLAYLISTS_CONFIRM_CREATE = Message(
+    "tools.plex_playlists.confirm_create",
+    "Create “{name}” in Plex",
+    "Plex playlists, title of the confirmation.",
+    fields={"name": "text"},
+)
+PLEX_PLAYLISTS_CONFIRM_UPDATE = Message(
+    "tools.plex_playlists.confirm_update",
+    "Update “{name}” in Plex",
+    "Plex playlists, title of the confirmation.",
+    fields={"name": "text"},
+)
+PLEX_PLAYLISTS_CONFIRM_FILE = Message(
+    "tools.plex_playlists.confirm_file",
+    "Write the playlist file “{name}”",
+    "Plex playlists, title of the confirmation.",
+    fields={"name": "text"},
+)
+PLEX_PLAYLISTS_SUMMARY_CHANGE = Message(
+    "tools.plex_playlists.summary_change",
+    "The playlist has {before} now and {after} afterwards. Your music files do not change.",
+    "Plex playlists, the confirmation. Both are counted songs, for example: 43 songs.",
+    fields={"before": "text", "after": "text"},
+)
+PLEX_PLAYLISTS_SUMMARY_NEW = Message(
+    "tools.plex_playlists.summary_new",
+    "A new playlist with {after}. Your music files do not change.",
+    "Plex playlists, the confirmation.",
+    fields={"after": "text"},
+)
+PLEX_PLAYLISTS_SONGS = Message(
+    "tools.plex_playlists.songs",
+    "{n} song",
+    "Plex playlists, in a sentence of the confirmation.",
+    plural="{n} songs",
+    fields={"n": "number"},
+)
+PLEX_PLAYLISTS_SAVES_RECIPE = Message(
+    "tools.plex_playlists.saves_recipe",
+    "Save the recipe “{name}” with your edits.",
+    "Plex playlists, a step of the confirmation.",
+    fields={"name": "text"},
+)
+PLEX_PLAYLISTS_LEAVES_OUT = Message(
+    "tools.plex_playlists.leaves_out",
+    "Songs that leave the playlist stay in your library.",
+    "Plex playlists, a step of the confirmation.",
+)
+PLEX_PLAYLISTS_UNDO_LATER = Message(
+    "tools.plex_playlists.undo_later",
+    "Undo in History puts back the previous order.",
+    "Plex playlists, the confirmation.",
+)
+PLEX_PLAYLISTS_UNDO_NEW = Message(
+    "tools.plex_playlists.undo_new",
+    "Undo in History removes the new playlist while it is unchanged.",
+    "Plex playlists, the confirmation.",
+)
+PLEX_PLAYLISTS_CREATE_BUTTON = Message(
+    "tools.plex_playlists.create_button",
+    "Create playlist",
+    "Plex playlists, button of the confirmation.",
+)
+PLEX_PLAYLISTS_UPDATE_BUTTON = Message(
+    "tools.plex_playlists.update_button",
+    "Update playlist",
+    "Plex playlists, button of the confirmation.",
+)
+PLEX_PLAYLISTS_FILE_BUTTON = Message(
+    "tools.plex_playlists.file_button",
+    "Write file",
+    "Plex playlists, button of the confirmation.",
+)
+PLEX_PLAYLISTS_WRITING = Message(
+    "tools.plex_playlists.writing",
+    "Changing “{name}”",
+    "Plex playlists, running line.",
+    fields={"name": "text"},
+)
+PLEX_PLAYLISTS_WRITING_NOTE = Message(
+    "tools.plex_playlists.writing_note",
+    "Each change is read back from Plex. Cancel is possible before the first one.",
+    "Plex playlists, below the running line.",
+)
+PLEX_PLAYLISTS_DELETING = Message(
+    "tools.plex_playlists.deleting",
+    "Deleting the recipe",
+    "Plex playlists, running line.",
+)
+PLEX_PLAYLISTS_SAVES_OVER = Message(
+    "tools.plex_playlists.saves_over",
+    "Your edits replace the saved recipe “{name}”. Undo puts back the playlist, not the recipe.",
+    "Plex playlists, the confirmation.",
+    fields={"name": "text"},
+)
+PLEX_PLAYLISTS_DELETE_NO_UNDO = Message(
+    "tools.plex_playlists.delete_no_undo",
+    "A deleted recipe has no Undo. You can create it again.",
+    "Plex playlists, the confirmation before a recipe is deleted.",
+)
+PLEX_PLAYLISTS_RECIPE_SAVED = Message(
+    "tools.plex_playlists.recipe_saved",
+    "The recipe is saved.",
+    "Plex playlists, result, after the reason why the playlist was not changed.",
+)
+PLEX_PLAYLISTS_LEFT = Message(
+    "tools.plex_playlists.left",
+    "You left this page before the question, so nothing was changed. Choose the button again.",
+    "Plex playlists, result of a step that ended while another page was open.",
+)
+PLEX_PLAYLISTS_BPM_ORDER = Message(
+    "tools.plex_playlists.bpm_order",
+    "Enter a BPM minimum at or below the maximum.",
+    "Plex playlists, why there is no preview.",
+)
+PLEX_PLAYLISTS_NAME_SIGNS = Message(
+    "tools.plex_playlists.name_signs",
+    "The name has a character that can't be shown. Type the name again.",
+    "Plex playlists, why the recipe can't be saved.",
+)
+PLEX_PLAYLISTS_NOT_USABLE = Message(
+    "tools.plex_playlists.not_usable",
+    "BeatNeat can't use these choices together. Check the rules, the order and where to save.",
+    "Plex playlists, why there is no preview.",
+)
+PLEX_PLAYLISTS_LEAVE = Message(
+    "tools.plex_playlists.leave",
+    "“{name}” has edits that are not saved.",
+    "Plex playlists, question before another recipe is shown.",
+    fields={"name": "text"},
+)
+PLEX_PLAYLISTS_LEAVE_NEW = Message(
+    "tools.plex_playlists.leave_new",
+    "The new recipe is not saved.",
+    "Plex playlists, question before another recipe is shown.",
+)
+PLEX_PLAYLISTS_LEAVE_HINT = Message(
+    "tools.plex_playlists.leave_hint",
+    "Save it before you go on, or go on without your edits. Saving changes nothing in Plex.",
+    "Plex playlists, that question.",
+)
+PLEX_PLAYLISTS_LEAVE_SAVE = Message(
+    "tools.plex_playlists.leave_save",
+    "Save recipe",
+    "Plex playlists, button of that question.",
+)
+PLEX_PLAYLISTS_LEAVE_DROP = Message(
+    "tools.plex_playlists.leave_drop",
+    "Drop the edits",
+    "Plex playlists, button of that question.",
+)
+PLEX_PLAYLISTS_LEAVE_STAY = Message(
+    "tools.plex_playlists.leave_stay",
+    "Keep editing",
+    "Plex playlists, button of that question.",
+)
+PLEX_PLAYLISTS_DECLINED = Message(
+    "tools.plex_playlists.declined",
+    "Nothing was changed. Your edits are kept.",
+    "Plex playlists, after Cancel in the confirmation.",
+)
+PLEX_PLAYLISTS_OUTDATED = Message(
+    "tools.plex_playlists.outdated",
+    "The playlist or the matching tracks changed since the preview, so nothing "
+    "was written to the playlist. The recipe is saved. Look at the new preview, "
+    "then choose the button again.",
+    "Plex playlists, red card.",
+)
+PLEX_PLAYLISTS_NO_ANSWER = Message(
+    "tools.plex_playlists.no_answer",
+    "The background server didn't answer while it checked the playlist. Nothing was "
+    "written to the playlist. The recipe is saved.",
+    "Plex playlists, red card.",
+)
+PLEX_PLAYLISTS_SAVED = Message(
+    "tools.plex_playlists.saved",
+    "Saved “{name}”. Nothing changed in Plex.",
+    "Plex playlists, result.",
+    fields={"name": "text"},
+)
+PLEX_PLAYLISTS_DONE = Message(
+    "tools.plex_playlists.done",
+    "Plex verified “{name}”: {n} song in the new order.",
+    "Plex playlists, result.",
+    plural="Plex verified “{name}”: {n} songs in the new order.",
+    fields={"name": "text", "n": "number"},
+)
+PLEX_PLAYLISTS_DONE_HINT = Message(
+    "tools.plex_playlists.done_hint",
+    "Puts back the playlist as it was. History lists this change too.",
+    "Plex playlists, beside the Undo button after a change.",
+)
+PLEX_PLAYLISTS_UNDO = Message(
+    "tools.plex_playlists.undo",
+    "Undo this change…",
+    "Plex playlists, button.",
+)
+PLEX_PLAYLISTS_KEEP = Message(
+    "tools.plex_playlists.keep",
+    "Keep it as it is…",
+    "Plex playlists, button: end an unfinished change without putting the old order back.",
+)
+PLEX_PLAYLISTS_UNFINISHED = Message(
+    "tools.plex_playlists.unfinished",
+    "A change of “{name}” did not finish. Plex may hold only a part of it. Undo "
+    "it, or keep the playlist as it is.",
+    "Plex playlists, card when the page opens.",
+    fields={"name": "text"},
+)
+PLEX_PLAYLISTS_SETUP = Message(
+    "tools.plex_playlists.setup",
+    "Connect Plex to make Plex playlists",
+    "Plex playlists, panel while Plex is not set up.",
+)
+PLEX_PLAYLISTS_SETUP_NOTE = Message(
+    "tools.plex_playlists.setup_note",
+    "BeatNeat reads your playlists from Plex and changes only the one you "
+    "confirm. A playlist file for Navidrome works without Plex once its folder "
+    "is mapped.",
+    "Plex playlists, that panel.",
+)
+PLEX_PLAYLISTS_SETUP_BUTTON = Message(
+    "tools.plex_playlists.setup_button",
+    "Set up Plex",
+    "Plex playlists, that panel.",
+)
+PLEX_PLAYLISTS_SETUP_FILE = Message(
+    "tools.plex_playlists.setup_file",
+    "Map a Navidrome folder",
+    "Plex playlists, that panel.",
+)
+PLEX_PLAYLISTS_THIS_RECIPE = Message(
+    "tools.plex_playlists.this_recipe",
+    "This recipe",
+    "Plex playlists, filter chip of the history.",
+)
+PLEX_PLAYLISTS_FROM_FILES = Message(
+    "tools.plex_playlists.from_files",
+    "From M3U files",
+    "Plex playlists, filter chip of the history.",
+)
+PLEX_PLAYLISTS_ALL_CHANGES = Message(
+    "tools.plex_playlists.all_changes",
+    "All playlists",
+    "Plex playlists, filter chip of the history.",
+)
+PLEX_PLAYLISTS_WHEN = Message(
+    "tools.plex_playlists.when",
+    "When",
+    "Plex playlists, column of the history.",
+)
+PLEX_PLAYLISTS_STATE = Message(
+    "tools.plex_playlists.state",
+    "State",
+    "Plex playlists, column of the history.",
+)
+PLEX_PLAYLISTS_STATE_UNDONE = Message(
+    "tools.plex_playlists.state_undone",
+    "Undone",
+    "Plex playlists, state of a change.",
+)
+PLEX_PLAYLISTS_STATE_KEPT = Message(
+    "tools.plex_playlists.state_kept",
+    "Kept as it was",
+    "Plex playlists, state of an unfinished change that was closed.",
+)
+PLEX_PLAYLISTS_STATE_OPEN = Message(
+    "tools.plex_playlists.state_open",
+    "Not finished",
+    "Plex playlists, state of a change.",
+)
+PLEX_PLAYLISTS_DID_CREATE = Message(
+    "tools.plex_playlists.did_create",
+    "Created with {n} song",
+    "Plex playlists, what a change did.",
+    plural="Created with {n} songs",
+    fields={"n": "number"},
+)
+PLEX_PLAYLISTS_DID_UPDATE = Message(
+    "tools.plex_playlists.did_update",
+    "{before} → {n} song",
+    "Plex playlists, what a change did to the length of a playlist.",
+    plural="{before} → {n} songs",
+    fields={"before": "number", "n": "number"},
+)
+PLEX_PLAYLISTS_DID_FILE = Message(
+    "tools.plex_playlists.did_file",
+    "Playlist file written",
+    "Plex playlists, what a change did.",
+)
+PLEX_PLAYLISTS_HISTORY_EMPTY = Message(
+    "tools.plex_playlists.history_empty",
+    "Nothing here yet. A change you confirm is listed here with its Undo.",
+    "Plex playlists, the empty history.",
+)
+PLEX_PLAYLISTS_HISTORY_SELECT = Message(
+    "tools.plex_playlists.history_select",
+    "Select a change to undo it.",
+    "Plex playlists, beside Undo, which is off.",
+)
+PLEX_PLAYLISTS_HISTORY_UNDONE = Message(
+    "tools.plex_playlists.history_undone",
+    "This change was undone already.",
+    "Plex playlists, beside Undo, which is off.",
+)
+PLEX_PLAYLISTS_HISTORY_HINT = Message(
+    "tools.plex_playlists.history_hint",
+    "Undo reads the playlist first and stops if someone changed it since.",
+    "Plex playlists, beside Undo.",
+)
+PLEX_PLAYLISTS_FILE_CHECK = Message(
+    "tools.plex_playlists.file_check",
+    "Check the file",
+    "Plex playlists, button for an M3U file.",
+)
+PLEX_PLAYLISTS_FILE_CHECKING = Message(
+    "tools.plex_playlists.file_checking",
+    "Checking the playlist file",
+    "Plex playlists, running line for an M3U file.",
+)
+PLEX_PLAYLISTS_FILE_FACT = Message(
+    "tools.plex_playlists.file_fact",
+    "{n} found",
+    "Plex playlists, small line in the step bar.",
+    plural="{n} found",
+    fields={"n": "number"},
+)
+
+PLEX_PLAYLISTS_TAGS_UNREAD = Message(
+    "tools.plex_playlists.tags_unread",
+    "Tag read ended. The tags of {n} of {total} files could not be read. Preview the recipe again.",
+    "Plex playlists, after the read of the tags that playlist recipes use.",
+    plural="Tag read ended. The tags of {n} of {total} files could not be read. Preview the "
+    "recipe again.",
+    fields={"n": "number", "total": "number"},
+)
+PLEX_PLAYLISTS_TAGS_LEFT_OUT = Message(
+    "tools.plex_playlists.tags_left_out",
+    "{n} file was left out: the last scan did not find it or could not read it.",
+    "Plex playlists, after the read of the tags that playlist recipes use.",
+    plural="{n} files were left out: the last scan did not find them or could not read them.",
+    fields={"n": "number"},
+)
+
+# Plex playlist repeats ---------------------------------------------------------------------------
+
+PLEX_REPEATS_SUBTITLE = Message(
+    "tools.plex_repeats.subtitle",
+    "Tracks that appear more than once in a Plex playlist",
+    "Plex playlist repeats, the line below the title.",
+)
+PLEX_REPEATS_START = Message(
+    "tools.plex_repeats.start",
+    "Check reads your Plex playlists and counts the repeated tracks. Nothing changes.",
+    "Plex playlist repeats, before the first check.",
+)
+PLEX_REPEATS_EVERY = Message(
+    "tools.plex_repeats.every",
+    "Every playlist that is not a smart playlist",
+    "Plex playlist repeats, the scope of the check.",
+)
+PLEX_REPEATS_SHOW = Message(
+    "tools.plex_repeats.show",
+    "Show",
+    "Plex playlist repeats, spoken name of the filter chips.",
+)
+PLEX_REPEATS_WITH = Message(
+    "tools.plex_repeats.with",
+    "With repeats",
+    "Plex playlist repeats, filter chip.",
+)
+PLEX_REPEATS_WITHOUT = Message(
+    "tools.plex_repeats.without",
+    "No repeats",
+    "Plex playlist repeats, filter chip.",
+)
+PLEX_REPEATS_FIND = Message(
+    "tools.plex_repeats.find",
+    "Find a playlist",
+    "Plex playlist repeats, field above the results that narrows the list at once.",
+)
+PLEX_REPEATS_COL_PLAYLIST = Message(
+    "tools.plex_repeats.col_playlist",
+    "Playlist",
+    "Plex playlist repeats, column heading.",
+)
+PLEX_REPEATS_COL_TRACKS = Message(
+    "tools.plex_repeats.col_tracks",
+    "Tracks",
+    "Plex playlist repeats, column heading: number of tracks.",
+)
+PLEX_REPEATS_COL_REPEATS = Message(
+    "tools.plex_repeats.col_repeats",
+    "Repeats",
+    "Plex playlist repeats, column heading: number of repeated entries.",
+)
+PLEX_REPEATS_COL_CHANGE = Message(
+    "tools.plex_repeats.col_change",
+    "After",
+    "Plex playlist repeats, column heading: what the change leaves.",
+)
+PLEX_REPEATS_READING = Message(
+    "tools.plex_repeats.reading",
+    "Reading {title}",
+    "Plex playlist repeats, progress. The title is a playlist.",
+    fields={"title": "text"},
+)
+PLEX_REPEATS_READING_LIST = Message(
+    "tools.plex_repeats.reading_list",
+    "Reading the list of playlists",
+    "Plex playlist repeats, progress while a check runs.",
+)
+PLEX_REPEATS_READ = Message(
+    "tools.plex_repeats.read",
+    "{n} playlist read",
+    "Plex playlist repeats, number of playlists the check read.",
+    plural="{n} playlists read",
+    fields={"n": "number"},
+)
+PLEX_REPEATS_READ_BLOCKED = Message(
+    "tools.plex_repeats.read_blocked",
+    "{read} · {reason}",
+    "Plex playlist repeats, what the check read, and why repeats cannot be removed yet.",
+    fields={"read": "text", "reason": "text"},
+)
+PLEX_REPEATS_FOUND = Message(
+    "tools.plex_repeats.found",
+    "{n} playlist has repeats",
+    "Plex playlist repeats, headline of a check.",
+    plural="{n} playlists have repeats",
+    fields={"n": "number"},
+)
+PLEX_REPEATS_NONE = Message(
+    "tools.plex_repeats.none",
+    "No playlist has repeats",
+    "Plex playlist repeats, headline of a check that found nothing.",
+)
+PLEX_REPEATS_NO_PLAYLIST = Message(
+    "tools.plex_repeats.no_playlist",
+    "Plex has no playlist to check",
+    "Plex playlist repeats, headline of a check: Plex has only smart playlists, or none.",
+)
+PLEX_REPEATS_NO_REPEATS = Message(
+    "tools.plex_repeats.no_repeats",
+    "none",
+    "Plex playlist repeats, in the column Repeats.",
+)
+PLEX_REPEATS_LEAVES = Message(
+    "tools.plex_repeats.leaves",
+    "{n} entry stays",
+    "Plex playlist repeats, how many entries the playlist has after the change.",
+    plural="{n} entries stay",
+    fields={"n": "number"},
+)
+PLEX_REPEATS_RESTORABLE = Message(
+    "tools.plex_repeats.restorable",
+    "Can be restored",
+    "Plex playlist repeats, a playlist whose removed repeats can be put back.",
+)
+PLEX_REPEATS_WHY = Message(
+    "tools.plex_repeats.why",
+    "{n} entry repeats a track that is in this playlist already.",
+    "Plex playlist repeats, why a playlist is listed.",
+    plural="{n} entries repeat a track that is in this playlist already.",
+    fields={"n": "number"},
+)
+PLEX_REPEATS_WHY_NONE = Message(
+    "tools.plex_repeats.why_none",
+    "Every track is in this playlist once.",
+    "Plex playlist repeats, why a playlist needs no change.",
+)
+PLEX_REPEATS_WHY_RESTORE = Message(
+    "tools.plex_repeats.why_restore",
+    "BeatNeat removed repeats here. Restore repeats puts them back at their places.",
+    "Plex playlist repeats, why a playlist is listed. Restore repeats is a button.",
+)
+PLEX_REPEATS_WHY_UNREAD = Message(
+    "tools.plex_repeats.why_unread",
+    "Plex did not return this playlist: {reason}",
+    "Plex playlist repeats, why a playlist is left out.",
+    fields={"reason": "text"},
+)
+PLEX_REPEATS_UNREAD = Message(
+    "tools.plex_repeats.unread",
+    "Could not be read",
+    "Plex playlist repeats, a playlist Plex did not return.",
+)
+PLEX_REPEATS_KEEPS = Message(
+    "tools.plex_repeats.keeps",
+    "Keeps {kept}, removes {removed} of {total}",
+    "Plex playlist repeats, positions of one track in the playlist, for example: Keeps 3, "
+    "removes 17, 22 of 41.",
+    fields={"kept": "text", "removed": "text", "total": "text"},
+)
+PLEX_REPEATS_MORE = Message(
+    "tools.plex_repeats.more",
+    "{n} more track",
+    "Plex playlist repeats, end of a shortened list.",
+    plural="{n} more tracks",
+    fields={"n": "number"},
+)
+PLEX_REPEATS_MORE_WHERE = Message(
+    "tools.plex_repeats.more_where",
+    "See the question before the change",
+    "Plex playlist repeats, where the rest of a shortened list is.",
+)
+PLEX_REPEATS_NOTE_FIRST = Message(
+    "tools.plex_repeats.note_first",
+    "The first entry stays. “Which occurrence to keep” in Settings changes that.",
+    "Plex playlist repeats, hint. The quoted words name a setting.",
+)
+PLEX_REPEATS_NOTE_LAST = Message(
+    "tools.plex_repeats.note_last",
+    "The last entry stays. “Which occurrence to keep” in Settings changes that.",
+    "Plex playlist repeats, hint. The quoted words name a setting.",
+)
+PLEX_REPEATS_BLOCK_SETTING = Message(
+    "tools.plex_repeats.block_setting",
+    "Removing is off. Turn on “Allow removing repeats from Plex playlists” in Settings.",
+    "Plex playlist repeats, why repeats cannot be removed yet. The quoted words name a setting.",
+)
+PLEX_REPEATS_BLOCK_CHECK = Message(
+    "tools.plex_repeats.block_check",
+    "Removing waits for a test on this Plex server. Select a playlist, then More > Verify "
+    "repeat restoration.",
+    "Plex playlist repeats, why repeats cannot be removed yet. Verify repeat restoration "
+    "is an entry of the More menu.",
+)
+PLEX_REPEATS_BLOCK_SERVER = Message(
+    "tools.plex_repeats.block_server",
+    "Plex did not say which server and version it is. Check again.",
+    "Plex playlist repeats, why repeats cannot be removed.",
+)
+PLEX_REPEATS_BLOCK_SIZE = Message(
+    "tools.plex_repeats.block_size",
+    "The playlist is too long: repeats are removed from at most {n} entry.",
+    "Plex playlist repeats, why repeats cannot be removed.",
+    plural="The playlist is too long: repeats are removed from at most {n} entries.",
+    fields={"n": "number"},
+)
+PLEX_REPEATS_ONE = Message(
+    "tools.plex_repeats.one",
+    "Tick one playlist. Each has its own question and its own Restore.",
+    "Plex playlist repeats, when several playlists are ticked.",
+)
+PLEX_REPEATS_CHANGED = Message(
+    "tools.plex_repeats.changed",
+    "The playlist changed since the check. Check again to see its places now.",
+    "Plex playlist repeats, when a change cannot go on.",
+)
+PLEX_REPEATS_DONE = Message(
+    "tools.plex_repeats.done",
+    "Removed {n} repeat from {title}.",
+    "Plex playlist repeats, after the change.",
+    plural="Removed {n} repeats from {title}.",
+    fields={"n": "number", "title": "text"},
+)
+PLEX_REPEATS_STOPPED = Message(
+    "tools.plex_repeats.stopped",
+    "Stopped. The other repeats stay.",
+    "Plex playlist repeats, after the person stopped a change.",
+)
+PLEX_REPEATS_UNPROVEN = Message(
+    "tools.plex_repeats.unproven",
+    "Plex did not confirm the change. Check again, then restore what is missing.",
+    "Plex playlist repeats, after a change that Plex did not confirm.",
+)
+PLEX_REPEATS_RESTORED = Message(
+    "tools.plex_repeats.restored",
+    "Put {n} repeat back at its place.",
+    "Plex playlist repeats, after Restore.",
+    plural="Put {n} repeats back at their places.",
+    fields={"n": "number"},
+)
+PLEX_REPEATS_VERIFIED = Message(
+    "tools.plex_repeats.verified",
+    "Plex can put repeats back. You can remove repeats now.",
+    "Plex playlist repeats, after the test on a scratch playlist succeeded.",
+)
+PLEX_REPEATS_RESTORE = Message(
+    "tools.plex_repeats.restore",
+    "Restore repeats…",
+    "Plex playlist repeats, button and entry of More: puts removed repeats back.",
+)
+PLEX_REPEATS_RESTORE_TIP = Message(
+    "tools.plex_repeats.restore_tip",
+    "Put back the repeats that BeatNeat removed from this playlist.",
+    "Plex playlist repeats, tip of Restore repeats in More.",
+)
+PLEX_REPEATS_KEY = Message(
+    "tools.plex_repeats.key",
+    "Plex playlist key",
+    "Plex playlist repeats, name of a folded technical value.",
+)
+
+# Plex music sidecars -----------------------------------------------------------------------------
+
+PLEX_SIDECARS_FILES_TIP = Message(
+    "tools.plex_sidecars.files_tip",
+    "Writes one NFO file, after one confirmation. Your music files stay as they are.",
+    "Plex music sidecars, tip of the chip Changes files.",
+)
+PLEX_SIDECARS_UNDO_TIP = Message(
+    "tools.plex_sidecars.undo_tip",
+    "An NFO file that is replaced gets a verified backup first. Undo is on this page and in "
+    "Activity.",
+    "Plex music sidecars, tip of the chip Undo keeps backups.",
+)
+PLEX_SIDECARS_SUBTITLE = Message(
+    "tools.plex_sidecars.subtitle",
+    "An album or artist NFO file that Plex 1.43.5 and later can read",
+    "Plex music sidecars, the line below the title.",
+)
+PLEX_SIDECARS_KIND = Message(
+    "tools.plex_sidecars.kind",
+    "Album or artist",
+    "Plex music sidecars, spoken name of the switch.",
+)
+PLEX_SIDECARS_ALBUM = Message(
+    "tools.plex_sidecars.album",
+    "Album",
+    "Plex music sidecars, switch: what the sidecar is about.",
+)
+PLEX_SIDECARS_ARTIST = Message(
+    "tools.plex_sidecars.artist",
+    "Artist",
+    "Plex music sidecars, switch: what the sidecar is about.",
+)
+PLEX_SIDECARS_FOR = Message(
+    "tools.plex_sidecars.for",
+    "Sidecar for {track}",
+    "Plex music sidecars, heading. The selected song.",
+    fields={"track": "text"},
+)
+PLEX_SIDECARS_NEW_FILE = Message(
+    "tools.plex_sidecars.new_file",
+    "New file",
+    "Plex music sidecars, badge.",
+)
+PLEX_SIDECARS_REPLACES = Message(
+    "tools.plex_sidecars.replaces",
+    "Replaces existing",
+    "Plex music sidecars, badge.",
+)
+PLEX_SIDECARS_CURRENT = Message(
+    "tools.plex_sidecars.current",
+    "Up to date",
+    "Plex music sidecars, badge.",
+)
+PLEX_SIDECARS_DESTINATION = Message(
+    "tools.plex_sidecars.destination",
+    "Destination",
+    "Plex music sidecars, caption.",
+)
+PLEX_SIDECARS_THERE_NOW = Message(
+    "tools.plex_sidecars.there_now",
+    "There now",
+    "Plex music sidecars, caption.",
+)
+PLEX_SIDECARS_NOTHING_THERE = Message(
+    "tools.plex_sidecars.nothing_there",
+    "No {file} yet",
+    "Plex music sidecars, what is there now.",
+    fields={"file": "text"},
+)
+PLEX_SIDECARS_EXISTING = Message(
+    "tools.plex_sidecars.existing",
+    "{file} · {size} · changed {when}",
+    "Plex music sidecars, what is there now.",
+    fields={"file": "text", "size": "text", "when": "text"},
+)
+PLEX_SIDECARS_REPLACE = Message(
+    "tools.plex_sidecars.replace",
+    "Replace the existing sidecar",
+    "Plex music sidecars, check box.",
+)
+PLEX_SIDECARS_REPLACE_NOTE = Message(
+    "tools.plex_sidecars.replace_note",
+    "The original goes to recovery first, for Undo.",
+    "Plex music sidecars, below the check box.",
+)
+PLEX_SIDECARS_VIEW = Message(
+    "tools.plex_sidecars.view",
+    "Fields or XML",
+    "Plex music sidecars, spoken name of the switch.",
+)
+PLEX_SIDECARS_FIELDS = Message(
+    "tools.plex_sidecars.fields",
+    "Fields",
+    "Plex music sidecars, switch: what the sidecar says.",
+)
+PLEX_SIDECARS_XML = Message(
+    "tools.plex_sidecars.xml",
+    "XML",
+    "Plex music sidecars, switch: the exact file.",
+)
+PLEX_SIDECARS_COPY = Message(
+    "tools.plex_sidecars.copy",
+    "Copy XML",
+    "Plex music sidecars, button.",
+)
+PLEX_SIDECARS_FIELD = Message(
+    "tools.plex_sidecars.field",
+    "Field",
+    "Plex music sidecars, column.",
+)
+PLEX_SIDECARS_NOW = Message(
+    "tools.plex_sidecars.now",
+    "In the file now",
+    "Plex music sidecars, column.",
+)
+PLEX_SIDECARS_AFTER = Message(
+    "tools.plex_sidecars.after",
+    "After",
+    "Plex music sidecars, column.",
+)
+PLEX_SIDECARS_SAME = Message(
+    "tools.plex_sidecars.same",
+    "same",
+    "Plex music sidecars, in the After column, when a field keeps its value.",
+)
+PLEX_SIDECARS_NOT_THERE = Message(
+    "tools.plex_sidecars.not_there",
+    "(none)",
+    "Plex music sidecars, when the file has no value for a field.",
+)
+PLEX_SIDECARS_NOT_READ = Message(
+    "tools.plex_sidecars.not_read",
+    "The existing file can't be read as a sidecar, so only its new content is shown.",
+    "Plex music sidecars, below the table.",
+)
+PLEX_SIDECARS_UNREADABLE = Message(
+    "tools.plex_sidecars.unreadable",
+    "The {file} in the folder can't be read as a sidecar",
+    "Plex music sidecars, headline.",
+    fields={"file": "text"},
+)
+PLEX_SIDECARS_UNREADABLE_GOES = Message(
+    "tools.plex_sidecars.unreadable_goes",
+    "The existing file can't be read as a sidecar, so what it holds is not listed. All of it is "
+    "replaced.",
+    "Plex music sidecars, the confirmation.",
+)
+PLEX_SIDECARS_ALSO_LEAVES = Message(
+    "tools.plex_sidecars.also_leaves",
+    "{n} comment, attribute or empty entry leaves the file too.",
+    "Plex music sidecars, below the table and in the confirmation.",
+    plural="{n} comments, attributes or empty entries leave the file too.",
+    fields={"n": "number"},
+)
+PLEX_SIDECARS_LEFT = Message(
+    "tools.plex_sidecars.left",
+    "You left this page before the question, so nothing was written. Choose the button again.",
+    "Plex music sidecars, result of a plan that ended while another page was open.",
+)
+PLEX_SIDECARS_IMPORT_NOTE = Message(
+    "tools.plex_sidecars.import_note",
+    "Plex may not import every field. After writing you can check what it shows.",
+    "Plex music sidecars, below the table.",
+)
+PLEX_SIDECARS_CHECKING = Message(
+    "tools.plex_sidecars.checking",
+    "Reading the folder…",
+    "Plex music sidecars, headline.",
+)
+PLEX_SIDECARS_READ_COUNT = Message(
+    "tools.plex_sidecars.read_count",
+    "{done} of {total} songs read",
+    "Plex music sidecars, while the folder is read.",
+    fields={"done": "number", "total": "number"},
+)
+PLEX_SIDECARS_TRACKS = Message(
+    "tools.plex_sidecars.tracks",
+    "{n} track in the folder",
+    "Plex music sidecars, how many scanned tracks the sidecar covers.",
+    plural="{n} tracks in the folder",
+    fields={"n": "number"},
+)
+PLEX_SIDECARS_FIELD_COUNT = Message(
+    "tools.plex_sidecars.field_count",
+    "{n} field",
+    "Plex music sidecars, how many fields the sidecar gets.",
+    plural="{n} fields",
+    fields={"n": "number"},
+)
+PLEX_SIDECARS_CHANGED_COUNT = Message(
+    "tools.plex_sidecars.changed_count",
+    "{n} field changes",
+    "Plex music sidecars, headline.",
+    plural="{n} fields change",
+    fields={"n": "number"},
+)
+PLEX_SIDECARS_READY_NEW = Message(
+    "tools.plex_sidecars.ready_new",
+    "{file} can be written",
+    "Plex music sidecars, headline.",
+    fields={"file": "text"},
+)
+PLEX_SIDECARS_NOTE = Message(
+    "tools.plex_sidecars.note",
+    "{tracks} · Checked {when}. Nothing is written before you confirm.",
+    "Plex music sidecars, below the headline.",
+    fields={"tracks": "text", "when": "text"},
+)
+PLEX_SIDECARS_SAME_FIELDS = Message(
+    "tools.plex_sidecars.same_fields",
+    "{file} already holds exactly these fields",
+    "Plex music sidecars, headline.",
+    fields={"file": "text"},
+)
+PLEX_SIDECARS_NOTHING_TO_WRITE = Message(
+    "tools.plex_sidecars.nothing_to_write",
+    "Nothing to write.",
+    "Plex music sidecars, beside the button that is off.",
+)
+PLEX_SIDECARS_ONE = Message(
+    "tools.plex_sidecars.one",
+    "1 sidecar · {file}",
+    "Plex music sidecars, left in the bar.",
+    fields={"file": "text"},
+)
+PLEX_SIDECARS_ONE_REPLACES = Message(
+    "tools.plex_sidecars.one_replaces",
+    "1 sidecar · replaces {file}",
+    "Plex music sidecars, left in the bar.",
+    fields={"file": "text"},
+)
+PLEX_SIDECARS_WRITE = Message(
+    "tools.plex_sidecars.write",
+    "Write sidecar…",
+    "Plex music sidecars, button.",
+)
+PLEX_SIDECARS_WHY_WRITE = Message(
+    "tools.plex_sidecars.why_write",
+    "Shows the file once more before it is written. Your music files do not change.",
+    "Plex music sidecars, beside the button.",
+)
+PLEX_SIDECARS_WHY_TICK = Message(
+    "tools.plex_sidecars.why_tick",
+    "Tick “Replace the existing sidecar” first.",
+    "Plex music sidecars, beside the button that is off.",
+)
+PLEX_SIDECARS_WHY_CHECK = Message(
+    "tools.plex_sidecars.why_check",
+    "Wait until the folder is read.",
+    "Plex music sidecars, beside the button that is off.",
+)
+PLEX_SIDECARS_CONFIRM_REPLACE = Message(
+    "tools.plex_sidecars.confirm_replace",
+    "Replace {file}",
+    "Plex music sidecars, title of the confirmation.",
+    fields={"file": "text"},
+)
+PLEX_SIDECARS_CONFIRM_WRITE = Message(
+    "tools.plex_sidecars.confirm_write",
+    "Write {file}",
+    "Plex music sidecars, title of the confirmation.",
+    fields={"file": "text"},
+)
+PLEX_SIDECARS_CHANGED_SINCE = Message(
+    "tools.plex_sidecars.changed_since",
+    "The folder or the file changed since the check. Nothing was written.",
+    "Plex music sidecars, red card.",
+)
+PLEX_SIDECARS_UNSURE = Message(
+    "tools.plex_sidecars.unsure",
+    "This change isn't confirmed. Look at its entry in Activity before you try again.",
+    "Plex music sidecars, after a write or an Undo whose result is unknown.",
+)
+PLEX_SIDECARS_DECLINED = Message(
+    "tools.plex_sidecars.declined",
+    "Nothing was written.",
+    "Plex music sidecars, after Cancel in the confirmation.",
+)
+PLEX_SIDECARS_PLANNING = Message(
+    "tools.plex_sidecars.planning",
+    "Preparing the sidecar",
+    "Plex music sidecars, running line.",
+)
+PLEX_SIDECARS_WRITING = Message(
+    "tools.plex_sidecars.writing",
+    "Writing {file}",
+    "Plex music sidecars, running line.",
+    fields={"file": "text"},
+)
+PLEX_SIDECARS_UNDOING = Message(
+    "tools.plex_sidecars.undoing",
+    "Putting back what was there",
+    "Plex music sidecars, running line.",
+)
+PLEX_SIDECARS_ASKING_PLEX = Message(
+    "tools.plex_sidecars.asking_plex",
+    "Reading what Plex shows",
+    "Plex music sidecars, running line.",
+)
+PLEX_SIDECARS_DONE = Message(
+    "tools.plex_sidecars.done",
+    "Wrote {file} and verified it.",
+    "Plex music sidecars, result.",
+    fields={"file": "text"},
+)
+PLEX_SIDECARS_UNDONE_REPLACED = Message(
+    "tools.plex_sidecars.undone_replaced",
+    "The previous {file} is back. The written one is in recovery.",
+    "Plex music sidecars, result.",
+    fields={"file": "text"},
+)
+PLEX_SIDECARS_UNDONE_NEW = Message(
+    "tools.plex_sidecars.undone_new",
+    "{file} is out of the folder. The written one is in recovery.",
+    "Plex music sidecars, result.",
+    fields={"file": "text"},
+)
+PLEX_SIDECARS_CHECK_PLEX = Message(
+    "tools.plex_sidecars.check_plex",
+    "Check what Plex shows",
+    "Plex music sidecars, button.",
+)
+PLEX_SIDECARS_CHECK_PLEX_TIP = Message(
+    "tools.plex_sidecars.check_plex_tip",
+    "Refresh the item in Plex first. This only reads.",
+    "Plex music sidecars, tip of that button.",
+)
+PLEX_SIDECARS_MAKE_ARTIST = Message(
+    "tools.plex_sidecars.make_artist",
+    "Make the artist sidecar",
+    "Plex music sidecars, button.",
+)
+PLEX_SIDECARS_MAKE_ALBUM = Message(
+    "tools.plex_sidecars.make_album",
+    "Make the album sidecar",
+    "Plex music sidecars, button.",
+)
+PLEX_SIDECARS_PLEX_SHOWS = Message(
+    "tools.plex_sidecars.plex_shows",
+    "Plex shows",
+    "Plex music sidecars, column.",
+)
+PLEX_SIDECARS_PLEX_MATCHES = Message(
+    "tools.plex_sidecars.plex_matches",
+    "Matches",
+    "Plex music sidecars, what Plex shows for a field.",
+)
+PLEX_SIDECARS_PLEX_DIFFERENT = Message(
+    "tools.plex_sidecars.plex_different",
+    "Different: {value}",
+    "Plex music sidecars, what Plex shows for a field.",
+    fields={"value": "text"},
+)
+PLEX_SIDECARS_PLEX_MISSING = Message(
+    "tools.plex_sidecars.plex_missing",
+    "Not shown by Plex",
+    "Plex music sidecars, what Plex shows for a field.",
+)
+PLEX_SIDECARS_PLEX_COUNT = Message(
+    "tools.plex_sidecars.plex_count",
+    "Plex shows {matched} of {n} field as written.",
+    "Plex music sidecars, result of that check.",
+    plural="Plex shows {matched} of {n} fields as written.",
+    fields={"matched": "number", "n": "number"},
+)
+PLEX_SIDECARS_PLEX_NONE = Message(
+    "tools.plex_sidecars.plex_none",
+    "Plex gave no answer about this item. Refresh it in Plex, then check again.",
+    "Plex music sidecars, result of that check.",
+)
+PLEX_SIDECARS_PLEX_NOTE = Message(
+    "tools.plex_sidecars.plex_note",
+    "A value that matches can also come from another source.",
+    "Plex music sidecars, below that result.",
+)
+PLEX_SIDECARS_OFF = Message(
+    "tools.plex_sidecars.off",
+    "Turn on Plex music sidecars",
+    "Plex music sidecars, panel while the setting is off.",
+)
+PLEX_SIDECARS_OFF_NOTE = Message(
+    "tools.plex_sidecars.off_note",
+    "Sidecars are off. They are small files beside your music that Plex can "
+    "read. Writing them also needs a recovery folder, because the original of a "
+    "replaced file is kept there.",
+    "Plex music sidecars, that panel.",
+)
+PLEX_SIDECARS_OFF_BUTTON = Message(
+    "tools.plex_sidecars.off_button",
+    "Open the setting",
+    "Plex music sidecars, that panel.",
+)
+PLEX_SIDECARS_OFF_HELP = Message(
+    "tools.plex_sidecars.off_help",
+    "What is a sidecar?",
+    "Plex music sidecars, that panel.",
+)
+PLEX_SIDECARS_CHOOSE_ONE = Message(
+    "tools.plex_sidecars.choose_one",
+    "Choose one track",
+    "Plex music sidecars, panel without a track.",
+)
+PLEX_SIDECARS_CHOOSE_NOTE = Message(
+    "tools.plex_sidecars.choose_note",
+    "Select one track in Library. The sidecar is written for its album or its artist.",
+    "Plex music sidecars, that panel.",
+)
+PLEX_SIDECARS_MANY_NOTE = Message(
+    "tools.plex_sidecars.many_note",
+    "{n} track is selected in Library. A sidecar needs exactly one, for its album or its artist.",
+    "Plex music sidecars, that panel.",
+    plural="{n} tracks are selected in Library. A sidecar needs exactly one, for its "
+    "album or its artist.",
+    fields={"n": "number"},
+)
+PLEX_SIDECARS_USE_FIRST = Message(
+    "tools.plex_sidecars.use_first",
+    "Use {track}",
+    "Plex music sidecars, button: go on with the first of the selected tracks.",
+    fields={"track": "text"},
+)
+PLEX_SIDECARS_OPEN_LIBRARY = Message(
+    "tools.plex_sidecars.open_library",
+    "Open Library",
+    "Plex music sidecars, button.",
+)
+
+# Media servers -----------------------------------------------------------------------------------
+
+SERVERS_NAME = Message(
+    "tools.servers.name",
+    "Media servers",
+    "Tool name: Jellyfin, Emby, Navidrome, Kodi, JRiver and Lidarr.",
+)
+SERVERS_ENTRY = Message(
+    "tools.servers.entry",
+    "Refresh Jellyfin and Emby, clean and repair Kodi, and repair JRiver playlists",
+    "Tools list, what the Media servers tool does.",
+)
+SERVERS_SUBTITLE = Message(
+    "tools.servers.subtitle",
+    "Keep your other servers in step with the library",
+    "Media servers, the line below the title.",
+)
+SERVERS_SET_UP = Message(
+    "tools.servers.set_up",
+    "Set up servers",
+    "Media servers, button that opens the servers' settings.",
+)
+SERVERS_TABS = Message(
+    "tools.servers.tabs",
+    "Servers",
+    "Media servers, spoken name of the row of server tabs.",
+)
+SERVERS_TASKS = Message(
+    "tools.servers.tasks",
+    "Tasks",
+    "Media servers, spoken name of the row of tasks of the chosen server.",
+)
+SERVERS_ALL = Message(
+    "tools.servers.all",
+    "All servers",
+    "Media servers, first tab.",
+)
+SERVERS_ALL_TIP = Message(
+    "tools.servers.all_tip",
+    "What waits for each server, and one refresh for all of them.",
+    "Media servers, tip of the first tab.",
+)
+SERVERS_KODI_TIP = Message(
+    "tools.servers.kodi_tip",
+    "Album covers, playlists, cached pictures and songs whose files are gone.",
+    "Media servers, tip of the Kodi tab.",
+)
+SERVERS_JRIVER_TIP = Message(
+    "tools.servers.jriver_tip",
+    "The playlist places that removed copies left in JRiver.",
+    "Media servers, tip of the JRiver tab.",
+)
+SERVERS_OVERVIEW = Message(
+    "tools.servers.overview",
+    "Overview",
+    "Media servers, first task of the All servers tab.",
+)
+SERVERS_OVERVIEW_TIP = Message(
+    "tools.servers.overview_tip",
+    "What each server answered last and what waits for it.",
+    "Media servers, tip of the Overview task.",
+)
+SERVERS_REFRESH = Message(
+    "tools.servers.refresh",
+    "Refresh after writes",
+    "Media servers, task: ask the servers to read changed files again.",
+)
+SERVERS_REFRESH_TIP = Message(
+    "tools.servers.refresh_tip",
+    "Ask your servers to read the files of a write again.",
+    "Media servers, tip of the task Refresh after writes.",
+)
+SERVERS_OPEN_ACTIVITY = Message(
+    "tools.servers.open_activity",
+    "Open Activity",
+    "Media servers, button after a job was started there.",
+)
+SERVERS_NOT_STARTED = Message(
+    "tools.servers.not_started",
+    "The job could not start. Nothing was sent.",
+    "Media servers, result of a job that did not start.",
+)
+SERVERS_JOB_PAUSED = Message(
+    "tools.servers.job_paused",
+    "The job is paused. Continue it in Activity.",
+    "Media servers, result of a job that this page started. The button Open Activity follows.",
+)
+SERVERS_JOB_UNFINISHED = Message(
+    "tools.servers.job_unfinished",
+    "The job ended before it was done. Check again to see what is left.",
+    "Media servers, result of a job that this page started.",
+)
+SERVERS_SHOW = Message(
+    "tools.servers.show",
+    "Show",
+    "Media servers, spoken name of the filter chips.",
+)
+SERVERS_CHECK_AGAIN = Message(
+    "tools.servers.check_again",
+    "The list changed since the check. Check again.",
+    "Media servers, why nothing was sent.",
+)
+SERVERS_SENT = Message(
+    "tools.servers.sent",
+    "This list was sent already. Check again to see what is left.",
+    "Media servers, why nothing was sent: the job of this check was started before.",
+)
+SERVERS_START = Message(
+    "tools.servers.start",
+    "Check shows what waits for each server. Nothing is sent. The tabs above open each server's "
+    "tasks.",
+    "Media servers, Overview before the first check.",
+)
+SERVERS_SCOPE = Message(
+    "tools.servers.scope",
+    "Every server that is set up",
+    "Media servers, Overview: what its check covers.",
+)
+SERVERS_SERVER = Message(
+    "tools.servers.server",
+    "Server",
+    "Media servers, column.",
+)
+SERVERS_ANSWER = Message(
+    "tools.servers.answer",
+    "Last answer",
+    "Media servers, column: what the server answered last and when.",
+)
+SERVERS_WAITS = Message(
+    "tools.servers.waits",
+    "Waits for it",
+    "Media servers, column: the changes that were not sent to this server yet.",
+)
+SERVERS_HERE = Message(
+    "tools.servers.here",
+    "What you can do",
+    "Media servers, column: the tasks for this server.",
+)
+SERVERS_WAITING = Message(
+    "tools.servers.waiting",
+    "{n} change",
+    "Media servers, how many changes wait for one server.",
+    plural="{n} changes",
+    fields={"n": "number"},
+)
+SERVERS_NO_WAITING = Message(
+    "tools.servers.no_waiting",
+    "Nothing",
+    "Media servers, no change waits for this server.",
+)
+SERVERS_TOLD = Message(
+    "tools.servers.told",
+    "Told after each write",
+    "Media servers, instead of a number of waiting changes: this server gets each change at once.",
+)
+SERVERS_ONLY_CHECKED = Message(
+    "tools.servers.only_checked",
+    "Only checked, never told",
+    "Media servers, Lidarr: BeatNeat reads its settings and sends it no changes.",
+)
+SERVERS_ANSWERED = Message(
+    "tools.servers.answered",
+    "Answered",
+    "Media servers, the server answered and nothing was wrong.",
+)
+SERVERS_HAS_WAITING = Message(
+    "tools.servers.has_waiting",
+    "Changes were waiting",
+    "Media servers, last answer: changes for this server were not sent yet.",
+)
+SERVERS_NO_ANSWER_YET = Message(
+    "tools.servers.no_answer_yet",
+    "No answer saved yet",
+    "Media servers, BeatNeat has not talked to this server yet.",
+)
+SERVERS_NEVER = Message(
+    "tools.servers.never",
+    "{n} never checked",
+    "Media servers, heading of the Overview, after what waits: servers that BeatNeat has not "
+    "talked to yet. Stands beside: 1 could not be reached.",
+    plural="{n} never checked",
+    fields={"n": "number"},
+)
+SERVERS_DO_KODI = Message(
+    "tools.servers.do_kodi",
+    "Album covers, playlists, cached pictures, Clean library",
+    "Media servers, the tasks of the Kodi tab.",
+)
+SERVERS_DO_NAVIDROME = Message(
+    "tools.servers.do_navidrome",
+    "Nothing to do: it reads changes with its next scan",
+    "Media servers, Navidrome.",
+)
+SERVERS_DO_LIDARR = Message(
+    "tools.servers.do_lidarr",
+    "Check Lidarr in Settings: it may rewrite tags in shared folders",
+    "Media servers, Lidarr.",
+)
+SERVERS_DO_SEND = Message(
+    "tools.servers.do_send",
+    "Send waiting changes in Settings",
+    "Media servers, a server with waiting changes. Settings has a button of this name.",
+)
+SERVERS_FOUND = Message(
+    "tools.servers.found",
+    "{n} change waits for your servers",
+    "Media servers, heading of the Overview.",
+    plural="{n} changes wait for your servers",
+    fields={"n": "number"},
+)
+SERVERS_UNFINISHED = Message(
+    "tools.servers.unfinished",
+    "A change isn't finished yet",
+    "Media servers, heading of the Overview, and in the list what waits for a server: a change "
+    "stopped halfway or still runs.",
+)
+SERVERS_NOTHING = Message(
+    "tools.servers.nothing",
+    "Nothing waits for your servers",
+    "Media servers, heading of the Overview.",
+)
+# What a check could not answer for (0.9.9). Never beside a heading that says all is well.
+SERVERS_REST = Message(
+    "tools.servers.rest",
+    "Nothing to change in what was checked",
+    "Media servers, heading of a result: something could not be checked. Never say here that all "
+    "is well.",
+)
+SERVERS_NOTHING_READ = Message(
+    "tools.servers.nothing_read",
+    "Nothing could be checked",
+    "Media servers, heading of a result. The line below says why.",
+)
+SERVERS_OUTSIDE = Message(
+    "tools.servers.outside",
+    "{n} outside the shared folders",
+    "Media servers, heading of a result, after what was found: albums or songs in no folder that "
+    "the server shares, so they could not be checked.",
+    plural="{n} outside the shared folders",
+    fields={"n": "number"},
+)
+SERVERS_ANSWERED_NOTHING = Message(
+    "tools.servers.answered_nothing",
+    "Nothing waits for the servers that answered",
+    "Media servers, heading of the Overview when another server gave no clear answer.",
+)
+SERVERS_UNCLEAR = Message(
+    "tools.servers.unclear",
+    "No clear answer from {names}. The list says why.",
+    "Media servers, below the heading of the Overview. The field lists servers whose last answer "
+    "was a problem, or that have not answered yet.",
+    fields={"names": "text"},
+)
+SERVERS_NOT_ASKED = Message(
+    "tools.servers.not_asked",
+    "BeatNeat hasn't asked {names} yet.",
+    "Media servers, below the heading of the Overview, beside: 1 never checked. The field lists "
+    "servers.",
+    fields={"names": "text"},
+)
+SERVERS_READ = Message(
+    "tools.servers.read",
+    "Read what BeatNeat saved about {n} server. Nothing was sent.",
+    "Media servers, below the heading of the Overview.",
+    plural="Read what BeatNeat saved about {n} servers. Nothing was sent.",
+    fields={"n": "number"},
+)
+SERVERS_NONE = Message(
+    "tools.servers.none",
+    "No other media server is set up",
+    "Media servers, heading of the Overview.",
+)
+SERVERS_NONE_NOTE = Message(
+    "tools.servers.none_note",
+    "Choose Set up servers to add Jellyfin, Emby, Navidrome, Kodi, JRiver or Lidarr, with the "
+    "folders each one shares.",
+    "Media servers, below the heading of the Overview.",
+)
+SERVERS_REFRESH_START = Message(
+    "tools.servers.refresh_start",
+    "Check reads the writes in Activity and finds the servers that share their files. Nothing is "
+    "sent.",
+    "Media servers, Refresh after writes before the first check.",
+)
+SERVERS_TOUCHED = Message(
+    "tools.servers.touched",
+    "media servers",
+    "Media servers, what the task changes. It stands after the word Changes.",
+)
+SERVERS_AFTER = Message(
+    "tools.servers.after",
+    "Refresh after",
+    "Media servers, caption of the cards Recent writes, One write and A folder.",
+)
+SERVERS_RECENT = Message(
+    "tools.servers.recent",
+    "Recent writes",
+    "Media servers, card.",
+)
+SERVERS_RECENT_NOTE = Message(
+    "tools.servers.recent_note",
+    "Everything of the past seven days",
+    "Media servers, below the card Recent writes.",
+)
+SERVERS_ONE = Message(
+    "tools.servers.one",
+    "One write",
+    "Media servers, card.",
+)
+SERVERS_ONE_NOTE = Message(
+    "tools.servers.one_note",
+    "The receipt you name below",
+    "Media servers, below the card One write.",
+)
+SERVERS_FOLDER = Message(
+    "tools.servers.folder",
+    "A folder",
+    "Media servers, card.",
+)
+SERVERS_FOLDER_NOTE = Message(
+    "tools.servers.folder_note",
+    "The recent writes in the folder you name below",
+    "Media servers, below the card A folder.",
+)
+SERVERS_WHICH = Message(
+    "tools.servers.which",
+    "Receipt or folder",
+    "Media servers, caption of the field for One write or A folder.",
+)
+SERVERS_WHICH_HINT = Message(
+    "tools.servers.which_hint",
+    "Only for One write or A folder",
+    "Media servers, in the empty field.",
+)
+SERVERS_WHICH_TIP = Message(
+    "tools.servers.which_tip",
+    "For One write, paste its receipt ID from Activity. For A folder, choose the folder.",
+    "Media servers, tip of the field.",
+)
+SERVERS_ID_NEEDED = Message(
+    "tools.servers.id_needed",
+    "Enter the exact receipt ID from Activity.",
+    "Media servers, why the check of One write did not start.",
+)
+SERVERS_FOLDER_NEEDED = Message(
+    "tools.servers.folder_needed",
+    "Choose the folder first.",
+    "Media servers and Kodi, why the check of a folder did not start.",
+)
+SERVERS_CAN = Message(
+    "tools.servers.can",
+    "Can be sent",
+    "Media servers, filter chip with a count.",
+)
+SERVERS_CANNOT = Message(
+    "tools.servers.cannot",
+    "In no server's folders",
+    "Media servers, filter chip with a count: writes outside every shared folder.",
+)
+SERVERS_WRITE = Message(
+    "tools.servers.write",
+    "Write",
+    "Media servers, column: a finished change of files, by its name in Activity.",
+)
+SERVERS_CHANGES = Message(
+    "tools.servers.changes",
+    "Files",
+    "Media servers, column: how many files the write changed.",
+)
+SERVERS_SERVERS = Message(
+    "tools.servers.servers",
+    "Goes to",
+    "Media servers, column: the servers that share the files.",
+)
+SERVERS_THIS_WRITE = Message(
+    "tools.servers.this_write",
+    "The write you named",
+    "Media servers, the write whose receipt ID was entered.",
+)
+SERVERS_WRITES = Message(
+    "tools.servers.writes",
+    "{n} write can be sent",
+    "Media servers, heading of the result.",
+    plural="{n} writes can be sent",
+    fields={"n": "number"},
+)
+SERVERS_WRITES_NONE = Message(
+    "tools.servers.writes_none",
+    "No write is in a folder your servers share",
+    "Media servers, heading of the result.",
+)
+SERVERS_WRITES_ELSEWHERE = Message(
+    "tools.servers.writes_elsewhere",
+    "No recent write changed a file in this folder",
+    "Media servers, Refresh servers for one folder, heading of the result.",
+)
+SERVERS_WRITES_READ = Message(
+    "tools.servers.writes_read",
+    "Read {n} write and your servers' folders. Nothing was sent.",
+    "Media servers, below the heading of the result.",
+    plural="Read {n} writes and your servers' folders. Nothing was sent.",
+    fields={"n": "number"},
+)
+SERVERS_WRITES_LIMIT = Message(
+    "tools.servers.writes_limit",
+    "Only the newest {n} write is read.",
+    "Media servers, after the line that says how many writes were read. There may be more of them.",
+    plural="Only the newest {n} writes are read.",
+    fields={"n": "number"},
+)
+SERVERS_NO_WRITES = Message(
+    "tools.servers.no_writes",
+    "No writes in the past seven days",
+    "Refresh after writes, heading when Activity has no recent write.",
+)
+SERVERS_NO_WRITES_NOTE = Message(
+    "tools.servers.no_writes_note",
+    "For an older one, choose One write and paste its receipt ID from Activity.",
+    "Media servers, below the heading of the result.",
+)
+SERVERS_WHY = Message(
+    "tools.servers.why",
+    "{count} of the {n} changed file is in a folder your servers share.",
+    "Media servers, why a write is listed.",
+    plural="{count} of the {n} changed files are in folders your servers share.",
+    fields={"count": "number", "n": "number"},
+)
+SERVERS_WHY_NOT = Message(
+    "tools.servers.why_not",
+    "None of the changed files is in a folder that a server shares. Set up servers has the "
+    "folders.",
+    "Media servers, why a write can't be sent.",
+)
+SERVERS_RECEIPT = Message(
+    "tools.servers.receipt",
+    "Receipt ID",
+    "Media servers, name of a value under the technical details.",
+)
+SERVERS_APPLY = Message(
+    "tools.servers.apply",
+    "Refresh servers after {n} write",
+    "Media servers, button. It sends the requests at once: a refresh changes no data.",
+    plural="Refresh servers after {n} writes",
+    fields={"n": "number"},
+)
+SERVERS_DONE = Message(
+    "tools.servers.done",
+    "Asked your servers to refresh after {n} write. Your music files stay as they are.",
+    "Media servers, result.",
+    plural="Asked your servers to refresh after {n} writes. Your music files stay as they are.",
+    fields={"n": "number"},
+)
+SERVERS_DONE_WAITS = Message(
+    "tools.servers.done_waits",
+    "Changes for {servers} wait for their own preview: choose Send waiting changes in Settings.",
+    "Media servers, result. The field lists JRiver, Kodi or both.",
+    fields={"servers": "text"},
+)
+SERVERS_DONE_NONE = Message(
+    "tools.servers.done_none",
+    "None of these writes has a change left to refresh.",
+    "Media servers, result.",
+)
+SERVERS_LEFT = Message(
+    "tools.servers.left",
+    "{n} write is left out: its files or its servers changed since the check.",
+    "Media servers, Refresh after writes: writes that were not sent.",
+    plural="{n} writes are left out: their files or their servers changed since the check.",
+    fields={"n": "number"},
+)
+SERVERS_CANCELLED = Message(
+    "tools.servers.cancelled",
+    "The request was cancelled in Activity.",
+    "Media servers, Refresh after writes, result.",
+)
+SERVERS_NO_UNDO = Message(
+    "tools.servers.no_undo",
+    "There is nothing to undo: a refresh changes no data.",
+    "Media servers and Kodi, why a refresh has no Undo.",
+)
+SERVERS_PROBLEM = Message(
+    "tools.servers.problem",
+    "{server}: {answer}.",
+    "Media servers, a server that did not take the request, and what it answered.",
+    fields={"server": "text", "answer": "text"},
+)
+
+# Kodi --------------------------------------------------------------------------------------------
+
+KODI_DEVICE = Message(
+    "tools.servers.kodi_device",
+    "Kodi device",
+    "Kodi, caption of the choice and column.",
+)
+KODI_DEVICE_HINT = Message(
+    "tools.servers.kodi_device_hint",
+    "Its name in Settings",
+    "Kodi, in the empty device field.",
+)
+KODI_DEVICE_TIP = Message(
+    "tools.servers.kodi_device_tip",
+    "The Kodi to check. Enter Kodi for a device without a name.",
+    "Kodi, tip of the device field.",
+)
+KODI_DEVICE_CHOICE_TIP = Message(
+    "tools.servers.kodi_device_choice_tip",
+    "The Kodi to check, as Settings names it.",
+    "Kodi, tip of the choice of devices.",
+)
+KODI_EVERY = Message(
+    "tools.servers.kodi_every",
+    "Every Kodi device",
+    "Kodi, first choice of the devices.",
+)
+KODI_DEVICE_FIRST = Message(
+    "tools.servers.kodi_device_first",
+    "Name the Kodi device first. Set up servers lists your devices.",
+    "Kodi, why the check did not start.",
+)
+KODI_NO_ANSWER = Message(
+    "tools.servers.kodi_no_answer",
+    "{reason} Check that Kodi is running and allows remote control.",
+    "Kodi, a check that failed. The reason is a sentence from the connection.",
+    fields={"reason": "text"},
+)
+KODI_PASSWORD = Message(
+    "tools.servers.kodi_password",
+    "{reason} Check the user name and the password of this Kodi in Settings.",
+    "Kodi, a check that failed because Kodi refused the password. The reason is a sentence from "
+    "the connection.",
+    fields={"reason": "text"},
+)
+KODI_COVERS = Message(
+    "tools.servers.kodi_covers",
+    "Album covers",
+    "Kodi, task.",
+)
+KODI_COVERS_TIP = Message(
+    "tools.servers.kodi_covers_tip",
+    "Save each album's picture as the cover file in its folder.",
+    "Kodi, tip of the task Album covers.",
+)
+KODI_PLAYLISTS = Message(
+    "tools.servers.kodi_playlists",
+    "Playlists",
+    "Kodi, task.",
+)
+KODI_PLAYLISTS_TIP = Message(
+    "tools.servers.kodi_playlists_tip",
+    "Repair the entries that point to a file that moved.",
+    "Kodi, tip of the task Playlists.",
+)
+KODI_PICTURES = Message(
+    "tools.servers.kodi_pictures",
+    "Cached pictures",
+    "Kodi, task: the copies of pictures that Kodi keeps.",
+)
+KODI_PICTURES_TIP = Message(
+    "tools.servers.kodi_pictures_tip",
+    "Have Kodi read a folder's replaced covers again.",
+    "Kodi, tip of the task Cached pictures.",
+)
+KODI_CLEAN = Message(
+    "tools.servers.kodi_clean",
+    "Clean library",
+    "Kodi, task: Kodi forgets the songs whose files are gone.",
+)
+KODI_CLEAN_TIP = Message(
+    "tools.servers.kodi_clean_tip",
+    "Remove the songs whose files are gone from Kodi. There is no Undo.",
+    "Kodi, tip of the task Clean library.",
+)
+KODI_CLEAN_BAND = Message(
+    "tools.servers.kodi_clean_band",
+    "Clean is library-wide and has no Undo. Kodi removes every song whose file it can't find when "
+    "Clean runs, and can't put them back: also songs beyond the ones listed here, and every song "
+    "on a share that Kodi can't reach then. BeatNeat saves the ratings and plays of the listed "
+    "songs only.",
+    "Kodi, warning that is always in view on Clean library.",
+)
+KODI_CLEAN_START = Message(
+    "tools.servers.kodi_clean_start",
+    "Check asks Kodi which songs it still lists although their files are gone. Nothing is removed.",
+    "Kodi, Clean library before the first check.",
+)
+KODI_SONG = Message(
+    "tools.servers.kodi_song",
+    "Song Kodi still lists",
+    "Kodi, Clean library, column.",
+)
+KODI_SONG_FOLDER = Message(
+    "tools.servers.kodi_song_folder",
+    "Folder that had it",
+    "Kodi, Clean library, column.",
+)
+KODI_JOURNAL = Message(
+    "tools.servers.kodi_journal",
+    "Kept in the journal",
+    "Kodi, Clean library, column: the rating and the plays BeatNeat saves.",
+)
+KODI_HISTORY = Message(
+    "tools.servers.kodi_history",
+    "Plays and rating",
+    "Kodi, Clean library, the field of the confirmation: what goes with a removed song.",
+)
+KODI_PLAYS = Message(
+    "tools.servers.kodi_plays",
+    "{n} play",
+    "Kodi, Clean library, how often the song was played.",
+    plural="{n} plays",
+    fields={"n": "number"},
+)
+KODI_STARS = Message(
+    "tools.servers.kodi_stars",
+    "{n} star",
+    "Kodi, Clean library, the song's rating.",
+    plural="{n} stars",
+    fields={"n": "number"},
+)
+KODI_NO_HISTORY = Message(
+    "tools.servers.kodi_no_history",
+    "No rating or plays",
+    "Kodi, Clean library.",
+)
+KODI_LAST_PLAYED = Message(
+    "tools.servers.kodi_last_played",
+    "Last played",
+    "Kodi, Clean library, name of a value in the detail pane.",
+)
+KODI_WHY_GONE = Message(
+    "tools.servers.kodi_why_gone",
+    "Kodi can't find this file any more, so Clean removes the song from Kodi's library.",
+    "Kodi, Clean library, why a song is listed.",
+)
+KODI_WHY_GONE_NOTE = Message(
+    "tools.servers.kodi_why_gone_note",
+    "Its rating and plays go to BeatNeat's journal first. Kodi can't put the song back.",
+    "Kodi, Clean library, below why a song is listed.",
+)
+KODI_GONE = Message(
+    "tools.servers.kodi_gone",
+    "{n} song whose file is gone",
+    "Kodi, Clean library, heading of the result.",
+    plural="{n} songs whose files are gone",
+    fields={"n": "number"},
+)
+KODI_GONE_NONE = Message(
+    "tools.servers.kodi_gone_none",
+    "Nothing to clean",
+    "Kodi, Clean library, heading of the result.",
+)
+KODI_CLEAN_READ = Message(
+    "tools.servers.kodi_clean_read",
+    "Read the library of {device}. Nothing was removed.",
+    "Kodi, Clean library, below the heading of the result.",
+    fields={"device": "text"},
+)
+KODI_CLEAN_HOW = Message(
+    "tools.servers.kodi_clean_how",
+    "Nothing is ticked for you, because there is no Undo. Clean takes all these songs or none.",
+    "Kodi, Clean library, below the heading of the result, after the line that says what was read.",
+)
+KODI_CLEAN_REFUSED = Message(
+    "tools.servers.kodi_clean_refused",
+    "Clean can't run now",
+    "Kodi, Clean library, heading of the result. The reasons follow below.",
+)
+KODI_CLEAN_APPLY = Message(
+    "tools.servers.kodi_clean_apply",
+    "Remove {n} song from Kodi…",
+    "Kodi, red button that asks for the confirmation.",
+    plural="Remove {n} songs from Kodi…",
+    fields={"n": "number"},
+)
+KODI_CLEAN_ALL = Message(
+    "tools.servers.kodi_clean_all",
+    "Clean can't leave a song out: Kodi removes every song whose file is gone. Tick them all, or "
+    "don't run it.",
+    "Kodi, Clean library, why the button is off while only some songs are ticked.",
+)
+KODI_FOLDERS_GONE = Message(
+    "tools.servers.kodi_folders_gone",
+    "{n} folder has no song on disk here. It was deleted, or its drive is off.",
+    "Kodi, Clean library: a warning above the result and in the confirmation. The folders follow.",
+    plural="{n} folders have no song on disk here. They were deleted, or a drive is off.",
+    fields={"n": "number"},
+)
+KODI_FOLDER_SONGS = Message(
+    "tools.servers.kodi_folder_songs",
+    "{folder}: {n} song",
+    "Kodi, Clean library, one folder without a song on disk, below that warning.",
+    plural="{folder}: {n} songs",
+    fields={"folder": "text", "n": "number"},
+)
+KODI_FOLDERS_MORE = Message(
+    "tools.servers.kodi_folders_more",
+    "and {n} more folder",
+    "Kodi, Clean library, last line of the list of folders without a song on disk.",
+    plural="and {n} more folders",
+    fields={"n": "number"},
+)
+KODI_FOLDERS_SMALLER = Message(
+    "tools.servers.kodi_folders_smaller",
+    "and {n} smaller folder ({songs})",
+    "Kodi, Clean library, below the folders without a song on disk: how many more there are with "
+    "only a few songs each. The second field is a number of songs.",
+    plural="and {n} smaller folders ({songs})",
+    fields={"n": "number", "songs": "text"},
+)
+KODI_FOLDERS_SMALL = Message(
+    "tools.servers.kodi_folders_small",
+    "{n} small folder ({songs}) has no song on disk here. It was deleted, or its drive is off.",
+    "Kodi, Clean library: a warning above the result and in the confirmation, when only folders "
+    "with a few songs each are gone. The second field is a number of songs.",
+    plural="{n} small folders ({songs}) have no song on disk here. They were deleted, or a drive "
+    "is off.",
+    fields={"n": "number", "songs": "text"},
+)
+KODI_SONG_COUNT = Message(
+    "tools.servers.kodi_song_count",
+    "{n} song",
+    "Kodi, Clean library, in brackets: how many songs some folders had.",
+    plural="{n} songs",
+    fields={"n": "number"},
+)
+KODI_FOLDERS_LIST = Message(
+    "tools.servers.kodi_folders_list",
+    "Folders without a song on disk",
+    "Kodi, confirmation of Clean, name of the list that a link in the warning opens.",
+)
+KODI_FOLDERS_SHOW = Message(
+    "tools.servers.kodi_folders_show",
+    "Show the smaller folders",
+    "Kodi, Clean library, button below the warning. It adds these folders to the warning.",
+)
+KODI_DRIVE_OFF = Message(
+    "tools.servers.kodi_drive_off",
+    "Is a drive off? Then connect it and check again: Kodi can't put these songs back.",
+    "Kodi, Clean library, below the folders without a song on disk.",
+)
+KODI_FOLDER_DELETED = Message(
+    "tools.servers.kodi_folder_deleted",
+    "This folder was really deleted",
+    "Kodi, Clean library, check box below one folder without a song on disk. The red button waits "
+    "for it.",
+)
+KODI_FOLDERS_DELETED = Message(
+    "tools.servers.kodi_folders_deleted",
+    "These folders were really deleted",
+    "Kodi, Clean library, check box below several folders without a song on disk. The red button "
+    "waits for it.",
+)
+KODI_DELETED_FIRST = Message(
+    "tools.servers.kodi_deleted_first",
+    "Whole folders are gone. Tick above the list that they were really deleted, or connect their "
+    "drive and check again.",
+    "Kodi, Clean library, why the red button is off.",
+)
+KODI_CLEAN_SUMMARY = Message(
+    "tools.servers.kodi_clean_summary",
+    "Kodi removes {n} song from {device}, with its rating and plays. It also removes songs beyond "
+    "this one if their files are gone by then, and every song on a share that Kodi can't reach "
+    "then. BeatNeat saves the rating and plays of the listed song only.",
+    "Kodi, first sentences of the confirmation of Clean.",
+    plural=(
+        "Kodi removes {n} songs from {device}, with their ratings and plays. It also removes "
+        "songs beyond these if their files are gone by then, and every song on a share that "
+        "Kodi can't reach then. BeatNeat saves the ratings and plays of the listed songs only."
+    ),
+    fields={"n": "number", "device": "text"},
+)
+KODI_CLEAN_STEP = Message(
+    "tools.servers.kodi_clean_step",
+    "Ask Kodi to clean its whole library: every song whose file it can't find then, also songs "
+    "that aren't listed here.",
+    "Kodi, confirmation of Clean, second step of how it is done.",
+)
+KODI_CLEAN_NO_UNDO = Message(
+    "tools.servers.kodi_clean_no_undo",
+    "There is no Undo: Kodi can't put removed songs back.",
+    "Kodi, confirmation of Clean, in bold.",
+)
+KODI_CLEAN_TICK = Message(
+    "tools.servers.kodi_clean_tick",
+    "I understand that Kodi's Clean has no Undo",
+    "Kodi, check box that must be ticked before the red button works.",
+)
+KODI_CLEAN_STARTED = Message(
+    "tools.servers.kodi_clean_started",
+    "Kodi's Clean started. Activity shows its progress, with Pause and Cancel.",
+    "Kodi, result.",
+)
+KODI_CLEAN_DONE = Message(
+    "tools.servers.kodi_clean_done",
+    "Kodi removed {n} song.",
+    "Kodi, Clean library, result of the job.",
+    plural="Kodi removed {n} songs.",
+    fields={"n": "number"},
+)
+KODI_PICTURES_START = Message(
+    "tools.servers.kodi_pictures_start",
+    "Check lists the pictures Kodi keeps for one folder. Use this after you replaced a cover: "
+    "Kodi then reads the file again.",
+    "Kodi, Cached pictures before the first check.",
+)
+KODI_FOLDER = Message(
+    "tools.servers.kodi_folder",
+    "Folder",
+    "Kodi, Cached pictures, caption of the folder field.",
+)
+KODI_FOLDER_HINT = Message(
+    "tools.servers.kodi_folder_hint",
+    "The album folder with the new cover",
+    "Kodi, Cached pictures, in the empty folder field.",
+)
+KODI_FOLDER_TIP = Message(
+    "tools.servers.kodi_folder_tip",
+    "The folder on this computer whose cover you replaced.",
+    "Kodi, Cached pictures, tip of the folder field.",
+)
+KODI_FILE = Message(
+    "tools.servers.kodi_file",
+    "File",
+    "Kodi, Cached pictures, column.",
+)
+KODI_PICTURES_CHANGE = Message(
+    "tools.servers.kodi_pictures_change",
+    "What changes",
+    "Kodi and JRiver, column.",
+)
+KODI_DROPS = Message(
+    "tools.servers.kodi_drops",
+    "Kodi forgets {n} picture",
+    "Kodi, Cached pictures, what changes.",
+    plural="Kodi forgets {n} pictures",
+    fields={"n": "number"},
+)
+KODI_PICTURES_FOUND = Message(
+    "tools.servers.kodi_pictures_found",
+    "Kodi keeps pictures of {n} file",
+    "Kodi, Cached pictures, heading of the result.",
+    plural="Kodi keeps pictures of {n} files",
+    fields={"n": "number"},
+)
+KODI_PICTURES_NONE = Message(
+    "tools.servers.kodi_pictures_none",
+    "Kodi keeps no picture of this folder",
+    "Kodi, Cached pictures, heading of the result.",
+)
+KODI_PICTURES_REST = Message(
+    "tools.servers.kodi_pictures_rest",
+    "The Kodi devices that answered keep no picture of this folder",
+    "Kodi, Cached pictures, heading of the result when another device didn't answer.",
+)
+KODI_PICTURES_SILENT = Message(
+    "tools.servers.kodi_pictures_silent",
+    "The pictures of {device} aren't listed: {reason}",
+    "Kodi, Cached pictures, below the heading of the result, for each device that didn't answer. "
+    "The reason is a sentence from the connection.",
+    fields={"device": "text", "reason": "text"},
+)
+KODI_PICTURES_LIMIT = Message(
+    "tools.servers.kodi_pictures_limit",
+    "Only the first {n} song of the folder was looked at.",
+    "Kodi, Cached pictures, below the heading of the result: the folder has more songs.",
+    plural="Only the first {n} songs of the folder were looked at.",
+    fields={"n": "number"},
+)
+KODI_PICTURES_FOLDER = Message(
+    "tools.servers.kodi_pictures_folder",
+    "The folder can't be read here, so its own pictures were not looked for.",
+    "Kodi, Cached pictures, below the heading of the result.",
+)
+KODI_PICTURES_HOW = Message(
+    "tools.servers.kodi_pictures_how",
+    "The refresh takes all these files or none.",
+    "Kodi, Cached pictures, below the heading of the result.",
+)
+KODI_PICTURES_NEW = Message(
+    "tools.servers.kodi_pictures_new",
+    "This is for a replaced cover. Kodi shows a new cover after it scans the folder.",
+    "Kodi, Cached pictures, below the heading of the result.",
+)
+KODI_WHY_PICTURE = Message(
+    "tools.servers.kodi_why_picture",
+    "Kodi keeps its own copy of this picture. Once it forgets the copy, it reads the file again.",
+    "Kodi, Cached pictures, why a file is listed.",
+)
+# The title and the button of the confirmation, which came in 0.9.9. The note stays as it was: with
+# another one the finished translations would count as stale.
+KODI_PICTURES_APPLY = Message(
+    "tools.servers.kodi_pictures_apply",
+    "Refresh pictures of {n} file",
+    "Kodi, Cached pictures, button. It runs at once: Kodi reads the files again.",
+    plural="Refresh pictures of {n} files",
+    fields={"n": "number"},
+)
+KODI_PICTURES_ASK = Message(
+    "tools.servers.kodi_pictures_ask",
+    "Refresh pictures of {n} file\u2026",
+    "Kodi, Cached pictures, button that asks for the confirmation.",
+    plural="Refresh pictures of {n} files\u2026",
+    fields={"n": "number"},
+)
+KODI_PICTURES_SUMMARY = Message(
+    "tools.servers.kodi_pictures_summary",
+    "Kodi forgets the pictures it keeps of {n} file on {device}. It reads the file again the next "
+    "time it shows it.",
+    "Kodi, Cached pictures, first sentences of the confirmation. The field device has one or more "
+    "Kodi devices.",
+    plural=(
+        "Kodi forgets the pictures it keeps of {n} files on {device}. It reads the files again "
+        "the next time it shows them."
+    ),
+    fields={"n": "number", "device": "text"},
+)
+KODI_PICTURES_NO_UNDO = Message(
+    "tools.servers.kodi_pictures_no_undo",
+    "There is no Undo: Kodi can't put a forgotten picture back.",
+    "Kodi, confirmation of Cached pictures, in bold.",
+)
+KODI_PICTURES_DONE = Message(
+    "tools.servers.kodi_pictures_done",
+    "Kodi forgot {n} picture. It reads the file again the next time it shows it.",
+    "Kodi, Cached pictures, result of the job.",
+    plural="Kodi forgot {n} pictures. It reads the files again the next time it shows them.",
+    fields={"n": "number"},
+)
+KODI_PICTURES_ALL = Message(
+    "tools.servers.kodi_pictures_all",
+    "The refresh takes every file of the check. Tick them all.",
+    "Kodi, Cached pictures, why the button is off while only some files are ticked.",
+)
+KODI_PICTURES_STARTED = Message(
+    "tools.servers.kodi_pictures_started",
+    "The refresh started. Activity shows its progress, with Pause and Cancel.",
+    "Kodi, Cached pictures, result.",
+)
+KODI_COVERS_START = Message(
+    "tools.servers.kodi_covers_start",
+    "Check compares each album's saved picture with the cover file in its folder. Nothing is "
+    "written. For artist.jpg, choose Artist images > Kodi artist picture.",
+    "Kodi, Album covers before the first check.",
+)
+KODI_FOLDERS = Message(
+    "tools.servers.kodi_folders",
+    "album folders",
+    "Kodi, Album covers, what the task changes. It stands after the word Changes.",
+)
+KODI_ALBUM = Message(
+    "tools.servers.kodi_album",
+    "Album",
+    "Kodi, Album covers, column.",
+)
+KODI_COVER_FILE = Message(
+    "tools.servers.kodi_cover_file",
+    "Cover file",
+    "Kodi, Album covers, column and name of a value.",
+)
+KODI_COVERS_NEW = Message(
+    "tools.servers.kodi_covers_new",
+    "New",
+    "Kodi, Album covers, filter chip with a count: folders without a cover file.",
+)
+KODI_COVERS_REPLACE = Message(
+    "tools.servers.kodi_covers_replace",
+    "To replace",
+    "Kodi, Album covers, filter chip with a count: folders with another picture.",
+)
+KODI_COVERS_RIGHT = Message(
+    "tools.servers.kodi_covers_right",
+    "Already right",
+    "Kodi, Album covers, filter chip with a count and what changes.",
+)
+KODI_COVERS_HELD = Message(
+    "tools.servers.kodi_covers_held",
+    "Can't be saved",
+    "Kodi, Album covers, filter chip with a count and why a cover is left out.",
+)
+KODI_COVERS_HELD_TIP = Message(
+    "tools.servers.kodi_covers_held_tip",
+    "Select a row to see why.",
+    "Kodi, tip of the filter chips Can't be saved and Can't be repaired.",
+)
+KODI_COVERS_CHIPS_TIP = Message(
+    "tools.servers.kodi_covers_chips_tip",
+    "New covers are saved together. Replace the others one at a time. Select a row to see why.",
+    "Kodi, Album covers, tip of the filter chips.",
+)
+KODI_SAVES = Message(
+    "tools.servers.kodi_saves",
+    "Saves a new cover",
+    "Kodi, Album covers, what changes.",
+)
+KODI_REPLACES = Message(
+    "tools.servers.kodi_replaces",
+    "Replaces the picture there",
+    "Kodi, Album covers, what changes.",
+)
+KODI_COVERS_FOUND = Message(
+    "tools.servers.kodi_covers_found",
+    "{n} cover can be saved",
+    "Kodi, Album covers, heading of the result.",
+    plural="{n} covers can be saved",
+    fields={"n": "number"},
+)
+KODI_COVERS_NONE = Message(
+    "tools.servers.kodi_covers_none",
+    "No cover to save",
+    "Kodi, Album covers, heading of the result.",
+)
+KODI_COVERS_UNREAD = Message(
+    "tools.servers.kodi_covers_unread",
+    "{n} album folder could not be checked. Its row says why.",
+    "Kodi, Album covers, below the heading of the result.",
+    plural="{n} album folders could not be checked. Their rows say why.",
+    fields={"n": "number"},
+)
+KODI_COVERS_OUTSIDE = Message(
+    "tools.servers.kodi_covers_outside",
+    "{n} more album with a saved picture is in no folder that {device} shares.",
+    "Kodi, Album covers, below the heading of the result: this album was not checked.",
+    plural="{n} more albums with a saved picture are in no folder that {device} shares.",
+    fields={"n": "number", "device": "text"},
+)
+KODI_COVERS_READ = Message(
+    "tools.servers.kodi_covers_read",
+    "Read {n} album folder of {device}. Nothing was written.",
+    "Kodi, Album covers, below the heading of the result.",
+    plural="Read {n} album folders of {device}. Nothing was written.",
+    fields={"n": "number", "device": "text"},
+)
+KODI_WHY_NEW = Message(
+    "tools.servers.kodi_why_new",
+    "This folder has no cover file that Kodi shows. The album's saved picture becomes its cover.",
+    "Kodi, Album covers, why a folder is listed.",
+)
+KODI_WHY_REPLACE = Message(
+    "tools.servers.kodi_why_replace",
+    "This folder has another picture. The confirmation shows both before you replace it.",
+    "Kodi, Album covers, why a folder is listed.",
+)
+KODI_WHY_RIGHT = Message(
+    "tools.servers.kodi_why_right",
+    "The cover file already is the album's saved picture.",
+    "Kodi, Album covers, why nothing changes.",
+)
+KODI_PICTURE_FROM = Message(
+    "tools.servers.kodi_picture_from",
+    "Picture saved with",
+    "Kodi, Album covers, name of a value: the song whose approval has the picture.",
+)
+KODI_LEFT_THERE = Message(
+    "tools.servers.kodi_left_there",
+    "Stays as it is",
+    "Kodi, Album covers, name of a value: other pictures in the folder.",
+)
+KODI_COVERS_NO_FILE = Message(
+    "tools.servers.kodi_covers_no_file",
+    "No {file}",
+    "Kodi, Album covers, confirmation, under Now: a file name that the folder doesn't have yet.",
+    fields={"file": "text"},
+)
+KODI_COVERS_APPLY = Message(
+    "tools.servers.kodi_covers_apply",
+    "Save {n} cover…",
+    "Kodi, Album covers, button that asks for the confirmation.",
+    plural="Save {n} covers…",
+    fields={"n": "number"},
+)
+KODI_COVERS_SAVED = Message(
+    "tools.servers.kodi_covers_saved",
+    "Saved and verified {n} cover.",
+    "Kodi, Album covers, result.",
+    plural="Saved and verified {n} covers.",
+    fields={"n": "number"},
+)
+KODI_COVERS_PART = Message(
+    "tools.servers.kodi_covers_part",
+    "Saved and verified {done} of {n} cover.",
+    "Kodi, Album covers, result of a save that ended early.",
+    plural="Saved and verified {done} of {n} covers.",
+    fields={"done": "number", "n": "number"},
+)
+KODI_COVERS_LEFT_OUT = Message(
+    "tools.servers.kodi_covers_left_out",
+    "{n} cover is left out, because its folder changed since the check: {names}.",
+    "Kodi, Album covers, first line of the confirmation. The field lists album names.",
+    plural="{n} covers are left out, because their folders changed since the check: {names}.",
+    fields={"n": "number", "names": "text"},
+)
+KODI_COVERS_ALL_CHANGED = Message(
+    "tools.servers.kodi_covers_all_changed",
+    "Every folder you ticked changed since the check. Check again.",
+    "Kodi, Album covers, why nothing was saved.",
+)
+KODI_COVERS_SCAN = Message(
+    "tools.servers.kodi_covers_scan",
+    "Kodi shows new covers after it scans their folders: choose More, then Scan saved folders in "
+    "Kodi.",
+    "Kodi, Album covers, after the result.",
+)
+KODI_COVERS_CACHED = Message(
+    "tools.servers.kodi_covers_cached",
+    "Kodi still shows its own copy of the old one: refresh the folder in Cached pictures.",
+    "Kodi, Album covers, after the result of a replacement.",
+)
+KODI_COVERS_UNKNOWN = Message(
+    "tools.servers.kodi_covers_unknown",
+    "It is not known whether the cover was saved. Check Activity before you try again.",
+    "Kodi, Album covers, the answer of a save got lost.",
+)
+KODI_COVERS_UNDONE = Message(
+    "tools.servers.kodi_covers_undone",
+    "After that, refresh the folder in Cached pictures. Kodi shows the songs' own pictures again "
+    "after it scans the folder.",
+    "Kodi, Album covers, step of the confirmation that takes a cover back.",
+)
+KODI_COVERS_FULL = Message(
+    "tools.servers.kodi_covers_full",
+    "Tools > Media servers > Kodi > Album covers has the full check.",
+    "Settings, Kodi, after the short check of saved covers. Use the names of the menu, the tool, "
+    "the tab and the task.",
+)
+KODI_PLAYLISTS_FULL = Message(
+    "tools.servers.kodi_playlists_full",
+    "Tools > Media servers > Kodi > Playlists has the full check.",
+    "Settings, Kodi, after the short check of saved playlists. Use the names of the menu, the "
+    "tool, the tab and the task.",
+)
+KODI_COVERS_IN_ACTIVITY = Message(
+    "tools.servers.kodi_covers_in_activity",
+    "Choose the saved covers in Activity to undo them.",
+    "Kodi, Album covers, why Undo did not start here.",
+)
+KODI_SCAN = Message(
+    "tools.servers.kodi_scan",
+    "Scan saved folders in Kodi…",
+    "Kodi, Album covers, entry of the More menu.",
+)
+KODI_SCAN_TIP = Message(
+    "tools.servers.kodi_scan_tip",
+    "Ask Kodi to scan the folders with new covers from the last save on this device.",
+    "Kodi, Album covers, tip of the menu entry.",
+)
+KODI_SCAN_PLAN = Message(
+    "tools.servers.kodi_scan_plan",
+    "Checking the saved folders",
+    "Kodi, Album covers, progress line.",
+)
+KODI_SCAN_STARTED = Message(
+    "tools.servers.kodi_scan_started",
+    "The scan started. Activity shows its progress, with Pause and Cancel. The covers stay in "
+    "their folders.",
+    "Kodi, Album covers, result.",
+)
+KODI_SCAN_NOT_STARTED = Message(
+    "tools.servers.kodi_scan_not_started",
+    "The scan could not start. The covers stay in their folders.",
+    "Kodi, Album covers, result.",
+)
+KODI_PLAYLISTS_START = Message(
+    "tools.servers.kodi_playlists_start",
+    "Check reads the saved playlists of one Kodi and finds entries that point to a file that "
+    "moved. Nothing is written.",
+    "Kodi, Playlists before the first check.",
+)
+KODI_PLAYLISTS_TOUCHED = Message(
+    "tools.servers.kodi_playlists_touched",
+    "Kodi's playlists",
+    "Kodi, Playlists, what the task changes. It stands after the word Changes.",
+)
+KODI_PLAYLIST = Message(
+    "tools.servers.kodi_playlist",
+    "Playlist",
+    "Kodi and JRiver, column.",
+)
+KODI_LINE = Message(
+    "tools.servers.kodi_line",
+    "Line",
+    "Kodi, Playlists, column: the line in the playlist file.",
+)
+KODI_ENTRY = Message(
+    "tools.servers.kodi_entry",
+    "Entry now and after",
+    "Kodi, Playlists, column.",
+)
+KODI_TO_REPAIR = Message(
+    "tools.servers.kodi_to_repair",
+    "To repair",
+    "Kodi, Playlists, filter chip with a count.",
+)
+KODI_CANT_REPAIR = Message(
+    "tools.servers.kodi_cant_repair",
+    "Can't be repaired",
+    "Kodi, Playlists, filter chip with a count and why an entry is left out.",
+)
+KODI_ENTRIES = Message(
+    "tools.servers.kodi_entries",
+    "{n} entry points to a file that moved",
+    "Kodi, Playlists, heading of the result.",
+    plural="{n} entries point to files that moved",
+    fields={"n": "number"},
+)
+KODI_ENTRIES_NONE = Message(
+    "tools.servers.kodi_entries_none",
+    "No entry to repair",
+    "Kodi, Playlists, heading of the result.",
+)
+KODI_LISTS_UNREAD = Message(
+    "tools.servers.kodi_lists_unread",
+    "{n} playlist was not checked: {names}.",
+    "Kodi, Playlists, below the heading of the result. The field lists the first playlists.",
+    plural="{n} playlists were not checked: {names}.",
+    fields={"n": "number", "names": "text"},
+)
+KODI_PROBLEMS_MORE = Message(
+    "tools.servers.kodi_problems_more",
+    "{n} more entry can't be repaired and isn't listed.",
+    "Kodi, Playlists, below the heading of the result, when the list has no room for more.",
+    plural="{n} more entries can't be repaired and aren't listed.",
+    fields={"n": "number"},
+)
+KODI_ENTRIES_READ = Message(
+    "tools.servers.kodi_entries_read",
+    "Read the saved playlists of {device}. Nothing was written.",
+    "Kodi, Playlists, below the heading of the result.",
+    fields={"device": "text"},
+)
+KODI_ENTRIES_HOW = Message(
+    "tools.servers.kodi_entries_how",
+    "The repair takes all these entries or none.",
+    "Kodi, Playlists, below the heading of the result, after the line that says what was read.",
+)
+KODI_WHY_ENTRY = Message(
+    "tools.servers.kodi_why_entry",
+    "This file moved. BeatNeat's history shows one place where it is now.",
+    "Kodi, Playlists, why an entry is listed.",
+)
+KODI_WHY_ENTRY_NOTE = Message(
+    "tools.servers.kodi_why_entry_note",
+    "The repair changes every listed entry together. Other entries stay as they are.",
+    "Kodi, Playlists, below why an entry is listed.",
+)
+KODI_ENTRIES_APPLY = Message(
+    "tools.servers.kodi_entries_apply",
+    "Repair {n} entry…",
+    "Kodi, Playlists, button that asks for the confirmation.",
+    plural="Repair {n} entries…",
+    fields={"n": "number"},
+)
+KODI_ENTRIES_ALL = Message(
+    "tools.servers.kodi_entries_all",
+    "The repair takes every entry of the check. Tick them all.",
+    "Kodi, Playlists, why the button is off while only some entries are ticked.",
+)
+KODI_ENTRIES_UNDO = Message(
+    "tools.servers.kodi_entries_undo",
+    "Undo the repair…",
+    "Kodi and JRiver, button after a repair of playlists.",
+)
+
+# JRiver ------------------------------------------------------------------------------------------
+
+JRIVER_PLACES = Message(
+    "tools.servers.jriver_places",
+    "Playlist places",
+    "JRiver, task.",
+)
+JRIVER_PLACES_TIP = Message(
+    "tools.servers.jriver_places_tip",
+    "Give the places of removed copies to the copies you kept.",
+    "JRiver, tip of the task Playlist places.",
+)
+JRIVER_START = Message(
+    "tools.servers.jriver_start",
+    "Check finds the places in JRiver's playlists that still point to a removed copy. Nothing is "
+    "changed.",
+    "JRiver, before the first check.",
+)
+JRIVER_REMOVALS = Message(
+    "tools.servers.jriver_removals",
+    "Removals to check",
+    "JRiver, caption of the choice.",
+)
+JRIVER_REMOVALS_TIP = Message(
+    "tools.servers.jriver_removals_tip",
+    "Choose All past removals to look at older ones too. That takes longer.",
+    "JRiver, tip of the choice.",
+)
+JRIVER_SINCE = Message(
+    "tools.servers.jriver_since",
+    "Since the last repair",
+    "JRiver, choice.",
+)
+JRIVER_EVERY = Message(
+    "tools.servers.jriver_every",
+    "All past removals",
+    "JRiver, choice.",
+)
+JRIVER_PLACE = Message(
+    "tools.servers.jriver_place",
+    "Place",
+    "JRiver, column: the position in the playlist.",
+)
+JRIVER_CHANGE = Message(
+    "tools.servers.jriver_change",
+    "Copy now and after",
+    "JRiver, column.",
+)
+JRIVER_ALL = Message(
+    "tools.servers.jriver_all",
+    "All",
+    "JRiver, filter chip with a count.",
+)
+JRIVER_KEPT = Message(
+    "tools.servers.jriver_kept",
+    "To the kept copy",
+    "JRiver, filter chip with a count: places that the kept copy takes.",
+)
+JRIVER_DROPPED = Message(
+    "tools.servers.jriver_dropped",
+    "Dropped, held already",
+    "JRiver, filter chip with a count: places that go, because the playlist holds the kept copy "
+    "already.",
+)
+JRIVER_STUCK = Message(
+    "tools.servers.jriver_stuck",
+    "Can't move",
+    "JRiver, filter chip with a count and why a place is left out.",
+)
+JRIVER_FOUND = Message(
+    "tools.servers.jriver_found",
+    "{n} place can be repaired",
+    "JRiver, heading of the result.",
+    plural="{n} places can be repaired",
+    fields={"n": "number"},
+)
+JRIVER_NONE = Message(
+    "tools.servers.jriver_none",
+    "No place to repair",
+    "JRiver, heading of the result.",
+)
+JRIVER_READ = Message(
+    "tools.servers.jriver_read",
+    "Read JRiver's playlists. Nothing was changed.",
+    "JRiver, below the heading of the result.",
+)
+JRIVER_HOW = Message(
+    "tools.servers.jriver_how",
+    "The repair takes all these places or none.",
+    "JRiver, below the heading of the result, after the line that says what was read.",
+)
+JRIVER_SMART = Message(
+    "tools.servers.jriver_smart",
+    "Smartlists are never changed: {names}.",
+    "JRiver, below the heading of the result.",
+    fields={"names": "text"},
+)
+JRIVER_OUTSIDE = Message(
+    "tools.servers.jriver_outside",
+    "{n} removed copy was in no folder that JRiver shares, so nobody looked for its places.",
+    "JRiver, below the heading of the result.",
+    plural="{n} removed copies were in no folder that JRiver shares, so nobody looked for their "
+    "places.",
+    fields={"n": "number"},
+)
+JRIVER_UNFINISHED = Message(
+    "tools.servers.jriver_unfinished",
+    "Not checked, because an earlier change stopped halfway: {names}. Continue or undo that one "
+    "first.",
+    "JRiver, below the heading of the result. The field lists playlists that may miss songs.",
+    fields={"names": "text"},
+)
+JRIVER_WHY_MANY = Message(
+    "tools.servers.jriver_why_many",
+    "This playlist needs more changes than one repair takes, so it stays as it is.",
+    "JRiver, why a place is left out.",
+)
+JRIVER_SKIPPED = Message(
+    "tools.servers.jriver_skipped",
+    "Not repaired, because they can't be read or need too many changes: {names}.",
+    "JRiver, below the heading of the result. The field lists playlists.",
+    fields={"names": "text"},
+)
+JRIVER_WHY_KEPT = Message(
+    "tools.servers.jriver_why_kept",
+    "The copy at this place was removed. The copy you kept takes the same place.",
+    "JRiver, why a place is listed.",
+)
+JRIVER_WHY_DROPPED = Message(
+    "tools.servers.jriver_why_dropped",
+    "The copy at this place was removed, and the playlist holds the copy you kept already. The "
+    "place goes.",
+    "JRiver, why a place is listed.",
+)
+JRIVER_WHY_MISSING = Message(
+    "tools.servers.jriver_why_missing",
+    "JRiver doesn't list the copy you kept. Import it in JRiver, then check All past removals.",
+    "JRiver, why a place can't move.",
+)
+JRIVER_WHY_NO_COPY = Message(
+    "tools.servers.jriver_why_no_copy",
+    "BeatNeat knows no kept copy for the one that was removed here.",
+    "JRiver, why a place can't move.",
+)
+JRIVER_REMOVED = Message(
+    "tools.servers.jriver_removed",
+    "Removed copy",
+    "JRiver, name of a value: the path of the removed file.",
+)
+JRIVER_KEPT_COPY = Message(
+    "tools.servers.jriver_kept_copy",
+    "Kept copy",
+    "JRiver, name of a value: the path of the file that stays.",
+)
+JRIVER_APPLY = Message(
+    "tools.servers.jriver_apply",
+    "Repair {n} place…",
+    "JRiver, button that asks for the confirmation.",
+    plural="Repair {n} places…",
+    fields={"n": "number"},
+)
+JRIVER_TICK_ALL = Message(
+    "tools.servers.jriver_tick_all",
+    "The repair takes every place of the check. Choose All and tick them all.",
+    "JRiver, why the button is off while only some places are ticked.",
+)
+JRIVER_FIRST = Message(
+    "tools.servers.jriver_first",
+    "The list holds the first {limit} places. The repair takes all {n}.",
+    "JRiver, first line of the confirmation of a very long repair.",
+    fields={"limit": "number", "n": "number"},
+)
+JRIVER_STARTED = Message(
+    "tools.servers.jriver_started",
+    "The repair started. Activity shows its progress, with Pause and Cancel. To undo it, check "
+    "here again when it has ended.",
+    "JRiver, result.",
+)
+JRIVER_REPAIRED = Message(
+    "tools.servers.jriver_repaired",
+    "Repaired {n} playlist.",
+    "JRiver, result.",
+    plural="Repaired {n} playlists.",
+    fields={"n": "number"},
+)
+JRIVER_UNDO_WHEN = Message(
+    "tools.servers.jriver_undo_when",
+    "The repair of {when}",
+    "JRiver, question before Undo, under its title. The field is a date with a time.",
+    fields={"when": "text"},
+)
+JRIVER_UNDO_FIELD = Message(
+    "tools.servers.jriver_undo_field",
+    "Songs in their order",
+    "JRiver, question before Undo: what of a playlist changes back.",
+)
+JRIVER_UNDO_NOW = Message(
+    "tools.servers.jriver_undo_now",
+    "{n} place repaired",
+    "JRiver, question before Undo: a playlist as it is now.",
+    plural="{n} places repaired",
+    fields={"n": "number"},
+)
+JRIVER_UNDO_SHORT = Message(
+    "tools.servers.jriver_undo_short",
+    "Only a part of its songs",
+    "JRiver, question before Undo: a playlist that a stopped repair emptied and didn't fill.",
+)
+JRIVER_UNDO_AFTER = Message(
+    "tools.servers.jriver_undo_after",
+    "As before the repair",
+    "JRiver, question before Undo: a playlist afterwards.",
+)
+JRIVER_UNDO_CANCELLED = Message(
+    "tools.servers.jriver_undo_cancelled",
+    "The Undo was cancelled in Activity. Check again to see what it put back.",
+    "JRiver, result of an Undo that ended early.",
+)
+JRIVER_UNDO_DONE = Message(
+    "tools.servers.jriver_undo_done",
+    "This repair is undone already.",
+    "JRiver, result of a second Undo.",
+)
+JRIVER_UNDO_OPEN = Message(
+    "tools.servers.jriver_undo_open",
+    "The Undo isn't finished. Undo again to finish it.",
+    "JRiver, after the result of an Undo that JRiver stopped, and above the list afterwards.",
+)
+JRIVER_STOPPED = Message(
+    "tools.servers.jriver_stopped",
+    "The repair of {when} stopped before it was done.",
+    "JRiver, above the list. The buttons Continue the repair and Undo the repair follow. The "
+    "field is a date with a time.",
+    fields={"when": "text"},
+)
+JRIVER_SHORT = Message(
+    "tools.servers.jriver_short",
+    "Songs are missing now in: {names}",
+    "JRiver, above the list and after an Undo: playlists that were emptied and not filled again.",
+    fields={"names": "text"},
+)
+JRIVER_FORMER = Message(
+    "tools.servers.jriver_former",
+    "JRiver had another address then. Continue and Undo make sure first that this is still the "
+    "same JRiver library.",
+    "JRiver, above the list, below the playlists of a repair that stopped.",
+)
+JRIVER_NOT_DONE = Message(
+    "tools.servers.jriver_not_done",
+    "{n} playlist was not repaired.",
+    "JRiver, after the result of a repair that could not do them all.",
+    plural="{n} playlists were not repaired.",
+    fields={"n": "number"},
+)
+JRIVER_CONTINUE = Message(
+    "tools.servers.jriver_continue",
+    "Continue the repair",
+    "JRiver, button.",
+)
+JRIVER_RESTORED = Message(
+    "tools.servers.jriver_restored",
+    "Rebuilt {n} playlist as it was.",
+    "JRiver, result of Undo.",
+    plural="Rebuilt {n} playlists as they were.",
+    fields={"n": "number"},
+)
+JRIVER_LEFT = Message(
+    "tools.servers.jriver_left",
+    "{n} playlist that changed in JRiver since stays as it is.",
+    "JRiver, after the result of Undo.",
+    plural="{n} playlists that changed in JRiver since stay as they are.",
+    fields={"n": "number"},
+)
+
+# Tools page ---------------------------------------------------------------------------------------
+
+TOOLS_LIST_PLACEHOLDER = Message(
+    "tools.list.placeholder",
+    "Find a tool or a task",
+    "The empty search box above the Tools list.",
+)
+TOOLS_LIST_KEYS = Message(
+    "tools.list.keys",
+    "Ctrl+K",
+    "The key combination that goes to the search box; shown beside it.",
+)
+TOOLS_LIST_PLEX_NOTE = Message(
+    "tools.list.plex_note",
+    "Keep Plex in step with your files",
+    "What the Plex group of tools is for; the number of tools follows.",
+)
+TOOLS_LIST_SERVERS_NOTE = Message(
+    "tools.list.servers_note",
+    "Jellyfin, Navidrome, Kodi, JRiver",
+    "The programs of the group Other media servers; the number of tools follows.",
+)
+TOOLS_LIST_TAGS_NOTE = Message(
+    "tools.list.tags_note",
+    "Names, IDs, credits, genres, covers",
+    "What the group Tags and names is about; the number of tools follows.",
+)
+TOOLS_LIST_AUDIO_NOTE = Message(
+    "tools.list.audio_note",
+    "Duplicates, damage, loudness, tempo, repairs, formats",
+    "What the group Audio files is about; the number of tools follows.",
+)
+TOOLS_LIST_COUNT = Message(
+    "tools.list.count",
+    "{n} tool",
+    "How many tools a group holds.",
+    plural="{n} tools",
+    fields={"n": "number"},
+)
+TOOLS_LIST_NEED_PLEX = Message(
+    "tools.list.need_plex",
+    "{n} needs Plex",
+    "How many tools of the group work only with Plex; follows the number of tools.",
+    plural="{n} need Plex",
+    fields={"n": "number"},
+)
+TOOLS_LIST_CONNECT = Message(
+    "tools.list.connect",
+    "Connect Plex to use {tools}.",
+    "In the Plex group while Plex is not set up; the names of its tools.",
+    fields={"tools": "text"},
+)
+TOOLS_LIST_WITHOUT = Message(
+    "tools.list.without",
+    "The other tools here work without it.",
+    "After the sentence that asks to connect Plex.",
+)
+TOOLS_LIST_FOLD = Message(
+    "tools.list.fold",
+    "Fold the group",
+    "What the open group's heading does.",
+)
+TOOLS_LIST_UNFOLD = Message(
+    "tools.list.unfold",
+    "Show the group's tools",
+    "What the folded group's heading does.",
+)
+TOOLS_LIST_COLLAPSE = Message(
+    "tools.list.collapse",
+    "Collapse all groups",
+    "Button above the list: fold every group.",
+)
+TOOLS_LIST_EXPAND = Message(
+    "tools.list.expand",
+    "Expand all groups",
+    "Button above the list: unfold every group.",
+)
+TOOLS_LIST_ALL = Message(
+    "tools.list.all",
+    "All",
+    "Filter: every tool.",
+)
+TOOLS_LIST_ATTENTION = Message(
+    "tools.list.attention",
+    "Needs attention",
+    "Filter: tools whose last check found something.",
+)
+TOOLS_LIST_ATTENTION_TIP = Message(
+    "tools.list.attention_tip",
+    "Tools whose last check found something, or whose last run failed.",
+    "What the filter Needs attention shows.",
+)
+TOOLS_LIST_NEVER = Message(
+    "tools.list.never",
+    "Never run",
+    "Filter: tools that never checked or changed anything.",
+)
+TOOLS_LIST_NEVER_TIP = Message(
+    "tools.list.never_tip",
+    "Tools with no saved check or run.",
+    "What the filter Never run shows.",
+)
+TOOLS_LIST_READS = Message(
+    "tools.list.reads",
+    "Reads only",
+    "Filter: tools that change nothing outside BeatNeat.",
+)
+TOOLS_LIST_READS_TIP = Message(
+    "tools.list.reads_tip",
+    "Tools that change nothing outside BeatNeat.",
+    "What the filter Reads only shows.",
+)
+TOOLS_LIST_RECENT = Message(
+    "tools.list.recent",
+    "Recently used",
+    "Filter: the tools opened last.",
+)
+TOOLS_LIST_RECENT_TIP = Message(
+    "tools.list.recent_tip",
+    "The tools you opened last.",
+    "What the filter Recently used shows.",
+)
+TOOLS_LIST_NONE_HERE = Message(
+    "tools.list.none_here",
+    "No tool here right now.",
+    "Shown when the chosen filter has no tool.",
+)
+TOOLS_LIST_NEED = Message(
+    "tools.list.need",
+    "{n} needs attention",
+    "Badge of a group: how many of its tools need the person.",
+    plural="{n} need attention",
+    fields={"n": "number"},
+)
+TOOLS_LIST_NOTHING = Message(
+    "tools.list.nothing",
+    "Nothing to fix",
+    "Badge of a group: the tools that were checked found nothing.",
+)
+TOOLS_LIST_CHECKED_OF = Message(
+    "tools.list.checked_of",
+    "{checked} of {total} tools have a saved check.",
+    "Explains a group's badge.",
+    fields={"checked": "number", "total": "number"},
+)
+TOOLS_LIST_COVERED = Message(
+    "tools.list.covered",
+    "{checked} of {total} tools up to date",
+    "Badge of a group, and part of the check-up's line, while nothing was found: how many of the "
+    "tools that check the whole library did so, with no file changed since.",
+    fields={"checked": "number", "total": "number"},
+)
+TOOLS_LIST_COVERED_TIP = Message(
+    "tools.list.covered_tip",
+    "Not up to date: {tools}.",
+    "Explains a group's badge. Names of tools whose last check is missing, partial or old.",
+    fields={"tools": "text"},
+)
+TOOLS_LIST_CHANGED_SINCE = Message(
+    "tools.list.changed_since",
+    "Checked {when} · files changed since",
+    "Badge of a tool: its last check is older than changes in the library. When is a short date.",
+    fields={"when": "text"},
+)
+TOOLS_LIST_SYNCED = Message(
+    "tools.list.synced",
+    "Synced {when} · files changed since",
+    "Badge of Sync to Plex: files changed after the last sync. When is a short date.",
+    fields={"when": "text"},
+)
+TOOLS_LIST_TO_REVIEW = Message(
+    "tools.list.to_review",
+    "{n} to review",
+    "Badge of a tool: how many findings wait for the person.",
+    plural="{n} to review",
+    fields={"n": "number"},
+)
+TOOLS_LIST_SELECT_ONE = Message(
+    "tools.list.select_one",
+    "Select one track first",
+    "Badge of a tool that works on one track selected in Library.",
+)
+TOOLS_LIST_SELECT_ONE_TIP = Message(
+    "tools.list.select_one_tip",
+    "Select one track in Library, then open this tool.",
+    "Explains the badge Select one track first.",
+)
+TOOLS_LIST_SELECT = Message(
+    "tools.list.select",
+    "Select tracks first",
+    "Badge of a tool that works on tracks selected in Library.",
+)
+TOOLS_LIST_OTHER_FILES = Message(
+    "tools.list.other_files",
+    "Apply writes other files, not your music files.",
+    "Explains Changes files for a tool that writes covers, sidecars or playlist files.",
+)
+TOOLS_LIST_MEDIA_SERVERS = Message(
+    "tools.list.media_servers",
+    "media servers",
+    "The word in Changes media servers.",
+)
+TOOLS_LIST_DUPLICATES = Message(
+    "tools.list.duplicates",
+    "Duplicates",
+    "The Duplicates workspace, as a row in the Tools list.",
+)
+TOOLS_LIST_DUPLICATES_WHAT = Message(
+    "tools.list.duplicates_what",
+    "Compare copies of a song and remove the ones you choose. More has Broken albums and "
+    "Repair playlists",
+    "What Duplicates does. More, Broken albums and Repair playlists are menu names.",
+)
+TOOLS_LIST_GROUPS = Message(
+    "tools.list.groups",
+    "{n} group to review",
+    "Badge of Duplicates: groups of copies that wait.",
+    plural="{n} groups to review",
+    fields={"n": "number"},
+)
+TOOLS_LIST_REMOVALS = Message(
+    "tools.list.removals",
+    "{n} past removal to review",
+    "Badge of Duplicates: removals another check would decide differently.",
+    plural="{n} past removals to review",
+    fields={"n": "number"},
+)
+TOOLS_LIST_CHECKING = Message(
+    "tools.list.checking",
+    "{name} is checking",
+    "A tool's check runs. Its progress follows.",
+    fields={"name": "text"},
+)
+TOOLS_LIST_WRITING = Message(
+    "tools.list.writing",
+    "{name} is writing",
+    "A tool writes its changes. Its progress follows.",
+    fields={"name": "text"},
+)
+TOOLS_LIST_RUNNING = Message(
+    "tools.list.running",
+    "{name} is running",
+    "A tool plans a change or does another step. Its progress follows.",
+    fields={"name": "text"},
+)
+TOOLS_LIST_ONE = Message(
+    "tools.list.one",
+    "One tool runs at a time.",
+    "After the running tool's progress.",
+)
+TOOLS_LIST_SHOW = Message(
+    "tools.list.show",
+    "Show {name}",
+    "Button: open the page of the running tool.",
+    fields={"name": "text"},
+)
+TOOLS_LIST_WAITS = Message(
+    "tools.list.waits",
+    "{next} opens when {name} finishes",
+    "Two tool names: the first one waits for the second.",
+    fields={"next": "text", "name": "text"},
+)
+TOOLS_LIST_WAITS_NOTE = Message(
+    "tools.list.waits_note",
+    "One tool runs at a time; nothing is lost while you wait.",
+    "After the line that says which tool waits.",
+)
+TOOLS_LIST_WRITE_ACTION = Message(
+    "tools.list.write_action",
+    "make changes with the tools",
+    "In: To make changes with the tools, BeatNeat must write to the library.",
+)
+TOOLS_LIST_DONT_WAIT = Message(
+    "tools.list.dont_wait",
+    "Don't wait",
+    "Button: the waiting tool no longer opens by itself.",
+)
+TOOLS_LIST_SCAN_FIRST = Message(
+    "tools.list.scan_first",
+    "Scan your music first",
+    "Heading while the Library has no track.",
+)
+TOOLS_LIST_SCAN_NOTE = Message(
+    "tools.list.scan_note",
+    "Tools check the tracks in your library. Add the folder that holds your music and scan it.",
+    "Under Scan your music first.",
+)
+TOOLS_LIST_ADD_FOLDER = Message(
+    "tools.list.add_folder",
+    "Add a music folder",
+    "Button: choose the folder that holds the music.",
+)
+TOOLS_LIST_RESULTS = Message(
+    "tools.list.results",
+    "Search results",
+    "Spoken name of the list of tools a search found.",
+)
+TOOLS_LIST_RESULT = Message(
+    "tools.list.result",
+    "{name}, {number} of {total}",
+    "Spoken when an arrow key moves to a search result.",
+    fields={"name": "text", "number": "number", "total": "number"},
+)
+TOOLS_LIST_SEARCH_KEYS = Message(
+    "tools.list.search_keys",
+    "↑ ↓ move · Enter opens · Esc clears",
+    "The keys of the search, under its results.",
+)
+TOOLS_LIST_MATCHES = Message(
+    "tools.list.matches",
+    "Matches “{words}”",
+    "Why a search found this tool: another word for what it does.",
+    fields={"words": "text"},
+)
+TOOLS_LIST_TAGS_ONLY = Message(
+    "tools.list.tags_only",
+    "Opens Audio leveling with Tags only chosen",
+    "What the search result Loudness tags does. Audio leveling is a tool, Tags only one of "
+    "its choices.",
+)
+TOOLS_LIST_NO_MATCH = Message(
+    "tools.list.no_match",
+    "No tool matches “{query}”.",
+    "The search found no tool.",
+    fields={"query": "text"},
+)
+TOOLS_LIST_MATCHED = Message(
+    "tools.list.matched",
+    "{n} tool found",
+    "Spoken while the person types in the search: how many tools match.",
+    plural="{n} tools found",
+    fields={"n": "number"},
+)
+TOOLS_LIST_CLOSEST = Message(
+    "tools.list.closest",
+    "Closest:",
+    "Before the tools that come closest to a search without a match.",
+)
+TOOLS_LIST_SEARCH_HELP = Message(
+    "tools.list.search_help",
+    "Search Help for “{query}”",
+    "Button: look the words up in Help.",
+    fields={"query": "text"},
+)
+TOOLS_LIST_TODAY = Message(
+    "tools.list.today",
+    "today at {time}",
+    "A moment today, inside a sentence: checked today at 06:10.",
+    fields={"time": "text"},
+)
+TOOLS_LIST_YESTERDAY = Message(
+    "tools.list.yesterday",
+    "yesterday at {time}",
+    "A moment yesterday, inside a sentence.",
+    fields={"time": "text"},
+)
+TOOLS_LIST_CHECKUP = Message(
+    "tools.list.checkup",
+    "Library check-up · {when}",
+    "Heading of the check-up's panel above the list; when it ran last.",
+    fields={"when": "text"},
+)
+TOOLS_LIST_FOUND = Message(
+    "tools.list.found",
+    "{n} tool found something",
+    "The check-up's result, in its panel.",
+    plural="{n} tools found something",
+    fields={"n": "number"},
+)
+TOOLS_LIST_FOUND_NOTHING = Message(
+    "tools.list.found_nothing",
+    "No tool found anything",
+    "The check-up's result, in its panel.",
+)
+TOOLS_LIST_FOUND_SO_FAR = Message(
+    "tools.list.found_so_far",
+    "Nothing found so far",
+    "The check-up's result, in its panel, while some tools did not check the whole library yet.",
+)
+TOOLS_LIST_FILES_CHANGED = Message(
+    "tools.list.files_changed",
+    "{n} file changed since",
+    "Files that changed after the check-up.",
+    plural="{n} files changed since",
+    fields={"n": "number"},
+)
+TOOLS_LIST_SAVED_FACTS = Message(
+    "tools.list.saved_facts",
+    "reads saved facts only, changes no music",
+    "What the check-up does; ends a line of facts.",
+)
+TOOLS_LIST_REVIEW = Message(
+    "tools.list.review",
+    "Review {n} finding",
+    "Button: open the check-up's list.",
+    plural="Review {n} findings",
+    fields={"n": "number"},
+)
+TOOLS_LIST_SHOW_CHECKUP = Message(
+    "tools.list.show_checkup",
+    "Show check-up",
+    "Button: open the check-up's page.",
+)
+
+# Library check-up ---------------------------------------------------------------------------------
+
+CHECKUP_CHECKED = Message(
+    "tools.checkup.checked",
+    "Checked {when}",
+    "When the check-up ran last: today at 06:10, or a date.",
+    fields={"when": "text"},
+)
+CHECKUP_TRACKS = Message(
+    "tools.checkup.tracks",
+    "{n} track",
+    "How many tracks the check-up covered.",
+    plural="{n} tracks",
+    fields={"n": "number"},
+)
+CHECKUP_NOTHING_WRITTEN = Message(
+    "tools.checkup.nothing_written",
+    "reads saved facts only, no music file was opened",
+    "What the check-up did; ends a line of facts.",
+)
+CHECKUP_DEEP_BUTTON = Message(
+    "tools.checkup.deep_button",
+    "Deep check…",
+    "Button: ask, then start the check that reads files for hours.",
+)
+CHECKUP_CHANGED = Message(
+    "tools.checkup.changed",
+    "{n} file changed since this check.",
+    "Files that changed after the check-up.",
+    plural="{n} files changed since this check.",
+    fields={"n": "number"},
+)
+CHECKUP_OUTDATED_NOTE = Message(
+    "tools.checkup.outdated_note",
+    "Findings below may be out of date.",
+    "After the number of changed files.",
+)
+CHECKUP_TOOK = Message(
+    "tools.checkup.took",
+    "The last check took {time}.",
+    "How long the check-up took: 2 min.",
+    fields={"time": "text"},
+)
+CHECKUP_NEEDS_YOU = Message(
+    "tools.checkup.needs_you",
+    "Needs you · {count}",
+    "Heading above the list of findings.",
+    fields={"count": "number"},
+)
+CHECKUP_FOUND = Message(
+    "tools.checkup.found",
+    "Found",
+    "Column: how many a check found.",
+)
+CHECKUP_WHAT = Message(
+    "tools.checkup.what",
+    "What",
+    "Column: what was found, and by which tool.",
+)
+CHECKUP_WHEN = Message(
+    "tools.checkup.when",
+    "Checked",
+    "Column: when the tool checked.",
+)
+CHECKUP_AGAIN_ONE = Message(
+    "tools.checkup.again_one",
+    "Check this again",
+    "Button in a row: run this one tool's check again.",
+)
+CHECKUP_OUT_OF_DATE = Message(
+    "tools.checkup.out_of_date",
+    "{when} · out of date",
+    "A finding older than changes in the library. When is a short date.",
+    fields={"when": "text"},
+)
+CHECKUP_SUGGESTION = Message(
+    "tools.checkup.suggestion",
+    "Suggestion",
+    "In the column of numbers, for the suggestion to refit the confidence model.",
+)
+CHECKUP_MODEL = Message(
+    "tools.checkup.model",
+    "The confidence model fell behind",
+    "A finding: how sure BeatNeat says it is no longer matches how often it is right.",
+)
+CHECKUP_MODEL_NOTE = Message(
+    "tools.checkup.model_note",
+    "A refit changes no file.",
+    "After the reason for a refit.",
+)
+CHECKUP_REPORT = Message(
+    "tools.checkup.report",
+    "Accuracy report, {when}",
+    "Where the suggestion comes from.",
+    fields={"when": "text"},
+)
+CHECKUP_PREVIEW_REFIT = Message(
+    "tools.checkup.preview_refit",
+    "Preview refit",
+    "Button: show what a refit of the confidence model would change.",
+)
+CHECKUP_MORE = Message(
+    "tools.checkup.more",
+    "Show {n} more",
+    "Button under the list: show the findings left out.",
+    plural="Show {n} more",
+    fields={"n": "number"},
+)
+CHECKUP_ROW = Message(
+    "tools.checkup.row",
+    "{count} {what}. {tool}, {when}",
+    "A finding, spoken: 312 tracks with joined or dropped credits. Credits, 2 days ago.",
+    fields={"count": "number", "what": "text", "tool": "text", "when": "text"},
+)
+CHECKUP_REVIEW_NAME = Message(
+    "tools.checkup.review_name",
+    "Review {count} {what}",
+    "Spoken name of a row's button.",
+    fields={"count": "number", "what": "text"},
+)
+CHECKUP_AGAIN_NAME = Message(
+    "tools.checkup.again_name",
+    "Check {name} again",
+    "Spoken name of the button that runs one tool's check again.",
+    fields={"name": "text"},
+)
+CHECKUP_NO_COVER = Message(
+    "tools.checkup.no_cover",
+    "{n} track has no cover.",
+    "Tracks without an embedded picture.",
+    plural="{n} tracks have no cover.",
+    fields={"n": "number"},
+)
+CHECKUP_UNREAD = Message(
+    "tools.checkup.unread",
+    "{n} track has tags not read yet.",
+    "Tracks whose tags, and so their cover, are not known yet.",
+    plural="{n} tracks have tags not read yet.",
+    fields={"n": "number"},
+)
+CHECKUP_COVER_STEPS = Message(
+    "tools.checkup.cover_steps",
+    "Choose the tracks in Library, then Write a cover.",
+    "What to do about tracks without a cover. Write a cover is a tool.",
+)
+CHECKUP_SHOW_IN_LIBRARY = Message(
+    "tools.checkup.show_in_library",
+    "Show the {n} in Library",
+    "Button: open Library on the tracks without a cover.",
+    plural="Show the {n} in Library",
+    fields={"n": "number"},
+)
+CHECKUP_OLD_CLEAR = Message(
+    "tools.checkup.old_clear",
+    "Out of date · {count}",
+    "Tools that found nothing, before files changed.",
+    fields={"count": "number"},
+)
+CHECKUP_OLD_CLEAR_NOTE = Message(
+    "tools.checkup.old_clear_note",
+    "Found nothing, but files changed since. Open to check again:",
+    "Before the names of tools whose clean result is out of date.",
+)
+CHECKUP_NEVER = Message(
+    "tools.checkup.never",
+    "Not every track checked · {count}",
+    "Tools that found nothing, while some tracks still wait for their first check.",
+    fields={"count": "number"},
+)
+CHECKUP_NEVER_NOTE = Message(
+    "tools.checkup.never_note",
+    "Found nothing so far. Open to check the rest:",
+    "Before the names of tools that have not checked every track yet.",
+)
+CHECKUP_NOT_HERE = Message(
+    "tools.checkup.not_here",
+    "Not checked here · {count}",
+    "Tools the check-up leaves out.",
+    fields={"count": "number"},
+)
+CHECKUP_MEASURE = Message(
+    "tools.checkup.measure",
+    "{tools}: they measure audio, so they run on their own.",
+    "Tool names, and why the check-up leaves them out.",
+    fields={"tools": "text"},
+)
+CHECKUP_OFF = Message(
+    "tools.checkup.off",
+    "{tools}: turned off.",
+    "Tool names whose setting or server is off.",
+    fields={"tools": "text"},
+)
+CHECKUP_NOT_YET = Message(
+    "tools.checkup.not_yet",
+    "{tools}: no saved check yet.",
+    "Tool names without a result.",
+    fields={"tools": "text"},
+)
+CHECKUP_OPEN_TOOLS = Message(
+    "tools.checkup.open_tools",
+    "Open Tools list",
+    "Button: go back to the list of tools.",
+)
+CHECKUP_DEEP_TITLE = Message(
+    "tools.checkup.deep_title",
+    "Deep check",
+    "Heading while no weekly time is set.",
+)
+CHECKUP_DEEP_AT = Message(
+    "tools.checkup.deep_at",
+    "Deep check: Sundays at {time}",
+    "Heading with the weekly time.",
+    fields={"time": "text"},
+)
+CHECKUP_DEEP_DUE = Message(
+    "tools.checkup.deep_due",
+    "Deep check is due",
+    "Heading when the weekly time has passed.",
+)
+CHECKUP_DEEP_WHAT = Message(
+    "tools.checkup.deep_what",
+    "Decodes tracks not verified yet, compares backup copies, reads cover facts and asks "
+    "Plex. It can take hours.",
+    "What the deep check does.",
+)
+CHECKUP_DEEP_LAST = Message(
+    "tools.checkup.deep_last",
+    "Last run {when}.",
+    "When the last deep check ended.",
+    fields={"when": "text"},
+)
+CHECKUP_DEEP_SETTINGS = Message(
+    "tools.checkup.deep_settings",
+    "Change in Settings",
+    "Button: open the deep check's setting.",
+)
+CHECKUP_DEEP_ASK = Message(
+    "tools.checkup.deep_ask",
+    "Run the deep check now?",
+    "Heading of the question before the deep check.",
+)
+CHECKUP_DEEP_COUNTING = Message(
+    "tools.checkup.deep_counting",
+    "Counting what there is to read…",
+    "In the question before the deep check, for a moment.",
+)
+CHECKUP_DEEP_NO_COUNT = Message(
+    "tools.checkup.deep_no_count",
+    "BeatNeat could not count what there is to read.",
+    "In the question before the deep check, in place of its numbers.",
+)
+CHECKUP_DEEP_READS = Message(
+    "tools.checkup.deep_reads",
+    "Reads {n} track from start to end and looks for damage.",
+    "In the question before the deep check: what it does now.",
+    plural="Reads {n} tracks from start to end and looks for damage.",
+    fields={"n": "number"},
+)
+CHECKUP_DEEP_READS_NONE = Message(
+    "tools.checkup.deep_reads_none",
+    "No track waits to be read from start to end.",
+    "In the question before the deep check: every track was read before.",
+)
+CHECKUP_DEEP_COVERS = Message(
+    "tools.checkup.deep_covers",
+    "Reads the cover of {n} track.",
+    "In the question before the deep check: what it does now.",
+    plural="Reads the covers of {n} tracks.",
+    fields={"n": "number"},
+)
+CHECKUP_DEEP_BACKUP = Message(
+    "tools.checkup.deep_backup",
+    "Compares the library with {n} backup folder.",
+    "In the question before the deep check: what it does now.",
+    plural="Compares the library with {n} backup folders.",
+    fields={"n": "number"},
+)
+CHECKUP_DEEP_TAGS = Message(
+    "tools.checkup.deep_tags",
+    "Checks the tags BeatNeat wrote, the file types and the folder artwork.",
+    "In the question before the deep check: what it does now.",
+)
+CHECKUP_DEEP_PLEX = Message(
+    "tools.checkup.deep_plex",
+    "Asks Plex about artists and albums.",
+    "In the question before the deep check: what it does now.",
+)
+CHECKUP_DEEP_HOURS = Message(
+    "tools.checkup.deep_hours",
+    "Reading the tracks takes about {n} hour at the speed of the last deep check.",
+    "In the question before the deep check: how long it takes.",
+    plural="Reading the tracks takes about {n} hours at the speed of the last deep check.",
+    fields={"n": "number"},
+)
+CHECKUP_DEEP_DAYS = Message(
+    "tools.checkup.deep_days",
+    "Reading the tracks takes about {n} day at the speed of the last deep check.",
+    "In the question before the deep check: how long it takes.",
+    plural="Reading the tracks takes about {n} days at the speed of the last deep check.",
+    fields={"n": "number"},
+)
+CHECKUP_DEEP_SHORT = Message(
+    "tools.checkup.deep_short",
+    "Reading the tracks takes less than an hour at the speed of the last deep check.",
+    "In the question before the deep check: how long it takes.",
+)
+CHECKUP_DEEP_MANY = Message(
+    "tools.checkup.deep_many",
+    "This can take a day or more on a network drive.",
+    "In the question before the deep check, when it has many tracks to read.",
+)
+CHECKUP_DEEP_LONG = Message(
+    "tools.checkup.deep_long",
+    "It can take hours.",
+    "In the question before the deep check, when nothing tells how long it takes.",
+)
+CHECKUP_DEEP_HERE = Message(
+    "tools.checkup.deep_here",
+    "It runs in this window; closing the window pauses it.",
+    "In the question before the deep check: where it runs.",
+)
+CHECKUP_DEEP_ON_SERVER = Message(
+    "tools.checkup.deep_on_server",
+    "It runs on the background server.",
+    "In the question before the deep check: where it runs.",
+)
+CHECKUP_WRITE_ACTION = Message(
+    "tools.checkup.write_action",
+    "save what the check-up finds",
+    "In: To save what the check-up finds, BeatNeat must write to the library.",
+)
+CHECKUP_DEEP_SAFE = Message(
+    "tools.checkup.deep_safe",
+    "Your music and Plex do not change. Pause and Continue are on this page and in Activity.",
+    "Under the question before the deep check.",
+)
+CHECKUP_DEEP_START = Message(
+    "tools.checkup.deep_start",
+    "Start the deep check",
+    "Button of the question.",
+)
+CHECKUP_NOT_NOW = Message(
+    "tools.checkup.not_now",
+    "Not now",
+    "Button of the question: do nothing.",
+)
+CHECKUP_FIRST = Message(
+    "tools.checkup.first",
+    "The check-up reads what BeatNeat already knows about your {n} track and lists what the"
+    " tools would fix. It opens no music file and changes nothing.",
+    "Before the first check-up.",
+    plural="The check-up reads what BeatNeat already knows about your {n} tracks and lists what "
+    "the tools would fix. It opens no music file and changes nothing.",
+    fields={"n": "number"},
+)
+CHECKUP_FIRST_RUN = Message(
+    "tools.checkup.first_run",
+    "Run the check-up",
+    "Button before the first check-up.",
+)
+CHECKUP_BY_ITSELF = Message(
+    "tools.checkup.by_itself",
+    "It also runs by itself after scans, when the window is idle. Settings > Appearance can"
+    " turn that off.",
+    "Under Run the check-up. Settings and Appearance are names in the app.",
+)
+CHECKUP_CHECKING = Message(
+    "tools.checkup.checking",
+    "Checking {done} of {total} tools",
+    "Progress of the check-up.",
+    fields={"done": "number", "total": "number"},
+)
+CHECKUP_PAUSED = Message(
+    "tools.checkup.paused",
+    "Paused after {done} of {total} tools",
+    "A paused check-up.",
+    fields={"done": "number", "total": "number"},
+)
+CHECKUP_DEEP_CHECKING = Message(
+    "tools.checkup.deep_checking",
+    "Deep check",
+    "Heading of the deep check's progress.",
+)
+CHECKUP_DEEP_PAUSED = Message(
+    "tools.checkup.deep_paused",
+    "Deep check paused",
+    "Heading of a paused deep check.",
+)
+CHECKUP_STARTING = Message(
+    "tools.checkup.starting",
+    "Starting the check-up…",
+    "Until its progress is known.",
+)
+CHECKUP_UNREADABLE = Message(
+    "tools.checkup.unreadable",
+    "The check-up could not read its saved results.",
+    "An error above the list.",
+)
+CHECKUP_UNREADABLE_NOTE = Message(
+    "tools.checkup.unreadable_note",
+    "The library database may be busy. Nothing was lost.",
+    "After the error.",
+)
+CHECKUP_STILL = Message(
+    "tools.checkup.still",
+    "The list below is from {when}.",
+    "After the error, when an earlier list still shows.",
+    fields={"when": "text"},
+)
+CHECKUP_TRY_AGAIN = Message(
+    "tools.checkup.try_again",
+    "Try again",
+    "Button of the error.",
+)
+CHECKUP_READ_ONLY = Message(
+    "tools.checkup.read_only",
+    "The background server runs the check-up and the deep check while it writes.",
+    "Under This window only reads.",
+)
+CHECKUP_NEEDS_WRITING = Message(
+    "tools.checkup.needs_writing",
+    "The saved results show here. A new check-up needs writing.",
+    "Under This window only reads, when nothing else can run the check-up.",
+)
+CHECKUP_ASK_SERVER = Message(
+    "tools.checkup.ask_server",
+    "Ask the server to check now",
+    "Button in a window that only reads.",
+)
+CHECKUP_ALL_GOOD = Message(
+    "tools.checkup.all_good",
+    "Nothing needs you.",
+    "No tool found anything.",
+)
+CHECKUP_ALL_GOOD_NOTE = Message(
+    "tools.checkup.all_good_note",
+    "{checks} tools checked {tracks} tracks {when}.",
+    "After Nothing needs you. When: today at 06:10, or a date.",
+    fields={"checks": "number", "tracks": "number", "when": "text"},
+)
+CHECKUP_SO_FAR = Message(
+    "tools.checkup.so_far",
+    "Nothing found so far.",
+    "No tool found anything, but not every tool checked the whole library.",
+)
+CHECKUP_SO_FAR_NOTE = Message(
+    "tools.checkup.so_far_note",
+    "{checked} of {total} tools checked the whole library as it is now.",
+    "After Nothing found so far.",
+    fields={"checked": "number", "total": "number"},
+)
+
+# What each check counts: the words after its number.
+CHECKUP_FINDS_UNREAD = Message(
+    "tools.checkup.finds_unread",
+    "item not checked",
+    "After its number, in the Library check-up: items a tool could not read, and nothing found "
+    "in the others.",
+    plural="items not checked",
+)
+CHECKUP_FINDS_UNSOLVED = Message(
+    "tools.checkup.finds_unsolved",
+    "item that can't be put right there",
+    "After its number, in the Library check-up: items that are not right, and that the tool named "
+    "after them can't repair.",
+    plural="items that can't be put right there",
+)
+CHECKUP_FINDS_LOOK_ALIKES = Message(
+    "tools.checkup.finds_look_alikes",
+    "group of tracks that sound the same",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="groups of tracks that sound the same",
+)
+CHECKUP_FINDS_INTEGRITY = Message(
+    "tools.checkup.finds_integrity",
+    "damaged track",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="damaged tracks",
+)
+CHECKUP_FINDS_GENRES = Message(
+    "tools.checkup.finds_genres",
+    "track without a genre",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="tracks without a genre",
+)
+CHECKUP_FINDS_COVER_FACTS = Message(
+    "tools.checkup.finds_cover_facts",
+    "track whose cover was not read yet",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="tracks whose covers were not read yet",
+)
+CHECKUP_FINDS_ARTIST_NAMES = Message(
+    "tools.checkup.finds_artist_names",
+    "artist spelled more than one way",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="artists spelled more than one way",
+)
+CHECKUP_FINDS_RELEASE_IDS = Message(
+    "tools.checkup.finds_release_ids",
+    "file with the IDs of its previous album",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="files with the IDs of their previous album",
+)
+CHECKUP_FINDS_CREDITS = Message(
+    "tools.checkup.finds_credits",
+    "track with joined or dropped credits",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="tracks with joined or dropped credits",
+)
+CHECKUP_FINDS_COMMENT_FRAMES = Message(
+    "tools.checkup.finds_comment_frames",
+    "file with a comment copied from an old trailer",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="files with comments copied from an old trailer",
+)
+CHECKUP_FINDS_FOLDER_ART = Message(
+    "tools.checkup.finds_folder_art",
+    "folder whose picture needs a look",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="folders whose pictures need a look",
+)
+CHECKUP_FINDS_BACKUP_COMPARE = Message(
+    "tools.checkup.finds_backup_compare",
+    "file that differs from its backup copy",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="files that differ from their backup copies",
+)
+CHECKUP_FINDS_PLEX_ARTISTS = Message(
+    "tools.checkup.finds_plex_artists",
+    "Plex artist item that disagrees with its tags",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="Plex artist items that disagree with their tags",
+)
+CHECKUP_FINDS_ALBUM_DUPLICATES = Message(
+    "tools.checkup.finds_album_duplicates",
+    "album Plex lists more than once",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="albums Plex lists more than once",
+)
+CHECKUP_FINDS_PLEX_SIDECARS = Message(
+    "tools.checkup.finds_plex_sidecars",
+    "sidecar file to write",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="sidecar files to write",
+)
+CHECKUP_FINDS_MEDIA_SERVERS = Message(
+    "tools.checkup.finds_media_servers",
+    "change to send to a media server",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="changes to send to media servers",
+)
+# The fixed sentences that a change of Plex records or shows (application/plex_activity.py,
+# tool_states.py): the Tools list and Activity find them by their English words. A sentence with
+# numbers in it stays as recorded.
+PLEX_UPDATE_OPEN = Message(
+    "tools.plex_sync.row_open",
+    "An update of Plex started, and its end is not recorded yet. Plex may have received some of "
+    "the changes.",
+    "Tools list, the last update of Sync to Plex: it runs, or it broke off.",
+)
+PLEX_UPDATE_STOPPED = Message(
+    "tools.plex_sync.row_stopped",
+    "Plex synchronization stopped before it finished; media files were unchanged. Plex may have "
+    "received some of the changes. Compare again to see what is left.",
+    "Activity and Tools list: an unexpected error ended an update of Sync to Plex.",
+)
+PLEX_UPDATE_UNFINISHED = Message(
+    "tools.plex_sync.row_unfinished",
+    "Plex synchronization did not finish, and how far it came was not recorded. Plex may have "
+    "received some of the changes. Compare again to see what is left.",
+    "Activity and Tools list: BeatNeat ended during an update of Sync to Plex.",
+)
+PLEX_CHANGE_UNFINISHED = Message(
+    "tools.plex.change_unfinished",
+    "This change of Plex did not finish, and how far it came was not recorded. Plex may have "
+    "received some of it. Preview it again to see what is left.",
+    "Activity: BeatNeat ended while another tool changed Plex, such as a repair of artist items.",
+)
+CHECKUP_FINDS_RESEARCH = Message(
+    "tools.checkup.finds_research",
+    "track that identification could not settle",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="tracks that identification could not settle",
+)
+CHECKUP_FINDS_LOSSLESS = Message(
+    "tools.checkup.finds_lossless",
+    "WAV or Shorten file you could convert",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="WAV or Shorten files you could convert",
+)
+CHECKUP_FINDS_COVER_ONLY = Message(
+    "tools.checkup.finds_cover_only",
+    "album with a small cover",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="albums with a small cover",
+)
+CHECKUP_FINDS_DECODE_VERIFY = Message(
+    "tools.checkup.finds_decode_verify",
+    "file damaged inside the audio",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="files damaged inside the audio",
+)
+CHECKUP_FINDS_PLEX_SYNC = Message(
+    "tools.checkup.finds_plex_sync",
+    "Plex sync that did not finish",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="Plex syncs that did not finish",
+)
+CHECKUP_FINDS_CONTENT_MISMATCH = Message(
+    "tools.checkup.finds_content_mismatch",
+    "file named as another format",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="files named as another format",
+)
+CHECKUP_FINDS_FINAL_FRAMES = Message(
+    "tools.checkup.finds_final_frames",
+    "MP3 with a cut-short last frame",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="MP3 files with a cut-short last frame",
+)
+CHECKUP_FINDS_DURATION_HEADER = Message(
+    "tools.checkup.finds_duration_header",
+    "MP3 with a wrong duration header",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="MP3 files with a wrong duration header",
+)
+CHECKUP_FINDS_FLAC_REBUILD = Message(
+    "tools.checkup.finds_flac_rebuild",
+    "FLAC file with a structure finding",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="FLAC files with a structure finding",
+)
+CHECKUP_FINDS_OTHER = Message(
+    "tools.checkup.finds_other",
+    "finding",
+    "The words after a number in the check-up's list; the number stands before them.",
+    plural="findings",
+)

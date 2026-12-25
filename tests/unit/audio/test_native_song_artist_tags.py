@@ -8,7 +8,7 @@ from pathlib import Path
 import mutagen
 import pytest
 from mutagen.apev2 import APEv2
-from mutagen.id3 import ID3, TPE1, TXXX
+from mutagen.id3 import ID3, TPE1, TPE2, TXXX
 from mutagen.mp4 import MP4, MP4FreeForm
 from tests.unit.audio.test_sort_names import _source
 
@@ -276,7 +276,10 @@ def test_release_fill_never_acts_as_a_general_edit():
 
 @pytest.mark.parametrize("status", [None, "present", "protected"])
 @pytest.mark.parametrize("enabled", [False, True])
-def test_artist_list_preserves_v24_only_when_the_option_is_on(tmp_path: Path, status, enabled):
+def test_a_v24_tag_with_the_list_keeps_its_version_with_or_without_the_option(
+    tmp_path: Path, status, enabled
+):
+    """Was v2.3 with the option off: an ID3v2.3 save would join the separate names."""
     from beatneat.domain.song_artists import SongArtistPlan
 
     song = _song(tmp_path / "a.mp3", "id3v24", with_list=True)
@@ -289,21 +292,118 @@ def test_artist_list_preserves_v24_only_when_the_option_is_on(tmp_path: Path, st
     assert rehearse_id3_write(song, values)
     stage_id3_copy(song, stage, values)
     tags = ID3(stage, translate=False)
-    assert tags.version[1] == (4 if enabled else 3)
+    assert tags.version[1] == 4
     assert tags["TXXX:ARTISTS"].text == list(_NAMES)
     assert tags["TXXX:MusicBrainz Artist Id"].text == list(_IDS)
 
 
-def test_unrelated_genre_edit_matches_the_legacy_nul_separated_save(tmp_path: Path):
+@pytest.mark.parametrize(
+    "description, text, version",
+    [
+        ("ARTISTS", list(_NAMES), 4),
+        ("Artists", list(_NAMES), 4),
+        ("Song Artists", list(_NAMES), 4),
+        # The artists of the album make a list too, in the spellings other taggers use.
+        ("ALBUMARTISTS", list(_NAMES), 4),
+        ("ALBUM ARTISTS", list(_NAMES), 4),
+        ("Album_Artists", list(_NAMES), 4),
+        ("ALBUMARTISTS", [_NAMES[0]], 3),
+        ("ALBUMARTISTSORT", list(_NAMES), 3),
+        # ID3v2.3 holds one text as it is, so these save as before.
+        ("ARTISTS", [_NAMES[0]], 3),
+        ("ARTISTS", ["; ".join(_NAMES)], 3),
+        ("ARTISTS", [_NAMES[0], ""], 3),
+        ("MOODS", ["Calm", "Bright"], 3),
+        (None, [], 3),
+    ],
+)
+@pytest.mark.parametrize("suffix", [".mp3", ".mp2"])
+def test_only_a_list_of_several_artists_decides_the_version(
+    tmp_path: Path, suffix, description, text, version
+):
+    song = _song(tmp_path / ("a" + suffix), "id3v24")
+    if description:
+        tags = ID3(song, translate=False)
+        tags.add(TXXX(encoding=1, desc=description, text=text))
+        tags.save(song, v2_version=4)
+    values = replace(_values(), title="New title")
+    assert rehearse_id3_write(song, values)
+    stage = tmp_path / "stage"
+    stage_id3_copy(song, stage, values)
+    tags = ID3(stage, translate=False)
+    assert tags.version[1] == version
+    if description:
+        assert tags[f"TXXX:{description}"].text == text
+
+
+@pytest.mark.parametrize("frame", [TPE1, TPE2])
+def test_several_values_in_the_artist_tags_save_as_before(tmp_path: Path, frame):
+    """The names stay separate in ID3v2.3 too, so nothing is lost."""
+    song = _song(tmp_path / "a.mp3", "id3v24")
+    tags = ID3(song, translate=False)
+    tags.setall(frame.__name__, [frame(encoding=1, text=list(_NAMES))])
+    tags.save(song, v2_version=4)
+    patch = TagPatch.from_document({"genre": ["Folk"]})
+    stage = tmp_path / "stage"
+    stage_id3_copy(song, stage, replace(_fill(), tag_patch=patch))
+    tags = ID3(stage, translate=False)
+    assert tags.version[1] == 3 and tags[frame.__name__].text == list(_NAMES)
+
+
+def test_a_v23_tag_with_separate_names_is_never_changed_by_an_unrelated_edit(tmp_path: Path):
+    song = _song(tmp_path / "a.mp3", "id3v23", with_list=True)
+    stage = tmp_path / "stage"
+    stage_id3_copy(song, stage, replace(_values(), title="New title"))
+    tags = ID3(stage, translate=False)
+    assert tags.version[1] == 3 and tags["TXXX:ARTISTS"].text == list(_NAMES)
+
+
+@pytest.mark.parametrize("suffix", [".wav", ".aiff", ".dsf"])
+@pytest.mark.parametrize("names, version", [(_NAMES, 4), (_NAMES[:1], 3)])
+def test_an_id3_tag_inside_another_format_keeps_its_list_too(
+    tmp_path: Path, suffix, names, version
+):
+    from tests.unit.audio.test_tag_editor_write import _native_sources
+
+    source = _native_sources(tmp_path, suffix)
+    audio = mutagen.File(source)
+    audio.tags.add(TXXX(encoding=1, desc="ARTISTS", text=list(names)))
+    audio.save(v2_version=4)
+    stage = tmp_path / ("stage" + suffix)
+    values = _values(tag_patch=TagPatch.from_mapping({"title": ("New title",)}))
+    stage_id3_copy(source, stage, values)
+    tags = mutagen.File(stage).tags
+    assert tags.version[1] == version and tags["TXXX:ARTISTS"].text == list(names)
+
+
+def test_an_edit_that_adds_or_removes_the_list_decides_by_what_it_writes(tmp_path: Path):
+    """The tag being written counts, not the one that was read."""
+    plain = _song(tmp_path / "plain.mp3", "id3v24")
+    add = _values(tag_patch=TagPatch.from_mapping({"custom:ARTISTS": _NAMES}))
+    assert rehearse_id3_write(plain, add)
+    stage_id3_copy(plain, tmp_path / "added", add)
+    tags = ID3(tmp_path / "added", translate=False)
+    assert tags.version[1] == 4 and tags["TXXX:ARTISTS"].text == list(_NAMES)
+    listed = _song(tmp_path / "listed.mp3", "id3v24", with_list=True)
+    clear = _values(tag_patch=TagPatch.from_mapping({"custom:ARTISTS": ()}))
+    assert rehearse_id3_write(listed, clear)
+    stage_id3_copy(listed, tmp_path / "cleared", clear)
+    tags = ID3(tmp_path / "cleared", translate=False)
+    assert tags.version[1] == 3 and "TXXX:ARTISTS" not in tags
+
+
+@pytest.mark.parametrize("with_list, version", [(True, 4), (False, 3)])
+def test_unrelated_genre_edit_matches_the_plain_save(tmp_path: Path, with_list, version):
+    """With the list the save was v2.3, which joined its names. Without one nothing changed."""
     from mutagen.id3 import TCON
 
-    song = _song(tmp_path / "a.mp3", "id3v24", with_list=True)
+    song = _song(tmp_path / "a.mp3", "id3v24", with_list=with_list)
     original = song.read_bytes()
     reference = tmp_path / "reference.mp3"
     reference.write_bytes(original)
     tags = ID3(reference, translate=False)
     tags.add(TCON(encoding=1, text=["Jazz"]))
-    tags.save(reference, v1=0, v2_version=3, v23_sep=None)
+    tags.save(reference, v1=0, v2_version=version, v23_sep=None)
     values = _values(tag_patch=TagPatch.from_mapping({"genre": ("Jazz",)}))
     assert rehearse_id3_write(song, values)
     stage = tmp_path / "stage"

@@ -64,6 +64,8 @@ HEARTBEAT_SECONDS = 20.0
 _LOG = logging.getLogger(__name__)
 _RETRY_SECONDS = 10.0
 _WRITE_VERBS = ("INSERT", "UPDATE", "DELETE", "REPLACE")
+# What the kinds a lease row stores are called where a person reads them (``program``).
+PROGRAM_NAMES = {"automation API server": "background server"}
 _LEASE_HOLDER_SQL = "SELECT holder, kind, process_id, heartbeat_at FROM writer_leases WHERE id = 1"
 
 
@@ -106,15 +108,22 @@ class LeaseHolder:
 
         return self.holder.split(":", 1)[0]
 
+    @property
+    def program(self) -> str:
+        """The program's name for a person: the API server is "background server" on every
+        screen (0.9.9). The stored ``kind`` never changes, older versions compare it."""
+
+        return PROGRAM_NAMES.get(self.kind, self.kind)
+
     def describe(self) -> str:
         if self.quiet_since:
             return (
-                f"{self.kind} (process {self.process_id}) has not answered since "
+                f"{self.program} (process {self.process_id}) has not answered since "
                 f"{self.quiet_since}. It may still be changing files. Wait for it to respond "
                 "or close it if you can. Ending that program frees writing. "
                 "BeatNeat never ends it for you."
             )
-        return f"{self.kind} (process {self.process_id}, {self.holder})"
+        return f"{self.program} (process {self.process_id}, {self.holder})"
 
 
 def _local_owner(holder: str, process_id: int | None) -> bool | None:
@@ -438,6 +447,15 @@ class WriterLease:
                 pass
             self.held = False
 
+    def seems_free(self) -> bool:
+        """Whether nobody is known to hold the lease (0.9.9): no other holder was read last, or
+        its process on this computer has ended. Reads no database; ``acquire`` decides."""
+
+        record = self.other_holder_record
+        return not self.held and (
+            record is None or _local_owner(record.holder, record.process_id) is False
+        )
+
     def observe(self) -> LeaseHolder | None:
         """Read who holds the lease now, without writing (0.8.59).
 
@@ -557,8 +575,9 @@ class WriterLease:
             self._acquisition_refusal
             or (
                 "Another BeatNeat process holds the database write lease: "
-                f"{self.other_holder or 'unknown holder'}. This {self.kind} is read-only until "
-                "that process stops or releases writing."
+                f"{self.other_holder or 'unknown holder'}. This "
+                f"{PROGRAM_NAMES.get(self.kind, self.kind)} is read-only until that process stops "
+                "or releases writing."
             )
         )
 
@@ -699,7 +718,7 @@ class MigrationRefusedError(RuntimeError):
             f"{holder.describe()} holds its writer lease: a BeatNeat process of an older "
             "version still writes it, and upgrading the schema under it could break its work. "
             "Nothing was changed. Stop that process (close its desktop window, or stop the "
-            "automation server or MCP server), then start this one again."
+            "background server or MCP server), then start this one again."
         )
 
 

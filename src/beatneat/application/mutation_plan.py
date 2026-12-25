@@ -486,11 +486,19 @@ def mutation_path_change_kind(manifest: MutationManifest) -> MutationPathChangeK
     return "move"
 
 
+def keeps_id3v24(settings: Any) -> bool:
+    """Whether writes also keep an ID3v2.4 tag that has no list of separate artists yet.
+
+    Only ``fill_missing_song_artists`` decides. ``song_artists_id3v24`` works on a list that this
+    option adds, and a tag that has the list keeps its version without any option
+    (``id3_writer._safe_output_version``).
+    """
+    return bool(getattr(settings, "fill_missing_song_artists", False))
+
+
 def keep_artist_list_version(source: Path, settings: Any) -> bool:
     """Bind the separate artist option on MPEG writes, even without a list change."""
-    return source.suffix.casefold() in {".mp3", ".mp2"} and bool(
-        getattr(settings, "fill_missing_song_artists", False)
-    )
+    return source.suffix.casefold() in {".mp3", ".mp2"} and keeps_id3v24(settings)
 
 
 def bind_wav_riff_info(values: ManagedID3Values, source: Path, settings: Any) -> ManagedID3Values:
@@ -1291,6 +1299,7 @@ def _playlist_scope_document(
 
 def _validate_playlist_edits(manifest: MutationManifest) -> None:
     from beatneat.application.playlist_file_updates import MAX_PLAYLIST_EDITS
+    from beatneat.domain.playlist_files import playlist_path_key
 
     paths = [_path_key(edit.path) for edit in manifest.playlist_edits]
     departures = manifest.playlist_departures
@@ -1306,6 +1315,12 @@ def _validate_playlist_edits(manifest: MutationManifest) -> None:
         ):
             raise ValueError("A playlist departure must have a distinct exact audio move.")
         changes[old] = new
+    # 0.9.9: only a change whose source an entry names can match it, so look those up (as a
+    # Rename's plan does) and check each library folder once.
+    moves: dict[str, list[tuple[Path, Path]]] = {}
+    for old, new in changes.items():
+        moves.setdefault(playlist_path_key(old), []).append((old, new))
+    roots = {edit.library_root for edit in manifest.playlist_edits}
     if (
         not manifest.requires_source_removal
         or len(paths) > MAX_PLAYLIST_EDITS
@@ -1314,13 +1329,14 @@ def _validate_playlist_edits(manifest: MutationManifest) -> None:
         or (departures and (not manifest.playlist_edits or not manifest.playlist_bulk_undo))
         or sorted(set(paths)) != paths
         or len(json.dumps(serialize_mutation_manifest(manifest), ensure_ascii=True)) > 32_768
+        or any(_paths_overlap(root, manifest.backup_path.parent.parent) for root in roots)
         or any(
-            _paths_overlap(edit.library_root, manifest.backup_path.parent.parent)
-            or not all(
-                any(edit.matches_change(entry, old, new) for old, new in changes.items())
-                for entry in edit.entries
+            not any(
+                edit.matches_change(entry, old, new)
+                for old, new in moves.get(edit.source_key(entry) or "", ())
             )
             for edit in manifest.playlist_edits
+            for entry in edit.entries
         )
     ):
         raise ValueError(

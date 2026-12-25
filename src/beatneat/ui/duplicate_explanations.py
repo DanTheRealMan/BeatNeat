@@ -14,7 +14,7 @@ from typing import Any
 from beatneat.domain.duplicate_copies import criterion_label
 from beatneat.messages import Message, display_number, viewing_draft
 from beatneat.ui import review_messages as msg
-from beatneat.ui.duplicate_ranking_text import decision_fact, ranking_sentence
+from beatneat.ui.duplicate_ranking_text import decision_fact, origin_text, ranking_sentence
 
 _Record = Mapping[str, Any]
 
@@ -44,6 +44,8 @@ _AUDIO = {
         msg.DUP_AUDIO_COMPLETE,
         msg.DUP_AUDIO_ENCODER,
         msg.DUP_FACTOR_AUTHENTICITY,
+        msg.DUP_FACTOR_AUTHENTICITY_SOURCE,
+        msg.DUP_STEP_ORIGIN,
         *_CLASSES,
     )
 }
@@ -78,6 +80,10 @@ def _audio_fact(text: str) -> str:
     number, _, unit = text.partition(" ")
     if unit in _COUNTS and len(number) <= 9 and number.isascii() and number.isdecimal():
         return _COUNTS[unit](n=int(number))
+    if match := re.fullmatch(
+        r"ends at about ([0-9]{1,4}(?:\.[0-9])?) kHz \(an old recording or a converted MP3\)", text
+    ):
+        return msg.DUP_AUDIO_LOSSLESS(cutoff=display_number(float(match[1])))
     if match := re.fullmatch(r"cutoff ([0-9]{1,4}\.[0-9]) kHz", text):
         return msg.DUP_AUDIO_CUTOFF(cutoff=_decimal(match[1]))
     if match := re.fullmatch(r"([0-9]{1,9}\.[0-9]) s of audio missing", text):
@@ -95,29 +101,22 @@ def audio_text(text: str) -> str:
     """Display the standard technical phrases in a measurement, preserving unknown values."""
     if not viewing_draft():
         return text
+    text = origin_text(text)
     # This fact itself contains a comma. Only match the complete recorded wording.
-    for label, source, suffix in (
-        (msg.DUP_AUDIO_LOSSLESS, "transcoded from lossy", ""),
-        (msg.DUP_AUDIO_LOSSY, "upconverted", " of audio"),
-    ):
-        if source not in text:
-            continue
-        pattern = (
-            r"(?:^|, )a ([0-9]{1,4}\.[0-9]) kHz cutoff \("
-            + source
-            + r", about ([0-9]{1,9}) kbps"
-            + suffix
-            + r"\)(?:, |$)"
-        )
-        if match := re.search(pattern, text):
-            original = label.text.format(cutoff=match[1], rate=match[2])
-            before, _, after = text.partition(original)
-            return (
-                _facts(before)
-                + label(cutoff=_decimal(match[1]), rate=display_number(int(match[2])))
-                + _facts(after)
-            )
-    return _facts(text)
+    label = msg.DUP_AUDIO_LOSSY
+    match = re.search(
+        r"(?:^|, )a ([0-9]{1,4}\.[0-9]) kHz cutoff "
+        r"\(upconverted, about ([0-9]{1,9}) kbps of audio\)(?:, |$)",
+        text,
+    )
+    if match is None:
+        return _facts(text)
+    before, _, after = text.partition(label.text.format(cutoff=match[1], rate=match[2]))
+    return (
+        _facts(before)
+        + label(cutoff=_decimal(match[1]), rate=display_number(int(match[2])))
+        + _facts(after)
+    )
 
 
 def _facts(text: str) -> str:
@@ -200,7 +199,7 @@ def _brief(member: _Record, *, source: bool) -> str:
     first, separator, rest = summary.partition(", ")
     if any(", " in str(quality.get(key)) for key in ("encoder", "encoder_settings")):
         return summary
-    return first + separator + audio_text(rest)
+    return origin_text(first) + separator + audio_text(rest)
 
 
 def _detailed(members: Sequence[_Record], *, source: bool) -> str:
@@ -244,6 +243,22 @@ def _repair(members: Sequence[_Record], *, source: bool) -> str:
     return " " + words + "."
 
 
+def _origins(members: Sequence[_Record], *, source: bool) -> str:
+    """What each copy made from a lossy file counts as (domain ``origin_sentence``)."""
+
+    words = ""
+    for member in members:
+        phrase = str(_mapping(member.get("made_from")).get("description") or "")
+        if phrase:
+            words += " " + _render(
+                msg.DUP_ORIGIN_COUNTS,
+                source,
+                name=_name(member),
+                origin=phrase if source else origin_text(phrase),
+            )
+    return words
+
+
 def comparison_reason(item: _Record, text: str) -> str:
     if not viewing_draft():
         return text
@@ -254,8 +269,13 @@ def comparison_reason(item: _Record, text: str) -> str:
     if suffix and not text.endswith(suffix):
         return text
     body = text.removesuffix(suffix)
+    ending = _repair(members, source=False)
+    origins = _origins(members, source=True)
+    if origins and body.endswith(origins):
+        body = body.removesuffix(origins)
+        ending = _origins(members, source=False) + ending
     if body.startswith("Kept ") and members and _detailed(members, source=True) == body:
-        return _detailed(members, source=False) + _repair(members, source=False)
+        return _detailed(members, source=False) + ending
     if body.startswith("Your Duplicate copies: formats"):
         label = msg.DUP_QUALITY_CLASSES
         for member in members:
@@ -264,10 +284,8 @@ def comparison_reason(item: _Record, text: str) -> str:
             name = _name(member)
             for first, second in (_CLASSES, _CLASSES[::-1]):
                 if body == label.text.format(first=first.text, second=second.text, name=name):
-                    return label(first=first(), second=second(), name=name) + _repair(
-                        members, source=False
-                    )
-    return ranking_sentence(body) + _repair(members, source=False)
+                    return label(first=first(), second=second(), name=name) + ending
+    return ranking_sentence(body) + ending
 
 
 _UNIT_CRITERIA = {

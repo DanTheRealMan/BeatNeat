@@ -62,6 +62,6 @@ ne sélectionnent ce sous-dossier.
   Windows n’est pas accessible.
 - BeatNeat reconnaît les dossiers d’opérations actuels dont le nom comporte 32 caractères et
   les anciens dossiers nommés d’après l’empreinte du manifeste sur 64 caractères. Il se fonde
-  sur les reçus de transaction, qui sont enregistrés par ajout uniquement. Si plusieurs reçus de
-  fin de transaction renvoient au même ancien dossier, celui-ci n’est compté et retiré qu’une fois.
+  sur les justificatifs de transaction, qui sont enregistrés par ajout uniquement. Si plusieurs
+  justificatifs de fin de transaction renvoient au même ancien dossier, celui-ci n’est compté et retiré qu’une fois.
   Les dossiers à récupérer, inconnus, liés ou modifiés restent protégés.

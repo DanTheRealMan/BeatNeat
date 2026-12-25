@@ -146,16 +146,29 @@ def test_lossless_caps_bind_the_exact_transformed_pcm_reference():
     assert "16-bit/44.1 kHz version" in plan.verification_description
 
 
-@pytest.mark.parametrize(("source_rate", "cap"), [(44_100, None), (48_000, 32_000)])
-def test_opus_never_upsamples_encoder_input_even_with_a_fixed_48_khz_playback_clock(
-    source_rate, cap
-):
+@pytest.mark.parametrize(
+    ("source_rate", "cap", "rate"),
+    [
+        (44_100, None, 48_000),
+        (48_000, None, 48_000),
+        (96_000, None, 48_000),
+        (32_000, None, 48_000),
+        (22_050, None, 24_000),
+        (8_000, None, 8_000),
+        (96_000, 44_100, 48_000),
+        (48_000, 32_000, 48_000),
+        (48_000, 24_000, 24_000),
+    ],
+)
+def test_opus_takes_the_next_higher_rate_so_that_no_treble_is_cut_off(source_rate, cap, rate):
+    """Opus has no 44.1 kHz. With the next lower rate, 24 kHz, a CD song lost all above 12 kHz."""
+
     source = ConversionSourceAudio(source_rate, 2, None, False)
     plan = plan_conversion_audio(
         source, ConversionOptions(ConversionTarget.OPUS, sample_rate_cap_hz=cap, bitrate_kbps=96)
     )
 
-    assert plan.sample_rate_hz == 24_000
+    assert plan.sample_rate_hz == rate
     assert plan.decoded_sample_rate_hz == 48_000
     assert plan.bitrate_kbps == 96
     assert plan.verification == "duration_and_fingerprint"

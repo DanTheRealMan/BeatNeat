@@ -688,7 +688,9 @@ Tests: `tests/unit/db/test_v0794_*.py`.
   - `audio/flac_rebuild.py`: `inspect_flac_source` (layout, first valid frame, STREAMINFO, decode,
     dropped samples, the forgotten PADDING blocks and the method), `repair_flac_metadata` (moves
     the *last* flag) and `rebuild_flac` (one ffmpeg run encodes and hashes; `carry_flac_metadata`
-    gives the new file the source's blocks).
+    gives the new file the source's blocks). 0.9.9: `frames_pass` proves the audio of a file that
+    decodes cleanly, by its MD5 or else by each frame's checksum (one more decode, only without a
+    fitting MD5).
   - `audio/backup_audio.py`: `copy_candidates` (the mirror folders of `genre_restore_mirror_roots`
     through `domain/genre_restore.mirror_paths`, then a same-title file), `build_replacement` (the
     Library file's tags around the copy's audio).
@@ -735,6 +737,9 @@ Tests: `tests/unit/db/test_v0794_*.py`.
     `FAILED`; `REPAIRED` / an interrupted `ORIGINAL_RECOVERED` -> `UNDONE` or `UNDO_FAILED`
     (retryable).
 - Both tables refuse update and delete; plain SQL only (SQLite 3.37.2 is the portability floor).
+- 0.9.9: order entries by `JournalEntry.sequence` (first event) or `last_sequence` (newest event),
+  never by `started_at` or `updated_at`: the clock of Windows moves in steps of 16 ms, so two entries
+  can begin at the same time. Test: `tests/unit/automation/test_v099y_undo_order.py`.
 
 </details>
 

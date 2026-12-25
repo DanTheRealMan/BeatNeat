@@ -326,6 +326,11 @@ class JournalEntry:
     started: dict[str, Any]
     outcome: dict[str, Any]
     event_count: int
+    # 0.9.9: where its first and its newest event stand in the journal. Two entries can begin at the
+    # same time (the clock of Windows moves in steps of 16 ms), so an order needs these, not only
+    # ``started_at`` and ``updated_at``.
+    sequence: int = 0
+    last_sequence: int = 0
 
     def document(self) -> dict[str, Any]:
         return {
@@ -706,6 +711,8 @@ def fold_entry(events: Sequence[JournalEvent]) -> JournalEntry:
         started=first.details,
         outcome=head.details if len(events) > 1 else {},
         event_count=len(events),
+        sequence=first.sequence,
+        last_sequence=head.sequence,
     )
 
 
@@ -716,7 +723,7 @@ def _folded(events: Sequence[JournalEvent]) -> tuple[JournalEntry, ...]:
     entries = [
         fold_entry(sorted(items, key=lambda item: item.event_index)) for items in by_entry.values()
     ]
-    entries.sort(key=lambda entry: (entry.started_at, entry.entry_id))
+    entries.sort(key=lambda entry: entry.sequence)
     return tuple(entries)
 
 

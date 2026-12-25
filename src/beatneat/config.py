@@ -760,7 +760,9 @@ class UserSettings(BaseModel):
     plex_second_poster_recheck: bool = True
     # 0.7.71: after its edits a Plex sync merges the album containers it split itself (the
     # exact cohort of its tracks, and its own same-folder artifacts; journaled and verified, no
-    # automatic Undo). Off: the splits are only reported (merge_disabled).
+    # automatic Undo). 0.9.9: and the containers Plex had before only when the confirmed
+    # comparison lists them, or in a sync without that confirmation when they share one folder
+    # (``MergeableSplits``). Off: the splits are only reported (merge_disabled).
     plex_merge_sync_album_splits: bool = True
     # 0.7.62: Plex artist repair (plex.artists.*). A repaired item's title (and a sort title it
     # sets) is locked, so the online agent does not rename the item back on a refresh (an agent
@@ -1732,6 +1734,9 @@ class UserSettings(BaseModel):
     approved_credit_spelling: Literal["library", "as_researched"] = "library"
     fill_missing_sort_names: bool = False
     fill_missing_song_artists: bool = False
+    # 0.9.9: only with the option above. An MP3 or MP2 whose tag is ID3v2.3 (or absent) changes
+    # to ID3v2.4 when its separate artists are added. Never for a song without a new list.
+    song_artists_id3v24: bool = False
     # 0.9.8: artist names in your own alphabet. On: an artist or album artist written in an
     # alphabet outside artist_names_alphabet_scripts is written as the artist's primary
     # MusicBrainz alias for the first language of artist_names_alphabet_languages that has one

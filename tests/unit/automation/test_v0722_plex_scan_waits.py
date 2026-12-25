@@ -169,6 +169,7 @@ def _large_service(
             date="2024",
             year=2024,
             artwork_count=0,
+            status="ok",
             size_bytes=1_000 + index,
             modified_time_ns=1,
         )

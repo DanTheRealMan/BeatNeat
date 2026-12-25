@@ -24,7 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
@@ -49,7 +49,11 @@ from beatneat.application.comment_frames import (
     audit_files,
     summarize,
 )
-from beatneat.application.credits_audit import credit_files, load_write_journal
+from beatneat.application.credits_audit import (
+    copy_candidates,
+    credit_files,
+    load_write_journal,
+)
 from beatneat.application.file_projection import FileProjectionService
 from beatneat.application.library_boundaries import containing_mutation_root
 from beatneat.application.metadata_mutation import MetadataMutationError
@@ -71,7 +75,7 @@ from beatneat.application.write_readiness import (
 )
 from beatneat.audio.id3_writer import ExactCredits, ManagedID3Values
 from beatneat.audio.media import inspect_media
-from beatneat.automation.credits_operations import read_page
+from beatneat.automation.credits_operations import check_whole, place_in, read_page, undo_kept
 from beatneat.automation.isolated_writes import (
     IsolatedMetadataWriter,
     WriteOutcome,
@@ -87,6 +91,7 @@ from beatneat.db.comment_frames_repository import (
     record_comment_frames_decision,
 )
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
+from beatneat.db.left_out_files import LeftOut
 from beatneat.db.repositories import RootRepository, normalize_path
 from beatneat.domain.genre_policy import genre_write_fields
 from beatneat.domain.naming import with_visible_filename
@@ -173,6 +178,14 @@ def _absolute(path: Path) -> Path:
     return Path(path).expanduser().absolute()
 
 
+def _kind(item: CommentFrameItem) -> str:
+    """What a check of a whole scope lists together: "copied" when a repair can remove it."""
+
+    if item.repairable:
+        return "copied"
+    return " ".join((item.status, item.reason or "", *item.not_repaired))
+
+
 class CommentFrameOperations:
     """The copied-comment-frame audit and repair behind the service, HTTP, MCP and the CLI."""
 
@@ -182,11 +195,14 @@ class CommentFrameOperations:
     def _settings(self) -> UserSettings:
         return self._service._settings()
 
-    def _audit(self, files: Sequence[Any]) -> AuditResult:
+    def _audit(
+        self, files: Sequence[Any], copies: Mapping[int, list[str]] | None = None
+    ) -> AuditResult:
         return audit_files(
             self._service.session_factory,
             files,
             restore_trailer=self._settings().comment_frames_restore_trailer,
+            copies_by_size=copies,
         )
 
     # -- audit ----------------------------------------------------------------------------------
@@ -195,16 +211,21 @@ class CommentFrameOperations:
         self,
         *,
         paths: Sequence[Path] | None = None,
+        folder: Path | None = None,
         statuses: Sequence[str] | None = None,
         limit: int = DEFAULT_AUDIT_LIMIT,
         offset: int = 0,
         report: bool = False,
         progress: Callable[[int, int | None, str], None] | None = None,
         is_cancelled: Callable[[], bool] | None = None,
+        whole: bool = False,
+        known_scope: str | None = None,
     ) -> dict[str, Any]:
         """Read-only: one page of written files (or every one, streamed to a report).
 
         ``is_cancelled`` (0.8.20, internal): as the credits audit's (``read_page``).
+        ``whole``, ``folder`` and ``known_scope`` (0.9.9, internal): the desktop's check of every
+        file of the scope in one call, as the credits audit's (``check_whole``).
         """
 
         if not 1 <= limit <= MAX_AUDIT_LIMIT or offset < 0:
@@ -215,16 +236,46 @@ class CommentFrameOperations:
         started = time.monotonic()
         factory = self._service.session_factory
         journal = load_write_journal(factory)
+        with factory() as session:
+            left_out = LeftOut.of(session)
         files = credit_files(
-            factory, journal, paths=None if paths is None else [_absolute(p) for p in paths]
+            factory,
+            journal,
+            paths=None if paths is None else [_absolute(p) for p in paths],
+            folder=None if folder is None else _absolute(folder),
+            left_out=left_out,
         )
+        if whole:
+            offset = place_in(files, offset, known_scope)
+        last = None if whole or report else offset + limit
+        # Looked up once for every file of this call: each look-up reads the whole Library table.
+        copies = copy_candidates(factory, files[0 if report else offset : last])
+        if whole:
+
+            def read(chunk: Sequence[Any]) -> tuple[Sequence[Any], dict[str, Any]]:
+                part = self._audit(chunk, copies)
+                return part.items, summarize(part)
+
+            checked = check_whole(
+                files,
+                read,
+                kind=_kind,
+                repairable="copied",
+                limit=limit,
+                offset=offset,
+                progress=progress,
+                is_cancelled=is_cancelled,
+                text="Comment frames compared.",
+                left_out=left_out,
+            )
+            return {**checked, "undo": {"available": undo_kept(self._settings())}}
         journal_seconds = time.monotonic() - started
         report_document: dict[str, Any] | None = None
         cancelled = False
         if report:
             result = AuditResult(items=[])
             for start in range(0, len(files), REPORT_CHUNK):
-                part = self._audit(files[start : start + REPORT_CHUNK])
+                part = self._audit(files[start : start + REPORT_CHUNK], copies)
                 result.items.extend(part.items)
                 result.files_audited += part.files_audited
                 result.files_without_frame += part.files_without_frame
@@ -236,7 +287,7 @@ class CommentFrameOperations:
         else:
             page_files, parts, cancelled = read_page(
                 files[offset : offset + limit],
-                lambda chunk: [self._audit(chunk)],
+                lambda chunk: [self._audit(chunk, copies)],
                 progress=progress,
                 is_cancelled=is_cancelled,
                 text="Comment frames compared.",
@@ -255,6 +306,7 @@ class CommentFrameOperations:
             "count": len(documents),
             "matching": len(selected),
             "written_files_total": len(files),
+            "left_out": left_out.document(),
             "scanned": len(page_files),
             "offset": 0 if report else offset,
             "limit": limit,
@@ -541,7 +593,10 @@ class CommentFrameOperations:
             "skipped_count": len(planned["skipped"]),
             "path_changes": [],
             "recovery_capacity": jsonable(capacity),
-            "undo": {"available": True, "note": UNDO_NOTE},
+            "undo": {
+                "available": undo_kept(cast(UserSettings, planned["settings"])),
+                "note": UNDO_NOTE,
+            },
         }
 
     def execute(
@@ -602,9 +657,9 @@ class CommentFrameOperations:
             # 0.8.x (unreleased): Plex indexes the files renamed to fit.
             "plex_sync": sync_renamed(self._service, written),
             "skipped_count": len(planned["skipped"]),
-            "backup_retained": settings.backup_strategy == "full_file",
+            "backup_retained": undo_kept(settings),
             "undo": {
-                "available": bool(written["files"]) and settings.backup_strategy == "full_file",
+                "available": bool(written["files"]) and undo_kept(settings),
                 "operation_id": undo_id,
                 "kind": "bulk" if bulk_id else "single" if file_ids else None,
                 "note": UNDO_NOTE,

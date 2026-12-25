@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -90,7 +91,7 @@ class _Service:
     def content_mismatch_audit(self, **_kwargs: Any) -> dict[str, Any]:
         self.calls.append("audit")
         return {
-            "counts": {"files": 3, "checked": 3, "mismatched": 3},
+            "counts": {"files": 3, "checked": 3, "mismatched": 3, "to_rename": 1},
             "items": [
                 {
                     "path": "M:\\Music\\Conway Twitty\\27 Don't Cry Joni.mp3",
@@ -159,10 +160,11 @@ def test_the_tool_audits_previews_renames_and_undoes_through_its_service() -> No
     assert [row.selectable for row in audit.rows] == [True, False, False]
     assert audit.rows[0].cells == (
         "27 Don't Cry Joni.mp3",
-        "an MP4 container",
-        "27 Don't Cry Joni.m4a",
+        "AAC or ALAC",
+        ".mp3 → .m4a",
     )
-    assert "MPEG Layer II" in audit.rows[1].why and "taken" in audit.rows[2].why
+    assert "MPEG audio (Layer II)" in tool.why(audit.rows[1]).text
+    assert "taken" in tool.why(audit.rows[2]).text
     preview = tool.preview(service, [audit.rows[0]])
     assert preview.spec is not None and preview.count == 1
     assert preview.spec.title == "Rename 1 file"
@@ -178,10 +180,12 @@ def test_the_tool_audits_previews_renames_and_undoes_through_its_service() -> No
     assert tool.undo(service, "d" * 32) == "Undo restored 1 file."
     assert tool.undo_spec(applied).title == "Undo 1 file"
     assert service.calls == ["audit", "preview:1", "execute:cccc", "undo:dddd"]
-    nothing = tool.preview(
-        _Service(), [ToolRow("M:\\Music\\x.mp3", ("x.mp3", "", ""), "why", selectable=True)]
-    )
-    assert nothing.spec is not None  # the stub prepares any named file
+    path = "M:\\Music\\x.mp3"
+    listed = ToolRow(path, ("x.mp3", "", ""), "why", selectable=True)
+    named = replace(listed, payload={"path": path, "suggested_path": "M:\\Music\\x.m4a"})
+    assert tool.preview(_Service(), [named]).spec is not None  # the stub prepares any named file
+    # A file that would get another name than the list showed is left out.
+    assert tool.preview(_Service(), [listed]).spec is None
 
 
 def test_the_tool_opens_its_five_steps_from_tools(

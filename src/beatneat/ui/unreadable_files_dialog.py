@@ -13,8 +13,9 @@ writes run off the GUI thread (a ``TaskRunner``):
   "remove") and removes them (``.execute``): the Recycle Bin or managed recovery, each file's
   Plex user data and playlist entries carried to its readable copy;
 * **Replace from backup…** previews and runs ``audio.replace_from_backup`` for the selected
-  files whose backup decodes better (the lossless repair's confirmation; its Cancel asks first
-  and ends after the current file).
+  files whose backup decodes better (the lossless repair's confirmation). Both steps count their
+  files and have Cancel, which ends the step after the current file; the replacement's asks
+  first. Through the automation server each step is a run (0.9.9).
 
 0.8.62: the removal is a job of the window (``ui/dialog_write_job``, key
 ``unreadable_removal``) with the shared Pause, Continue and Cancel and "X of Y files done · N%":
@@ -33,7 +34,6 @@ and keeps the files left (``shutdown``).
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -53,7 +53,9 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.job_checkpoints import JobCheckpoint
 from beatneat.ui import lossless_repair_flow, unreadable_flow
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import waits_for
+from beatneat.ui.background_workers import ScanCancellationToken
 from beatneat.ui.dialog_write_job import DialogWriteJob, unreadable_removal_job
 from beatneat.ui.home_workspace import plural
 from beatneat.ui.job_choices import confirm_cancel
@@ -63,7 +65,7 @@ from beatneat.ui.playlist_file_confirmation import (
 )
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import fit_table_contents, remember_table_layout
-from beatneat.ui.tool_server_service import ToolWritePreview, ToolWriteRoute
+from beatneat.ui.tool_server_service import NoAnswer, ToolWritePreview, ToolWriteRoute
 from beatneat.ui.write_confirmation import confirm_write
 
 HEADERS = ("File", "Why it can't be read", "Readable copy", "Backup", "State")
@@ -72,6 +74,10 @@ INTRO = (
     "copy of. History can restore the batch from the recovery folder. "
     "When a backup copy decodes better, replace the file's audio "
     "from it instead."
+)
+_CANCEL_REPLACE = (
+    "End the replacement after the current file (it asks first); the files done so far "
+    "stay replaced, and Undo puts them back. It can't pause part-way."
 )
 
 
@@ -88,9 +94,13 @@ class UnreadableFilesDialog(QDialog):
         self._items: list[dict[str, Any]] = []
         self._backups_checked = False
         self._service: Any = None
-        self._stop = threading.Event()
+        # The running step's Cancel. The automation server cancels its run for a Cancel, and
+        # pauses it when the window closes (``tool_server_service.server_control``).
+        self._stop = ScanCancellationToken()
         self._closed = False
         self._preview: dict[str, Any] | None = None
+        # What the last step says once the list is read again.
+        self._note = ""
         # 0.8.62: the removal is the window's job (paused work kept on disk); a window without
         # the shell's (an embedder) gets one of its own.
         shell = getattr(window, "shell", None)
@@ -155,13 +165,7 @@ class UnreadableFilesDialog(QDialog):
         buttons.addStretch(1)
         # 0.8.61: Cancel (it asks first) instead of Stop; 0.8.62: the replacement's (the
         # removal's are its shared controls above).
-        self.cancel_button = self._button(
-            "Cancel…",
-            "unreadableCancelButton",
-            "quiet",
-            "End the replacement after the current file (it asks first); the files done so far "
-            "stay replaced, and Undo puts them back. It can't pause part-way.",
-        )
+        self.cancel_button = self._button("Cancel…", "unreadableCancelButton", "quiet", "")
         self.cancel_button.clicked.connect(self._request_cancel)
         buttons.addWidget(self.cancel_button)
         self.replace_button = self._button(
@@ -216,7 +220,7 @@ class UnreadableFilesDialog(QDialog):
         if self._runner.busy:
             self.status.setText(waits_for("the unreadable files job"))
             return False
-        self._stop.clear()
+        self._stop = ScanCancellationToken()
         started = self._runner.start(phase, work)
         self._update_buttons()
         return started
@@ -339,26 +343,36 @@ class UnreadableFilesDialog(QDialog):
             return
         paths = [Path(str(item["path"])) for item in files][:256]
         local = self._automation()
+
+        def work(progress: Callable[..., None]) -> object:
+            stop = self._stop
+            return route.preview(
+                local,
+                lambda service: service.preview_backup_replacement(
+                    paths, is_cancelled=stop.is_cancelled, progress=progress
+                ),
+            )
+
         self.status.setText(f"Comparing {plural(len(paths), 'backup copy', 'backup copies')}…")
-        self._start(
-            "replace_preview",
-            lambda _progress: route.preview(
-                local, lambda service: service.preview_backup_replacement(paths)
-            ),
-        )
+        self._start("replace_preview", work)
 
     def _request_cancel(self) -> None:
         """0.8.61: Cancel asks first, then ends after the current file (written files stay,
         with their Undo). 0.8.62: the replacement's; the removal's Cancel is its shared
-        controls'."""
+        controls'. 0.9.9: the comparison's too, which writes nothing and asks nothing."""
 
         if self._runner.phase == "remove":
             self.removal_controls.cancel()
             return
-        if not confirm_cancel(self, "Replacing from backup", unit="files", writes_files=True):
+        stop = self._stop
+        if self._runner.phase == "replace" and not confirm_cancel(
+            self, "Replacing from backup", unit="files", writes_files=True
+        ):
             return
-        self._stop.set()
-        self.status.setText("Cancelling after the current file…")
+        stop.request_discard()
+        stop.request_cancel()
+        if self._runner.busy:
+            self.status.setText("Cancelling after the current file…")
 
     # -- outcomes --------------------------------------------------------------------------------
 
@@ -373,16 +387,19 @@ class UnreadableFilesDialog(QDialog):
             self._writes.failed()
         if self._closed:
             return
-        words = {
+        ended = {
             "list": "The list could not be read",
             "preview": "The check ended safely · nothing changed",
             "remove": "The removal ended",
             "replace_preview": "The comparison ended safely · nothing changed",
             "replace": "The replacement ended",
         }.get(phase, "Ended")
-        self.status.setText(f"{words}: {message[:300]}")
+        self.status.setText(f"{ended}: {message[:300]}")
+        if phase == "replace":  # it can have written files before it ended
+            self._note = self.status.text()
+            self._after_replace()
         if phase == "preview":
-            self._hold_continuing(words)
+            self._hold_continuing(ended)
         self._update_buttons()
 
     def _on_succeeded(self, phase: str, result: object) -> None:
@@ -392,7 +409,10 @@ class UnreadableFilesDialog(QDialog):
         if phase == "list":
             measurements = value.get("measurement_failures") or {}
             self.show_items([*(value.get("items") or ()), *(measurements.get("items") or ())])
-            self.status.setText(self._summary(value))
+            note, self._note = self._note, ""
+            self.status.setText(
+                f"{note} · {self._summary(value)}" if note else self._summary(value)
+            )
             pending, self._pending_continue = self._pending_continue, None
             if pending is not None:
                 self.continue_removal(pending)
@@ -423,14 +443,29 @@ class UnreadableFilesDialog(QDialog):
             self.refresh()
         elif phase == "replace_preview" and isinstance(result, ToolWritePreview):
             self._confirm_replace(result)
+        elif isinstance(result, NoAnswer):
+            self._note = words.DECODE_LOST_REPLACE()
+            self._after_replace()
         elif phase == "replace":
-            self.status.setText(lossless_repair_flow.outcome_text("backup_replacement", value))
             title, detail = lossless_repair_flow.completion("backup_replacement", value)
             shell = getattr(self._window, "shell", None)
             if title and shell is not None:
                 shell.announce(title, detail)
-            self.refresh()
+            elif lossless_repair_flow.nothing_done(value):
+                self._note = words.DECODE_REPLACE_CANCELLED()
+            else:
+                self._note = lossless_repair_flow.outcome_text("backup_replacement", value)
+            self._after_replace()
         self._update_buttons()
+
+    def _after_replace(self) -> None:
+        """The list here, and what the window keeps of the files (Library, Review, Home and
+        Activity), are read again: this list or the automation server wrote them."""
+
+        self.refresh()
+        tools = getattr(self._window, "tools_wiring", None)
+        if tools is not None:
+            tools.after_tool_write("decode_verify")
 
     @staticmethod
     def _summary(value: dict[str, Any]) -> str:
@@ -541,6 +576,9 @@ class UnreadableFilesDialog(QDialog):
 
     def _confirm_replace(self, prepared: ToolWritePreview) -> None:
         preview = prepared.data
+        if self._stop.is_cancelled() or preview.get("cancelled"):
+            self.status.setText(words.DECODE_REPLACE_CANCELLED())
+            return
         ready = [item for item in preview.get("items") or [] if item.get("status") == "ready"]
         if not ready or not preview.get("confirmation_id"):
             action = lossless_repair_flow.ACTIONS["backup_replacement"]
@@ -557,14 +595,16 @@ class UnreadableFilesDialog(QDialog):
             return
         paths = [Path(str(item["path"])) for item in ready]
         confirmation = str(preview["confirmation_id"])
-        stop = self._stop
 
         def work(progress: Callable[..., None]) -> object:
-            return prepared.service.execute_backup_replacement(
-                paths,
-                confirmation_id=confirmation,
-                is_cancelled=stop.is_set,
-                progress=lambda done, total, text: progress(done, total, text),
+            stop = self._stop
+            return prepared.route.answered(
+                lambda: prepared.service.execute_backup_replacement(
+                    paths,
+                    confirmation_id=confirmation,
+                    is_cancelled=stop.is_cancelled,
+                    progress=progress,
+                )
             )
 
         self.status.setText(f"Replacing {plural(len(paths), 'file', 'files')}' audio…")
@@ -579,7 +619,12 @@ class UnreadableFilesDialog(QDialog):
         self.remove_button.setEnabled(not busy and bool(self._removable()))
         self.replace_button.setEnabled(not busy and bool(self._replaceable()))
         # 0.8.62: the removal's Cancel is its shared controls' (with its Pause and Continue).
-        self.cancel_button.setVisible(busy and phase == "replace")
+        writing = phase == "replace"
+        self.cancel_button.setVisible(busy and (writing or phase == "replace_preview"))
+        self.cancel_button.setText(words.TOOL_RUN_CANCEL() if writing else words.CANCEL())
+        self.cancel_button.setToolTip(
+            _CANCEL_REPLACE if writing else words.DECODE_CANCEL_COMPARE_TIP()
+        )
         self.removal_controls.refresh()
         removable = len(self._removable())
         self.remove_button.setText(
@@ -588,10 +633,12 @@ class UnreadableFilesDialog(QDialog):
 
     def shutdown(self) -> None:
         """The main window is closing: end the running step after its current file; later
-        results go nowhere."""
+        results go nowhere. On the server a comparison is cancelled and a replacement paused."""
 
         self._closed = True
-        self._stop.set()
+        if self._runner.phase == "replace_preview":
+            self._stop.request_discard()
+        self._stop.request_cancel()
         # 0.8.62: a running removal pauses after the current file and keeps the files left.
         if self._runner.phase == "remove":
             self._writes.closing()

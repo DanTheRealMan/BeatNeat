@@ -9,6 +9,7 @@ from typing import Any, Final, cast
 
 from beatneat.application.restored_file import shown_notices
 from beatneat.ui import lossless_repair_flow
+from beatneat.ui import review_messages as texts
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_common import entries, plural
 from beatneat.ui.tool_run import (
@@ -341,6 +342,11 @@ class AudioRepairTool:
                 and Path(str(item["path"])) in bound.paths
             )
             headline = f"Repaired {plural(int(result['repaired_count']), 'file')}"
+            # A repair that failed after it began stays open, with its Undo: not a refusal.
+            doubt = sum(
+                item.get("outcome") == "failed" and bool(item.get("undo_available"))
+                for item in items
+            )
         else:
             result = getattr(service, _REPAIRS[self.key][1])(
                 list(bound.paths),
@@ -359,12 +365,15 @@ class AudioRepairTool:
                 and Path(str(item["path"])) in bound.paths
             )
             headline = lossless_repair_flow.outcome_text(self.key, result, undo_here=True)
+            doubt = 0
         lines = tuple(
             f"{PureWindowsPath(str(item['path'])).name}: {_repair_result(item)}" for item in items
         )
         undo_id = self._undo_anchor = self._receipts[0].operation if self._receipts else None
-        failed = int(result["failed_count"])
+        failed = int(result["failed_count"]) - doubt
         problems: tuple[str, ...] = (f"{plural(failed, 'file')} refused.",) if failed else ()
+        if doubt:
+            problems = (texts.TOOL_FILES_IN_DOUBT(n=doubt), *problems)
         # 0.9.1: a repair that stopped and could not be settled yet.
         kept = int(result.get("kept_in_recovery_count") or 0)
         if kept:

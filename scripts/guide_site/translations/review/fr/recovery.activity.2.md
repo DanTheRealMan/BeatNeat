@@ -30,16 +30,18 @@ d’ouvrir le journal de chaque ligne en même temps que celle-ci.
 
 Ouvrez une opération de Normalisation du volume ou de Conversion de format pour voir ses fichiers.
 Chaque fichier pour lequel l’outil peut encore annuler la modification dispose de son propre
-bouton ambre **Annuler pour cette piste…** (normalisation) ou **Annuler pour ce fichier…**
+bouton ambre **Annuler pour ce morceau…** (normalisation) ou **Annuler pour ce fichier…**
 (conversion).
 
 - Le bouton déclenche l’annulation proposée dans Outils pour ce seul fichier, après la même
   confirmation unique.
 - Le fichier modifié est placé dans le dossier de récupération géré et l’original reprend sa place.
-- Si le traitement d’un fichier s’est arrêté ou si l’application s’est arrêtée en cours d’album,
+- Si le traitement d’un fichier a échoué ou si l’application s’est arrêtée en cours d’album,
   aucune annulation n’est proposée ici pour ce fichier ou cet album. BeatNeat régularise la
   situation de l’album au prochain démarrage. Si un fichier a changé depuis, BeatNeat refuse
   l’annulation et en donne la raison.
+- Si le traitement d’un fichier s’est interrompu en cours de route (0.9.9), sa ligne indique où se
+  trouve l’original, avec le chemin complet. L’annulation remet l’original en place.
 
 **Le raccourcissement de plusieurs morceaux** ([Raccourcir le début et la fin des morceaux](tools.md#trim-song-starts-and-ends))
 occupe une seule ligne, par exemple *250 morceaux raccourcis*.

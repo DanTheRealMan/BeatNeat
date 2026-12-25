@@ -267,7 +267,8 @@ chosen one's `musicbrainz_id` back as `artist_id`.
   per type, in that order.
 - `types` chooses the types (default from `missing_albums_types`: albums and EPs).
 - `year_from` and `year_to` bound the first release year; a release group without a date is
-  left out once a bound is set.
+  left out once a bound is set. `undated` counts those of the chosen types: nobody can say whether
+  they belong to the years, so nothing missing is not proven for them.
 - `official_only` (default from `missing_albums_official_only`, on) reads MusicBrainz's
   default discography: a release group whose releases are all bootlegs, promotions or
   pseudo-releases is left out.
@@ -276,7 +277,9 @@ chosen one's `musicbrainz_id` back as `artist_id`.
 
 **Paging, Pause and the CSV.** Submit the report as an operation run (`automation runs submit
 library.missing_albums.report`) for its progress, Pause, Continue and Cancel between pages. A
-resumed run reads again from the first page, the pages already read coming from the cache.
+resumed run reads again from the first page, the pages already read coming from the cache. When a
+page gives another number of release groups than the pages before it, the discography changed:
+every page is then read again from MusicBrainz, once.
 
 - A stopped run says where it stopped (`next_offset`, below 5,000); `offset` reads on from
   there, with the rows of the pages it reads.
@@ -866,6 +869,12 @@ stored.
   as checked yet"), and both desktop summaries never count such a file.
 - A run that ends with files changed since the Library scanned them says to scan them in
   `next_step` (also once their tries are used up).
+- `not_found` (0.9.9) counts the audio files of the chosen scope the last scan did not find because
+  their drive, share or folder did not answer, and `scan_errors` those it could not read. No check
+  opens either, so "every file has a result" holds only when both are 0.
+- `gone` (0.9.9) counts the files somebody deleted or moved: a complete scan could look into their
+  folder and they were not there. Nothing is left to check, so they stand against no "every file".
+  A file BeatNeat itself removed or renamed is in none of the three.
 - The limit is per part (0.8.64, review T1008n): each Continue checks up to `limit` more files,
   the run's original limit (`limit` in the result; `next_step` says "Continue checks up to N
   more files"). What the run counted, `skipped` and `unread` only spare work: a file counted
@@ -968,8 +977,10 @@ stored.
   (1-1,000), `offset`. Result: `items`, `total`, `summary` (`in_scope`, `current_results` (the
   files with a result about their current bytes), `verified_current` (those decoded to their end
   and checked whole), `not_fully_checked`, `by_status`, `damaged`, `undecodable` (of the damaged,
-  those that can't be decoded), `changed_since_verified`, `never_verified`, `oldest_verified_at`,
-  `newest_verified_at`) and `labels`. An item due for another header check has
+  those that can't be decoded), `changed_since_verified`, `never_verified`, `scan_errors` and
+  `not_found` (files outside the scope: the last scan could not read them, or could not reach their
+  folder), `gone` (files that are no longer there; nothing to check),
+  `oldest_verified_at`, `newest_verified_at`) and `labels`. An item due for another header check has
   `header_recheck` (true) and `header_recheck_note`. The next check measures it again.
   The desktop marks it "(awaits a header recheck)". Before
   0.8.64 `verified_current` was every current result,
@@ -1040,6 +1051,15 @@ Where the findings go:
 - `audio.replace_from_backup.preview` accepts a copy of a FLAC with an MD5 mismatch that matches
   its own signature (`library_md5`, `md5`, `plan.md5_before`), even when neither decodes with an
   error.
+
+`audio.replace_from_backup.preview` decodes each file and its copies whole. Submit it as an
+operation run (`operations.runs.submit`) for more than a few files: it counts the files and stops
+between two of them. A stopped comparison has no `confirmation_id`. `audio.lossless_repairs.undo` can
+run the same way; Continue leaves the files already put back alone.
+
+`audio.replace_from_backup.execute` compares the copies again before the first write. That counts the
+files, too. Cancelled there, the result has `cancelled` and every file is `not_started`; the
+confirmation stays good while the files, the copies and the settings stay the same.
 
 ```json
 {"operation": "operations.runs.submit", "arguments": {"operation": "library.decode_verify.audit", "arguments": {}}}
@@ -1521,9 +1541,33 @@ fresh, never from the cache, and what it reads refreshes the cache.
 
 **Status.** `library.musicbrainz_recheck.status` reads the latest check (or `run_id`): its status,
 progress, controls, the counts per outcome and a page of tracks with the fields that changed
-(`proposed_only` lists the proposals). It also says how many Library tracks are matched and due
-now (`include_library` false leaves these counts out, for a client that follows a running check),
-the match age and where requests go.
+(`proposed_only` lists the proposals). A track's `path` is where the file is now, and a
+proposal's `waiting` says whether it still waits in Review. It also says how many Library tracks
+are matched and due now, the match age and where requests go.
+
+`library` counts the matched tracks:
+
+- `matched_count`, `due_count`: the ones a check can reach;
+- `unavailable_count`, and `unavailable_due_count` of those that are due: their drive, share or
+  folder could not be reached, or the record does not say why the file was not found;
+- `gone_count`: the last scan looked into the folder and the file was not there. Somebody deleted
+  or moved it, so nothing is left to check.
+
+A file that BeatNeat itself removed is not counted.
+
+Four more parts sum up the check:
+
+- `gone_since`: the tracks the check did not compare whose file is gone since, by outcome
+  (`remaining`: the check did not reach them). They are not due any more;
+- `waiting_count`: how many of its proposals still wait in Review: not decided, not replaced by
+  later research, and their file is available;
+- `changed_fields`: what those proposals change, one entry a field, with its number of tracks and
+  one example (the file's value and the proposed one);
+- `replaced_recordings`: how many tracks have a recording MusicBrainz merged or removed and were
+  not researched since, and the paths of the first 256.
+
+`include_library` false leaves out the Library's counts and these four parts, for a client that
+follows a running check.
 
 **Check times.** Each compared match's check is kept in the provider cache under
 `musicbrainz-recheck`, with MusicBrainz's data for the next check and the values offered so far.
@@ -1717,7 +1761,7 @@ The behavior by area:
 
 | Area | Behavior |
 |---|---|
-| `library.content_mismatch.audit` (read-only) | Arguments `paths` (1-200,000) or `roots` (1-256), else the whole Library; `limit` (1-5,000, default 200), `offset`, `workers` (1-16, default 8). Result: `counts` (`files`, `checked`, `mismatched`, `unreadable`, `not_current_inventory`, `by_pair` such as `{"mp3->mp4": 6}`), `items` (each `path`, `extension_format`, `content`, `content_label`, `readable_as`, `suggested_suffix`, `suggested_path`, `suggested_path_exists`, `writable` false, `message`, and a `next_step`: `library.content_mismatch.rename.preview` for a renamable content, `library.mp2_in_mp3.preview` for MPEG Layer II), `paths`, `truncated`, `guidance`. As an operation run (0.8.62, the shared controls) Pause (`operations.runs.pause`; `stop` is its deprecated alias) holds it between two chunks of files and keeps its position in the run; Continue (`operations.runs.resume`) reads on after the last file read, after a restart too, never reading a file twice; Cancel discards the position, so the next run reads every file. No argument carries the position |
+| `library.content_mismatch.audit` (read-only) | Arguments `paths` (1-200,000) or `roots` (1-256), else the whole Library; `limit` (1-5,000, default 200), `offset`, `workers` (1-16, default 8). Result: `counts` (`files`, `checked`, `mismatched`, `unreadable` (missing, or held open by another program), `unrecognized` (read, but no known format), `left_out` (`count` and `by_reason`: `not_found` (their folder did not answer) and `scan_failed`, the files of the scope the last scan left out, not part of `files`; `gone`: the files that are no longer there, not part of `count`), `not_current_inventory`, `to_rename` (the listed files a rename can be previewed for), `by_pair` such as `{"mp3->mp4": 6}`), `items` (each `path`, `extension_format`, `content`, `content_label`, `readable_as`, `suggested_suffix`, `suggested_path`, `suggested_path_exists`, `writable` false, `message`, and a `next_step`: `library.content_mismatch.rename.preview` for a renamable content, `library.mp2_in_mp3.preview` for MPEG Layer II), `not_checked` (the first 1,000 files nothing is known of: `path`, `reason`), `paths`, `truncated`, `guidance`. "Every name is right" needs `mismatched`, `unreadable`, `unrecognized` and `left_out.count` all 0. As an operation run (0.8.62, the shared controls) Pause (`operations.runs.pause`; `stop` is its deprecated alias) holds it between two chunks of files and keeps its position in the run; Continue (`operations.runs.resume`) reads on after the last file read, after a restart too, never reading a file twice; Cancel discards the position, so the next run reads every file. No argument carries the position |
 | `library.content_mismatch.rename.preview` / `.execute` / `.undo` | `paths` (1-256). Each item: `status` `ready` (with `target_path`: the same folder, the content's extension, `.m4a` for MP4/AAC), `skipped` (`not_mismatched`; `mpeg_layer_2` with `next_step` `library.mp2_in_mp3.preview`, the MPEG Layer II under .mp3 rule; `content_not_in_library_formats`: WAV, raw AAC) or `refused` (`target_exists`: never renamed over a file or a current record; `content_mismatch_files_leave`; `no_backup_directory`; `unavailable`). Execute (`paths`, `confirmation_id`) renames every ready file in one filename-only transaction (naming template `content-extension:v1`: verified backups under `<backup>/filename-renames/<operation>`, `filename_rename_events`, the inventory's path history, recovery), inside the Plex playlist carry's scope (playlist entries and, under `plex_rename_user_data_carry`, stars, plays, collections and labels follow to the new Plex item), writes the local M3U and M3U8 lines the preview listed (`playlist_edits`, while `playlist_files_follow_changes` is on; a playlist that cannot be checked holds the rename: `playlist_problems`, `playlist_refusal`; a library folder the search could not look in is listed in `playlist_problems` with `kind` `folder` and holds nothing), scans and audits the renamed files again (`registration`) and synchronizes Plex when automatic (`plex_sync`). Undo (`operation_id`) restores the playlists too and refuses another kind of rename (`library.rename.undo` undoes those). Setting `content_mismatch_files` (`rename` default, `leave`) |
 | `library.scan`, `library.integrity_audit` | A file whose bytes are MP4/AAC, FLAC, Ogg, WMA or APE under an `.mp3`/`.mp2` name is read with that container's reader (its own tags and length); the integrity audit audits it as that container and adds the finding `extension_content_mismatch` (attention: never a damaged source) |
 | Writes | The MP3 writer's refusal of such a file names the rename: "Rename it to .m4a (the extension of its content) and rescan it" (write readiness `not_writable_codec_mismatch` the same); under `content_mismatch_files` = `rename` it also names `library.content_mismatch.rename` and carries `next_step` (the rename preview of the file) |
@@ -1833,7 +1877,15 @@ tag includes `song_artists_note` to flag the omission.
 Send the preview's `confirmation_id` to
 `library.convert_formats.execute` to start a run. `library.convert_formats.runs` lists
 conversion runs. The standard Pause, Continue and Cancel controls apply. Use
-`library.convert_formats.undo` with the receipt's `operation_id` to recover a conversion.
+`library.convert_formats.undo` with the receipt's `operation_id` to recover a conversion. It also
+takes a conversion that stopped in the middle (`STAGED`, `RECOVERY_REQUIRED`). A result `FAILED` then
+means that the conversion was taken back and the original is at its place. The `message` of an
+unfinished file names its original with the full path. When an Undo is refused because the new
+version is there and stays, `outcome` has `new_version_stays`, and `new_version_now_at` when it was
+renamed or moved since. `song_away` means that neither file is at its place, and `original_gone` that
+the recovery folder has no whole copy of the original.
+A conversion from a lossy source to a lossless format journals its source (`made_from`), and
+[Duplicates](duplicates.md) counts the new file as that source (0.9.9).
 The [conversion operation reference](reference/audio-repair-and-conversion-operations.md#op-library-convert_formats-plan)
 lists the HTTP routes and MCP tools. CLI clients use the same arguments with `automation call`.
 
@@ -1910,7 +1962,8 @@ lists the HTTP routes and MCP tools. CLI clients use the same arguments with `au
   `lossless_conversions_examined`, `lossless_conversions_recovery_required`).
 - `library.convert_lossless.undo` (`operation_id`; HTTP `POST /v1/library/convert-lossless/undo`,
   MCP `library_convert_lossless_undo`) needs a backup folder, refuses a FLAC whose SHA-256 changed
-  since the conversion and an original path that now holds other content, restores the original
+  since the conversion and an original path that now holds other content, refuses while a drive
+  doesn't answer or the original is nowhere to be found, restores the original
   (verified; its recovery copy is then released), moves the FLAC to recovery and marks its Library
   row unavailable. `library.convert_lossless.history` (`limit` 1-1000; HTTP `GET
   /v1/library/convert-lossless/history`, MCP `library_convert_lossless_history`) lists operations
@@ -2161,6 +2214,9 @@ result has a `state`:
   BeatNeat, and the original's place in the backup folder. Try again once the reason is gone.
 - Any other state with an `error`: a BeatNeat program is still working on this song.
 
+Submit the Undo of more than a few songs as a run too: it counts the songs and stops between two of
+them. Continue, or the same call again, leaves the songs already put back alone.
+
 A trim that stopped in the middle stays `STAGED` or `ORIGINAL_RECOVERED` while BeatNeat cannot see the
 original or the trimmed song at its place. The `error` gives the reason and the place of the backup
 copy, and `kept_in_recovery_count` counts such songs. Each start looks again, and so does this Undo.
@@ -2183,8 +2239,13 @@ The result's `next_step` is `plex.check.resync` for the trimmed files, so Plex r
   by size (`backup_compare_depth` `sizes`) or size and SHA-256 (`hashes`).
 - **Classes.** `unexpected`, `removed_by_app`, `poorer_duplicate` and `before_first_scan` for each
   missing, changed or emptied file (`kind` `missing`, `changed` or `zero_length`); `unchanged`,
-  `moved_by_app` and `written_by_app` are counted. A pair whose folder does not answer is left
-  out (`mirrors[].skipped`).
+  `moved_by_app` and `written_by_app` are counted. A moved or written file is counted only while it
+  is still as BeatNeat left it.
+- **What was not compared.** `not_compared` (`kind` `unreadable`) names each backup folder, file or
+  link that could not be looked into, with `unread_path` and `problem`. A pair whose folder does not
+  answer is left out (`mirrors[].skipped`). The Library is complete only when no file is
+  `unexpected`, `before_first_scan` or `not_compared`, no mirror is `skipped` and `listed` is more
+  than 0.
 - **Restores.** A removal whose managed-recovery copy is present and whose path is free names it
   (`restore_operation_id`; all of them in `restore_operation_ids`): pass them to
   `library.recovery.restore.preview`, then `.execute` with its `confirmation_id`.
@@ -2365,6 +2426,8 @@ policies or the original mood model and profile.
 The measurements write nothing to the files. Tempo and key measure up to three non-overlapping
 windows. Songs from 45 seconds use three 15-second windows. Songs from 30 seconds use two.
 A place needs at least 90% of the requested samples, shortened at a known song end.
+A few milliseconds too many, as Ogg Vorbis files can give, are cut off. A much longer answer
+fails that place.
 One 15-second place permits one error line. More than three lines across all places reject the
 song. With no known duration a single 45-second opening allows three lines for tempo. Its
 12-second key opening allows one, counting every unassigned line against the key.

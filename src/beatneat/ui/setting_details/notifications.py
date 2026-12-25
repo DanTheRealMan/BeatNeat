@@ -21,7 +21,7 @@ DETAILS: dict[str, SettingDetails] = {
             "Library for a scan, Duplicates for a removal). The notification-area icon that "
             "carries it is shown only while a notification waits and goes away when the window "
             "is active again. Only the desktop application reads this setting, when Settings are "
-            "saved; the automation API server never sends notifications."
+            "saved; the background server never sends notifications."
         ),
         options=(
             choice(

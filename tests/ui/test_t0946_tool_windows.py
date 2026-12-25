@@ -77,7 +77,7 @@ def test_server_integrity_audit_continues_after_the_last_completed_batch(tmp_pat
     assert updates[-3:] == [(16, 35), (32, 35), (35, 35)]
 
 
-def test_cover_facts_opens_inside_the_shared_read_page(qtbot: Any, tmp_path: Path) -> None:
+def test_cover_facts_opens_on_the_redesigned_page(qtbot: Any, tmp_path: Path) -> None:
     factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
     window = MainWindow(factory)
     qtbot.addWidget(window)
@@ -86,19 +86,20 @@ def test_cover_facts_opens_inside_the_shared_read_page(qtbot: Any, tmp_path: Pat
 
     window.open_cover_facts_dialog()
 
-    body = window._cover_facts_dialog
-    assert body is not None and not body.isWindow()
-    page = window.tools_workspace.pages.currentWidget()
-    assert page.isAncestorOf(body)
-    assert tuple(label.text() for label in page.steps.labels) == EXPECTED_READ_STEPS
+    page = window._cover_facts_page
+    assert page is not None and not page.isWindow()
+    assert window.tools_workspace.pages.currentWidget() is page
+    # 0.9.9: the redesigned frame. A tool that only reads ends at Review.
+    assert tuple(label.text() for label in page.steps.labels) == ("Scope", "Check", "Review")
     assert window.navigation.currentRow() == Workspace.TOOLS
-    assert page.back_button.text() == "Back to Library"
-    _back_by_keyboard(qtbot, page)
+    assert page.header.back_button.text() == "Back to Library"
+    _focus(qtbot, page.header.back_button)
+    qtbot.keyClick(page.header.back_button, Qt.Key.Key_Escape)
     assert window.navigation.currentRow() == Workspace.LIBRARY
     assert TOOLS_BY_KEY["cover_facts"].opens == "run"
 
 
-def test_full_decode_opens_inside_the_shared_read_page(
+def test_full_decode_opens_on_the_redesigned_page(
     qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
@@ -117,16 +118,17 @@ def test_full_decode_opens_inside_the_shared_read_page(
 
     window.shell.open_decode_verify()
 
-    body = window.shell._decode_dialog
-    assert body is not None and not body.isWindow()
-    page = window.tools_workspace.pages.currentWidget()
-    assert page.isAncestorOf(body)
-    assert tuple(label.text() for label in page.steps.labels) == EXPECTED_READ_STEPS
+    page = window.shell._decode_page
+    assert page is not None and not page.isWindow()
+    assert window.tools_workspace.pages.currentWidget() is page
+    # 0.9.9: the redesigned frame. A tool that only reads ends at Review.
+    assert tuple(label.text() for label in page.steps.labels) == ("Scope", "Check", "Review")
     assert window.navigation.currentRow() == Workspace.TOOLS
-    assert page.back_button.text() == "Back to Home"
-    qtbot.waitUntil(lambda: bool(service_calls) and not body._reader.busy)
+    assert page.header.back_button.text() == "Back to Home"
+    qtbot.waitUntil(lambda: bool(service_calls) and not page._reader.busy)
     assert gui_thread not in service_calls
-    _back_by_keyboard(qtbot, page)
+    _focus(qtbot, page.header.back_button)
+    qtbot.keyClick(page.header.back_button, Qt.Key.Key_Escape)
     assert window.navigation.currentRow() == Workspace.HOME
     assert TOOLS_BY_KEY["decode_verify"].opens == "run"
 

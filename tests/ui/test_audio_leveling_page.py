@@ -276,6 +276,7 @@ def test_leveling_measures_before_preview_and_uses_only_its_exact_confirmation(
     assert service.calls[-1] == ("library.leveling.execute", {"confirmation_id": CONFIRMATION})
     page.undo_button.click()
     qtbot.waitUntil(lambda: "Restored the original" in page.status.text())
+    assert confirmations[-1].scope == page.receipts.model().index(0, 0).data()  # which song
     assert service.calls[-1] == ("library.leveling.undo", {"operation_id": OPERATION_ID})
     assert not page.undo_button.isEnabled()
     results = page.receipts.model()

@@ -10,8 +10,10 @@ append-only; a path another file holds now always resolves to that file.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
 from typing import Final, Literal
 
@@ -133,6 +135,33 @@ def same_size_since(session: Session, size_bytes: int, since: datetime) -> dict[
     }
 
 
+def found_since(session: Session, size_bytes: int, since: datetime) -> list[Path]:
+    """0.9.9: the files of ``size_bytes`` that the Library found at or after ``since``, the newest
+    first. Records are numbered as they are found, so only the newest ones are read: a batch asks
+    this for each of its songs."""
+
+    rows = session.execute(
+        select(
+            InventoryRecordModel.path,
+            InventoryRecordModel.size_bytes,
+            InventoryRecordModel.status,
+            InventoryRecordModel.discovered_at,
+        )
+        .order_by(InventoryRecordModel.id.desc())
+        .execution_options(yield_per=500)
+    )
+    found: list[Path] = []
+    try:
+        for path, size, status, discovered in rows:
+            if (discovered if discovered.tzinfo else discovered.replace(tzinfo=UTC)) < since:
+                break
+            if size == size_bytes and status != "unavailable":
+                found.append(Path(path))
+    finally:
+        rows.close()
+    return found
+
+
 def places_since(session: Session, path: Path, since: datetime) -> list[Path]:
     """0.9.1: where the songs that left ``path`` after ``since`` are now, the first to leave first:
     that is the one that was there at ``since``. A record that a later write replaced by another one
@@ -203,6 +232,31 @@ def former_paths(session: Session, inventory_record_id: int, *, limit: int = 20)
     ]
 
 
+def paths_left_since(session: Session, record_ids: Iterable[int], since: datetime) -> list[Path]:
+    """0.9.9: the paths these records left at or after ``since``. Only the rows recorded since
+    then are read (the table grows with the library, and its rows are in time order)."""
+
+    ids = [int(value) for value in record_ids]
+    table = inventory_path_history.c
+    earlier = session.scalar(
+        select(table.sequence)
+        .where(table.recorded_at < since)
+        .order_by(table.sequence.desc())
+        .limit(1)
+    )
+    found: list[Path] = []
+    for group in batched(ids, 500):
+        found.extend(
+            Path(path)
+            for path in session.scalars(
+                select(table.path)
+                .where(table.sequence > (earlier or 0), table.inventory_record_id.in_(group))
+                .order_by(table.sequence)
+            )
+        )
+    return found
+
+
 def _resolved(
     requested: Path, record: InventoryRecordModel, *, followed: bool
 ) -> ResolvedInventoryPath:
@@ -221,6 +275,7 @@ __all__ = [
     "former_paths",
     "inventory_path_history",
     "left_folder",
+    "paths_left_since",
     "places_since",
     "record_path_left",
     "resolve_inventory_path",

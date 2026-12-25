@@ -145,6 +145,7 @@ def _record(path: Path, *, artist: str, album_artist: str | None) -> SimpleNames
         date="1971",
         year=1971,
         artwork_count=0,
+        status="ok",
         size_bytes=stat.st_size,
         modified_time_ns=stat.st_mtime_ns,
     )
@@ -357,7 +358,11 @@ def test_the_check_respects_cancellation(library) -> None:  # type: ignore[no-un
     )
 
     assert (unmatched, reports) == (0, [])
-    assert verification is comparison
+    assert verification["counts"] == comparison["counts"]
+    # 0.9.9: the artists were not looked at, and the result says so.
+    assert [item["not_compared"] for item in verification["items"]] == [
+        {"artist": "no_answer"} for _path in paths
+    ]
     assert library.plex.unmatched == []
 
 

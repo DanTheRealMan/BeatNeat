@@ -12,7 +12,7 @@ from typing import Final
 from uuid import uuid4
 
 UPDATE_PENDING_MESSAGE: Final = (
-    "BeatNeat is being updated. Wait for the automation server to be ready, then reopen the app."
+    "BeatNeat is being updated. Wait for the background server to be ready, then reopen the app."
 )
 API_SERVER_KIND: Final = "automation API server"
 MCP_SERVER_KIND: Final = "automation MCP server"
@@ -94,7 +94,7 @@ class UpgradeReservationStore:
         document = {"schema": _SCHEMA, "id": reservation.identifier, "holder": holder, "kind": kind}
         payload = json.dumps(document, ensure_ascii=False).encode("utf-8")
         if not holder or not kind or len(payload) > _MAX_BYTES:
-            raise ValueError("The automation server could not identify its writer lease.")
+            raise ValueError("The background server could not identify its writer lease.")
         try:
             descriptor = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError as exc:

@@ -17,8 +17,9 @@ from typing import Any
 
 from tests.ui.tool_pages import audit, idle, open_page, preview
 
+from beatneat.ui.album_duplicates_tool import MAX_ALBUM_GROUPS, AlbumDuplicatesTool
+from beatneat.ui.plex_artists_tool import PlexArtistsTool
 from beatneat.ui.plex_playlist_repeats_tool import PlexPlaylistRepeatsTool
-from beatneat.ui.tool_adapters_plex import MAX_ALBUM_GROUPS, AlbumDuplicatesTool, PlexArtistsTool
 from beatneat.ui.tool_run import (
     STEP_PREVIEW,
     ApplyOutcome,
@@ -145,50 +146,7 @@ def test_the_plex_tools_declare_their_preview_limits() -> None:
     assert AlbumDuplicatesTool.preview_limit == MAX_ALBUM_GROUPS == 256
 
 
-class _Artists:
-    def __init__(self) -> None:
-        self.repaired: list[list[str]] = []
-
-    def audit_plex_artists(self, **_arguments: Any) -> dict[str, Any]:
-        def item(key: str, repairable: bool, mergeable: bool) -> dict[str, Any]:
-            return {
-                "rating_key": key,
-                "title": f"Example Artist {key}",
-                "class": "duplicate_items" if mergeable else "title_differs",
-                "repairable": repairable,
-                "mergeable": mergeable,
-                "track_count": 3,
-            }
-
-        items = [item("1", True, False), item("2", False, True), item("3", False, True)]
-        return {
-            "items": items,
-            "total": 3,
-            "summary": {"items": 3, "repairable_items": 1, "class_counts": {}},
-        }
-
-    def preview_plex_artist_repair(self, keys: list[str]) -> dict[str, Any]:
-        self.repaired.append(keys)
-        return {"items": [], "refused": []}
-
-
-def test_plex_artist_items_counts_only_the_items_its_preview_repairs(qtbot: Any) -> None:
-    service = _Artists()
-    page, _specs = open_page(qtbot, service, PlexArtistsTool())
-    audit(qtbot, page, 3)
-
-    assert len(page.checked_rows()) == 3  # the duplicate items stay checked for the merge
-    assert page.preview_button.text() == "Preview 1 artist item"
-    page.set_checked(["2", "3"])
-    assert not page.preview_button.isEnabled()
-
-    page.set_checked(["1", "2", "3"])
-    page.preview()
-    idle(qtbot, page)
-    assert service.repaired == [["1"]]
-
-
-def test_duplicate_albums_says_when_it_plans_only_the_first_groups() -> None:
+def test_duplicate_albums_plans_no_more_than_its_limit() -> None:
     class Albums:
         def preview_plex_album_consolidation(self, ids: list[str]) -> dict[str, Any]:
             self.ids = ids
@@ -196,10 +154,9 @@ def test_duplicate_albums_says_when_it_plans_only_the_first_groups() -> None:
 
     service = Albums()
     rows = [ToolRow(str(index), ("A",) * 6, "why") for index in range(MAX_ALBUM_GROUPS + 4)]
-    outcome = AlbumDuplicatesTool().preview(service, rows)
+    AlbumDuplicatesTool().preview(service, rows)
 
-    assert len(service.ids) == MAX_ALBUM_GROUPS
-    assert any("planning the first 256 of 260" in line for line in outcome.lines)
+    assert len(service.ids) == MAX_ALBUM_GROUPS  # the page says so beside Apply (0.9.9)
 
 
 class _Repeats:
@@ -214,6 +171,24 @@ class _Repeats:
                     {"rating_key": "p1", "title": "Example Road Trip", "leaf_count": 12},
                     {"rating_key": "p2", "title": "Example Workout", "leaf_count": 30},
                 ]
+            }
+        if operation.endswith(".preview"):
+            entries = [
+                {
+                    "playlist_item_id": position,
+                    "position": position,
+                    "rating_key": "7",
+                    "title": "Example Song",
+                    "artist": "Example Band",
+                }
+                for position in (1, 2)
+            ]
+            return {
+                "before": entries,
+                "after": entries[:1],
+                "decisions": [{"kept": entries[0], "removed": entries[1:]}],
+                "remove_count": 1,
+                "removal_available": True,
             }
         if operation.endswith(".history"):
             return {
@@ -245,7 +220,7 @@ def test_playlist_repeats_waits_for_no_choice_and_undoes_only_the_selected_playl
     # Nothing is checked, and no playlist "needs your choice".
     assert page.checked_rows() == []
     assert "need your choice" not in page.selection_label.text()
-    assert "Needs your choice" not in page.table.item(0, page.table.columnCount() - 1).text()
+    assert not any(row.needs_choice for row in page.rows)
 
     # The newest removal belongs to the second playlist: Undo waits until it is selected.
     page.table.selectRow(0)
@@ -267,8 +242,11 @@ class _JRiverJournal:
     def __init__(self) -> None:
         self.undone: list[str] = []
 
-    def invoke(self, operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    def invoke(
+        self, operation: str, arguments: dict[str, Any], *, controls: Any = None
+    ) -> dict[str, Any]:
         if operation.endswith("repair.preview"):
+            assert controls is not None  # 0.9.9: Cancel stops this check
             return {"items": [], "counts": {}, "smartlists": []}
         if operation.endswith("journal"):
             return {
@@ -276,7 +254,7 @@ class _JRiverJournal:
                     {
                         "operation_id": "jr-1",
                         "follow_ups": [{"state": "COMPLETED"}],
-                        "playlists": [{}],
+                        "playlists": [{"undo": True}],
                     }
                 ]
             }

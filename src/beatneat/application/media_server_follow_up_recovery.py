@@ -25,6 +25,8 @@ UNDOABLE_HEADS: Final = frozenset(
 
 type Details = Mapping[str, Any]
 # (restored, why not), optionally with details the line's Undo event journals too (0.8.64).
+# ``unfinished`` (0.9.9) names a playlist that BeatNeat cleared and couldn't fill: its line stays
+# open, so the next Undo tries it again.
 type RestoreLine = Callable[
     [Details, Details, Details | None], tuple[bool, str] | tuple[bool, str, Details]
 ]
@@ -67,11 +69,13 @@ def undo_follow_up(
     identity_field: str,
     restore: RestoreLine,
     request_reason: Callable[[MediaServerRequestError], str],
+    started: Details | None = None,
 ) -> dict[str, Any]:
     """Undo journaled changes in reverse order, including a write with a lost response.
 
     Each engine validates its own connection and file identity and decides if a backup can
     be restored. It also handles the case where the remote entry already holds the backup.
+    ``started`` (0.9.9): what the journal keeps with the start of this Undo.
     """
 
     preview = latest_preview(events)
@@ -82,6 +86,7 @@ def undo_follow_up(
     applied: dict[int, Details] = {}
     undone = 0
     left_alone: list[dict[str, Any]] = []
+    unfinished: list[dict[str, Any]] = []
     states = line_states(events)
     for event in events:
         number = event.details.get("n")
@@ -98,7 +103,7 @@ def undo_follow_up(
 
     follow_up, scope = entry.entry_id, entry.scope
     journal.stop_interrupted(entry)
-    journal.append(follow_up, scope, "UNDO_STARTED", "Undo started.")
+    journal.append(follow_up, scope, "UNDO_STARTED", "Undo started.", started)
     for number in sorted(backups.keys() & lines.keys(), reverse=True):
         if states[number] in {"ENTRY_UNDONE", "ENTRY_UNDO_SKIPPED"}:
             continue
@@ -120,6 +125,9 @@ def undo_follow_up(
                 "left_alone": left_alone,
             }
         extra = dict(more[0]) if more else {}
+        if not ok and extra.get("unfinished"):
+            unfinished.append({"n": number, "name": extra["unfinished"], "reason": reason})
+            continue
         # 0.8.64: a line with nothing to restore (``unchanged``) is done, and not counted.
         unchanged = ok and bool(extra.get("unchanged"))
         journal.append(
@@ -138,6 +146,21 @@ def undo_follow_up(
             left_alone.append({"n": number, "file": line.get("file"), "reason": reason})
         elif not unchanged:
             undone += 1
+    if unfinished:
+        journal.append(
+            follow_up,
+            scope,
+            "UNDO_STARTED",
+            f"{label} holds only a part of a playlist now. Undo again to finish.",
+            {"reason": "playlist_short"},
+        )
+        return {
+            "status": "stopped",
+            "follow_up_id": follow_up,
+            "undone_count": undone,
+            "left_alone": left_alone,
+            "unfinished": unfinished,
+        }
     skipped = len(left_alone)
     journal.append(
         follow_up,

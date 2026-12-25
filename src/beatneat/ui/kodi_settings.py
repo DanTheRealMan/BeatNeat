@@ -12,7 +12,7 @@ What only Kodi has in phase 1:
 * **Check Kodi**: a long job submitted as an operation run, so Activity shows its progress, time
   left and its Pause, Continue and Cancel;
 * **Send waiting changes…**: the exact preview of what waits for every program, then Send;
-* Kodi's behaviour rows. Kodi's Clean and a folder's cover refresh are in Tools > Kodi library.
+* Kodi's behaviour rows. Kodi's Clean and a folder's cover refresh are in Tools > Media servers.
 
 0.8.64 (phase 2): **Kodi: Playlist folder** (with Browse…) belongs to the chosen device, like its
 Folders. Its playlist files are then edited by the writes that edit the library's playlist
@@ -55,6 +55,7 @@ from beatneat.application.media_server_settings import (
     KodiConnection,
     TrustedCertificate,
 )
+from beatneat.ui import review_messages as words
 from beatneat.ui.job_choices import ask_cancel, cancel_question
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.settings_workspace import set_search_terms
@@ -856,7 +857,7 @@ class KodiControls(QObject):
             detail = f"{ready:,} available to save · {matched:,} already matching."
             if held:
                 detail += f" {len(held):,} held. {held[0]['reason']}"
-            _show(self.status, detail + " Open Tools > Kodi album covers for the full check.")
+            _show(self.status, f"{detail} {words.KODI_COVERS_FULL()}")
             return
         if phase == "playlist_check":
             playlists = tuple(document.get("playlists") or ())
@@ -864,7 +865,7 @@ class KodiControls(QObject):
             detail = f"Proposed repairs in {len(playlists)} playlists. {len(problems)} notices."
             if problems:
                 detail += f" {problems[0]['reason']}"
-            _show(self.status, detail + " Open Tools > Kodi playlists for the full check.")
+            _show(self.status, f"{detail} {words.KODI_PLAYLISTS_FULL()}")
             return
         if phase == "preview":
             _show(self.status, str(document.get("headline") or document.get("message") or ""))

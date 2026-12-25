@@ -26,6 +26,7 @@ from tests.ui.tool_pages import audit, idle
 
 from beatneat.ui.action_availability import ReadOnlyReason
 from beatneat.ui.tool_catalog import ADAPTERS
+from beatneat.ui.tool_page_view import on_new_page
 from beatneat.ui.tool_run import (
     ActionOutcome,
     ApplyOutcome,
@@ -173,6 +174,100 @@ def test_each_step_that_writes_asks_and_starts_nothing(qtbot: Any) -> None:
     assert "undo" not in writes.calls
 
 
+class _Questions(_Tool):
+    """Synthetic: a More action that plans a change and, with ``reviewed``, an Undo that is
+    checked before it is asked about."""
+
+    reviewed = False
+    actions = (ToolAction("merge", "Merge both…", "Plans a change.", writes="write"),)
+
+    def run_action(self, service: _Service, key: str, rows: Any, query: Any) -> Any:
+        service.calls.append("plan")
+        return PreviewOutcome(_spec("Merge both"), 1, "Ready.")
+
+    def apply_action(
+        self, service: _Service, key: str, preview: PreviewOutcome, progress: Any
+    ) -> ApplyOutcome:
+        service.calls.append("merge")
+        return ApplyOutcome("Merged both.", None, 1)
+
+    def needs_undo_review(self, outcome: ApplyOutcome) -> bool:
+        return self.reviewed
+
+    def review_undo(
+        self, service: _Service, outcome: ApplyOutcome, progress: Any
+    ) -> PreviewOutcome:
+        return PreviewOutcome(_spec("Undo 2 files"), 2, "Ready.")
+
+    def undo_reviewed(self, service: _Service, context: Any, progress: Any, stopped: Any) -> str:
+        return self.undo(service, "op-1")
+
+
+class _ReviewedUndo(_Questions):
+    reviewed = True
+
+
+@pytest.mark.parametrize(
+    ("tool", "step", "asked", "wrote"),
+    [
+        (_Questions, "apply", "apply these changes", "apply"),
+        (_Questions, "undo", "undo this change", "undo"),
+        (_ReviewedUndo, "undo", "undo this change", "undo"),
+        (_Questions, "merge", "merge both", "merge"),
+    ],
+    ids=["apply", "undo", "reviewed undo", "action"],
+)
+def test_nothing_is_written_when_writing_is_lost_while_the_question_is_open(
+    qtbot: Any, tool: type[_Questions], step: str, asked: str, wrote: str
+) -> None:
+    """Another program can take over writing while a confirmation waits for its answer."""
+
+    writes, blocker = _Service("write"), _Blocker()
+    blocker.read_only = False
+    lose = False
+    questions: list[str] = []
+
+    def confirm(_parent: Any, spec: WriteConfirmationSpec) -> bool:
+        questions.append(spec.title)
+        blocker.read_only = lose
+        return True
+
+    page = ToolRunPage(
+        lambda: _Service("read"),
+        write_service_factory=lambda: writes,
+        confirm=confirm,
+        ask=lambda *_args: True,
+        ask_text=lambda *_args: None,
+        write_blocker=blocker,
+    )
+    qtbot.addWidget(page)
+    page.show()
+    page.open_tool(tool(), last_audit=None)  # type: ignore[arg-type]
+    audit(qtbot, page, 2)
+    page.preview()
+    idle(qtbot, page, page.apply_button.isEnabled)
+    if step == "undo":
+        page.apply()
+        idle(qtbot, page, page.undo_button.isEnabled)
+    questions.clear()
+
+    lose = True
+    if step == "merge":
+        page.run_action("merge")
+    else:
+        getattr(page, step)()
+    idle(qtbot, page, lambda: bool(blocker.asked))
+    assert len(questions) == 1 and blocker.asked == [asked]
+    assert wrote not in writes.calls
+    assert page.message_label.text() == "This window is read-only."
+
+    # Once the window writes again, the same click asks again before anything is written.
+    lose = blocker.read_only = False
+    blocker.retries[0]()
+    idle(qtbot, page, lambda: wrote in writes.calls)
+    assert len(questions) == 2 and writes.calls.count(wrote) == 1
+
+
 def test_an_action_that_only_reads_runs_on_the_read_service_without_asking(qtbot: Any) -> None:
     page, reads, writes, blocker, _confirmed = _page(qtbot)
 
@@ -188,7 +283,6 @@ def test_an_action_that_only_reads_runs_on_the_read_service_without_asking(qtbot
         ("artist_names", "choices"),
         ("artist_names", "journal"),
         ("album_duplicates", "journal"),
-        ("album_duplicates", "va_splits"),
         ("missing_albums", "use_artist"),
         ("missing_albums", "export_csv"),
         ("plex_playlist_repeats", "ordered_audit"),
@@ -203,14 +297,15 @@ def test_the_actions_that_only_read_are_marked(key: str, action: str) -> None:
 # must be added here by name (review fix: a wrong ``reads_only`` slipped past a list of examples).
 _READS_ONLY: frozenset[str] = frozenset(
     {
+        "album_duplicates_tool.py:journal",
+        "artist_names_tool.py:choices",
+        "artist_names_tool.py:journal",
         "missing_albums_tool.py:use_artist",
+        "missing_albums_tool.py:change_artist",
+        "missing_albums_tool.py:open_page",
         "missing_albums_tool.py:export_csv",
         "plex_playlist_repeats_tool.py:ordered_audit",
         "tool_adapters_duplicates.py:broken_albums",
-        "tool_adapters_plex.py:journal",
-        "tool_adapters_plex.py:va_splits",
-        "tool_catalog.py:choices",
-        "tool_catalog.py:journal",
     }
 )
 
@@ -271,8 +366,7 @@ def test_the_actions_that_save_a_decision_or_plan_a_change_need_writing() -> Non
         if not spec.reads_only
     ]
     assert "artist_names:remove_choice" in needs_writing
-    assert "plex_artists:merge" in needs_writing
-    assert "album_duplicates:va_pilot" in needs_writing
+    assert "plex_playlist_repeats:verify" in needs_writing
 
 
 _WRITING_TOOLS = sorted(key for key, adapter in ADAPTERS.items() if tool_writes(adapter))
@@ -280,7 +374,7 @@ _WRITING_TOOLS = sorted(key for key, adapter in ADAPTERS.items() if tool_writes(
 
 @pytest.mark.parametrize("key", _WRITING_TOOLS)
 def test_every_writing_tool_asks_at_preview_in_a_read_only_window(
-    qtbot: Any, tmp_path: Path, key: str
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str
 ) -> None:
     """Part of the source audit: every tool on the shared page (Plex artist items, Duplicate
     albums, Files named as another format, Compare with backup copies...) asks at Preview while
@@ -291,16 +385,25 @@ def test_every_writing_tool_asks_at_preview_in_a_read_only_window(
     page = window.tools_workspace.run_page
     assert page.adapter is not None and page.adapter.key == key
     width = len(page.adapter.columns)
-    # A repairable row (Plex artist items previews only those).
+    # A row the tool can change (Plex artist items previews only repairable ones). The chips and
+    # the find box of a redesigned page read what is in a real row: this one is listed whatever
+    # they say, so a tool that moves to that page needs nothing here.
     page._rows = (
         ToolRow("synthetic-row", ("Example",) * width, "why", payload={"repairable": True}),
     )
+    monkeypatch.setattr(page, "visible_rows", lambda: page._rows)
     page._fill_table()
     page.set_checked(["synthetic-row"])
 
-    page.preview()
+    if on_new_page(page.adapter):
+        # 0.9.9: no Preview button; Apply asks before it plans.
+        page.apply_checked()
+        asked = "apply these changes"
+    else:
+        page.preview()
+        asked = "preview these changes"
 
-    assert [ask.action for ask in questions.asked] == ["preview these changes"], key
+    assert [ask.action for ask in questions.asked] == [asked], key
     assert "AI app's helper" in questions.asked[0].text
     assert not page.busy and transport.requests == []
     assert "AI app's helper" in page.message_label.text()  # why, where the click was
@@ -340,15 +443,14 @@ def test_show_the_merge_journal_runs_in_a_read_only_window(
 
     assert questions.asked == []
     assert seen == ["AutomationService"]
-    assert "journaled merge" in page.message_label.text()
+    assert "merges are in the journal" in page.message_label.text()
 
 
 # -- the source audit ---------------------------------------------------------------------------
 
 # ToolRunPage methods that reach the writer without a click of their own: the audit (an adapter
-# whose audit needs the writer has its own blocker, which asks), a write action's plan answered by
-# its worker (its click asked in run_action), and the factory lookup itself.
-_NOT_A_CLICK = frozenset({"__init__", "_audit_from", "_write_action", "_writer_for"})
+# whose audit needs the writer has its own blocker, which asks), and the factory lookup itself.
+_NOT_A_CLICK = frozenset({"__init__", "_audit_from", "_writer_for"})
 
 
 def test_every_page_step_that_reaches_the_writer_asks_first() -> None:
@@ -375,6 +477,24 @@ def test_every_page_step_that_reaches_the_writer_asks_first() -> None:
             missing.append(method.name)
     assert {"preview", "apply", "undo", "choose", "run_action", "_continue_apply"} <= set(reached)
     assert missing == []
+
+
+def test_every_confirmed_step_asks_for_writing_again_after_its_question() -> None:
+    """Writing can be lost while the question is open: the last look is after the answer."""
+
+    tree = ast.parse((_SOURCE / "tool_run.py").read_text(encoding="utf-8"))
+    asking: list[str] = []
+    for method in ast.walk(tree):
+        if not isinstance(method, ast.FunctionDef):
+            continue
+        lines: dict[str, list[int]] = {"_confirmed": [], "_write_refused": []}
+        for node in ast.walk(method):
+            if isinstance(node, ast.Attribute) and node.attr in lines:
+                lines[node.attr].append(node.lineno)
+        if lines["_confirmed"]:
+            asking.append(method.name)
+            assert max(lines["_write_refused"], default=0) > max(lines["_confirmed"]), method.name
+    assert {"apply", "undo", "_confirm_reviewed_undo", "_write_action"} <= set(asking)
 
 
 def test_every_shared_tool_page_is_given_the_write_blocker() -> None:

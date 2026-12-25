@@ -1159,7 +1159,7 @@ class TopBar(QFrame):
         self.take_over_writing_action = QAction(words.SETTINGS_ACTION_TAKE_OVER(), self.writer_menu)
         self.take_over_writing_action.setObjectName("takeOverWritingAction")
         self.take_over_writing_action.setToolTip(
-            "Ask the automation API server that holds the database writer lease to drain and "
+            "Ask the background server that holds the database writer lease to drain and "
             "exit, then take the lease (asks for confirmation first)."
         )
         self.take_over_writing_action.triggered.connect(self.take_over_writing_requested)
@@ -1173,7 +1173,7 @@ class TopBar(QFrame):
         self.hand_writing_action = QAction("Hand writing to the server…", self.writer_menu)
         self.hand_writing_action.setObjectName("handWritingToServerAction")
         self.hand_writing_action.setToolTip(
-            "Let the automation server on this computer write instead of this window: once "
+            "Let the background server on this computer write instead of this window: once "
             "nothing runs here, the server takes writing and this window becomes read-only "
             "(asks for confirmation first)."
         )

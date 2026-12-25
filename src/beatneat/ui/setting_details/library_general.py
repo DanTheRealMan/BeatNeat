@@ -180,7 +180,7 @@ DETAILS: dict[str, SettingDetails] = {
             "until one runs, Home's Configuration and health lists it as a need (Scan library "
             "roots) and System status reports `library_coverage` (needed, the roots to scan, "
             "the Library scan calls). Read by the desktop, System status (HTTP, MCP, CLI "
-            "`automation status`) and the automation server."
+            "`automation status`) and the background server."
         ),
         options=(
             choice(
@@ -193,8 +193,8 @@ DETAILS: dict[str, SettingDetails] = {
                 "automatic",
                 "Rescan automatically when idle",
                 "The rescan of the roots that need it also starts by itself at the next idle "
-                "time: in the desktop when no job runs and the window may write, in an "
-                "automation server when no operation or operation run is active (as a the "
+                "time: in the desktop when no job runs and the window may write, in a "
+                "background server when no operation or operation run is active (as a the "
                 "Library scan run, at most once an hour). A read-only window or a server that "
                 "does not hold the writer lease only proposes it.",
             ),
@@ -539,7 +539,7 @@ DETAILS: dict[str, SettingDetails] = {
             "It reads the whole history twice and replaces the plays only when both reads were "
             "complete and agree, as Read all plays again does; otherwise it keeps them, and "
             "Owned and played says why. Only the program that writes to the library, the "
-            "desktop app or the automation server, runs it. If it can't run (Plex doesn't "
+            "desktop app or the background server, runs it. If it can't run (Plex doesn't "
             "answer or doesn't share its history), it tries again the next night."
         ),
         when_to_change=(
@@ -776,9 +776,8 @@ DETAILS: dict[str, SettingDetails] = {
             off("Keep existing playlist files as they are when changing track paths."),
         ),
         default=(
-            "On. Reviewed moves, renames and removals keep local playlist paths current, "
-            "except moves by Library > Artist names: its preview names the playlists whose "
-            "lines will stop working."
+            "On. Reviewed moves, renames and removals, and the moves of Library > Artist "
+            "names, keep local playlist paths current."
         ),
         interactions=(
             "Uses saved library folders. This is separate from playlist entries stored in Plex. "
@@ -802,7 +801,7 @@ DETAILS: dict[str, SettingDetails] = {
             "How a reviewed move, rename or removal finds the local playlists (M3U and M3U8) "
             "that name the file before Preview shows their lines: in Review's Apply, Rename, "
             "duplicate removals, format replacement and Full Auto, in the desktop and in the "
-            "automation server. On, BeatNeat keeps a playlist index: for every library "
+            "background server. On, BeatNeat keeps a playlist index: for every library "
             "folder, its subfolders, its playlists and when it last changed; for every "
             "playlist, the tracks it names. Each search asks every folder whether it changed "
             "since the last search, lists only the folders that did, reads only new or changed "
@@ -941,7 +940,7 @@ DETAILS: dict[str, SettingDetails] = {
             "than 24 hours, or there has never been one, an Apply checks the whole library first "
             "as before; Review's progress line then offers Skip, which uses the playlists known "
             "from the last check (History notes it). Preview says when the playlists were last "
-            "checked. The desktop and the automation server follow the same choice, and only "
+            "checked. The desktop and the background server follow the same choice, and only "
             "one of them checks the whole library at a time. A whole check that finds a new or "
             "changed playlist still naming a song's old place lists it on Home as Playlists to "
             "catch up. Choose Preview… to check the entries, then Catch up or Cancel."

@@ -100,7 +100,7 @@ class PendingCompaction:
             "expected_bytes": self.used_bytes,
             "required_free_bytes": required_free_bytes(self.used_bytes),
             "applies": (
-                "at the next start of the desktop or an automation server (automation api / "
+                "at the next start of the desktop or a background server (automation api / "
                 "mcp) while no other BeatNeat process has the database open, or with "
                 "`beatneat automation restore-apply` while none runs"
             ),

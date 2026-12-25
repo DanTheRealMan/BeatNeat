@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 
 from PySide6.QtCore import QThread, QTimer, Slot
 
-from beatneat.application.home_overview import RecentChange
+from beatneat.application.home_overview import RecentChange, plural
 from beatneat.application.job_checkpoints import JobCheckpoint
 from beatneat.application.removal_playlists import (
     PlaylistRemovalChoice,
@@ -209,11 +209,11 @@ class LibraryDeleteController(JobController):
             # 0.8.62: after a restart the paused run is found on the server that writes now.
             server = server or self._window.writer_lease_controller.connect_tool_server()
             if server is None:
-                raise DesktopServerUnavailable("The automation server is not available.")
+                raise DesktopServerUnavailable("The background server is not available.")
             server.control(run_id, "cancel")
         except (DesktopServerUnavailable, OSError, RuntimeError, ValueError):
             self._window.status_label.setText(
-                "The paused removal on the automation server could not be cancelled; Home lists it."
+                "The paused removal on the background server could not be cancelled; Home lists it."
             )
 
     def _continue_remaining(self) -> bool:
@@ -354,7 +354,7 @@ class LibraryDeleteController(JobController):
         self._paused_removal = None
         self._start_removal_preview(self._library_delete_paths)
         self._window.status_label.setText(
-            f"Preparing recoverable Delete preview for {len(paths):,} file(s)…"
+            f"Preparing recoverable Delete preview for {plural(len(paths), 'file')}…"
             + (f" · {SERVER_MODE_LABEL}" if remote else "")
         )
 
@@ -431,7 +431,7 @@ class LibraryDeleteController(JobController):
             if isinstance(result, tuple) and len(result) == 2:
                 self._server, result = result
             elif error is None:
-                error = "The automation server did not return a usable preview."
+                error = "The background server did not return a usable preview."
         if phase in {"restore_preview", "restore"}:
             self._finish_restore(phase, result, error)
             return
@@ -448,6 +448,9 @@ class LibraryDeleteController(JobController):
                 else "Recoverable Delete paused · the files left could not be checked; "
                 "Continue checks them again"
                 if held
+                # 0.9.9: a move that broke off may have moved files already.
+                else msg.TOOL_DELETE_UNFINISHED()
+                if phase == "execute"
                 else "Recoverable Delete failed closed · files unchanged"
             )
             self._window._show_operation_warning("Delete failed", safe_status_error(error))
@@ -650,7 +653,9 @@ class LibraryDeleteController(JobController):
                 self.job.cancellation = token
 
             QTimer.singleShot(0, start_execute)
-            self._window.status_label.setText(f"Moving {count:,} file(s) to recoverable storage…")
+            self._window.status_label.setText(
+                f"Moving {plural(count, 'file')} to recoverable storage…"
+            )
             return
 
         completed = int(result.get("completed_count", 0))
@@ -751,7 +756,7 @@ class LibraryDeleteController(JobController):
             )
             self._window._show_operation_warning(
                 "Delete completed with issues",
-                f"{completed:,} file(s) moved; {failed:,} remained unchanged.\n\n"
+                f"{plural(completed, 'file')} moved; {failed:,} remained unchanged.\n\n"
                 f"{safe_status_error(str(details))}{companion_summary}",
             )
         self._clear_library_delete_context()
@@ -857,6 +862,8 @@ class LibraryDeleteController(JobController):
             self._end_restore(
                 "Check Activity for the server's restore result."
                 if self._using_server and phase == "restore"
+                else msg.TOOL_RESTORE_UNFINISHED()
+                if phase == "restore"
                 else "Restore failed closed · files unchanged"
             )
             window._show_operation_warning(
@@ -899,7 +906,7 @@ class LibraryDeleteController(JobController):
         if failed:
             window._show_operation_warning(
                 "Restore completed with issues",
-                f"{count:,} file(s) restored; {len(failed):,} were not.\n\n"
+                f"{plural(count, 'file')} restored; {len(failed):,} were not.\n\n"
                 + safe_status_error("; ".join(str(item.get("message", "")) for item in failed[:5])),
             )
         # A recovery copy had to stay. Each text says why, and where it is.

@@ -164,8 +164,10 @@ class MusicBrainzDiscographyGateway:
         official_only: bool,
         offset: int,
         is_cancelled: Callable[[], bool] | None = None,
+        refresh: bool = False,
     ) -> DiscographyPage:
-        """The release groups of ``artist_id`` from ``offset`` (a multiple of 100), cached."""
+        """The release groups of ``artist_id`` from ``offset`` (a multiple of 100), cached.
+        ``refresh`` (0.9.9) asks MusicBrainz again and keeps its answer instead."""
 
         identity = str(UUID(artist_id.strip()))
         if offset < 0 or offset % PAGE_SIZE:
@@ -173,7 +175,9 @@ class MusicBrainzDiscographyGateway:
         status = "website-default" if official_only else "all"
         key = f"{_CACHE_PREFIX}{identity}:{status}:{offset}"
         timestamp = _as_utc(self._now())
-        cached = self._cache.get(provider="musicbrainz", key=key, now=timestamp)
+        cached = (
+            None if refresh else self._cache.get(provider="musicbrainz", key=key, now=timestamp)
+        )
         if cached is not None:
             try:
                 page = parse_page(cached.payload, offset)

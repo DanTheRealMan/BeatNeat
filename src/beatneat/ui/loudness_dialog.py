@@ -35,6 +35,7 @@ from beatneat.ui import review_messages as words
 from beatneat.ui.audio_progress import run_line, time_left_text
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
 from beatneat.ui.service_task import TaskRunner
+from beatneat.ui.table_fit import explain_cut_titles
 from beatneat.ui.write_access_question import GONE, SameClick
 
 if TYPE_CHECKING:
@@ -146,6 +147,7 @@ class LoudnessDialog(QDialog):
             ]
         )
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        explain_cut_titles(self.table.horizontalHeader())
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.table.verticalHeader().hide()
         for column, width in enumerate((240, 270, 145, 145)):

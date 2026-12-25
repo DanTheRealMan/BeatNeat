@@ -123,7 +123,8 @@ def _open(qtbot: Any, spec: WriteConfirmationSpec) -> StructuredWriteDialog:
     qtbot.addWidget(dialog)
     dialog.show()
     qtbot.waitExposed(dialog)
-    if dialog.panel.mode != "covers":
+    # 0.9.9: a confirmation without rows has nothing to count.
+    if dialog.panel.mode != "covers" and spec.rows:
         qtbot.waitUntil(lambda: dialog.panel.summary is not None, timeout=10_000)
     QApplication.processEvents()
     return dialog
@@ -449,9 +450,29 @@ def test_every_shape_a_caller_passes_still_opens(qtbot: Any, shape: str) -> None
     elif shape == "no file":
         assert panel.chip.property("confirmKind") == "change"
         assert panel.estimate_box.isHidden()
+        assert panel.summary is None and panel.table.isHidden()
+        assert panel.confirm_button.isEnabled()
     # The plain text the test adapters and assistive technology read is unchanged.
     assert panel.accessibleDescription() == spec.plain_text()
     dialog.reject()
+
+
+@pytest.mark.parametrize("files", [500, 5000])
+def test_a_long_list_without_charts_opens_tall_enough_to_be_read(qtbot: Any, files: int) -> None:
+    """0.9.9: rows that name no file are listed. Over 400 of them are counted after the window
+    opened, and it kept the height it had without them."""
+
+    spec = _spec(files)
+    plain = tuple(
+        ChangeRow(f"Song {index}.mp3", "Genre", "Other", "Folk") for index in range(files)
+    )
+    dialog = _open(qtbot, replace(spec, rows=plain, problems=("3 tracks changed.",)))
+    wanted = min(int(SCREEN.height() * 0.85), dialog.panel.height_for_width(dialog.width()))
+    qtbot.waitUntil(lambda: dialog.height() >= wanted, timeout=5_000)
+    assert dialog.panel.mode == "list" and dialog.panel.table.rowCount() == PAGE_SIZE
+    assert dialog.panel.body_scroll.viewport().height() > 300
+    # It grows around its middle, never above the screen.
+    assert dialog.y() >= SCREEN.top()
 
 
 def test_a_large_summary_counts_in_one_pass() -> None:

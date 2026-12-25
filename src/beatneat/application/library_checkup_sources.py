@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -10,12 +10,13 @@ from sqlalchemy import ColumnElement, case, func, select, text
 from sqlalchemy.orm import Session
 
 from beatneat.application.cover_facts import FACTS_TABLE, library_scope
+from beatneat.application.plex_activity import last_update
 from beatneat.db.audit_currency_sql import current_audit_expression
+from beatneat.db.decode_verify_repository import never_checked, without_result
 from beatneat.db.decode_verify_repository import summary_in as decode_summary
 from beatneat.db.engine import SessionFactory
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.ui_state_repository import ToolAuditRecord
-from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
 from beatneat.domain.decode_verify import NO_RESULT
 
 if TYPE_CHECKING:
@@ -63,31 +64,29 @@ PROJECTED_AUDIT_TOOLS = (
 
 
 def read_projected_audit(
-    factory: SessionFactory, key: str, settings: UserSettings | None
+    factory: SessionFactory,
+    key: str,
+    settings: UserSettings | None,
+    counts: Mapping[str, int],
 ) -> ToolAuditRecord | None:
-    """Read projections only. Lack of evidence leaves a check without a count."""
+    """Read projections only. Lack of evidence leaves a check without a count. ``counts``: the
+    numbers of the whole Library that the check-up reads once (``unchecked_files``)."""
 
     now = datetime.now(UTC)
     if key == "cover_only":
         return _small_covers(factory, settings, now)
     if key == "plex_sync":
         return _last_plex_sync(factory)
+    if key == "research":
+        if counts["tracks"] <= counts["identified_never"] + counts["identified_unread"]:
+            return None
+        return ToolAuditRecord(
+            now, counts["unresolved"], "Tracks that saved identification left unresolved."
+        )
     record = InventoryRecordModel
     with factory() as session:
         session.connection().exec_driver_sql("BEGIN")
         scope = library_scope(session)
-        if key == "research":
-            settled = record.identification_state.in_(("identified", "ambiguous", "unresolved"))
-            if session.scalar(select(record.id).where(*scope, settled).limit(1)) is None:
-                return None
-            found = session.scalar(
-                select(func.count())
-                .select_from(record)
-                .where(*scope, record.identification_state == "unresolved")
-            )
-            return ToolAuditRecord(
-                now, int(found or 0), "Tracks that saved identification left unresolved."
-            )
         if key == "lossless":
             if session.scalar(select(record.id).where(*scope).limit(1)) is None:
                 return None
@@ -106,34 +105,39 @@ def read_projected_audit(
                 "Scanned WAV and Shorten filenames. Review verifies the formats.",
             )
         if key == "decode_verify":
-            # 0.8.64: a file nothing was measured of has no result.
-            newest = session.scalar(
-                text("SELECT max(verified_at) FROM decode_verifications WHERE status <> :none"),
-                {"none": NO_RESULT},
-            )
-            if newest is None:
-                return None
-            result = decode_summary(session)
-            verified = int(result["current_results"])
-            if not verified:
-                return ToolAuditRecord(
-                    _stamp(newest), 0, "No saved full-decode result matches a current file."
-                )
-            if result["changed_since_verified"]:
-                return ToolAuditRecord(
-                    _stamp(newest),
-                    int(result["damaged"]),
-                    f"Full decode recorded damage among {verified:,} current results. "
-                    f"{int(result['changed_since_verified']):,} files changed since verification.",
-                )
-            return ToolAuditRecord(
-                now,
-                int(result["damaged"]),
-                f"Full decode recorded damage among {verified:,} current results.",
-            )
+            return read_decode_audit(session)
         if key in _STRUCTURE_TOOLS:
             return _structure_audit(session, key, scope, now)
     return None
+
+
+def read_decode_audit(session: Session) -> ToolAuditRecord | None:
+    """What the saved results of Full decode check say about the Library now."""
+
+    # 0.8.64: a file nothing was measured of has no result.
+    newest = session.scalar(
+        text("SELECT max(verified_at) FROM decode_verifications WHERE status <> :none"),
+        {"none": NO_RESULT},
+    )
+    if newest is None:
+        return None
+    result = decode_summary(session)
+    verified, changed = int(result["current_results"]), int(result["changed_since_verified"])
+    if not verified:
+        words = "No saved full-decode result matches a current file."
+    else:
+        words = f"Full decode recorded damage among {verified:,} current results."
+        if changed:
+            words += f" {changed:,} files changed since verification."
+    # 0.9.9: no all-clear while files of the Library have no result, as the tool's page says.
+    never = never_checked(result)
+    return ToolAuditRecord(
+        _stamp(newest),
+        int(result["damaged"]) if verified else 0,
+        words,
+        unread=max(0, without_result(result) - never),
+        never=never,
+    )
 
 
 def _structure_audit(
@@ -163,6 +167,8 @@ def _structure_audit(
         .where(
             *scope,
             record.audio_integrity_state.in_(("fail", "attention")),
+            # Most findings are about something else: the text alone says so.
+            func.instr(func.coalesce(findings, ""), code) > 0,
             # 0.8.63: only verdicts today's audit stands behind.
             current_audit_expression(),
             has_code,
@@ -201,13 +207,10 @@ def _stamp(raw: str) -> datetime:
 
 
 def _last_plex_sync(factory: SessionFactory) -> ToolAuditRecord | None:
-    for event in WorkflowActivityEventStore(factory).list_recent(limit=200):
-        if event.operation_kind != "plex_sync":
-            continue
-        if event.event_type == "COMPLETED":
-            return ToolAuditRecord(event.occurred_at, 0, "The last saved Plex sync completed.")
-        if event.event_type in {"FAILED", "BLOCKED"}:
-            return ToolAuditRecord(
-                event.occurred_at, 1, "The last saved Plex sync needs attention."
-            )
-    return None
+    """An update that failed is a finding. Any other end is no check of the Library (0.9.9): the
+    update speaks for its own tracks, and the Tools list says when it was."""
+
+    event = last_update(factory)
+    if event is None or event.event_type != "FAILED":
+        return None
+    return ToolAuditRecord(event.occurred_at, 1, "The last saved Plex sync needs attention.")

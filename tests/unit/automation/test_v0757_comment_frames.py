@@ -307,11 +307,14 @@ def test_a_file_changed_since_the_write_is_left_alone(
     try:
         with target.open("ab") as stream:
             stream.write(b"\x00")
-        audit = service.audit_comment_frames()
-        assert [item["status"] for item in audit["items"]] == ["changed_since_write"]
-        preview = service.preview_comment_frames_repair(paths=[target])
-        assert preview["file_count"] == 0
-        assert preview["refused"][0]["status"] == "changed_since_write"
+        # 0.9.9: nobody knows the change until a scan has seen it. Then it is somebody's own.
+        for status in ("changed_since_scan", "changed_since_write"):
+            audit = service.audit_comment_frames()
+            assert [item["status"] for item in audit["items"]] == [status]
+            preview = service.preview_comment_frames_repair(paths=[target])
+            assert preview["file_count"] == 0
+            assert preview["refused"][0]["status"] == status
+            service.scan(selected_files=[target])
     finally:
         service.close()
 

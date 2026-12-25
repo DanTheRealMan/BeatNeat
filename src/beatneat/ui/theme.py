@@ -17,6 +17,7 @@ from beatneat.ui.library_theme import library_stylesheet
 from beatneat.ui.review_theme import review_stylesheet
 from beatneat.ui.settings_styles import settings_stylesheet
 from beatneat.ui.shell_styles import shell_stylesheet
+from beatneat.ui.tool_page_styles import tool_page_stylesheet
 
 READ_ONLY_BADGE = (
     "SAFE TRANSACTION MODE  ·  Scans and provider lookups are read-only. Apply and artwork "
@@ -1516,6 +1517,36 @@ _STYLESHEET: Final = Template(
         background: $surface;
         border-color: $line;
     }
+    QCheckBox::indicator:checked:disabled {
+        background: $muted;
+        border-color: $muted;
+    }
+    /* 0.9.9: the boxes in tables and lists. Their edge has the colour of muted text: it stands
+       out from every row, chosen or not (at least 3 to 1). */
+    QAbstractItemView::indicator {
+        width: 16px;
+        height: 16px;
+        border: 1px solid $muted;
+        border-radius: 4px;
+        background: $sunk;
+    }
+    QAbstractItemView::indicator:checked {
+        background: $accent;
+        border-color: $accent2;
+        image: url("$check_path");
+    }
+    QAbstractItemView::indicator:indeterminate {
+        background: $accent_bg;
+        border-color: $accent;
+    }
+    QAbstractItemView::indicator:disabled {
+        background: $surface;
+        border-color: $line;
+    }
+    QAbstractItemView::indicator:checked:disabled {
+        background: $muted;
+        border-color: $muted;
+    }
     QRadioButton {
         spacing: 8px;
         color: $text2;
@@ -2236,6 +2267,8 @@ def stylesheet_for_theme(
         # The Library's Albums view and Home's albums line (ui/albums_styles.py).
         + albums_stylesheet(tokens)
         + activity_tools_stylesheet(tokens)
+        # 0.9.9: the redesigned tool pages (ui/tool_page_styles.py).
+        + tool_page_stylesheet(tokens)
         + settings_stylesheet(tokens)
     )
 

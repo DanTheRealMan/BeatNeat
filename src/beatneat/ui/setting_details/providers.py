@@ -707,7 +707,7 @@ DETAILS: dict[str, SettingDetails] = {
     "musicbrainz_mirror_requests_per_second": SettingDetails(
         decides=(
             "At the default 10, fresh research waits about a tenth as long for MusicBrainz as at "
-            "musicbrainz.org's 1 per second, and each process, the desktop or an automation "
+            "musicbrainz.org's 1 per second, and each process, the desktop or a background "
             "server, keeps its own limiter. Used only while a mirror is set."
         ),
         options=(
@@ -724,8 +724,8 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         interactions=(
             "Ignored without MusicBrainz mirror. Independent of MusicBrainz requests per "
-            "second, which governs musicbrainz.org only. Each process (the desktop app, an "
-            "automation server) has its own limiter, so two researching at once can send "
+            "second, which governs musicbrainz.org only. Each process (the desktop app, a "
+            "background server) has its own limiter, so two researching at once can send "
             "twice the rate. Machine-local: not in settings profiles."
         ),
         when_to_change=(

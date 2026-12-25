@@ -143,12 +143,12 @@ def version_refusal(peer: object, *, from_desktop: bool = False) -> str:
     else:
         desktop_older = None
     if desktop_older is None:
-        reason = "The desktop and automation server versions do not match."
+        reason = "The desktop and background server versions do not match."
     else:
         reason = (
-            "The desktop is too old for this automation server."
+            "The desktop is too old for this background server."
             if desktop_older
-            else "The automation server is too old for this desktop."
+            else "The background server is too old for this desktop."
         )
     return (
         f"{reason} Close the desktop and stop the server. "

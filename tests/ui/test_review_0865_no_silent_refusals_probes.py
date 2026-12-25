@@ -207,7 +207,7 @@ def test_settings_save_shortcut_in_safe_mode_is_not_silent(qtbot: Any, tmp_path:
 @pytest.mark.parametrize(
     ("kind", "named_holder"),
     [
-        ("automation API server", "the automation server"),
+        ("automation API server", "the background server"),
         ("automation MCP server", "Close the AI app that started it"),
         ("desktop app", "Close the other window or work there"),
     ],
@@ -268,10 +268,10 @@ def test_folder_artwork_full_size_view_still_opens_during_an_audit(
     page.audit()
     try:
         qtbot.waitUntil(started.is_set)
-        panel._review = SimpleNamespace(now=object(), proposed=object())
-        panel._view(current=True)
+        panel.now.covers = (SimpleNamespace(digest="", thumbnail=b""),)
+        panel._view(panel.now)
         assert reads == ["full_size"], panel.reason.text()
     finally:
-        panel._review = None
+        panel.now.covers = ()
         release.set()
         qtbot.waitUntil(lambda: not page.busy)

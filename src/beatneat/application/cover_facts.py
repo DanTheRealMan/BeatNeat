@@ -29,11 +29,17 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final
 
-from sqlalchemy import and_, column, func, literal, select, table, text
+from sqlalchemy import and_, column, func, or_, select, table, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
 
 from beatneat.db.inventory_scope import scope_expressions
+from beatneat.db.left_out_files import (
+    LeftOutFiles,
+    left_out_files,
+    left_out_scope,
+    left_out_sql,
+)
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import RootRepository
 from beatneat.domain.cover_facts import FACTS_VERSION, PictureFact, summarize_pictures
@@ -54,6 +60,21 @@ class CoverFactsCoverage:
     # 0.8.15: tracks whose file changed since their facts were read (stale rows, not
     # counted in tracks_with_facts).
     tracks_stale: int = 0
+    # 0.9.9: of tracks_with_facts, the tracks whose tag or picture could not be read:
+    # nothing is known about their cover until their file changes.
+    tracks_unreadable: int = 0
+    # 0.9.9: the files outside tracks_in_scope that no read opens (db/left_out_files): the last
+    # scan could not read them, or could not reach their folder. Those that are gone are no
+    # Library files any more, and only named.
+    scan_errors: int = 0
+    not_found: int = 0
+    gone: int = 0
+
+    @property
+    def unread(self) -> int:
+        """The files whose cover nobody knows, however often they are read."""
+
+        return self.tracks_unreadable + self.scan_errors + self.not_found
 
 
 @dataclass(frozen=True)
@@ -70,6 +91,8 @@ class AlbumCoverSummary:
 # file whose audio and tag are gone) has no picture to read; the cover facts leave it out, as
 # the duplicates audit does, so the coverage never waits for it and no read selects it again.
 FACTS_EXCLUDED_STATUSES: Final = ("error",)
+# The facts of a file whose tag or picture could not be read (``domain/cover_facts``).
+UNREADABLE_STATUSES: Final = ("tag_unreadable", "picture_unreadable")
 
 
 def library_scope(session: Session) -> list[ColumnElement[bool]]:
@@ -89,6 +112,12 @@ def library_scope(session: Session) -> list[ColumnElement[bool]]:
         ),
         InventoryRecordModel.status.not_in(FACTS_EXCLUDED_STATUSES),
     ]
+
+
+def left_out_of_library(session: Session) -> LeftOutFiles:
+    """0.9.9: the files below the saved roots that :func:`library_scope` leaves out."""
+
+    return left_out_files(session)
 
 
 def _aware(value: object) -> datetime | None:
@@ -132,26 +161,34 @@ def cover_facts_coverage(factory: sessionmaker[Session]) -> CoverFactsCoverage:
 
     record = InventoryRecordModel
     facts = FACTS_TABLE.c
+    # The tracks of ``library_scope``; the files it leaves out are counted in the same read.
+    inside = record.status.not_in(("unavailable", *FACTS_EXCLUDED_STATUSES))
     with factory() as session:
-        where = library_scope(session)
+        left_out = left_out_sql(session)
         row = session.execute(
             select(
-                func.count(),
+                func.count().filter(inside),
                 func.count(facts.inventory_record_id),
                 func.max(facts.read_at),
+                func.count(facts.inventory_record_id).filter(facts.status.in_(UNREADABLE_STATUSES)),
+                *left_out.counts(),
             )
             .select_from(
                 InventoryRecordModel.__table__.outerjoin(
-                    FACTS_TABLE, current_join_condition(record)
+                    FACTS_TABLE, and_(inside, current_join_condition(record))
                 )
             )
-            .where(and_(literal(True), *where))
+            .where(or_(inside, left_out.every), *left_out_scope(session))
         ).one()
     return CoverFactsCoverage(
         tracks_with_facts=int(row[1] or 0),
         tracks_in_scope=int(row[0] or 0),
         last_read_at=_aware(row[2]),
         tracks_stale=stale_fact_count(factory),
+        tracks_unreadable=int(row[3] or 0),
+        gone=int(row[4]),
+        not_found=int(row[5]),
+        scan_errors=int(row[6]),
     )
 
 
@@ -373,6 +410,7 @@ __all__ = [
     "current_facts",
     "current_join_condition",
     "current_pictures",
+    "left_out_of_library",
     "library_scope",
     "stale_fact_count",
     "summarize_album_covers",

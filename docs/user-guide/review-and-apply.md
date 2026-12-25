@@ -604,7 +604,8 @@ own option. File removal and Undo still ask. When the window opens, it starts wi
    sorts every change by the column you click. Two copies of a song that share a name show their
    file under the name. For a very large batch the two charts fold while the list is open. With
    one file, its changes show at once;
-6. **How this is done** unfolds the transaction steps;
+6. **How this is done** unfolds the transaction steps. Beside the title, **Can be undone** says that
+   the whole change has an Undo (in Tools);
 7. the one button carries the title's words. `Ctrl+Enter` presses it, `Enter` never does, and `Esc`
    cancels. While a large batch's changes are still being counted, the button and `Ctrl+Enter`
    wait, and the footer says "Counting the changes…": nothing is written before you can look at
@@ -1140,6 +1141,38 @@ guest or a name’s spelling changes. Apply can remove the old list if it matche
 credit you applied earlier. It keeps version 2.3 and adds no new list. Undo restores
 the old one.
 
+### Change older MP3 tags for the list
+<!-- help:review.older-tags-for-artist-list -->
+
+Many MP3s have a tag of version 2.3 (ID3v2.3). Some servers combine the names of a list in
+that version into one artist, so BeatNeat normally leaves the list out. This choice changes
+such a tag to version 2.4 (ID3v2.4) in the same write that adds the list. It starts off.
+
+**Before you turn it on:** some old car stereos and older Windows versions show ID3v2.4
+files without title or artist. Try one song on every player you use first.
+
+1. Turn on **Save each song artist separately**.
+2. Turn on **Change older MP3 tags for the list** right below it.
+3. Preview the song again. **Tag version** shows “ID3v2.3 → ID3v2.4” on its own line, and
+   the warning counts the files that change.
+4. Choose **Apply**. To go back, choose **Undo**. It restores the exact original file.
+
+What to expect:
+
+- Only a song that gets a list changes. A solo song keeps its version, and so does a song
+  that already has a list.
+- Title, date, cover and every other field keep their values. The date and the people behind
+  a song move to their ID3v2.4 fields.
+- A tag with data that has no exact place in ID3v2.4, such as a damaged field, stays as it
+  is. The preview says so and adds no list. An empty field, such as a comment without text,
+  does not stop the change.
+- An MP3 or MP2 without a tag gets a new ID3v2.4 tag.
+- Apply and Full Auto keep the original of each changed file, even with **Database history
+  only**. Fill needs full backups. Without them it leaves the list out and tells you why.
+- Files that already have a list of separate artists, for the song or the album, keep the
+  newer version on every later edit. An album can therefore hold both versions. Turning the
+  two settings off only stops new lists and version changes. It never removes a list.
+
 ## Artist names in your own alphabet
 <!-- help:review.artist-alphabet -->
 
@@ -1175,17 +1208,16 @@ artists you already converted.
 ### Change the names
 <!-- help:review.artist-alphabet-change -->
 
-Audit again and choose the filter **Written in another alphabet**. Each row shows the
-original name, the new one and where it came from. Preview and Apply change the Artist
-and Album Artist tags of every song by that artist at once. When your file and folder
-names follow a pattern, Apply also moves the files and folders to the new name. It doesn't
-update local playlists: the preview names any playlist whose lines will stop working, as
-the last playlist check found them.
-Undo puts the original names back. If you moved the songs since, for example with Rename,
-undo that Rename first.
+Choose **Look for > Written in another alphabet** and **Check**. Each row marks the new name;
+select it to see the original name and where the new one came from. **Unify … artists…** changes
+the Artist and Album Artist tags of every song by that artist at once. When your file and folder
+names follow a pattern, it also moves the files and folders to the new name, and updates the lines
+of [local playlists](plex.md#one-spelling-per-artist) that name those songs. The question lists
+every line that changes. Undo puts the original names and lines back. If you moved the songs
+since, for example with Rename, undo that Rename first.
 
 A name stays as it is when another artist in your library may already use the new name.
-The row says why and lists the songs that keep it. Right-click the row to open them. This
+Select the row to see why and open the songs that keep it. This
 happens when research or Plex ties that name to another artist, or when nothing proves the
 songs with that name are the same artist. It is checked again each time, so songs of
 another artist that arrive later under the new name stop further changes.
@@ -1341,8 +1373,8 @@ together if at least two remain. If only one remains, apply it on its own.
   undone together with the whole batch: a playlist file that several of its files share, or a
   lyrics or tag-edit batch. The files put back keep their approvals.
 - Before 0.8.65 every stopped batch put its written files back. Before 0.8.62 the files put back
-  also lost their approvals; [Approvals put back by a failed Apply](tools.md#approvals-put-back-by-a-failed-apply)
-  gives those back.
+  also lost their approvals; [Give back lost approvals](tools.md#give-back-lost-approvals) gives those
+  back.
 - Selecting several rows suppresses the single-track automatic artwork discovery. If such a
   read-only search was already running, Bulk Apply stops it and starts automatically once its worker
   exits, so the shared task slot cannot make the command appear inert.
@@ -1539,33 +1571,54 @@ first is not required.
 <!-- help:review.write-a-cover -->
 
 Use **Tools > Write a cover**, or open it with selected tracks in Library, Review or Albums.
-It audits the selection and fills in reviewed covers when available. **Back** returns to the
-starting workspace. You can review up to 500 tracks at a time.
+**Check** reads the front covers these tracks have now, and fills in a cover you chose in Review.
+You can review up to 500 tracks at a time. For a single track, **Tracks** above the check offers
+**Only this track** and **The whole album of this track**.
 
-1. **Audit.** Read the current front covers. An MP3 without tags can receive its first cover.
-   If a file is empty or cannot be read, the row explains why it was skipped. You can keep
-   working on the other tracks. For a single track, you can include its album on the
-   next audit. Album-wide reuse needs the album and album artist. A compilation-like title or
-   catalog identifier is limited to individual tracks.
-2. **Review results.** Compare **Now** and **New**. Choose a local image file, an approved HTTPS
-   image address, a saved picture or a search result. **Find a Representative Image** can look for
-   a [stand-in](identification-and-research.md#representative-covers-0786). Each album waits for a
-   choice. You can also use one selected cover for every album in the current review.
-   **Cancel** closes the source window, also during a search. While **More options** is folded,
-   its button says when **Keep the full-size Folder image** is on.
-3. **Preview.** Exact matches and tracks protected by the Cover policy are left unticked. A larger
-   current cover stays unticked by default. Tick its row when you want to review replacing it.
-   Check the selected and embedded sizes and the filenames of any new album images. The folder image
-   checkbox starts from **Settings > Covers and art**.
-   **Update the poster in Plex** appears when Plex is set up.
-4. **Apply.** **Write covers…** opens one confirmation for the checked tracks and their album images.
-   Each file is backed up and verified. **Pause** and **Cancel** wait for the current group.
-   **Continue** reuses the same plans while the service is open.
-5. **Undo.** The confirmation shows which files you can restore here or in Activity. **Full file
-   backup** keeps the verified originals. **Database history only** leaves no way to undo a
-   regular cover write. A write that trims an incomplete final MP3 frame or adds a linked album
-   image always keeps the backup needed for Undo. The same rules apply in **Folder artwork**.
-   Changing the backup strategy after preview leaves the confirmed choice in place.
+Each album is a card: its cover now, the new cover, and what the tracks get.
+
+- **Found online** searches for album covers. **Change the search** shows the words it looks for.
+  It can also find a [stand-in](identification-and-research.md#representative-covers-0786).
+- **Saved covers** are the pictures you reviewed before.
+- **Image file** takes a JPEG or PNG file. **Web address** takes the address of an approved HTTPS
+  image.
+- **Stop** ends a search at any time. The cover stays as it was.
+
+Click a cover to use it for the album. A click on **Now** or **New** shows both in full size. The
+card then counts the tracks: how many get the cover, how many already have it, and how many have a
+larger one and keep it. **Show … tracks** lists them. Tick a track with a larger cover to replace it
+anyway. Tracks that your Cover policy protects, and files that can't be read, say so.
+The result counts these by themselves: files that are gone, that could not be read or reached, and
+covers that a setting keeps. They are not among the tracks that were read.
+
+Below the cards you choose what else is written: the full-size image in the album folder (it starts
+from **Settings > Covers and art**), the poster in Plex when Plex is set up, and one cover for
+every album listed. The Plex box starts ticked only when Settings update Plex after every Apply.
+
+**Write covers to … tracks…** opens one question for all the albums. It names each track with the
+cover it has now, any new album image, and how many posters change in Plex. Each file is backed up
+and verified. **Pause** and **Cancel** wait for the current album, and **Continue** goes on with the
+same plan.
+
+A track that changed since the check, or can't be read now, is left out, and the question says why.
+It comes back without its tick, so the next click never writes over a cover you did not see. A track
+that already has the new picture starts without a tick, too. Albums whose pictures don't fit into
+one write stay ticked for the next one.
+
+**Undo** puts back the covers the files had before, and the album waits for a new choice. The posters
+in Plex stay as they are: choose **Sync with Plex** for these songs in Library to update them. After a
+write and an Undo only the changed tracks are read again.
+
+**Full file backup** keeps the verified originals.
+**Database history only** leaves no way to undo a regular cover write, so its tracks start without a
+tick: tick each one that you want to write. A write that trims an incomplete final MP3 frame, or
+adds a linked album image, always keeps the backup needed for Undo. The same rules apply in
+**Folder artwork**.
+
+A title that looks like a compilation or a catalog number gets covers for single tracks only.
+
+When this window only reads and the server writes, **Image file** still works: the server writes it.
+The other sources say that you have to switch to writing first.
 
 For a live recording, turn on **Look for show posters** in
 **Settings > Covers and art > Representative covers > Advanced**.
@@ -1573,8 +1626,8 @@ In **Find a Representative Image**, give the album a full show date and venue, s
 **2004-02-29 Example Hall**, and use the act as the album artist. With online lookups on,
 Wikimedia Commons posters with the exact act, venue and date appear first. The act's nearest
 available album cover follows, then the other enabled kinds of representative cover. The picker
-links the Commons source page. The confirmation shows the credit, licence and source.
-**Preview** fixes the picture and backup choice for the write. If embedding would require converting
+links the Commons source page. The confirmation shows the credit, licence and source, and fixes the
+picture and the backup choice for the write. If embedding would require converting
 the poster, choose another or use your own image file or an approved HTTPS image address.
 
 Safe Mode, or a background task processing one of the files, blocks the write, and without a backup
@@ -1949,7 +2002,7 @@ characters) and **Longest file name (bytes)** (`filename_max_utf8_bytes`, 255 by
 characters (counted as Windows counts them: an emoji counts two), or longer than **Full path
 limit** leaves room for, cannot be kept where it is by a write. **Settings > Tags and names > File and folder names > Paths too long to write** (`over_long_paths`) decides what every write that would keep
 such a path does (the genre repair, Review and Full Auto under **Keep current path** or with a
-locked file name, and the Credits, Release IDs, Comment frames, Plex artist ID and Artist names
+locked file name, and the Credits, Release IDs, Copied comments, Plex artist ID and Artist names
 tools):
 
 - **Shorten the name to fit** (the default): the file is renamed in the same write to its
@@ -2248,81 +2301,97 @@ and a name full of characters such as ’ or ⁄ counts three bytes for each.
   tags) shows dropped engineer or mix credits, collapsed producers, lost labels, or values joined
   with "/". `library.credits.repair.preview` and `.execute` write them back exactly (verified, with
   Undo when backups are kept).
-- What Library > More > Credits… and Library > More > Comment frames… write back besides credits:
+- What the tools **Credits** and **Copied comments** write back besides credits:
   - **Restore joined genres** and **Restore ID3v1 comments** (`credits_restore_genres`,
     `credits_restore_id3v1_comment`, both on).
-  - **Restore the comment with a copied frame** (`comment_frames_restore_trailer`, on): Library >
-    Comment Frames writes an emptied ID3v1 comment back before it removes the frame that is the
-    comment's only copy.
+  - **Restore the comment with a copied frame** (`comment_frames_restore_trailer`, on): Copied
+    comments writes an emptied ID3v1 comment back before it removes the copy that is the only one
+    left.
 
 ## Credits and comment frames that earlier writes changed
 <!-- help:review.credits-and-comment-frames-that-earlier-writes-changed -->
 
-Two Library tools repair files that an earlier write changed in ways the current writes no longer
-do. Both check the files first, write only the repaired values with verified backups, and
-keep every other tag and the audio. If the path is too long, **Paths too long to write**
-decides whether to shorten the name or skip the file. See [Long names and taken names](#long-names-and-taken-names).
+Two tools repair files that an earlier version of BeatNeat changed in ways it no longer does:
+**Credits** and **Copied comments** (named Comment frames until 0.9.8). Open them from **Tools >
+Tags and names** or from **Library > More**.
 
-**Library > More > Credits…** (or **Tools > Tags and names > Credits**) repairs credits an earlier
-write dropped or joined: engineer, mix and arranger credits beside a producer; several producers or
-labels collapsed into one value; several values of a tag (ISRCs, catalog numbers, comments such as
-iTunes' sound-check value) joined with "/". It opens in the [five steps of Tools](tools.md).
+Both have [the new tool page](tools.md#the-new-tool-page) and work the same way:
 
-1. Choose what to show (**Credits lost** by default; also *Needs attention*, *Unverifiable*,
-   *Changed since the write*, *Unreadable* and *Every written file*) and click **Audit**
-   (read-only). A page of 200 written files is read; **Read more results** reads another batch. While it
-   reads, **Pause** holds after the files being read and **Continue** goes on at the next file;
-   **Cancel…** ends it and forgets where it was. A paused audit keeps the files it found and says
-   so, and **Continue** goes on where it paused; **Audit again** asks **Continue from N of M** or
-   **Start over**. Plex artist items pause and
-   stop the same way, but at the next item they compare: the page being read is set aside and
-   **Continue** reads it again. Type a folder in **Show only files below this folder** to narrow the listed files at
-   once (the audit itself reads every written file). Each file names its evidence (the write's
-   recorded tags, a kept backup, or a byte-identical copy of the original elsewhere in the
-   library), what would be written back, and, under **Not repaired**, what cannot be (for example
-   a value no tag encoding can store exactly). The pane beside the table shows the selected file in
-   full: each planned change with its value before and after, and, under each loss that is not
-   repaired, what it means and what you can do.
-2. Check the files to repair and **Preview** (up to 256 files a time). Only the lost credits are
-   planned. The preview also rehearses each write in memory: a file whose write would fail is
-   listed as left out (*not writable staging (predicted)*) instead of stopping the repair later.
-3. **Apply…** asks once and writes. The **Results** tab names each repaired file, the files that
-   failed and why, and those left out because another file with the same planned value failed.
-4. **Undo…** restores the repaired files from their backups (with the *Full file backup*
-   strategy).
+1. **Look in.** Choose a folder, or leave it empty to read every file BeatNeat wrote.
+2. **Check** compares each file with what is known of it from before the write: what BeatNeat
+   noted, a kept backup, or an exact copy elsewhere in the Library. It only reads. **Pause** keeps
+   the place, and **Continue** goes on with the next file. In another folder, or when files came or
+   went, the check starts over.
+3. **Review.** The files to repair are ticked, unless your backup setting leaves no Undo: then you
+   tick them yourself. Select one to see each value now and after, and why.
+4. **Repair 9 files…** checks the ticked files again, up to 256 in one go, shows every change and
+   asks once. Every other tag, the audio, the name and the folder stay. A file that could not be
+   written safely, or that would now change in another way than the list shows, is left out. If a
+   path is too long, [**Paths too long to write**](#long-names-and-taken-names) decides.
+5. **Done** says how many files were repaired and, if some were not, how many and why. **Undo…**
+   restores the files from their backups. When it can't restore them all, it says why, and **Undo…**
+   stays there for the rest.
 
-The credits repair also writes back genres an old save joined into one value ("Art Pop/Art
-Rock/Soft Rock" becomes the three genres again; the first stays the file's genre, as it was read
-before), long joined comments (up to 32,768 characters a value), and the ID3v1 comment an old save
-emptied (into the file's ID3v1 trailer; a file without a trailer does not get one). Turn the first
-or the last off with **Settings > Backups and recovery > Writes > Restore joined genres** or **Restore ID3v1 comments**.
+The heading says that nothing is wrong only when every file was read and compared. Otherwise it
+names what is left open:
 
-**Library > More > Comment frames…** (or **Tools > Tags and names > Comment frames**, in the
-[five steps of Tools](tools.md)) removes the extra comment frame *COMM:ID3v1 Comment:eng* that an
-earlier write copied from a file's ID3v1 trailer ("Ripped by EAC", "Made with RealJukebox"). Many
-files had such a frame before BeatNeat ever wrote them, because other taggers add it the same
-way, so the tool tells them apart and removes only the copies BeatNeat made:
+- **could not be read**: a drive is away, or another program holds the file open;
+- **were not there at the last scan** (their drive or folder did not answer) or **failed at the last
+  scan**: connect the drive and scan the folder again;
+- **changed since the last scan**: another program saved them. Scan the folder;
+- nothing left to compare with;
+- files that are not right but can't be repaired here. Select one to see why.
 
-1. Choose what to show (**Copied by a write** by default; also *Needs attention*, *Unproven*,
-   *Already in the file*, *Changed since the write*, *Unreadable* and *Every file with the frame*)
-   and click **Audit** (read-only; **Read more results** reads another batch; **Pause**, **Continue**
-   and **Cancel** as for Credits; the folder box narrows the listed files at once). Each file with
-   the frame shows its value, the ID3v1 comment, and the evidence of the file before BeatNeat
-   wrote it (the write's recorded tags, a kept backup, or a byte-identical copy elsewhere in the
-   library); the pane beside the table shows it in full:
+A file you deleted or moved yourself is none of these. After the next scan, a small line says **3
+files are no longer there**, and you don't have to do anything.
 
-   | Verdict | Meaning |
-   |---|---|
-   | **Copied by a write** | The evidence has no such frame and the frame holds exactly the trailer's comment. Only these can be removed. |
-   | **Already in the file** | The evidence shows the frame. |
-   | **Unproven** | No evidence decides it; the reason says why. |
+**Undo needs the backups.** With **Backup strategy** set to *Database history only* there is none.
+The check and the question both say so, and the question has a box to tick before anything is
+written.
 
-2. **Preview** reads the checked files again, up to 256, and **Apply…** asks for confirmation.
-   Only that frame is removed; the comment stays in the ID3v1 trailer. When an old save also emptied the
-   trailer's comment, the frame is the file's only copy, so the same write first puts the comment
-   back into the trailer (**Settings > Backups and recovery > Writes > Restore the comment with a copied frame**, on;
-   off, such files keep the frame).
-3. **Undo…** restores the files from their backups (with the *Full file backup* strategy).
+### Credits
+<!-- help:review.credits -->
+
+Credits brings back what an old save dropped or joined into one value:
+
+- engineer, mix and arranger credits beside a producer;
+- several producers or labels that became one value;
+- several values of a tag (ISRCs, catalog numbers, comments) joined with "/", up to 32,768
+  characters a value;
+- genres joined into one: "Art Pop/Art Rock/Soft Rock" becomes the three genres again, and the
+  first stays the file's genre;
+- the old-style (ID3v1) comment that a save emptied. A file without an ID3v1 tag does not get one.
+
+| Button | What it holds |
+|---|---|
+| **Credits lost** | Files the tool can repair. The row says what comes back. |
+| **Can't be brought back** | Every credit is there, but something else was lost that cannot be written back exactly. The pane says what, and whether a setting would allow it. |
+| **Nothing to compare with** | Nothing is known of the file from before the write, so a loss can't be proved. |
+| **Changed since the write** | Another program saved the file since, so it is left alone. |
+| **Can't be read** | The file could not be read, or the last scan could not reach it or could not read it. |
+| **Already right** | Nothing is missing. |
+
+**Settings > Backups and recovery > Writes** has **Restore joined genres** and **Restore ID3v1
+comments**. Both are on; turn one off to leave that part as it is.
+
+### Copied comments
+<!-- help:review.copied-comments -->
+
+An older version copied a file's old-style (ID3v1) comment, such as "Ripped by EAC" or "Made with
+RealJukebox", into a second comment. Other programs do the same, so the tool tells them apart and
+removes only the copies BeatNeat made.
+
+| Button | What it holds |
+|---|---|
+| **Copied by a write** | The file had no such comment before BeatNeat wrote it, and it says exactly what the old-style one says. Only these can be removed. |
+| **Not proven** | Nothing shows whether BeatNeat added it. |
+| **Yours, kept** | The comment was there before, or says something else, or is the only one left. |
+| **Changed since the write**, **Can't be read** | As for Credits. |
+
+- The old-style comment always stays.
+- When an old save also emptied it, the copy is the only one left. The repair then puts the
+  old-style comment back first (**Restore the comment with a copied frame**, on). While that
+  setting is off, such a file keeps its copy.
 
 The terminal, the HTTP API and MCP have the same operations: `library.credits.audit`,
 `library.credits.repair.*`, `library.comment_frames.audit` and `library.comment_frames.repair.*`
@@ -2347,24 +2416,38 @@ the write sets and removes.
 
 **Library > More > Release IDs…** (or **Tools > Tags and names > Release IDs**) finds files whose
 identifiers still name a release they were moved from (for example a Various Artists compilation),
-such as files an older write changed. It opens in the [five steps of Tools](tools.md); from Library
-it starts with the selected track's folder in its folder box.
+such as files an older write changed. It opens on the [new tool page](tools.md#the-new-tool-page);
+from Library it starts with the selected track's folder in **Look in**.
 
-1. Optionally type a folder (empty: every file BeatNeat wrote), choose what to show (*Files to
-   repair* by default), and click **Audit** (read-only; Enter in the folder box audits too). A
-   page of 200 written files is read; **Read more results** reads another batch. Each file is listed as
-   *Write the chosen release*, *Remove the former release* or *Unverified former release* (nothing tells which
-   album the file's release is); *another album uses this release* marks a file whose release
-   group differs from the one the write chose. The pane beside the table shows the selected file's
-   current identifiers, those after the repair, and the evidence.
-2. Check the files to repair and **Preview**. The repair changes only MusicBrainz identifiers,
-   with verified backups. The audio and other tags stay. A long path can cause a rename or
-   a skip under [Long names and taken names](#long-names-and-taken-names). To remove
-   unverified identifiers too, tick **Include unverified files** and check those rows.
-   Confirm up to 256 files at a time. A file that fails is left out and the rest are written.
-3. **Apply…** asks once and writes. **Results** counts the Plex duplicate-album groups
-   and how many can now be merged. Merge them in **Duplicate Albums** (see [Plex](plex.md)).
-4. **Undo…** restores the repaired files from their backups (with the *Full file backup*
+1. **Look in**: a folder, or empty for every file BeatNeat wrote. **Check** reads them all and
+   writes nothing. You can pause it and go on later.
+2. The buttons above the table sort what it found:
+
+   | Button | The files |
+   |---|---|
+   | **To repair** | BeatNeat knows the right album. Ticked for you. |
+   | **Nothing explains them** | Nothing BeatNeat saved says which album the IDs belong to. Listed only, until you tick **Also remove IDs that nothing explains**; then tick the files you want. |
+   | **Changed since the write** | Another program gave the file another album or album artist. Left out. |
+   | **Can't be read** | The file could not be read, or the last scan could not reach it or could not read it. Left out. |
+   | **Already right** | Nothing to do. All are counted, and the first 1,000 are listed. |
+
+   **What changes** names the album, not its ID. Select a file to see when BeatNeat wrote it, what
+   it kept and why that matters. **Show the details** lists the IDs themselves.
+
+   **Every album ID is right** appears only when every file was read and compared. Files that could
+   not be read, changed since the last scan or have IDs that nothing explains are named in the
+   heading instead.
+
+   The album is read from the file itself, for the check and once more right before a repair writes.
+   A file you moved to another album in another program keeps the IDs that program wrote.
+3. **Repair … files…** plans the ticked files, shows every change and asks once. Only the album IDs
+   and their details (such as the album type) change, with verified backups. The audio and other
+   tags stay. A long path can cause a rename or
+   a skip under [Long names and taken names](#long-names-and-taken-names). Up to 256 files change
+   at a time. A file that fails is left out and the rest are written.
+4. The result counts the duplicate albums Plex can now merge; **Open Duplicate albums** goes there
+   (see [Plex](plex.md)).
+5. **Undo…** restores the repaired files from their backups (with the *Full file backup*
    strategy).
 
 See also [How BeatNeat works](../business-logic.md) and [Automation](../automation.md).
@@ -2480,7 +2563,7 @@ With **Allow Review decisions**:
 <!-- help:review.apply-approved-tracks-from-the-browser -->
 
 Turn on **Apply files from browser Review** in Settings while **Allow Review decisions** is
-selected. Open a new session from the BeatNeat desktop while the local automation server
+selected. Open a new session from the BeatNeat desktop while the local background server
 owns writing. Apply in the browser works when BeatNeat keeps a backup of every selected
 file. **Full file backup** (the default) does that. With **Database history only**, the
 browser usually sends you to the BeatNeat window.
@@ -2514,7 +2597,7 @@ folder's name and the full path inside it, or the whole path when **Show full pa
 
 Lyrics and cover tools run from the desktop.
 
-The page also lists the automation server's jobs with their progress ("375 of 1,000 tracks
+The page also lists the background server's jobs with their progress ("375 of 1,000 tracks
 done · 37%" and the time left). With **Allow Review decisions** and **Control jobs from browser Review** on, it offers
 **Pause**, **Continue** and **Cancel** when the server's job supports them. Pause keeps progress.
 Cancel asks first. A job that needs new confirmation continues in the desktop.
@@ -2524,7 +2607,7 @@ the page ends its session; it also ends after **Browser session length** (12 hou
 **Browser idle limit** (2 hours) without use. Changing **Review in a browser**, turning **Control
 jobs from browser Review** off, or a new API token ends every browser session within seconds,
 also one left open without use; open Review again from BeatNeat. After a new API token,
-restart the automation server first: until then Review in a browser does not open, and says
+restart the background server first: until then Review in a browser does not open, and says
 so. The page answers only this computer, shows
 names below your Library folder unless **Show full paths** is on, and shows covers read from
 the files themselves when **Show cover thumbnails** is on.
@@ -2548,7 +2631,9 @@ Open **Format conversion** from Tools or Library.
    extension.
 4. Select **Preview**. The detail beside the table shows the selected file's planned paths, audio
    checks, warnings and any tags the conversion leaves out. A lossy source converted to a lossless
-   format keeps the same audio in a bigger file. Re-encoding lossy audio to a lossy format loses
+   format keeps the same audio in a bigger file. BeatNeat remembers its source, and
+   [Duplicates](duplicates.md#files-made-from-a-lossy-file) counts the new file as that source, not
+   as a lossless copy. Re-encoding lossy audio to a lossy format loses
    further quality. Conversion copies the Artist credit. The preview warns you when the
    new file will leave out a separate artist list (`ARTISTS`), whether BeatNeat or another
    tag editor saved it.

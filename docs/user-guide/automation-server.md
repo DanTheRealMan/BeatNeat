@@ -8,8 +8,8 @@ let the server finish its current work and take over writing. You can hand writi
 to the server later.
 
 The desktop and the [automation servers](../automation.md) share one database. Only one
-can write at a time. This applies to the server for other programs (HTTP API) and the one
-for assistants (MCP). This chapter explains how to switch, restart a server safely and
+can write at a time. This applies to the server for other programs (HTTP API), which the
+window calls the **background server**, and the one for assistants (MCP). This chapter explains how to switch, restart a server safely and
 let its current work finish while it stops taking new work. That last step is called
 draining.
 
@@ -26,7 +26,7 @@ Click the icon for a panel showing the local server, who can change files, the c
 job and how many jobs are waiting or paused. When the total is known, the bar shows
 how much is done. The time left is an estimate. **Stop…** asks whether to pause work
 and stop the server, wait for the job or keep running. Look under **More for the
-BeatNeat server** for Restart. On a Mac choose **Show status panel** from the menu.
+background server** for Restart. On a Mac choose **Show status panel** from the menu.
 The **Then** line names up to two waiting jobs and includes their counts when known.
 The line shortens to fit. A screen reader can read both names in full.
 
@@ -52,7 +52,7 @@ Open **More for the MusicBrainz copy** and choose **Allow BeatNeat to start and
 stop it…** to review that setting. You decide whether to allow it.
 **Ready** means both lookup and search work. **Starting** means lookup works but
 search has yet to answer. **Off** means lookup did not answer. You can stop a copy
-you let BeatNeat control once the BeatNeat server is stopped.
+you let BeatNeat control once the background server is stopped.
 
 Choose **Health and logs** to open the **Health** tab. It puts problems first and
 shows when it last checked the server. You can see who may change files, whether
@@ -268,10 +268,10 @@ When a server (or another desktop window) writes, the window opens read-only:
   Home lists it, and the **Needs you** button in the other workspaces' title rows opens it. The
   title ends with "— Read-only" and the top bar shows a **Read-only** chip whose tooltip names
   the holder. Dismiss the notice if you only want to browse: the chip and the title stay.
-- You can browse, search, play and read everything. When the local automation API server holds
+- You can browse, search, play and read everything. When the local background server holds
   the lease and publishes a full-access connection, **Check again**, track and folder **Plex Sync**,
   and the shared five-step tools can use it for their previews, confirmed Apply and Undo. The
-  status and banner say **Running on the automation server**. The desktop leaves the lease with
+  status and banner say **Running on the background server**. The desktop leaves the lease with
   the server.
 - Plex Sync shows the server run's progress. If you pause it, **Continue** compares the tracks
   again and asks you to confirm the new preview. No request that Plex already accepted is recalled.
@@ -307,16 +307,21 @@ When a server (or another desktop window) writes, the window opens read-only:
   server. **Pause**, **Continue** and **Cancel** control the same saved run. If the writer changes,
   check Activity before starting again.
 - **Take audio from a backup copy** in Full decode check and Unreadable files compares the copies
-  on the verified server. Confirmed replacement stays with that writer. Use the repair's
-  **Undo** in Activity to restore the original file.
+  on the verified server. Confirmed replacement stays with that writer. Both count their files, and
+  **Cancel** ends either. Use the repair's **Undo** in Activity to restore the original file.
+- **Undo** in Activity is a job on the verified server, however long it takes. **Cancel** ends it
+  between two songs or pictures. The Undo of one change can be cancelled only while it waits for its
+  turn. If the server stops answering, look in Activity before you try again.
 - **Plex playlists** in Tools and the track menus uses the verified server for saved recipes,
-  preview, confirmed Apply and Undo. The track menus open with the selected tracks.
-- **Plex music sidecars** can send a confirmed receipt Undo to the verified server from Activity
-  or the sidecar details opened from that row's menu.
+  the confirmed change and Undo. The preview beside the rules reads with this window. The track
+  menus open with the selected tracks.
+- **Plex music sidecars** in Tools reads the folder with this window and sends the confirmed write
+  and Undo to the verified server. Undo also works from Activity or the sidecar details opened
+  from that row's menu.
 - **Settle this** in Activity compares the local files after an interrupted NFO, artist picture
   or album cover change. The same writer verifies your choice. If the writer changes, open
   the comparison again. You can undo a restore through the verified writer.
-- **Other media servers** in Tools or Activity uses the verified writer to preview the selected
+- **Media servers** in Tools, or its entry in Activity, uses the verified writer to preview the selected
   receipts and send refresh requests within the configured server mappings.
 - **Write a cover** in Tools, Library and Review can send an exact preview, confirmed JPEG or
   PNG cover and receipt Undo to the verified server. Enter a scanned track's path in Tools,

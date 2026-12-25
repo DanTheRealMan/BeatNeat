@@ -41,16 +41,16 @@ def test_a_new_selection_while_the_tool_is_busy_is_used_or_explained(
     qtbot.addWidget(dialog)
     dialog.show()
     qtbot.waitUntil(lambda: dialog.available, timeout=30_000)
-    dialog.status.clear()
+    dialog.outcome.show_outcome("")
     # A tag read across the Library (started from Tools) is running.
     dialog._run = {"status": "running", "run_id": "synthetic-run"}
     selected = (tmp_path / "Night Harbor.mp3", tmp_path / "Dawn Lights.mp3")
-    dialog.reload_scope(selected, from_selection=True, blocker=lambda: None)
+    dialog.reload_scope(selected, from_selection=True)
     applied = dialog._paths == selected and dialog._from_selection
-    explained = bool(dialog.status.text().strip())
+    explained = bool(dialog.outcome.message_label.text().strip())
     assert applied or explained
     if not applied:
-        assert "Your new selection waits until" in dialog.status.text()
+        assert "Your new selection waits until" in dialog.outcome.message_label.text()
     dialog._show_run({"status": "completed"})
     qtbot.waitUntil(lambda: dialog.available and dialog._paths == selected, timeout=10_000)
     assert dialog._from_selection

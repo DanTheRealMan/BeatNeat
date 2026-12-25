@@ -573,7 +573,7 @@ def guard_file_paths(
         if not item.volumes and item.family != "rename":
             raise refusal(
                 f"An interrupted {label} of this file is still open. "
-                "Restart BeatNeat or the automation server to check it again."
+                "Restart BeatNeat or the background server to check it again."
             )
         if item.family == "bulk":
             raise refusal(

@@ -9,7 +9,8 @@ Plex still shows the folder image. The Plex server here is a synthetic in-proces
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+import time
+from collections.abc import Iterator, Mapping
 from pathlib import Path, PurePath, PurePosixPath
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -621,3 +622,70 @@ def test_a_folder_with_many_images_is_journaled_in_bounded_operations(tmp_path: 
         service.close()
     assert undo["restored_count"] == 27 and len(undo["restores"]) == 2
     assert len(list(folder.glob("*.jpg"))) == 27
+
+
+def _finished(service: AutomationService, operation: str, arguments: dict[str, Any]) -> Any:
+    run = service.submit_operation_run(operation, arguments)
+    deadline = time.monotonic() + 30
+    while run["status"] not in {"completed", "failed", "refused", "cancelled"}:
+        assert time.monotonic() < deadline
+        run = service.get_operation_run(run["run_id"], wait_seconds=1.0)
+    assert run["status"] == "completed", run
+    json.dumps(run["result"])  # a server sends it to the window
+    return run["result"]
+
+
+@pytest.fixture
+def club(tmp_path: Path) -> Iterator[tuple[AutomationService, Path, Path]]:
+    found = _club(tmp_path)
+    yield found
+    found[0].close()
+
+
+def test_moving_and_bringing_back_shared_images_works_as_a_run(club: Any) -> None:
+    """0.9.9: through the server the window's tools start these as runs: up to 256 folders are
+    read, and one request would end while the server still works."""
+
+    service, _library, folder = club
+    folders = [str(folder)]
+    planned = _finished(service, "library.folder_art.quarantine.preview", {"folders": folders})
+    assert planned["members"] and (folder / "Folder.jpg").is_file()
+    moved = _finished(
+        service,
+        "library.folder_art.quarantine.execute",
+        {"folders": folders, "confirmation_id": planned["confirmation_id"]},
+    )
+    assert moved["moved_count"] == len(planned["members"])
+    assert not (folder / "Folder.jpg").exists()
+    back = _finished(
+        service, "library.folder_art.restore", {"operation_id": moved["batch_operation_id"]}
+    )
+    assert back["blocked_count"] == 0 and (folder / "Folder.jpg").is_file()
+
+
+def test_the_poster_repair_works_as_a_run(club: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    service, library, folder = club
+    plex = _club_plex(library, folder)
+    _with_plex(service, library, monkeypatch, plex)
+    folders = [str(folder)]
+    planned = _finished(service, "plex.folder_art.repair.preview", {"folders": folders})
+    assert planned["upload_count"] + planned["refresh_count"] and not plex.uploads
+    done = _finished(
+        service,
+        "plex.folder_art.repair.execute",
+        {"folders": folders, "confirmation_id": planned["confirmation_id"]},
+    )
+    assert done["outcome_counts"]
+
+
+def test_the_folder_steps_say_which_folder_they_are_at(club: Any) -> None:
+    service, _library, folder = club
+    told: list[tuple[int, int, str]] = []
+    planned = service.preview_folder_art_quarantine([folder], progress=lambda *at: told.append(at))
+    assert told and told[0][1] == 1
+    moved = service.execute_folder_art_quarantine(
+        [folder], confirmation_id=planned["confirmation_id"]
+    )
+    told.clear()
+    service.restore_folder_art(moved["batch_operation_id"], progress=lambda *at: told.append(at))
+    assert told == [(0, 1, folder.name)]

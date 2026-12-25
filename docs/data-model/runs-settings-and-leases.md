@@ -70,8 +70,8 @@ One row per operation run: a long job started in the background, from the deskto
 | `segments_document` | `TEXT` (JSON) | yes | The earlier segments of a continued run, as a JSON array: each one's times, status, progress and stop reason. |
 | `segment` | `INTEGER` | yes | The current segment, from 1; each Continue after a pause adds one. |
 | `item_count` | `INTEGER` | yes | How many items (tracks or files) the run lists. |
-| `owner` | `VARCHAR(128)` | no | The process running it: the computer's name, its process number and a random suffix. |
-| `owner_process_id` | `INTEGER` | no | The operating system's number of the process running it, used to tell whether that process is still alive. |
+| `owner` | `VARCHAR(128)` | no | The process running it: the computer's name, its process number and a random identifier with the process start time when available. |
+| `owner_process_id` | `INTEGER` | no | The operating system's number of the process running it, used with the start time in owner to tell whether that process is still alive. |
 | `stop_reason` | `VARCHAR(64)` | no | Why the run stopped or paused, such as `paused` (the user's Pause), `drain` (a server drain), `closing` (its desktop window closed), `schedule_window` or `schedule_disabled` (the overnight measurement's window ended, or its kind was turned off), `source_unreachable` (its storage stopped answering) or `cancelled`; empty when it did not stop early. |
 | `submitted_at` | `VARCHAR(40)` | yes | When the run was started, as UTC text. |
 | `started_at` | `VARCHAR(40)` | no | When the current segment began working; empty while it waits. |
@@ -490,7 +490,7 @@ A small store of named documents: the settings, the named settings profiles, sav
 | `ui-table-layouts-v1` | Each table's column widths, sort column and direction, and which columns you resized. |
 | `ui-guided-tour-v1` | Where the guided tour stopped, and whether to offer it again. |
 | `ui-assistant-privacy-v1` | The provider and privacy level whose privacy choice you confirmed for the Assistant, and when. |
-| `ui-tool-audits-v1` | The last check of each tool run from Tools with its time, count, badge summary and a separate revision for each saved result. |
+| `ui-tool-audits-v1` | The last check of each tool run from Tools with its time, count, badge summary, how many items it could not check, never looked at or can't put right, whether it covered everything, until when it stands after the tool's own repair, and a separate revision for each saved result. |
 | `ui-albums-view-v1` | The Albums view's choices: tracks or albums, grid or list, tile size, filter, sort and the details panel. |
 | `ui-review-split-v1` | Review's divider between the queue and the proposal, as the queue's share of the width. |
 | `ui-review-why-v1` | Whether Review's Why this proposal panel is open. |

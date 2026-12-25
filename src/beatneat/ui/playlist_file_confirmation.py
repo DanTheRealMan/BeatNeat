@@ -187,6 +187,40 @@ def choose_playlist_removal(parent: QWidget, paths: Iterable[str]) -> PlaylistRe
     return None if clicked is None else buttons.get(clicked)
 
 
+def playlist_change_rows(preview: Mapping[str, Any]) -> tuple[ChangeRow, ...]:
+    """0.9.9: the lines a tool's preview lists under ``playlist_changes`` (Artist names). A
+    preview lists only so many: one row says how many more lines of a playlist change."""
+
+    rows: list[ChangeRow] = []
+    for playlist in preview.get("playlist_changes") or ():
+        name = Path(playlist["path"]).name
+        rows.extend(
+            ChangeRow(
+                name,
+                f"Playlist line {line['line']}",
+                line["before"],
+                line["after"],
+                tooltip=playlist["path"],
+                kind="playlists",
+            )
+            for line in playlist["lines"]
+        )
+        listed = len(playlist["lines"])
+        if more := playlist["line_count"] - listed:
+            lines = f"{'and ' if listed else ''}{more:,} {'more ' if listed else ''}"
+            rows.append(
+                ChangeRow(
+                    name,
+                    "Playlist lines",
+                    f"{lines}{'line' if more == 1 else 'lines'}",
+                    "The same change, not listed here",
+                    tooltip=playlist["path"],
+                    kind="playlists",
+                )
+            )
+    return tuple(rows)
+
+
 def playlist_removal_rows(preview: Mapping[str, Any]) -> tuple[ChangeRow, ...]:
     if preview.get("playlist_removal_choice") == "leave_playlists":
         return tuple(

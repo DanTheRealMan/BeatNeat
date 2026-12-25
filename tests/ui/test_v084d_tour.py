@@ -184,7 +184,10 @@ def test_back_next_and_finish_walk_every_stop(qtbot: Any, window: MainWindow) ->
         assert ring.isVisible()
         assert ring.geometry().contains(_rect_in(target, window).center())
         if step.target not in _PAGE_TARGETS:
-            assert not popover.geometry().intersects(_rect_in(target, window)), step.key
+            # A target that grows once it is laid out is followed at the next turn of the loop.
+            qtbot.waitUntil(
+                lambda there=target: not popover.geometry().intersects(_rect_in(there, window))
+            )
         assert window.rect().contains(popover.geometry()), step.key
         if step.key in {"activity-undo", "activity-filters"}:
             assert window.workspace_stack.currentWidget() is window.activity_workspace

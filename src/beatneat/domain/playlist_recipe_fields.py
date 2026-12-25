@@ -167,7 +167,9 @@ class PlaylistMetadataRule(BaseModel):
 
 
 class PlaylistRecipeSort(BaseModel):
-    """A fixed recipe order until the owner picks a different order or reshuffles."""
+    """A fixed recipe order until the owner picks a different order or reshuffles.
+
+    0.9.9: a random order stays when songs come or go (``random_playlist_order``)."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 

@@ -11,7 +11,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from PySide6.QtCore import QSize, Qt, Signal, Slot
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -46,11 +47,13 @@ from beatneat.providers.reviewer_artwork import ReviewerArtworkError, read_revie
 from beatneat.ui import review_messages as words
 from beatneat.ui.image_decode import decode_image
 from beatneat.ui.lastfm_cover_credit import LastFmCoverCredit, credit_links, preview_source
+from beatneat.ui.wrapping_row import WrappingRowLayout
 from beatneat.ui.write_confirmation import ChangeRow, ConfirmationCredit, WriteConfirmationSpec
 
 _SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 
 _THUMBNAIL_SIZE = 120
+COMPACT_COVER = 72
 
 
 # (key, label shown in the source list, accessible description)
@@ -182,7 +185,7 @@ def cover_backup_note(total: int, retained: int) -> str:
     """Describe Undo for a single cover or a batch with different backup promises."""
 
     if retained == total:
-        return words.COVERS_PICKER_BACKUP()
+        return words.TOOL_PAGE_CAN_UNDO_TIP()
     if not retained:
         return words.COVERS_PICKER_NO_BACKUP()
     return words.COVERS_PICKER_PARTIAL(retained=retained, total=total)
@@ -193,7 +196,7 @@ def unreadable_cover_notices(preview: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(
         words.COVERS_PICKER_SKIPPED(path=str(entry["path"]), reason=str(entry["message"]))
         for entry in preview.get("skipped_covers") or ()
-        if entry.get("reason") == "unreadable"
+        if entry.get("reason") in {"unreadable", "field_policy"}
     )
 
 
@@ -281,10 +284,8 @@ def cover_write_spec(preview: Mapping[str, Any]) -> WriteConfirmationSpec:
             words.COVERS_PICKER_NAMES(),
             words.TOOL_ADAPTER_FOLDERS(),
         ),
-        reversibility=(
-            words.COVERS_PICKER_REVERSIBLE()
-            if preview.get("backup_retained", True)
-            else cover_backup_note(count, 0)
+        reversibility=cover_backup_note(
+            count, count if preview.get("backup_retained", True) else 0
         ),
         scope=scope,
         credit=credit,
@@ -335,6 +336,48 @@ def scaled_pixmap(data: bytes, size: int, device_pixel_ratio: float) -> QPixmap 
     return scaled
 
 
+def scaled_cover(data: bytes, side: int) -> QImage | None:
+    """``data`` decoded and no larger than ``side`` pixels, for a worker; None: not readable."""
+
+    image = decode_image(data)
+    if image.isNull():
+        return None
+    if max(image.width(), image.height()) <= side:
+        return image
+    return image.scaled(
+        QSize(side, side),
+        Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+
+
+def see_through(*widgets: QWidget) -> None:
+    """Let the card below show: the theme gives such a widget no background and no border."""
+
+    for widget in widgets:
+        widget.setProperty("actionOverflowLayout", True)
+
+
+def _lay_out_covers(covers: QListWidget) -> None:
+    """Small covers in a row with their words below, as many to a line as fit. The list is as
+    high as its covers, up to two lines."""
+
+    covers.setViewMode(QListWidget.ViewMode.IconMode)
+    covers.setResizeMode(QListWidget.ResizeMode.Adjust)
+    covers.setMovement(QListWidget.Movement.Static)
+    covers.setIconSize(QSize(COMPACT_COVER, COMPACT_COVER))
+    covers.setWordWrap(True)
+    covers.setSpacing(4)
+    line = covers.fontMetrics().height()
+    height = COMPACT_COVER + 3 * line + 14
+    covers.setGridSize(QSize(COMPACT_COVER + 56, height))
+    covers.setMinimumHeight(height + 8)
+    covers.setMaximumHeight(2 * height + 8)
+    covers.setSizeAdjustPolicy(QListWidget.SizeAdjustPolicy.AdjustToContents)
+    covers.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Maximum)
+    see_through(covers)
+
+
 def candidate_caption(candidate: ArtworkCandidate, *, recommended: bool = False) -> str:
     """One discovered image as the picker lists it: provider, type, preview size, marks."""
 
@@ -375,6 +418,10 @@ class CoverSourcePicker(QWidget):
     decision) makes the SHA-256 of an image URL required. ``changed`` is emitted on every input
     change; ``search_requested(values)`` asks the dialog that holds it to discover covers
     (``values`` is ``{"candidate": True}`` or the reviewer's album values).
+
+    ``compact`` (0.9.9, the album cards of Write a cover): the holder shows the sources as tabs,
+    so the list of sources is hidden; the covers found stand first, and what is searched for is
+    one line with its fields folded away.
     """
 
     changed = Signal()
@@ -388,11 +435,13 @@ class CoverSourcePicker(QWidget):
         require_url_sha256: bool = False,
         defer_file_reads: bool = False,
         name: str = "coverSource",
+        compact: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName(f"{name}Picker")
         self._name = name
+        self._compact = compact
         self._sources = tuple(key for key, _label, _text in COVER_SOURCES if key in sources)
         self._require_url_sha256 = require_url_sha256
         self._defer_file_reads = defer_file_reads
@@ -405,7 +454,10 @@ class CoverSourcePicker(QWidget):
         self._discovery_values: dict[str, str] | None = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        row = QHBoxLayout()
+        chooser = QWidget()
+        chooser.setVisible(not compact)
+        row = QHBoxLayout(chooser)
+        row.setContentsMargins(0, 0, 0, 0)
         label = QLabel(words.COVERS_PICKER_FROM())
         self.source_combo = QComboBox()
         self.source_combo.setObjectName(f"{name}Combo")
@@ -419,7 +471,7 @@ class CoverSourcePicker(QWidget):
         label.setBuddy(self.source_combo)
         row.addWidget(label)
         row.addWidget(self.source_combo, 1)
-        layout.addLayout(row)
+        layout.addWidget(chooser)
         # One page per source; only the chosen one is shown (a hidden page takes no room,
         # unlike a stacked widget's pages, whose word-wrapped labels all set its height).
         self.pages = QWidget()
@@ -433,6 +485,8 @@ class CoverSourcePicker(QWidget):
             pages_layout.addWidget(page)
             self._pages[key] = page
         layout.addWidget(self.pages)
+        if compact:
+            see_through(self, self.pages)
         self.source_combo.currentIndexChanged.connect(self._source_changed)
         self._source_changed()
 
@@ -442,6 +496,8 @@ class CoverSourcePicker(QWidget):
         page = QWidget()
         form = QFormLayout(page)
         form.setContentsMargins(0, 4, 0, 0)
+        if self._compact:
+            see_through(page)
         if key == "keep_current":
             note = QLabel(words.COVERS_PICKER_RETAINED())
             note.setWordWrap(True)
@@ -496,8 +552,15 @@ class CoverSourcePicker(QWidget):
             self.saved_list.setAccessibleName(words.COVERS_PICKER_PICTURES())
             self.saved_list.setIconSize(QSize(80, 80))
             self.saved_list.currentItemChanged.connect(self.changed)
+            if self._compact:
+                _lay_out_covers(self.saved_list)
             form.addRow(self.saved_list)
         elif key == "discovered":
+            self._search_form = form
+            if self._compact:
+                # The covers found stand above what was searched for.
+                self._build_found(form)
+                self._build_search_line(form)
             self.search_mode_combo = QComboBox()
             self.search_mode_combo.setObjectName(f"{self._name}SearchModeCombo")
             self.search_mode_combo.setAccessibleName(words.COVERS_PICKER_SEARCH_OF())
@@ -540,44 +603,109 @@ class CoverSourcePicker(QWidget):
             self.representative_button.setToolTip(words.COVERS_PICKER_FIND_TIP())
             self.representative_button.setMinimumSize(24, 28)
             self.representative_button.clicked.connect(self._request_representative)
-            search_row = QHBoxLayout()
+            # Long words (French, a large text size) put the second button on its own line.
+            search_row = WrappingRowLayout()
             search_row.addWidget(self.search_button)
             search_row.addWidget(self.representative_button)
-            search_row.addStretch(1)
-            form.addRow("", search_row)
-            self.discovered_list = QListWidget()
-            self.discovered_list.setObjectName(f"{self._name}DiscoveredList")
-            self.discovered_list.setAccessibleName(words.COVERS_PICKER_DISCOVERIES())
-            self.discovered_list.setViewMode(QListWidget.ViewMode.IconMode)
-            self.discovered_list.setIconSize(QSize(_THUMBNAIL_SIZE, _THUMBNAIL_SIZE))
-            self.discovered_list.setResizeMode(QListWidget.ResizeMode.Adjust)
-            self.discovered_list.setWordWrap(True)
-            self.discovered_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-            self.discovered_list.setMinimumHeight(170)
-            self.discovered_list.currentRowChanged.connect(self._discovered_row_changed)
-            form.addRow(self.discovered_list)
-            self.lastfm_credit = LastFmCoverCredit()
-            form.addRow(self.lastfm_credit)
-            self.discovered_status = QLabel(words.COVERS_PICKER_PROMPT())
-            self.discovered_status.setObjectName(f"{self._name}DiscoveredStatus")
-            self.discovered_status.setAccessibleName(words.COVERS_PICKER_SEARCH_STATUS())
-            self.discovered_status.setWordWrap(True)
-            form.addRow(self.discovered_status)
-            self.poster_source_link = QLabel()
-            self.poster_source_link.setObjectName(f"{self._name}PosterSource")
-            self.poster_source_link.setAccessibleName(words.COVERS_PICKER_COMMONS())
-            self.poster_source_link.setTextFormat(Qt.TextFormat.RichText)
-            self.poster_source_link.setTextInteractionFlags(
-                Qt.TextInteractionFlag.TextBrowserInteraction
-            )
-            self.poster_source_link.setOpenExternalLinks(True)
-            self.poster_source_link.setMinimumHeight(24)
-            form.addRow(self.poster_source_link)
-            self.poster_source_link.hide()
+            self._search_row = search_row
+            if self._compact:
+                form.addRow(search_row)
+            else:
+                form.addRow("", search_row)
+            if not self._compact:
+                self._build_found(form)
             for edit in (self.album_edit, self.album_artist_edit, self.date_edit):
                 edit.textChanged.connect(self._values_changed)
             self._search_mode_changed()
+            if self._compact:
+                self._fold_search(folded=bool(self.album_edit.text().strip()))
         return page
+
+    def _build_found(self, form: QFormLayout) -> None:
+        """The covers a search found, their credit and what the search came to."""
+
+        self.discovered_list = QListWidget()
+        self.discovered_list.setObjectName(f"{self._name}DiscoveredList")
+        self.discovered_list.setAccessibleName(words.COVERS_PICKER_DISCOVERIES())
+        self.discovered_list.setViewMode(QListWidget.ViewMode.IconMode)
+        self.discovered_list.setIconSize(QSize(_THUMBNAIL_SIZE, _THUMBNAIL_SIZE))
+        self.discovered_list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.discovered_list.setWordWrap(True)
+        self.discovered_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.discovered_list.setMinimumHeight(170)
+        self.discovered_list.currentRowChanged.connect(self._discovered_row_changed)
+        form.addRow(self.discovered_list)
+        self.lastfm_credit = LastFmCoverCredit()
+        form.addRow(self.lastfm_credit)
+        self.discovered_status = QLabel(words.COVERS_PICKER_PROMPT())
+        self.discovered_status.setObjectName(f"{self._name}DiscoveredStatus")
+        self.discovered_status.setAccessibleName(words.COVERS_PICKER_SEARCH_STATUS())
+        self.discovered_status.setWordWrap(True)
+        form.addRow(self.discovered_status)
+        self.poster_source_link = QLabel()
+        self.poster_source_link.setObjectName(f"{self._name}PosterSource")
+        self.poster_source_link.setAccessibleName(words.COVERS_PICKER_COMMONS())
+        self.poster_source_link.setTextFormat(Qt.TextFormat.RichText)
+        self.poster_source_link.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextBrowserInteraction
+        )
+        self.poster_source_link.setOpenExternalLinks(True)
+        self.poster_source_link.setMinimumHeight(24)
+        form.addRow(self.poster_source_link)
+        self.poster_source_link.hide()
+        if self._compact:
+            _lay_out_covers(self.discovered_list)
+            self.discovered_list.hide()
+            self.discovered_status.hide()
+
+    def _build_search_line(self, form: QFormLayout) -> None:
+        line = QHBoxLayout()
+        line.setSpacing(8)
+        self.search_words = QLabel()
+        self.search_words.setTextFormat(Qt.TextFormat.PlainText)
+        self.search_words.setProperty("typeStyle", "caption")
+        self.search_words.setWordWrap(True)
+        line.addWidget(self.search_words, 1)
+        self.change_search = QPushButton(words.COVER_CARDS_CHANGE_SEARCH())
+        self.change_search.setObjectName(f"{self._name}ChangeSearch")
+        self.change_search.setProperty("kind", "quiet")
+        self.change_search.setProperty("actionIcon", "none")
+        self.change_search.setCheckable(True)
+        self.change_search.toggled.connect(lambda shown: self._fold_search(folded=not shown))
+        line.addWidget(self.change_search)
+        form.addRow(line)
+
+    def _fold_search(self, *, folded: bool) -> None:
+        """Show what is searched for as one line, or its fields."""
+
+        self.change_search.setChecked(not folded)
+        for field in (
+            self.search_mode_combo,
+            self.album_edit,
+            self.album_artist_edit,
+            self.date_edit,
+        ):
+            shown = not folded and (
+                field is not self.search_mode_combo or self.search_mode_combo.count() > 1
+            )
+            self._search_form.setRowVisible(field, shown)
+        # With covers to pick from, a new search is one click further away.
+        self._search_form.setRowVisible(
+            self._search_row, not folded or not self.discovered_list.count()
+        )
+        self._show_search_words()
+
+    def _show_search_words(self) -> None:
+        if not self._compact:
+            return
+        if self.search_mode_combo.currentData() == "candidate":
+            what = self.search_mode_combo.currentText()
+        else:
+            values = self.search_values()
+            what = ", ".join(
+                values[key] for key in ("album", "album_artist", "date") if values.get(key)
+            )
+        self.search_words.setText(words.COVER_CARDS_SEARCHES(what=what) if what else "")
 
     # -- state ---------------------------------------------------------------------------------
 
@@ -689,9 +817,11 @@ class CoverSourcePicker(QWidget):
         values = self.search_mode_combo.currentData() == "values"
         for edit in (self.album_edit, self.album_artist_edit, self.date_edit):
             edit.setEnabled(values)
+        self._show_search_words()
         self.changed.emit()
 
     def _values_changed(self) -> None:
+        self._show_search_words()
         self.changed.emit()
 
     def search_values(self) -> dict[str, Any]:
@@ -733,9 +863,15 @@ class CoverSourcePicker(QWidget):
         self.search_requested.emit({"representative": True, **values})
 
     def set_discovery(
-        self, discovery: ArtworkDiscovery | None, values: Mapping[str, Any] | None, text: str
+        self,
+        discovery: ArtworkDiscovery | None,
+        values: Mapping[str, Any] | None,
+        text: str,
+        pictures: Mapping[int, QImage] | None = None,
     ) -> None:
-        """List a discovery's images (``values``: the album values it searched, else None)."""
+        """List a discovery's images (``values``: the album values it searched, else None).
+        ``pictures`` (0.9.9): the thumbnails by their place, already decoded off the window's
+        thread (``scaled_cover``)."""
 
         self._discovery = discovery
         self._discovery_values = (
@@ -749,7 +885,7 @@ class CoverSourcePicker(QWidget):
             # 0.7.86: representative candidates are ranked nearest first; none is "recommended".
             recommended = candidates[0]
         ratio = self.devicePixelRatioF()
-        for candidate in candidates:
+        for place, candidate in enumerate(candidates):
             caption = candidate_caption(candidate, recommended=candidate is recommended)
             item = QListWidgetItem(caption)
             source = (
@@ -759,7 +895,10 @@ class CoverSourcePicker(QWidget):
             )
             item.setToolTip(f"{caption}\n{source or candidate.image.image_url}")
             item.setData(Qt.ItemDataRole.AccessibleTextRole, caption)
-            if candidate.thumbnail is not None:
+            if pictures is not None:
+                if (image := pictures.get(place)) is not None:
+                    item.setIcon(QIcon(QPixmap.fromImage(image)))
+            elif candidate.thumbnail is not None:
                 pixmap = scaled_pixmap(candidate.thumbnail.data, _THUMBNAIL_SIZE, ratio)
                 if pixmap is not None:
                     item.setIcon(QIcon(pixmap))
@@ -767,6 +906,9 @@ class CoverSourcePicker(QWidget):
         if recommended is not None:
             self.discovered_list.setCurrentRow(candidates.index(recommended))
         self.discovered_status.setText(text)
+        if self._compact:
+            self.discovered_list.setVisible(bool(candidates))
+            self._fold_search(folded=bool(candidates) or not self.change_search.isChecked())
         self.changed.emit()
 
     def selected_candidate(self) -> ArtworkCandidate | None:
@@ -893,6 +1035,7 @@ class CoverSourcePicker(QWidget):
 
 
 __all__ = [
+    "COMPACT_COVER",
     "COVER_SOURCES",
     "CoverOnlyTrack",
     "CoverPrefill",
@@ -902,5 +1045,7 @@ __all__ = [
     "cover_undo_spec",
     "cover_write_spec",
     "representative_label",
+    "scaled_cover",
     "scaled_pixmap",
+    "see_through",
 ]

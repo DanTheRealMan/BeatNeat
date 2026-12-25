@@ -73,7 +73,11 @@ from beatneat.application.cover_companions import (
 )
 from beatneat.application.cover_originals import require_folder_originals
 from beatneat.application.metadata_mutation import capture_source_identity
-from beatneat.application.mutation_plan import SourceIdentity, keep_artist_list_version
+from beatneat.application.mutation_plan import (
+    SourceIdentity,
+    keep_artist_list_version,
+    keeps_id3v24,
+)
 from beatneat.application.provider_runtime import (
     create_artwork_discovery_service,
     create_cover_art_archive_gateway,
@@ -212,17 +216,17 @@ def waiting_covers_banner_text(*, server_writes: bool, confirmed_at_apply: int) 
 
     if server_writes:
         return (
-            "The automation server holds writing and has already tried the waiting covers an "
+            "The background server holds writing and has already tried the waiting covers an "
             "Apply confirmed. Write them now in Activity writes them through it."
         )
     if confirmed_at_apply:
         return (
-            "The automation server, or this window once it holds writing, writes the waiting "
+            "The background server, or this window once it holds writing, writes the waiting "
             "covers an Apply confirmed when it starts writing. Write them now in Activity writes "
             "the rest."
         )
     return (
-        "The automation server, or this window once it holds writing, doesn't write these "
+        "The background server, or this window once it holds writing, doesn't write these "
         "waiting covers by itself: Write them now in Activity writes them."
     )
 
@@ -378,7 +382,7 @@ class ArtworkApplyController(JobController):
                     payload=payload,
                     provenance=saved.provenance(),
                     backup_directory=Path(settings.backup_directory),
-                    keep_artist_list_version=settings.fill_missing_song_artists,
+                    keep_artist_list_version=keeps_id3v24(settings),
                 )
         except Exception:  # an unreadable store or record: this Apply writes the tags only
             intent = None
@@ -799,7 +803,7 @@ class ArtworkApplyController(JobController):
                     provenance=provenance,
                     primary_source=saved.path,
                     retain_backup=keep_backup(saved),
-                    expected_artist_option=settings.fill_missing_song_artists,
+                    expected_artist_option=keeps_id3v24(settings),
                     progress_callback=report,
                     source_identities=() if identity is None else (identity,),
                 )
@@ -1058,7 +1062,8 @@ class ArtworkApplyController(JobController):
         box.setWindowTitle("Apply Artwork To Matching Album Tracks?")
         box.setText(
             f"{source.name} is bound to {cohort.artist} — {cohort.album}.\n"
-            f"{len(siblings):,} other track(s) share that exact verified album identity."
+            f"{plural(len(siblings), 'other track')} "
+            f"{'shares' if len(siblings) == 1 else 'share'} that exact verified album identity."
         )
         box.setInformativeText(
             "Apply this approved cover to all matching current or proposed album tracks? "
@@ -1274,7 +1279,7 @@ class ArtworkApplyController(JobController):
                 ),
                 retained_cover=retained,
                 companion_images=companions,
-                keep_artist_list_version=settings.fill_missing_song_artists,
+                keep_artist_list_version=keeps_id3v24(settings),
             )
 
         self._start_artwork_preflight(prepare)
@@ -1692,17 +1697,17 @@ class ArtworkApplyController(JobController):
             WriteDialogSpec(
                 title="Confirm artwork metadata write",
                 operation=(
-                    f"Embed approved cover artwork in {len(sources)} exact-album track(s); "
+                    f"Embed approved cover artwork in {plural(len(sources), 'exact-album track')}; "
                     f"this will {action}."
                 ),
                 scope=(
                     str(source)
                     if len(sources) == 1
-                    else f"{source}\n+ {len(sources) - 1} exact-album sibling track(s)"
+                    else f"{source}\n+ {plural(len(sources) - 1, 'exact-album sibling track')}"
                 ),
                 changes=(
-                    f"APIC artwork: {artwork_count} existing frame(s) across "
-                    f"{len(sources)} file(s) → 1 approved image per file",
+                    f"APIC artwork: {plural(artwork_count, 'existing frame')} across "
+                    f"{plural(len(sources), 'file')} → 1 approved image per file",
                     *(
                         f"Create {item.target} ({item.image.width} x {item.image.height} pixels)"
                         for item in companions
@@ -1899,7 +1904,7 @@ class ArtworkApplyController(JobController):
             settings = UserSettingsRepository(session).load()
         if (
             expected_artist_option is not None
-            and settings.fill_missing_song_artists != expected_artist_option
+            and keeps_id3v24(settings) != expected_artist_option
             and any(path.suffix.casefold() in {".mp3", ".mp2"} for path, _ in ordered)
         ):
             raise ArtworkMutationError(
@@ -2045,7 +2050,8 @@ class ArtworkApplyController(JobController):
             partial_failure=(
                 None
                 if not failures
-                else f"{len(failures)} album sibling(s) were refused; {failures[0]}"
+                else f"{plural(len(failures), 'album sibling')} "
+                f"{'was' if len(failures) == 1 else 'were'} refused; {failures[0]}"
             ),
         )
 
@@ -2360,10 +2366,10 @@ class ArtworkApplyController(JobController):
                     event_type="COMPLETED",
                     source_path=receipt.source_path,
                     message=(
-                        f"Artwork embedded in {len(receipts)} track(s); inventory refresh will "
-                        "recover on restart"
+                        f"Artwork embedded in {plural(len(receipts), 'track')}; inventory refresh "
+                        "will recover on restart"
                         if projection_pending
-                        else f"Artwork embedded and verified in {len(receipts)} track(s)"
+                        else f"Artwork embedded and verified in {plural(len(receipts), 'track')}"
                     ),
                     operation_id=self._window._artwork_workflow_operation_id,
                 )
@@ -2419,13 +2425,15 @@ class ArtworkApplyController(JobController):
             elif partial_failure is not None:
                 detail = safe_status_error(partial_failure)
                 page.cover_art_metadata_status.setText(
-                    f"Artwork embedded in {len(receipts)} track(s); remaining album tracks stopped"
+                    f"Artwork embedded in {plural(len(receipts), 'track')}; "
+                    "remaining album tracks stopped"
                 )
                 page.cover_art_metadata_status.setToolTip(detail)
                 self._window._show_operation_warning(
                     "Shared artwork partially completed",
-                    f"{len(receipts)} track(s) were updated before the next safe transaction "
-                    f"was refused. Completed writes remain available in Activity.\n\n{detail}",
+                    f"{plural(len(receipts), 'track')} {'was' if len(receipts) == 1 else 'were'} "
+                    "updated before the next safe transaction was refused. Completed writes remain "
+                    f"available in Activity.\n\n{detail}",
                 )
         else:
             page.cover_art_metadata_status.setText("Artwork restored from verified backup")

@@ -44,7 +44,7 @@ class AutomationAccessSettingsGroup:
         self.token_file_enabled.setObjectName("automationTokenFileEnabledCheckBox")
         self.token_file_enabled.setAccessibleName("Publish the automation API token file")
         self.token_file_enabled.setToolTip(
-            "On by default. When the automation API server starts it writes its bearer token to "
+            "On by default. When the background server starts it writes its bearer token to "
             "a file only your Windows account can read (a protected access list with one entry; "
             "nothing is written if that cannot be set), with a connection file "
             "automation-api.json beside it, so other programs on this PC find the running "
@@ -76,8 +76,8 @@ class AutomationAccessSettingsGroup:
         self.client_retry_seconds.setSuffix(" s")
         self.client_retry_seconds.setToolTip(
             "How long the playback bridge (beatneat automation mcp --client, or the installed "
-            "beatneat_playback_bridge.py) keeps retrying a call while the API server restarts "
-            "or is replaced by a deploy. Default 45 s."
+            "beatneat_playback_bridge.py) keeps retrying a call while the background server "
+            "restarts or is replaced by a deploy. Default 45 s."
         )
         self.takeover_idle_seconds = QSpinBox()
         self.takeover_idle_seconds.setObjectName("desktopTakeoverIdleSecondsSpinBox")
@@ -86,7 +86,7 @@ class AutomationAccessSettingsGroup:
         self.takeover_idle_seconds.setSuffix(" s")
         self.takeover_idle_seconds.setToolTip(
             "Take over writing… in a read-only window: with Wait until idle (its default) the "
-            "window asks the automation API server to drain only once no operation is in flight "
+            "window asks the background server to drain only once no operation is in flight "
             "and none finished for this long; it gives up after 30 minutes having asked nothing. "
             "Default 120 s."
         )
@@ -109,7 +109,7 @@ class AutomationAccessSettingsGroup:
         self.restart_on_close.addItem("Start the server again", "restart")
         self.restart_on_close.addItem("Leave it stopped", "leave")
         self.restart_on_close.setToolTip(
-            "When a window that took over writing from this computer's automation API server "
+            "When a window that took over writing from this computer's background server "
             "closes: start that server again with the command line, folder and log it was "
             "started with (default), or leave it stopped."
         )
@@ -122,13 +122,13 @@ class AutomationAccessSettingsGroup:
         self.server_job_on_close.addItem("Keep it running on the server", "keep_running")
         self.server_job_on_close.addItem("Pause it", "pause")
         self.server_job_on_close.setToolTip(
-            "A long job this window started or continued on the automation server: when you "
+            "A long job this window started or continued on the background server: when you "
             "close the window it keeps running there, or it pauses at its next safe point with "
             "its progress kept for Continue. A job running in the window itself always pauses "
             "and keeps its progress."
         )
         self.note = QLabel(
-            "Token settings take effect the next time the automation API server starts. Tokens "
+            "Token settings take effect the next time the background server starts. Tokens "
             "are never shown, logged or written anywhere else. The take-over times are used by "
             "windows that open read-only after they are saved."
         )

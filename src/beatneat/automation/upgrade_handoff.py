@@ -45,7 +45,7 @@ class ServerUpgradeHandoff:
         if not self._lease.held:
             return None
         if not self._holds_writer_lease():
-            raise ValueError("The automation server no longer holds the database writer lease.")
+            raise ValueError("The background server no longer holds the database writer lease.")
         try:
             self._owned = self._store.publish(self._lease.holder, kind=self._lease.kind)
         except (OSError, RuntimeError) as exc:
@@ -57,7 +57,7 @@ class ServerUpgradeHandoff:
             return
         if not self._holds_writer_lease() or not self._store.clear(self._owned):
             raise ValueError(
-                "The restart reservation changed. The automation server stays drained."
+                "The restart reservation changed. The background server stays drained."
             )
         self._owned = None
 

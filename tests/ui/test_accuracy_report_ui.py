@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtWidgets import QGridLayout, QLabel, QPushButton
+from PySide6.QtWidgets import QLabel, QPushButton
 from tests.accuracy_report_fixtures import Track, build_library
 
 from beatneat.application import accuracy_report
@@ -188,14 +188,13 @@ def test_the_checkup_shows_the_refit_suggestion_first_and_opens_the_preview(qtbo
             "created_at": datetime.now(UTC).isoformat(),
         }
     )
-    grid = panel.findChild(QGridLayout, "toolsFindingGrid")
-    assert grid is not None
-    first = grid.itemAtPosition(0, 0).widget()
+    first = panel._visible_rows()[0]
     assert first.objectName() == f"toolsFinding_{REFIT_FINDING}"
-    assert first.findChild(QLabel, "toolsFindingCount").text() == "85 %"
-    assert panel.findChild(QLabel, "toolsCheckupHeading").text() == "Needs attention · 1"
+    assert first.findChild(QLabel, "toolsSuggestionBadge").text() == "Suggestion"
+    assert "right 85 % of the time" in first.name.text()
+    assert panel.findChild(QLabel, "toolsCheckupHeading").text() == "Needs you · 1"
     button = first.findChild(QPushButton, "toolsFindingReview")
-    assert button.text() == "Preview refit \u203a"
+    assert button.text() == "Preview refit"
     button.click()
     assert opened == [True]
     panel.show_refit(None)

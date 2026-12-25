@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 from sqlalchemy import func, select, update
 
 from beatneat.application.cover_fact_reader import file_identity
-from beatneat.application.cover_facts import library_scope
+from beatneat.application.cover_facts import left_out_of_library, library_scope
 from beatneat.application.gui_yield import pause_for_gui
 from beatneat.application.parallel_work import file_read_processes, ordered_map
 from beatneat.application.playlist_audio_facts import (
@@ -311,6 +311,7 @@ def read_playlist_tags(
         unread = _UNREAD
         pending = session.scalar(select(func.count()).select_from(model).where(*scope, unread)) or 0
         upper = session.scalar(select(func.max(model.id)).where(*scope)) or 0
+        left_out = left_out_of_library(session)
     full_processes = file_read_processes(service._settings())
     processes = full_processes
     if background:
@@ -430,6 +431,13 @@ def read_playlist_tags(
     }
     if skipped:
         result["tried_before"] = skipped
+    # 0.9.9: the files this read never opens (``db/left_out_files``).
+    missed = {
+        "scan_errors": left_out.scan_failed,
+        "not_found": left_out.unreachable,
+        "gone": left_out.gone,
+    }
+    result.update((key, count) for key, count in missed.items() if count)
     if away:
         # 0.9.7: paused until the folders answer again (the outage resume, or the next look).
         result.update(

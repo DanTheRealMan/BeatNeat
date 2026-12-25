@@ -102,6 +102,7 @@ class DiscographySource(Protocol):
         official_only: bool,
         offset: int,
         is_cancelled: Callable[[], bool] | None = None,
+        refresh: bool = False,
     ) -> DiscographyPage: ...
 
 
@@ -627,13 +628,16 @@ def missing_albums_report(
             "albums": [],
             "groups": [],
             "counts": _counts([], 0, 0),
+            "undated": 0,
             "read": 0,
             "total": 0,
             "next_offset": None,
             "limited": False,
         }
-    groups: list[DiscographyReleaseGroup] = []
+    groups: dict[str, DiscographyReleaseGroup] = {}
     owned: dict[str, tuple[str, ...]] = {}
+    # 0.9.9: whether the pages are read again because the discography changed between two.
+    refresh = False
     total: int | None = None
     position = offset
     stopped = False
@@ -651,6 +655,7 @@ def missing_albums_report(
                 official_only=filters.official_only,
                 offset=position,
                 is_cancelled=cancelled,
+                refresh=refresh,
             )
         except ProviderHttpError as exc:
             stopped = True
@@ -661,6 +666,13 @@ def missing_albums_report(
             stopped = True
             reason = "MusicBrainz sent a page that could not be read; Continue tries again."
             break
+        if total is not None and page.total != total and not refresh:
+            # A page kept before a pause and one read after it do not join up: an album could
+            # stand on both or on neither. Every page is read again, once.
+            refresh, total, position = True, None, offset
+            groups.clear()
+            owned.clear()
+            continue
         total = page.total
         if not page.release_groups and position < min(total, MAX_RELEASE_GROUPS):
             stopped = True
@@ -671,15 +683,22 @@ def missing_albums_report(
                 factory, library, (group.release_group_id for group in page.release_groups)
             )
         )
-        groups.extend(page.release_groups)
+        groups.update((group.release_group_id, group) for group in page.release_groups)
         position += PAGE_SIZE
         read = min(position, total)
         report(read, min(total, MAX_RELEASE_GROUPS), f"Read {read:,} of {total:,} release groups")
-    rows, left_out = classify(groups, filters, library, owned)
+    rows, left_out = classify(tuple(groups.values()), filters, library, owned)
     total = total or 0
     read = min(position, total) if total else offset
     listed = sorted(
         (row for row in rows if filters.include_owned or not row.in_library), key=_row_order
+    )
+    dated = filters.year_from is not None or filters.year_to is not None
+    undated = sum(
+        dated
+        and group.year is None
+        and release_type(group.primary_type, group.secondary_types) in filters.types
+        for group in groups.values()
     )
     complete = not stopped
     limited = total > MAX_RELEASE_GROUPS
@@ -692,6 +711,9 @@ def missing_albums_report(
             "albums": [row.document() for row in listed],
             "groups": _groups(rows),
             "counts": _counts(rows, left_out, read - offset),
+            # 0.9.9: of those the filters left out, the ones without a date: nobody can say
+            # whether they belong to the chosen years.
+            "undated": undated,
             "read": read,
             "total": total,
             "offset": offset,

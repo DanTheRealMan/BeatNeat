@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 from uuid import uuid4
 
 from beatneat.application.dropped_plex_history import USER_DATA_NOT_MOVED_MESSAGE
+from beatneat.application.home_overview import plural
 from beatneat.application.plex_integration import (
     PlexClient,
     PlexIntegrationError,
@@ -151,6 +152,16 @@ def _sources(entry: JournalEntry) -> list[tuple[str, PlexUserData]]:
     return found
 
 
+def _given_at(journal: RepairJournal, entry: JournalEntry) -> int:
+    """Where the journal says that this entry gave its data. An Undo that failed is journaled too,
+    and counting it would turn the order around on the next try."""
+
+    if entry.state != "UNDO_FAILED":
+        return entry.last_sequence
+    events = journal.events(entry.entry_id)
+    return max(event.sequence for event in events if event.event_type != "UNDO_FAILED")
+
+
 def _bounded(details: dict[str, Any]) -> dict[str, Any]:
     """A journal payload within the 64 KB bound: an item's title is dropped first."""
 
@@ -228,7 +239,8 @@ class RenameCapture:
         if self.status != "capture_failed":
             self.status = "recorded" if self._entries else "no_user_data"
             self.message = (
-                f"{len(self._entries)} file(s) had a Plex rating, plays or tags; they follow "
+                f"{plural(len(self._entries), 'file')} had a Plex rating, plays or tags; "
+                "they follow "
                 "the files to their new Plex items."
                 if self._entries
                 else "None of the files' Plex items has a rating, plays or tags to carry."
@@ -886,7 +898,7 @@ class RenameUserDataOperations:
         entries = [single] if single is not None else list(journal.run_entries(operation_id))
         if not entries:
             raise ValueError("No rename user-data carry or run has this operation_id.")
-        entries.sort(key=lambda entry: entry.updated_at, reverse=True)
+        entries.sort(key=lambda entry: _given_at(journal, entry), reverse=True)
         writer = self._service._duplicate_user_data()
         results: list[dict[str, Any]] = []
         for entry in entries:

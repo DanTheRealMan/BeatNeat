@@ -25,6 +25,7 @@ from beatneat.application.album_rules_version import album_rules_version
 from beatneat.application.content_classes import personal_recording_reasons
 from beatneat.application.deep_research_service import deep_research_scoring_policy_version
 from beatneat.application.fingerprint_service import FingerprintService
+from beatneat.application.home_overview import plural
 from beatneat.application.library_processing import (
     LibraryProcessingProgress,
     LibraryProcessingResult,
@@ -174,7 +175,7 @@ class LibraryProcessingController(JobController):
                 )
                 if overlap:
                     self._window.status_label.setText(
-                        f"This batch overlaps {len(overlap):,} active or queued track(s)"
+                        f"This batch overlaps {plural(len(overlap), 'active or queued track')}"
                     )
                     self._window.status_label.setToolTip(
                         "Select disjoint tracks; each exact path may belong to only one background "
@@ -210,7 +211,7 @@ class LibraryProcessingController(JobController):
             )
             if overlap:
                 self._window.status_label.setText(
-                    f"Process to approval overlaps Full Auto on {len(overlap):,} track(s)"
+                    f"Process to approval overlaps Full Auto on {plural(len(overlap), 'track')}"
                 )
                 self._window.status_label.setToolTip(
                     "Choose a disjoint selection; the same file cannot be researched while a "
@@ -252,7 +253,7 @@ class LibraryProcessingController(JobController):
             ):
                 return
             self._window.status_label.setText(
-                f"Automated processing · {len(selected_paths):,} selected track(s) only"
+                f"Automated processing · {plural(len(selected_paths), 'selected track')} only"
             )
             self.start_automatic_processing_from_inventory(
                 selected_paths,

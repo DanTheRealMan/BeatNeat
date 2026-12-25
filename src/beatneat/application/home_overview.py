@@ -76,6 +76,7 @@ _KINDS: Final[dict[str, tuple[ChangeCategory, bool]]] = {
     "duplicate_restore": ("duplicate_removal", True),
     "library_delete": ("library_removal", False),
     "folder_art_remove": ("folder_art", False),
+    "folder_art_restore": ("folder_art", True),
 }
 
 
@@ -97,7 +98,7 @@ class RecentChange:
     # The file's name and path when the row is one file.
     name: str | None = None
     path: str | None = None
-    # A single Apply or a group of Review writes fully reversed by later Undos.
+    # A single Apply, or a group of Review writes or of covers, fully reversed by later Undos.
     undone: bool = False
     # 0.8.9 (Activity): where the writes came from ("review", "full_auto", a tool's key), when
     # the caller of ``recent_changes`` names it; Home does not.
@@ -267,6 +268,8 @@ def change_title(change: RecentChange) -> str:
         noun = plural(count, "duplicate copy", "duplicate copies")
         return f"Restored {noun}" if change.is_undo else f"Recycled {noun}"
     if change.category == "folder_art":
+        if change.is_undo:
+            return f"Restored {plural(count, 'image')}"
         return f"Moved {plural(count, 'folder image')} to recovery"
     return f"Recycled {plural(count, 'file')}"
 
@@ -347,7 +350,7 @@ def _entry(head: JournalHead, batch_member_ids: set[str]) -> _Entry | None:
             return None
     path = head.target or head.source
     count = 1
-    if category in {"batch", "filename"}:
+    if category in {"batch", "filename", "folder_art"}:
         count = max(1, head.member_count or 1)
     moved = int(
         category == "tags"
@@ -400,7 +403,11 @@ def _row(group: list[_Entry], reversed_applies: set[str]) -> RecentChange:
         path=first.path if single else None,
         undone=(
             not first.is_undo
-            and (single or (first.category == "tags" and first.source == "review"))
+            and (
+                single
+                or first.category == "artwork"
+                or (first.category == "tags" and first.source == "review")
+            )
             and all(entry.operation_id in reversed_applies for entry in group)
         ),
         source=first.source,

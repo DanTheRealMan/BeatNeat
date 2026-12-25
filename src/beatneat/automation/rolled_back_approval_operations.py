@@ -56,6 +56,7 @@ from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session, sessionmaker
 
+from beatneat.application import recovery_availability
 from beatneat.application.metadata_mutation import MetadataMutationError
 from beatneat.application.source_revision import (
     SourceChangedError,
@@ -96,7 +97,8 @@ _LOGGER = logging.getLogger(__name__)
 PREVIEW_OPERATION: Final = "review.rolled_back_approvals.preview"
 EXECUTE_OPERATION: Final = "review.rolled_back_approvals.execute"
 UNDO_OPERATION: Final = "review.rolled_back_approvals.undo"
-TOOL_NAME: Final = "Approvals put back by a failed Apply"
+# 0.9.9: the tool's name (until 0.9.8: Approvals put back by a failed Apply).
+TOOL_NAME: Final = "Give back lost approvals"
 NOT_IN_LIBRARY: Final = "File no longer in the library"
 _CHUNK: Final = 400
 MAX_RECORDS: Final = 5_000
@@ -146,6 +148,11 @@ LEFT_OUT_REASONS: Final[dict[str, str]] = {
     "not_readable": (
         "The file cannot be read now, or its last scan could not read it. Scan it again first."
     ),
+    "drive_away": ("Its drive or share cannot be reached now. Connect it, then check again."),
+    "not_at_scan": (
+        "The last scan did not find this file. Connect its drive or scan its folder, then check "
+        "again."
+    ),
     "file_changed": "The file changed since its write was put back.",
     "file_changed_since_preview": (
         "The file changed since the preview, so its approval was not given back."
@@ -171,8 +178,32 @@ LEFT_OUT_REASONS: Final[dict[str, str]] = {
 }
 NOT_IN_LIBRARY_REASONS: Final[dict[str, str]] = {
     "unavailable": "It was removed from the library (its record is marked unavailable).",
+    "gone": "The file is not on disk any more.",
     "missing": "The file is not on disk any more.",
     "record_gone": "Its record is no longer in the database.",
+}
+# What a left-out approval means for the preview (``outcome``, 0.9.9). It was not checked while its
+# file could not be looked at; nothing is missing when the file was decided, written or researched
+# again since, or left the Library; every other one is lost and cannot be given back here.
+NOT_CHECKED: Final = "not_checked"
+SETTLED: Final = "settled"
+CANNOT: Final = "cannot"
+_OUTCOMES: Final[Mapping[str, str]] = {
+    **dict.fromkeys(("drive_away", "not_readable", "not_at_scan", "missing"), NOT_CHECKED),
+    **dict.fromkeys(
+        (
+            "newer_decision",
+            "undone_on_request",
+            "kept_by_checkpoint",
+            "written_since",
+            "researched_since",
+            "changed_since_preview",
+            "unavailable",
+            "gone",
+            "record_gone",
+        ),
+        SETTLED,
+    ),
 }
 
 
@@ -231,6 +262,19 @@ def left_out_text(reason: str, detail: str = "") -> str:
     if words is None:
         words = f"{NOT_IN_LIBRARY}: {NOT_IN_LIBRARY_REASONS[reason]}"
     return f"{words.rstrip('.')}: {detail}." if detail else words
+
+
+def _preview_summary(count: int, outcomes: Mapping[str, int]) -> str:
+    """What the preview found. "None needs giving back" only when every one was looked at."""
+
+    said = []
+    if count:
+        said.append(f"{_plural(count, 'approval')} put back by a failed Apply can be given back")
+    if unread := outcomes.get(NOT_CHECKED, 0):
+        said.append(f"{_plural(unread, 'approval')} could not be checked (the file cannot be read)")
+    if lost := outcomes.get(CANNOT, 0):
+        said.append(f"{_plural(lost, 'approval')} cannot be given back")
+    return "; ".join(said) or "No approval put back by a failed Apply needs giving back"
 
 
 def _stops_the_run(error: Exception) -> bool:
@@ -338,13 +382,25 @@ class _Classified:
     # How far the give-backs' own journal had got: a confirmation serves one state of it.
     journal_sequence: int = 0
 
+    @staticmethod
+    def _left(base: Mapping[str, Any], reason: str, detail: str = "") -> dict[str, Any]:
+        return {
+            **base,
+            "reason": reason,
+            "reason_text": left_out_text(reason, detail),
+            "outcome": _OUTCOMES.get(reason, CANNOT),
+        }
+
     def leave(self, base: Mapping[str, Any], reason: str, detail: str = "") -> None:
-        self.left_out.append(
-            {**base, "reason": reason, "reason_text": left_out_text(reason, detail)}
-        )
+        self.left_out.append(self._left(base, reason, detail))
 
     def is_gone(self, base: Mapping[str, Any], reason: str) -> None:
-        self.gone.append({**base, "reason": reason, "reason_text": left_out_text(reason)})
+        self.gone.append(self._left(base, reason))
+
+    def outcomes(self) -> Counter[str]:
+        """How many approvals that are not offered were not checked, are settled or are lost."""
+
+        return Counter(str(item["outcome"]) for item in (*self.left_out, *self.gone))
 
     @property
     def items(self) -> list[dict[str, Any]]:
@@ -479,6 +535,26 @@ class RolledBackApprovalOperations:
                         found.leave(base, facts.reason, facts.detail)
                 elif facts is not None:
                     checks.append((base, facts))
+        with recovery_availability.recovery_run():  # it asks each drive once
+            self._check_files(found, checks, check_files=check_files, progress=progress)
+        if progress is not None:
+            progress(
+                len(checks),
+                len(checks),
+                f"{_plural(len(found.ready), 'approval')} can be given back.",
+            )
+        return found
+
+    @staticmethod
+    def _check_files(
+        found: _Classified,
+        checks: Sequence[tuple[dict[str, Any], ApprovalFacts]],
+        *,
+        check_files: bool,
+        progress: Callable[[int, int, str], None] | None,
+    ) -> None:
+        """Compare each file with its bytes from before the write."""
+
         for done, (base, facts) in enumerate(checks):
             if progress is not None:
                 progress(done, len(checks), f"Checking {Path(facts.path).name}")
@@ -493,7 +569,11 @@ class RolledBackApprovalOperations:
             if check_files:
                 path = Path(facts.path)
                 if not path.is_file():
-                    found.is_gone(base, "missing")
+                    # Windows says the same of a file on a drive that is away (0.9.9).
+                    if recovery_availability.accessible([path]):
+                        found.is_gone(base, "missing")
+                    else:
+                        found.leave(base, "drive_away")
                     continue
                 try:
                     source = read_source(path)
@@ -525,13 +605,6 @@ class RolledBackApprovalOperations:
                     facts=facts,
                 )
             )
-        if progress is not None:
-            progress(
-                len(checks),
-                len(checks),
-                f"{_plural(len(found.ready), 'approval')} can be given back.",
-            )
-        return found
 
     # -- the operations --------------------------------------------------------------------------
 
@@ -548,6 +621,7 @@ class RolledBackApprovalOperations:
         found = self._classify(check_files=True, progress=progress, record_ids=record_ids)
         items = found.items
         reasons = Counter(str(item["reason"]) for item in found.left_out)
+        outcomes = found.outcomes()
         return {
             "read_only": True,
             "status": "completed",
@@ -560,13 +634,11 @@ class RolledBackApprovalOperations:
                 "not_in_library": len(found.gone),
                 "resolved_since": found.resolved,
                 "left_out_by_reason": dict(sorted(reasons.items())),
+                NOT_CHECKED: outcomes[NOT_CHECKED],
+                CANNOT: outcomes[CANNOT],
             },
             "confirmation_id": found.confirmation_id,
-            "summary": (
-                f"{_plural(len(items), 'approval')} put back by a failed Apply can be given back"
-                if items
-                else "No approval put back by a failed Apply needs giving back"
-            ),
+            "summary": _preview_summary(len(items), outcomes),
             "guidance": (
                 f"{EXECUTE_OPERATION} with this confirmation_id gives each listed file its "
                 "approval back (the database only; no file is written), and the files return to "

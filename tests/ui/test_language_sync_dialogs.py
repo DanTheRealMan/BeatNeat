@@ -5,24 +5,19 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from PySide6.QtWidgets import QDialog, QLabel, QTableView, QWidget
+from PySide6.QtWidgets import QLabel
 from pytestqt.qtbot import QtBot
 
 from beatneat.messages import load_catalog, using_catalog
 from beatneat.ui import plex_sync_controller as sync
 from beatneat.ui.plex_playlists_dialog import PlexPlaylistsDialog
+from beatneat.ui.plex_sync_confirm import sync_confirmation
+from beatneat.ui.plex_sync_rows import sync_review
 
 pytestmark = pytest.mark.parametrize("language", ["de", "fr", "es", "pseudo"])
 
 
-def test_sync_confirmation_only_translates_built_in_fields(
-    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, language: str
-) -> None:
-    window = QWidget()
-    qtbot.addWidget(window)
-    window._session_factory = None
-    bind = Mock()
-    monkeypatch.setattr(sync.table_widgets, "remember_table_layout", bind, raising=False)
+def test_sync_confirmation_only_translates_built_in_fields(language: str) -> None:
     scope = {
         "comparisons": [
             {
@@ -30,42 +25,25 @@ def test_sync_confirmation_only_translates_built_in_fields(
                 "status": "different",
                 "differences": {
                     "title": ["present", "missing"],
-                    "artwork": ["present", "missing"],
                     "custom_tag": ["Track Match", "Unknown track"],
                 },
             },
-            {"source_path": "Album/B.mp3", "status": "not_in_plex"},
         ]
     }
     original = deepcopy(scope)
-    english = sync._plex_difference_rows(scope)
-    assert english[0] == ("Artist {id}.mp3", "Title", "present", "missing")
-    assert english[1] == ("Artist {id}.mp3", "Artwork", "present", "missing")
-    assert english[-1] == ("B.mp3", "Track Match", "Present", "Pending automatic scan and match")
-    shown = []
 
-    def cancel(dialog: QDialog) -> int:
-        table = dialog.findChild(QTableView, "plexComparisonTable")
-        model = table.model()
-        for i in range(model.rowCount()):
-            shown.append(tuple(model.item(i, col).text() for col in range(4)))
-        return QDialog.DialogCode.Rejected
+    def shown() -> list[tuple[str, str, str, str]]:
+        rows = sync_confirmation(sync_review({"preview": scope})).rows
+        return [(row.track, row.field, row.before, row.after) for row in rows]
 
-    monkeypatch.setattr(QDialog, "exec", cancel)
+    name = "Artist {id}.mp3"
+    custom = (name, "Custom tag", "Unknown track", "Track Match")
+    assert shown() == [(name, "Title", "missing", "present"), custom]
     with using_catalog(load_catalog(language)):
-        assert not sync.PlexSyncController._confirm_plex_sync_preview(
-            SimpleNamespace(_window=window), scope, track_count=2
-        )
+        title, other = shown()
     assert scope == original
-    assert bind.call_args.kwargs["column_ids"][0] == "File"
-    assert ("Artist {id}.mp3", "Custom Tag", "Track Match", "Unknown track") in shown
-    matching = [row for row in shown if row[2:] == ("present", "missing")]
-    assert len(matching) == 1  # Only tag values stay literal. Artwork states are captions.
-    [title] = matching
-    assert title[0] == "Artist {id}.mp3" and title[1] != "Title"
-    assert not any(row[1] in ("Track Match", "Artwork") for row in shown)
-    [missing] = [row for row in shown if row[0] == "B.mp3"]
-    assert missing[2] != "Present" and missing[3] != "Pending automatic scan and match"
+    assert other == custom, "values and names without a caption stay literal"
+    assert title[1] != "Title" and (title[0], *title[2:]) == (name, "missing", "present")
 
 
 def test_sync_setup_explains_the_blocker_without_changing_it(language: str) -> None:
@@ -120,6 +98,7 @@ def test_sync_result_keeps_counts_and_original_service_evidence(
         _plex_sync_service=None,
         _tool_sync_form=form,
         _tool_comparison=None,
+        _tool_plan=None,
         _tool_settings_signature=None,
         _plex_sync_extras=None,
         _automatic_sync_paths=(),
@@ -131,7 +110,10 @@ def test_sync_result_keeps_counts_and_original_service_evidence(
     with using_catalog(load_catalog(language)):
         sync.PlexSyncController._on_plex_sync_thread_finished(stub)
     summary = window.status_label.text()
-    form.show_result.assert_called_once_with(summary, verified=True)
+    form.show_result.assert_called_once()
+    assert form.show_result.call_args.args == (summary,)
+    assert form.show_result.call_args.kwargs["verified"] is True
+    assert form.show_result.call_args.kwargs["result"] == original
     assert result == original
     assert all(str(count) in summary for count in (12, 3, 9, 1, 7, 2, 4, 16))
     assert "Plex Sync verified" not in summary
@@ -147,7 +129,8 @@ def test_sync_result_keeps_counts_and_original_service_evidence(
         sync.PlexSyncController._on_plex_sync_thread_finished(stub)
     cancelled = window.status_label.text()
     assert "12" in cancelled and "3" in cancelled and "already sent" not in cancelled
-    form.show_result.assert_called_with(cancelled, verified=False)
+    assert form.show_result.call_args.args == (cancelled,)
+    assert form.show_result.call_args.kwargs["verified"] is False
     # A changed comparison is refused before any Plex request.
     stub._tool_sync_form = form
     stub._plex_sync_phase = "execute"
@@ -156,7 +139,9 @@ def test_sync_result_keeps_counts_and_original_service_evidence(
         sync.PlexSyncController._on_plex_sync_thread_finished(stub)
     refusal = window.status_label.text()
     assert "nothing was sent" not in refusal and refusal != cancelled
-    form.show_result.assert_called_with(refusal, verified=False)
+    assert form.show_result.call_args.args == (refusal,)
+    assert form.show_result.call_args.kwargs["verified"] is False
+    assert form.show_result.call_args.kwargs["ending"] == "failed"
 
 
 def test_file_recipe_note_is_consistent_before_declining(qtbot: QtBot, language: str) -> None:
@@ -174,20 +159,25 @@ def test_file_recipe_note_is_consistent_before_declining(qtbot: QtBot, language:
     }
     with using_catalog(load_catalog(language)):
         view = PlexPlaylistsDialog(lambda: pytest.fail("Unexpected request"), confirm=confirm)
-        view._initial_read.stop()
+        view._first_read.stop()
         qtbot.addWidget(view)
-        view._show_preview(report)
-        view._apply()
-        spec = confirm.call_args.args[1]
+
+        def shown(answer: dict[str, object]) -> str:
+            view._live_timer.stop()
+            view._looked("look", (None, view._look_revision, answer))
+            return view.summary.note_label.text()
+
+        view._fill_lists({"recipes": [], "targets": [], "changes": []})
+        view.rules.pickers["musical_key"].setCurrentIndex(1)
+        view.destination.set_value(playlist_key=None, file_path=path, name="Track Match")
+        text = shown(report)
+        spec = view._apply_spec(report, "")
         assert spec.steps[1] != note
         if language != "pseudo":
             assert "Navidrome" in spec.steps[1]
-        assert view.status.text() == path + "\n" + spec.steps[1]
-        assert report["note"] == note and report["name"] in spec.summary
+        assert path in text and spec.steps[1] in text
+        assert report["note"] == note and "Station.m3u" in spec.title
         assert spec.rows[0].after == path
-        view._show_preview({**report, "note": "Extra detail {value}"})
-        assert view.status.text().endswith("Extra detail {value}")
-        view._show_preview(
-            {"status": "blocked", "reason": "The recipe matches more than 500 tracks."}
-        )
-        assert "500" in view.status.text() and "recipe matches" not in view.status.text()
+        assert "Extra detail {value}" in shown({**report, "note": "Extra detail {value}"})
+        text = shown({"status": "blocked", "reason": "The recipe matches more than 500 tracks."})
+        assert "500" in text and "recipe matches" not in text

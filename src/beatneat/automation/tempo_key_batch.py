@@ -54,7 +54,7 @@ from beatneat.automation import run_owners
 from beatneat.automation.format_conversion_operations import ConversionScope
 from beatneat.automation.runs import SCHEDULED_BY
 from beatneat.automation.writer_permit import WriterPermit, WriterPermitRefused
-from beatneat.db.inventory_scope import normalize_path
+from beatneat.db.inventory_scope import ABSENT_AT_SCAN_REASONS, normalize_path
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import RootRepository
 from beatneat.db.tempo_key_batch_repository import (
@@ -905,13 +905,21 @@ def _scope_query(
     check_selection: bool = True,
     unmeasured_kind: MeasurementKind | None = None,
     for_nightly: bool = False,
+    not_found_too: bool = False,
 ) -> Select[int]:
+    """The scope's tracks. ``not_found_too``: also the ones the last scan did not find (never a
+    file BeatNeat removed or renamed itself), to say how many are left out."""
+
     model = InventoryRecordModel
+    here = model.status != "unavailable"
+    if not_found_too:
+        reason = model.error_message
+        here = or_(here, reason.is_(None), reason.in_(("", *ABSENT_AT_SCAN_REASONS)))
     query = select(model.id).where(
-        model.status != "unavailable",
+        here,
         ~model.filename.startswith(".", autoescape=True),
         _suffixes(SUPPORTED_MEDIA_SUFFIXES),
-        or_(*(_under(normalize_path(root)) for root in roots)) if roots else false(),
+        _inside(roots),
     )
     if scope.paths is not None:
         if check_selection and any(not _contains(path, roots) for path in scope.paths):
@@ -940,6 +948,10 @@ def _scope_query(
             )
         )
     return query
+
+
+def _inside(roots: Sequence[Path]) -> ColumnElement[bool]:
+    return or_(*(_under(normalize_path(root)) for root in roots)) if roots else false()
 
 
 def _under(key: str) -> ColumnElement[bool]:

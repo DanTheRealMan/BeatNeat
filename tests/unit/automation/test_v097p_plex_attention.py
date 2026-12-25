@@ -193,7 +193,7 @@ def test_the_sync_activity_row_carries_the_first_reason() -> None:
     tail = plex_attention.first_reason(items)
 
     assert tail.startswith(" Plex lists Invented Song.mp3 under")
-    assert tail.endswith("1 more file(s) need you too.")
+    assert tail.endswith("1 more file needs you too.")
     assert plex_attention.first_reason([]) == ""
 
 
@@ -722,6 +722,7 @@ def test_the_comparison_says_which_plex_match_a_file_lacks(
             date="2000",
             year=2000,
             artwork_count=0,
+            status="ok",
         )
         for path in paths
     ]

@@ -12,6 +12,7 @@ from __future__ import annotations
 import functools
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -88,6 +89,22 @@ def process_started_at(pid: int) -> int | None:
     if fields is None or len(fields) < 20 or not fields[19].isdigit():
         return None
     return int(fields[19])
+
+
+def program_still_runs(
+    identity: str, pid: int, process_exists: Callable[[int], bool] = process_is_running
+) -> bool:
+    """0.9.9: whether the program that called itself ``identity`` still runs as process ``pid``.
+
+    An identity can end with ``.p`` and its start (:func:`process_started_at`), as the owner of a
+    run and the holder of the writer lease do. A process that started at another time only has the
+    old one's number. When either start is unknown, the number alone decides."""
+
+    if not process_exists(pid):
+        return False
+    birth = identity.rpartition(".p")[2]
+    started = process_started_at(pid) if birth.isdecimal() else None
+    return started is None or str(started) == birth
 
 
 def _macos_started_at(pid: int) -> int | None:

@@ -552,6 +552,31 @@ def test_a_plain_table_fits_shows_the_full_text_and_offers_fit_in_its_menu(qtbot
     QToolTip.hideText()
 
 
+@pytest.mark.parametrize(
+    ("weights", "shares"),
+    [({0: 2.0, 3: 2.0}, [2, 1, 1, 2]), ({}, [220, 160, 110, 110])],
+    ids=["some have a share", "none has one"],
+)
+def test_a_column_without_a_share_never_weighs_its_pixels(
+    qtbot: Any, weights: dict[int, float], shares: list[int]
+) -> None:
+    """0.9.9: a default width of 110 stood against shares of 2, and the columns that were to be
+    the widest got their minimum."""
+
+    table = QTableView()
+    qtbot.addWidget(table)
+    table.setModel(QStandardItemModel(1, 4, table))
+    fit = TableFit(elastic=dict.fromkeys(range(4), 4), weights=weights)
+    fitter = fit_table(table, fit, default_widths=(220, 160, 110, 110))
+    table.resize(1000, 200)
+    table.show()
+    fitter.apply()
+    widths = [table.columnWidth(column) for column in range(4)]
+    room = sum(widths)
+    # The pixels lost to rounding go to the last column.
+    assert widths == pytest.approx([share * room / sum(shares) for share in shares], abs=4)
+
+
 def test_persistent_behavior_with_a_fit_never_stretches_the_last_section(
     qtbot: Any, tmp_path: Path
 ) -> None:
@@ -716,3 +741,20 @@ def test_the_review_queue_at_1366_keeps_title_artist_and_confidence(
         assert shown == {1, 2, 3, 4, 7, 8}  # Artist, Title, Album, Confidence, Integrity, Changes
     finally:
         window.close()
+
+
+def test_titles_stay_whole_while_there_is_room() -> None:
+    """0.9.9: at 1280 pixels "What the check found" was cut although wider columns had room."""
+
+    columns = (
+        FitColumn(1, "elastic", 220, minimum=60, weight=220.0, title=80),
+        FitColumn(2, "elastic", 480, minimum=60, weight=480.0, title=110),
+        FitColumn(3, "elastic", 70, minimum=60, weight=70.0, title=170),
+    )
+    widths = fit_widths(700, columns)
+    assert 170 <= widths[3] <= 172 and sum(widths.values()) == 700
+    assert widths[1] >= 80 and widths[2] >= 110
+    # Too little room for every title: those that need the least more stay whole.
+    widths = fit_widths(280, columns)
+    assert widths[1] >= 80 and widths[2] >= 110 and widths[3] >= 60
+    assert sum(widths.values()) == 280

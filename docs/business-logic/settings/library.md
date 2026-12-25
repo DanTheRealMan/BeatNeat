@@ -303,12 +303,12 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 <details>
 <summary><b>Rescan after a rule change</b> · <code>library_rescan_after_rule_change</code> · default: Propose</summary>
 
-**What it decides.** What happens when an update of BeatNeat changes which files a library scan finds: a new supported format, or other discovery rules (for example hidden and staging names). Every completed scan records, for each root it walked whole, the scan rules it walked by (their signature: the supported extensions and the discovery rules version). A saved library root whose last whole scan used other rules, or that was never scanned whole under the current ones, needs a rescan: until one runs, Home's Configuration and health lists it as a need (Scan library roots) and System status reports `library_coverage` (needed, the roots to scan, the Library scan calls). Read by the desktop, System status (HTTP, MCP, CLI `automation status`) and the automation server.
+**What it decides.** What happens when an update of BeatNeat changes which files a library scan finds: a new supported format, or other discovery rules (for example hidden and staging names). Every completed scan records, for each root it walked whole, the scan rules it walked by (their signature: the supported extensions and the discovery rules version). A saved library root whose last whole scan used other rules, or that was never scanned whole under the current ones, needs a rescan: until one runs, Home's Configuration and health lists it as a need (Scan library roots) and System status reports `library_coverage` (needed, the roots to scan, the Library scan calls). Read by the desktop, System status (HTTP, MCP, CLI `automation status`) and the background server.
 
 **Choices and their effect**
 
 - **Propose the rescan** (`propose`): Home and the status propose the rescan; nothing starts by itself. Start it from Home's need (Scan library roots) or run the proposed Library scan.
-- **Rescan automatically when idle** (`automatic`): The rescan of the roots that need it also starts by itself at the next idle time: in the desktop when no job runs and the window may write, in an automation server when no operation or operation run is active (as a the Library scan run, at most once an hour). A read-only window or a server that does not hold the writer lease only proposes it.
+- **Rescan automatically when idle** (`automatic`): The rescan of the roots that need it also starts by itself at the next idle time: in the desktop when no job runs and the window may write, in a background server when no operation or operation run is active (as a the Library scan run, at most once an hour). A read-only window or a server that does not hold the writer lease only proposes it.
 
 **Default.** Propose: a rescan of a large library on a network share reads every folder for a long time, so it starts when you choose; Home's need makes sure it is not forgotten.
 
@@ -416,7 +416,7 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 
 **Example.** A 1,000-pixel cover takes about 10 ms to decode and its tag about as long to fetch over the share; with two reads at once a library of 148,000 files is read in roughly an hour, once. After that only new and changed files are read.
 
-**Works with other settings.** Each file is read in a worker process (at most Worker processes, Worker processes), so the window and the automation server keep answering while the pictures are decoded; 1 reads in the program's own process. While a media write runs in the same process the job waits between files, whatever the value. With Cover facts during scans on, a scan records the facts of the files it inspects, so a later read has fewer files to read.
+**Works with other settings.** Each file is read in a worker process (at most Worker processes, Worker processes), so the window and the background server keep answering while the pictures are decoded; 1 reads in the program's own process. While a media write runs in the same process the job waits between files, whatever the value. With Cover facts during scans on, a scan records the facts of the files it inspects, so a later read has fewer files to read.
 
 **When to change it.** Lower it to 1 when Plex or other programs share the network drive while the job runs; raise it on a fast local disk.
 
@@ -430,7 +430,7 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 <details>
 <summary><b>Worker processes</b> · <code>worker_processes</code> · default: Automatic</summary>
 
-**What it decides.** Automatic uses the physical cores minus two, fewer when memory is short: 14 workers on a 16-core computer, where a content-class audit of 146,000 tracks took 17 s instead of 68 s on one core. The workers also decode the write journals the Tools audits read (credits, comment frames, release IDs, stale frames, duplicates), read the whole Review queue on a large library, and run the cover facts read and the audio-quality analysis. Each worker is a separate process at below-normal priority: it starts at the first such job, is kept for the next one, and ends when the window or the automation server closes. Writes never run in a worker: the results come back in order and are written by the program itself.
+**What it decides.** Automatic uses the physical cores minus two, fewer when memory is short: 14 workers on a 16-core computer, where a content-class audit of 146,000 tracks took 17 s instead of 68 s on one core. The workers also decode the write journals the Tools audits read (credits, comment frames, release IDs, stale frames, duplicates), read the whole Review queue on a large library, and run the cover facts read and the audio-quality analysis. Each worker is a separate process at below-normal priority: it starts at the first such job, is kept for the next one, and ends when the window or the background server closes. Writes never run in a worker: the results come back in order and are written by the program itself.
 
 **Choices and their effect**
 
@@ -438,7 +438,7 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 - **1 process**: No worker processes: the work runs in the program's own process, on one core.
 - **2-32 processes**: Exactly this many workers (more than the cores only adds waiting).
 
-**Default.** Automatic: on a 16-core computer 14 workers. Measured on a 146,000-track library: the content-class audit took 68 s on one core and 17 s with 14 workers, and the automation server answered its health check in 2 ms (median) instead of 76 ms while it ran.
+**Default.** Automatic: on a 16-core computer 14 workers. Measured on a 146,000-track library: the content-class audit took 68 s on one core and 17 s with 14 workers, and the background server answered its health check in 2 ms (median) instead of 76 ms while it ran.
 
 **Example.** A computer with 8 cores and plenty of memory uses 6 workers; one with 4 cores uses 2. Setting 1 on a laptop keeps every audit on one core and the fans quiet.
 
@@ -747,7 +747,7 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 
 **Example.** Choose Every week if you often delete plays in Plex's history.
 
-**Works with other settings.** It reads the whole history twice and replaces the plays only when both reads were complete and agree, as Read all plays again does; otherwise it keeps them, and Owned and played says why. Only the program that writes to the library, the desktop app or the automation server, runs it. If it can't run (Plex doesn't answer or doesn't share its history), it tries again the next night.
+**Works with other settings.** It reads the whole history twice and replaces the plays only when both reads were complete and agree, as Read all plays again does; otherwise it keeps them, and Owned and played says why. Only the program that writes to the library, the desktop app or the background server, runs it. If it can't run (Plex doesn't answer or doesn't share its history), it tries again the next night.
 
 **When to change it.** Choose Only when I choose to read Plex's history in full only when you ask.
 

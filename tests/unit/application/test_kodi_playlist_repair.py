@@ -229,3 +229,34 @@ def test_preview_repairs_only_unique_current_moves_and_preserves_every_other_byt
         assert reverted.status_code == 200, reverted.text
         assert reverted.json()["restored"] == [str(audio)]
     assert audio.read_bytes() == original
+
+
+def test_a_playlist_folder_that_is_away_at_apply_is_said_as_such(tmp_path: Path) -> None:
+    """0.9.9: the folder can't be read, so nobody can say that the playlists changed."""
+
+    music = tmp_path / "Music"
+    music.mkdir()
+    settings = UserSettings(
+        media_server_kodi=[
+            KodiConnection(
+                enabled=True,
+                name="Den",
+                mappings=(
+                    NetworkPathMapping(
+                        local_root=str(music), server_root="smb://kodi.invalid/Music"
+                    ),
+                ),
+                playlist_folder=str(tmp_path / "Away"),
+            )
+        ],
+    )
+    engine = create_database(tmp_path / "synthetic.sqlite3")
+    try:
+        factory = create_session_factory(engine)
+        with factory.begin() as session:
+            UserSettingsRepository(session).save(settings)
+        with pytest.raises(ValueError, match=r"Nothing was changed\.$") as refused:
+            apply_kodi_playlist_repair(factory, "Den", "a" * 64)
+        assert "changed since" not in str(refused.value)
+    finally:
+        engine.dispose()

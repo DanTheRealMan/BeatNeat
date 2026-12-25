@@ -271,32 +271,68 @@ album, so Full Auto keeps uncertain metadata and artwork as they are.
 
 ## Research selected tracks
 
-Check one or more rows in Library and choose **Research album**, or open **Tools > Research**.
-The tool shows the selected tracks, proposed title, artist, original album and date, confidence,
-artwork availability and provider evidence. Research uses the AcoustID and MusicBrainz pipeline
-and saves proposals for Review. Apply and Undo take place in Review and Activity.
-The detail beside the result list includes the selected file's full path, confidence and duration
-check. Research writes no file, so it shows the
-[three steps of tools that only read](tools.md#the-three-steps-of-tools-that-only-read): the
-tracks to check, the research run, then the results.
+Check one or more rows in Library and choose **Research album**: the page opens and starts with
+those tracks. Or open **Tools > Research** and choose there. Research uses the AcoustID and
+MusicBrainz pipeline and saves proposals for Review. It writes no file. Apply and Undo take place
+in Review and Activity.
 
-- **Open in Review** opens the selected result's dossier and loads the ranked artwork
-  candidates.
-- **Choose tracks in Library** returns to Library to pick other tracks.
-- **Pause**, **Continue** and **Cancel…** control the current research. The progress line counts the
-  selected tracks and estimates the time left. A paused research stays on the Run step, so its
-  **Continue** is at hand.
-- Tracks still waiting for research are listed too, marked as waiting, until their results come.
-- When this window can't change the library, the background server researches the tracks. The
-  page says so; follow it in the activity strip and open Research again for its results.
-- **Deep research unresolved tracks** starts [Deep Research](#deep-research) for the tracks shown.
+**Choose the tracks.** Under **Tracks**:
+
+- **Selected in Library** takes the rows checked there. For one album, select it in Library.
+- **Not identified yet** takes every track without an answer: nobody researched it, or research
+  could not finish it, for example because a source did not answer. Personal recordings stay out.
+- **A folder…** takes the Library's tracks in that folder.
+
+The line below says how many tracks can be researched and about how long it takes.
+
+- A track without a fingerprint is left out of the run and listed. **Fingerprint and research**
+  makes its fingerprint first, then researches it.
+- Some audio can't be fingerprinted, for example a damaged file or a very short clip. Such a track
+  is left out too, and counted apart. **Deep research** can look it up by its tags.
+- The line also counts the tracks research can't start with: files whose drive or folder did not
+  answer at the last scan, and personal recordings. **Research has an answer for every track**
+  appears only when there are none.
+- Files you deleted or moved are only named: **3 files are no longer there**. They leave nothing to
+  research.
+- **Try deep research on tracks it can't place** starts [Deep Research](#deep-research) by itself
+  after the run, on at most 256 tracks.
+
+**While it runs**, the page shows how many tracks are done and how many proposals there are so far.
+
+- **Pause**, **Continue** and **Cancel…** control it. You can leave the page.
+- A track it has not reached stays **Waiting**. It is not counted as "couldn't place".
+- One track that can't be researched never stops the others. It may have lost its fingerprint
+  because the file changed, or be gone from the library. The list names it with the reason.
+- The counts follow every track. A list of more than 2,000 tracks is filled again every 10 seconds.
+- When this window can't change the library, the background server researches the tracks, up to
+  256 at a time. The page says so and shows its progress and results. If the server stops or
+  does not answer, or is busy with another job, the page says that too.
+
+**The result.** The card says how many proposals wait in Review and what they change. **Open in
+Review** shows exactly those, with their evidence. After a restart the card still counts the whole
+run. The list below starts with the tracks that need you here. The buttons above it show the
+others, for example **Already right**.
+
+- **No proposal for these tracks** means that every track got an answer. When some did not, the
+  card says **No new proposals**, how many have no answer and why. The **Check** step then has no
+  green mark and says, for example, **3 not checked**.
+- **Not finished**, above the list, shows the tracks a source did not answer for, and the ones
+  research did not reach. Research them again later.
+- A proposal whose album is too unsure for Review is listed under **Couldn't place**.
+- **Deep research** looks again at the tracks it couldn't place, up to 256 at a time. The next
+  click goes on with the ones it has not tried. Select a track to try it once more.
+- **Fingerprint and research** leaves out tracks it tried in the same way.
+- **Show in Library** opens the listed tracks there.
+- Select rows to use a button on those alone.
+- A double-click opens a track's proposal in Review, or the track in Library.
 
 ## Deep Research
 
-Deep Research is for fingerprinted tracks that remain unresolved. Start it with
-**Deep research unresolved tracks** in Research or **Research again** in Review (under **More**,
-and at the top of the evidence drawer). It needs Online lookup and MusicBrainz enabled and a current fingerprint for every selected
-track (so duration evidence can be checked), but no AcoustID key. Deep Research is read-only: Review
+Deep Research is for fingerprinted tracks that remain unresolved. Start it with **Deep research**
+in Research or **Research again** in Review (under **More**, and at the top of the evidence drawer).
+It needs Online lookup and MusicBrainz enabled, but no AcoustID key. In Research, a track without a
+current fingerprint is left out, because its length can't be compared. A track whose audio can't be
+fingerprinted is researched from its tags, its file name and its length. Deep Research is read-only: Review
 approval and Apply are still required before any metadata or artwork changes.
 
 **How it searches.**

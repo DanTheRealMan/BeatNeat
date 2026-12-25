@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, cast
 
@@ -24,12 +24,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.application.format_conversion_transactions import NEW_STAYS, UNDOABLE
 from beatneat.automation.audio_leveling_operations import MAX_LEVELING_TRACKS
 from beatneat.automation.format_conversion_operations import MAX_EXPLICIT_SCOPE_TRACKS
 from beatneat.config import UserSettings
 from beatneat.db.engine import SessionFactory
 from beatneat.messages import current_catalog, display_number, using_catalog, viewing_draft
 from beatneat.ui import review_messages as words
+from beatneat.ui.action_availability import set_action_blocker
 from beatneat.ui.audio_progress import run_line, time_left_text
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
 from beatneat.ui.job_controls import OperationRunJob
@@ -49,6 +51,7 @@ from beatneat.ui.tool_server_service import ToolServerService, ToolService
 from beatneat.ui.window_jobs import JobControls
 from beatneat.ui.write_access_question import SameClick, WriteBlocked
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
+from beatneat.ui.write_results import IN_DOUBT, LEFT_OUT, WRITTEN, conversion_ends
 
 _PREFIX: Final = "library.leveling."
 _ACTIVE: Final = frozenset({"queued", "running", "pausing", "cancelling"})
@@ -87,7 +90,10 @@ _PREVIEW_TEXT: Final = {
 _RECEIPT_TEXT: Final = {
     "COMMITTED": words.AUDIO_LEVEL_APPLIED,
     "FAILED": words.AUDIO_LEVEL_FAILURE,
-    "RECOVERY_REQUIRED": words.AUDIO_LEVEL_RECOVERY,
+    # 0.9.9: a file that stopped in the middle, or whose Undo did. Its sentence says where it is.
+    **dict.fromkeys(
+        ("STAGED", "RECOVERY_REQUIRED", "UNDO_STARTED", "UNDO_FAILED"), words.AUDIO_LEVEL_RECOVERY
+    ),
     "UNDONE": words.AUDIO_LEVEL_UNDONE,
 }
 _SCOPE, _METHOD, _MEASURE, _PREVIEW, _APPLY = range(5)
@@ -237,11 +243,32 @@ def _preview_row(item: _Document) -> _Row:
     )
 
 
+def _receipt_text(item: _Document) -> str:
+    # 0.9.9: a refused Undo whose new version is there needs no recovery.
+    state = "COMMITTED" if (item.get("outcome") or {}).get(NEW_STAYS) else str(item.get("state"))
+    return _RECEIPT_TEXT.get(state, words.AUDIO_LEVEL_CHECK_LEVEL)()
+
+
 def _receipt_row(item: _Document) -> _Row:
     message = _display(item["message"])
     if method := _GAIN_METHOD_TEXT.get(str(item.get("gain_method"))):
         message = f"{method()} · {message}"
-    return item["scope"], _RECEIPT_TEXT.get(item["state"], words.AUDIO_LEVEL_CHECK_LEVEL)(), message
+    return item["scope"], _receipt_text(item), message
+
+
+def report_text(
+    state: str, items: Sequence[Mapping[str, Any]], left_out: int, remaining: int
+) -> str:
+    """What a run leveled. A file whose leveling broke off is not one that was left out."""
+
+    ends = conversion_ends(items)
+    doubt = ends.count(IN_DOUBT)
+    said = words.AUDIO_LEVEL_REPORT(
+        state=state, written=ends.count(WRITTEN), omitted=ends.count(LEFT_OUT) + left_out
+    )
+    if remaining:
+        said += words.AUDIO_LEVEL_REMAINING(n=remaining)
+    return f"{said} · {words.TOOL_FILES_IN_DOUBT(n=doubt)}" if doubt else said
 
 
 def _writable(service: ToolService) -> ToolService:
@@ -728,7 +755,9 @@ class AudioLevelingPage(QWidget):
                 rows,
                 (words.AUDIO_LEVEL_BACKUP(), words.AUDIO_LEVEL_VERIFY()),
                 confirm_label=words.AUDIO_LEVEL_APPLY(),
+                unchanged=_unchanged(preview.get("items", ())),
                 reversibility=words.AUDIO_LEVEL_UNDO_HELP(),
+                can_undo=True,
             ),
         ):
             return
@@ -801,17 +830,19 @@ class AudioLevelingPage(QWidget):
         elif phase == "undo":
             self.status.setText(result["message"])
             row = self._pending_undo
-            if row is not None and result.get("state") == "UNDONE":
-                self._undo_ids = tuple(
-                    None if index == row else value for index, value in enumerate(self._undo_ids)
-                )
+            state = result.get("state")
+            if row is not None:
                 self._receipt_rows.replace_row(
                     row,
                     (
                         self._receipt_rows.text_for_paint(row, 0),
-                        words.AUDIO_LEVEL_UNDONE(),
+                        _receipt_text(result),
                         result["message"],
                     ),
+                )
+            if row is not None and state in {"UNDONE", "FAILED"}:  # the original is at its place
+                self._undo_ids = tuple(
+                    None if index == row else value for index, value in enumerate(self._undo_ids)
                 )
                 self.wrote.emit()
             self._pending_undo = None
@@ -852,12 +883,9 @@ class AudioLevelingPage(QWidget):
                 self._show_receipts(result, rows)
                 if not error and rows:
                     output = result.get("result") or {}
-                    written = sum(operation is not None for operation in self._undo_ids)
-                    left_out = len(rows) - written + self._left_out
                     remaining = max(0, int(output.get("total", len(rows))) - len(rows))
                     self.status.setText(
-                        words.AUDIO_LEVEL_REPORT(state=text, written=written, omitted=left_out)
-                        + (words.AUDIO_LEVEL_REMAINING(n=remaining) if remaining else "")
+                        report_text(text, output.get("items", ()), self._left_out, remaining)
                     )
             elif state == "completed" and (output := result.get("result")):
                 self.status.setText(
@@ -869,11 +897,13 @@ class AudioLevelingPage(QWidget):
     def _show_receipts(self, result: _Document, rows: list[_Row]) -> None:
         items = (result.get("result") or {}).get("items", ())
         self._undo_ids = tuple(
-            item.get("operation_id") if item.get("state") == "COMMITTED" else None for item in items
+            item.get("operation_id") if item.get("state") in UNDOABLE else None for item in items
         )
         self._receipt_rows.replace(rows)
         if rows:
-            self.receipts.selectRow(0)
+            # The details beside the list say where the original of a file in doubt is.
+            ends = conversion_ends(items)
+            self.receipts.selectRow(ends.index(IN_DOUBT) if IN_DOUBT in ends else 0)
         if any(self._undo_ids):
             self.wrote.emit()
 
@@ -938,6 +968,7 @@ class AudioLevelingPage(QWidget):
                 words.AUDIO_LEVEL_UNDO_TRACK(),
                 (),
                 (words.AUDIO_LEVEL_UNDO_GUARD(),),
+                scope=self._receipt_rows.text_for_paint(row, 0),
                 confirm_label=words.AUDIO_LEVEL_UNDO_LEVEL(),
             ),
         )
@@ -999,10 +1030,6 @@ class AudioLevelingPage(QWidget):
         controls = self._run.get("controls") or {}
         control = self._run.get("control")
         active = state in {"running", "queued"}
-        self.pause_button.setEnabled(not busy and not control and controls.get("pause", active))
-        self.cancel_button.setEnabled(
-            not busy and control != "cancel" and controls.get("cancel", active or state == "paused")
-        )
         writes = screen == _APPLY
         if self.job.controls.writes_files != writes:
             # 0.8.61: the strip's Cancel says that written files stay, with their Undo.
@@ -1010,22 +1037,44 @@ class AudioLevelingPage(QWidget):
                 pause=True, stop=True, continue_after_stop=True, writes_files=writes
             )
         can_continue = controls.get("resume", state in _RESUMABLE)
-        self.continue_button.setEnabled(not busy and can_continue)
         row = self.receipts.currentIndex().row()
         self.undo_button.setVisible(step == STEP_UNDO or self._runner.phase == "undo")
-        self.undo_button.setEnabled(
-            not busy
-            and step == STEP_UNDO
-            and 0 <= row < len(self._undo_ids)
-            and self._undo_ids[row] is not None
+        there = 0 <= row < len(self._undo_ids) and self._undo_ids[row] is not None
+        set_action_blocker(
+            self.undo_button,
+            "" if there else words.TOOL_RUN_NO_UNDO(),
+            enabled=not busy and step == STEP_UNDO,
         )
         self.job.update(self._run)
+        self.job.show_buttons(
+            pause=bool(not busy and not control and controls.get("pause", active)),
+            continue_=bool(not busy and can_continue),
+            cancel=bool(
+                not busy
+                and control != "cancel"
+                and controls.get("cancel", active or state == "paused")
+            ),
+        )
 
     def shutdown(self) -> None:
         self._closed = True
         self.job.update({})
         self._timer.stop()
         self._runner.close()  # 0.8.63: a plan ends with its page
+
+
+def _unchanged(items: Sequence[_Document]) -> tuple[str, ...]:
+    """What the write leaves alone: known when it writes loudness tags only."""
+
+    ready = [item for item in items if item.get("status") == "ready"]
+    if not ready or any(item.get("gain_method") != "tags" for item in ready):
+        return ()
+    return (
+        words.TOOL_ADAPTER_AUDIO(),
+        words.AUDIO_TRIM_OTHER_TAGS(),
+        words.AUDIO_TRIM_COVERS(),
+        words.AUDIO_TRIM_NAMES(),
+    )
 
 
 def _confirmation_rows(items: Sequence[_Document]) -> tuple[ChangeRow, ...]:

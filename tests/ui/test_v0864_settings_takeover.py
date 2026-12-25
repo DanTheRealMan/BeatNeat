@@ -39,7 +39,7 @@ from beatneat.ui.main_window import MainWindow
 from beatneat.ui.settings_credentials import SAFE_MODE_KEY_REASON
 from beatneat.ui.settings_tracking import setting_topic
 
-SERVER = "automation API server (process 4242, another-computer:4242:remote00)"
+SERVER = "background server (process 4242, another-computer:4242:remote00)"
 SERVER_BATCH_SIZE = 777
 
 

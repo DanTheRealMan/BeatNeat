@@ -624,12 +624,6 @@ def test_library_more_and_tools_open_the_same_tools(
         "cover_only",
         "plex_sidecars",
         "media_servers",
-        # 0.8.63: Kodi's Clean on request and a folder's cover refresh.
-        "kodi_library",
-        "kodi_album_covers",
-        "kodi_playlists",
-        # 0.8.64: the JRiver playlist places of removed duplicate copies.
-        "jriver_playlists",
         "cover_facts",
         "decode_verify",
         "integrity",
@@ -692,13 +686,10 @@ def test_library_more_and_tools_open_the_same_tools(
     page.back_button.click()
     assert window.navigation.currentRow() == Workspace.LIBRARY
 
-    # The duplicate tools stay in Duplicates > More; Tools links there.
-    from PySide6.QtWidgets import QLabel
-
-    assert tools.duplicates_note.isVisibleTo(tools)
-    note = tools.findChild(QLabel, "toolsDuplicatesText")
-    assert note is not None and "Duplicates > More" in note.text()
-    tools.duplicates_button.click()
+    # The duplicate tools stay in Duplicates > More; a row of Tools opens Duplicates (0.9.9).
+    duplicates = tools.list_page.duplicates_row
+    assert duplicates is not None and "Broken albums" in duplicates.accessibleDescription()
+    duplicates.click()
     assert window.navigation.currentRow() == Workspace.DUPLICATES
     menu_items = {action.objectName() for action in window.duplicates_workspace.more_menu.actions()}
     assert {"duplicatesBrokenAlbumsAction", "duplicatesRepairPlaylistsAction"} <= menu_items

@@ -216,10 +216,56 @@ opening a journal operation.
 plan and its verification, `plex_overrides` for `plex.compare`, and `attention_for_paths` for the
 Full Auto and Plex Sync notices. `AutomationService` keeps thin delegates (`audit_folder_art`,
 `preview_folder_art_quarantine`, `execute_folder_art_quarantine`, `restore_folder_art`,
-`preview_plex_folder_art_repair`, `execute_plex_folder_art_repair`). On the five-step Tools
-page, `ui/tool_adapters_folder_art.py` uses those calls and the confirmed cover batch operation.
-`ui/folder_art_review.py` reads folder images and bounded embedded thumbnails on a worker.
-`ui/folder_art_panel.py` compares the audit data and records the user's choices.
+`preview_plex_folder_art_repair`, `execute_plex_folder_art_repair`).
+
+The Tools page (0.9.9) shows the folders as a contact sheet:
+
+- `ui/tool_adapters_folder_art.py` uses the calls above and the confirmed cover batch operation.
+  One Apply takes the first chosen folders within 500 tracks. A stopped check keeps the folders it
+  read ahead and goes on with the next one.
+- `ui/folder_art_review.py` reads folder images and bounded embedded thumbnails on a worker, and
+  sorts each folder into one lane (`waiting`, `clear`, `chosen` and so on).
+- `ui/folder_art_sheet.py` is the sheet: a `QListView` over the page's own model, so ticks,
+  selection and filters stay those of the page. A delegate paints the cards.
+- `ui/folder_art_panel.py` is the drawer: both covers, the decision keys, the other covers and the
+  shared-image actions. `ui/cover_tiles.py` holds the cover tiles, shared with Write a cover.
+- `ui/cover_pictures.py` decodes thumbnails off the window's thread and keeps the last ones used.
+  A card paints without its picture until the picture is ready.
+
+`application/folder_art.folder_finding` is the one rule for what a check can say of a folder. The
+page asks it for each card, and `audit()` counts it for the Library check-up in `left_open`:
+
+- `UNREAD_FINDINGS` are no answer. The page takes them off "n read" (`AuditOutcome.unread`).
+- `not_repairable` is checked and not right, and nothing here can put it right (`unsolved`).
+- `compare` needs the covers. Only the page reads them, so an audit alone never proves the
+  all-clear.
+- A folder that could not be listed keeps its card: `unread_folder` holds the reason.
+
+Both cover tools write only what the person compared. At Apply, `changed_tracks` (Folder artwork) and
+`WriteCoverTool._as_shown` read every chosen track's cover again. What changed, can't be read or lost
+its Undo is left out with the reason. A server that doesn't answer stops the plan instead.
+
+- Both report the rows they left out in `ApplyOutcome.left_out` and the ones the write never got to
+  in `not_reached` (`cover_only_run.not_reached`). Only these keep their tick.
+- `WriteCoverTool.proposal` is what a tick means: the audited track, with its cover's digest, and
+  the digest of the new cover. Folder artwork drops the decision of every other folder of a write.
+- The service keeps the pictures of its plans in 48 MB. `plans_let_go` counts them, also for a
+  server that writes, and the write takes what still fits.
+- A run cancelled or paused in Activity before it began answers without a result. `ended_early`
+  says so.
+
+The Plex box starts as `plex_sync_mode` says. A ticked box asks for the poster also when that mode
+is manual: `execute_cover_only_batch(synchronize_plex=True)` (None: as in Settings). The run's
+`plex_posters` says what Plex shows afterwards. The header, the question, the result and Undo name
+the posters, because Undo does not change Plex.
+
+After Apply, an action or an Undo, `recheck` of each tool reads only what the write touched:
+
+- Folder artwork lists the written folders anew, with the sibling folders that got a copy and any
+  folder a plan left out (`_stale`). Every other folder comes from memory with its decision.
+- A decision holds the covers it was made for (`_Decision.seen`). Other covers drop it.
+- A folder or track that could not be read again is `left_out`. It takes no decision and no tick
+  before the next check. An Undo without that check drops the decision, too.
 
 Sibling image copies use the existing companion creation journal. Revision
 `0112_cover_companion_copies` adds one append-only authorization per exact destination
@@ -232,7 +278,8 @@ Tests: `tests/unit/domain/test_v0743_folder_art_rules.py`,
 `tests/unit/application/test_v0743_folder_art.py`,
 `tests/unit/automation/test_v0743_folder_art_operations.py` (fake Plex),
 `tests/unit/automation/test_v0743_folder_art_interfaces.py`,
-`tests/ui/test_v0846_folder_art_page.py`, `tests/unit/automation/test_v0846_folder_companion_copy.py`.
+`tests/ui/test_v0846_folder_art_page.py`, `tests/ui/test_v099j_folder_artwork.py`,
+`tests/unit/automation/test_v0846_folder_companion_copy.py`.
 
 </details>
 
@@ -860,8 +907,8 @@ What each track's embedded picture is, per inventory record.
   (`store_scanned_in_session`, by normalized path; `ScanResult.cover_facts_recorded`). Other
   formats' pictures are left for the read; a file without pictures (`artwork_count` 0) is
   `no_picture` for any format.
-- **The desktop.** `MainWindow.open_cover_facts_dialog()` shows the three-step Tools page.
-  0.8.62: its `ui/cover_facts_dialog.CoverFactsDialog` form follows
+- **The desktop.** `MainWindow.open_cover_facts_dialog()` shows
+  `ui/cover_facts_dialog.CoverFactsPage` (0.9.9: on the shared `ToolShell`), which follows
   `MainWindow.cover_facts_read()`, a `CoverFactsRead` whose `OperationRunJob` runs
   `library.cover_facts.read` as an operation run (this window's service while it holds the
   writer, else the automation server). Pause ends the run's segment and keeps it in the database;
@@ -869,10 +916,12 @@ What each track's embedded picture is, per inventory record.
   A `QTimer` copies `MainWindow._cover_facts_writes_running()` into a `threading.Event` that the
   service's `desktop_writes_running` hands the read. At start-up
   `MainWindow.follow_paused_cover_facts_read()` finds the newest run and attaches to a paused or
-  interrupted one. Closing the dialog hides it; `MainWindow.closeEvent` calls
+  interrupted one. Leaving the page does not stop the read; `MainWindow.closeEvent` calls
   `_shutdown_cover_facts()`, which pauses a read of the window's own service
-  (`OperationRunJob.pause_for_close`). `MainWindow.cover_facts_changed` follows the dialog's
-  `facts_changed` (after a read stored facts: paused, cancelled or finished). The Tools badge is
+  (`OperationRunJob.pause_for_close`). `MainWindow.cover_facts_changed` follows the page's
+  `facts_changed` (after a read stored facts: paused, cancelled or finished). A finished read
+  counts its albums with `cover_facts_summary(limit=1)`; `albums_requested` opens Albums on
+  `small_cover` or `mixed_covers`. The Tools badge is
   `tool_states._cover_facts_state`.
 - **Stale facts (migration 0084).** `trg_cover_facts_stale_identity` keeps a changed
   record's row and sets `stale_at` (fixed-width UTC; cleared when the record's size and time come

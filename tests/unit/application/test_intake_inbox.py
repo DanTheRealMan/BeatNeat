@@ -148,7 +148,7 @@ def test_intake_profile_transfers_schedule_and_preserves_folders(tmp_path: Path)
         target,
     )
     exported = json.loads(target.read_text(encoding="utf-8"))
-    assert exported["schema"] == "mp3-cleaner-settings-profile-v115"
+    assert exported["schema"] == "mp3-cleaner-settings-profile-v116"
     assert "intake_folders" not in exported["settings"]
     assert exported["settings"]["intake_check_schedule"] == "hourly"
     current = UserSettings(intake_folders=[str(tmp_path / "Destination")])
@@ -190,6 +190,7 @@ def test_intake_profile_transfers_schedule_and_preserves_folders(tmp_path: Path)
         | settings_profile.V0950_PROFILE_FIELDS
         | settings_profile.V0960_PROFILE_FIELDS
         | settings_profile.V0980_PROFILE_FIELDS
+        | settings_profile.V0990_PROFILE_FIELDS
     ):
         exported["settings"].pop(field)
     exported["preserved_on_import"] = sorted(

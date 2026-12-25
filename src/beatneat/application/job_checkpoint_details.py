@@ -123,7 +123,7 @@ _TRACK_SERVER_RUN: Final[Mapping[str, Check]] = {
 DETAILS: Final[Mapping[str, Mapping[str, Check]]] = {
     "fingerprint": {"automatic": _bool},
     "audio_integrity": {},
-    "identification": {"mode": _one_of("identification", "deep_research")},
+    "identification": {"mode": _one_of("identification", "deep_research"), "listed": _texts},
     "library_coverage": {"walk": _walk, "files_seen": _int},
     "library_delete": {"server": _bool, "server_run_id": _optional(_text)},
     "auto_deduplicate": {
@@ -168,7 +168,7 @@ JOB_NAMES: Final[Mapping[str, str]] = {
     "unreadable_removal": "Removing unreadable files",
     "duplicate_swaps": "The swaps of past removals",
     "full_auto": "Full Auto",
-    "full_auto_server": "Full Auto on the automation server",
+    "full_auto_server": "Full Auto on the background server",
     "track_server_run": "A track menu job",
     "backup_clear": "Clear all backups",
     "backup_retention": "Review eligible backups",

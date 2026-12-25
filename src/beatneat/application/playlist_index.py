@@ -236,13 +236,15 @@ class KnownPlaylists:
     """0.9.8: what the index's last check found about some changed files, read without listing a
     folder or reading a playlist (:meth:`PlaylistIndex.known_playlists`). ``checked_ns``: when
     that check began (None: no check has looked at every folder yet); ``naming``: the paths of
-    the playlists that name a changed file; ``unreadable``: of those it could not read; ``busy``:
+    the playlists that name a changed file; ``unreadable``: of those it could not read;
+    ``unclear`` (0.9.9): of those that may name one in a form no change can follow; ``busy``:
     a search held the index, so nothing was read."""
 
     checked_ns: int | None
     naming: tuple[str, ...] = ()
     unreadable: tuple[str, ...] = ()
     busy: bool = False
+    unclear: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -953,13 +955,17 @@ class PlaylistIndex:
         finally:
             self._lock.release()
 
-    def known_playlists(self, changes: Mapping[Path, Path | None]) -> KnownPlaylists:
+    def known_playlists(
+        self, changes: Mapping[Path, Path | None], *, wait_seconds: float = 0.0
+    ) -> KnownPlaylists:
         """0.9.8: the playlists the last check found naming a changed file, without listing a
-        folder or reading a playlist (Artist names' preview, which does not carry playlists).
-        Never waits for a search that holds the index (``busy``)."""
+        folder or reading a playlist (Artist names' preview, which then reads only these).
+        Never waits for a search that holds the index (``busy``), except up to ``wait_seconds``
+        for a confirmed write (0.9.9; a background check steps aside for it)."""
 
-        if not self._lock.acquire(blocking=False):
-            return KnownPlaylists(None, busy=True)
+        with self._applying(wait_seconds > 0):
+            if not self._lock.acquire(timeout=max(0.0, wait_seconds)):
+                return KnownPlaylists(None, busy=True)
         try:
             self._load()
             state = self._state
@@ -970,24 +976,16 @@ class PlaylistIndex:
             if checked is None:
                 return KnownPlaylists(None)
             reverse = self._reverse_index()
-            keys, _names = playlist_change_keys(changes)
-            naming = {
-                playlist
-                for key in {_lookup_key(key) for key in keys}
-                for playlist in reverse.paths.get(key, ())
-            }
+
+            def paths(keys: set[str]) -> tuple[str, ...]:
+                return tuple(
+                    sorted(state.playlists[key].path for key in keys if key in state.playlists)
+                )
+
+            naming = reverse.candidates(changes, report=False) - reverse.unreadable
+            unclear = reverse.candidates(changes, report=True) - reverse.unreadable - naming
             return KnownPlaylists(
-                checked,
-                tuple(
-                    sorted(state.playlists[key].path for key in naming if key in state.playlists)
-                ),
-                tuple(
-                    sorted(
-                        state.playlists[key].path
-                        for key in reverse.unreadable
-                        if key in state.playlists
-                    )
-                ),
+                checked, paths(naming), paths(reverse.unreadable), unclear=paths(unclear)
             )
         finally:
             self._lock.release()

@@ -55,6 +55,7 @@ from beatneat.application.various_artists_decisions import (
     NEEDS_RESEARCH_NOTE,
     convention_albums,
 )
+from beatneat.automation.plex_album_duplicate_operations import invalidate_album_catalog_cache
 from beatneat.automation.plex_check_operations import (
     MAX_COMPILATION_READS,
     PlexCheckOperations,
@@ -629,15 +630,19 @@ class PlexVariousArtistsSplitOperations:
                 if _cancelled(is_cancelled):
                     stopped = "cancelled"
                     break
-            outcome = self._repair_batch(
-                position,
-                batch,
-                run_id=run_id,
-                journal=journal,
-                check=check,
-                tally=tally,
-                is_cancelled=is_cancelled,
-            )
+            try:
+                outcome = self._repair_batch(
+                    position,
+                    batch,
+                    run_id=run_id,
+                    journal=journal,
+                    check=check,
+                    tally=tally,
+                    is_cancelled=is_cancelled,
+                )
+            finally:
+                # 0.9.9: the batch moved tracks into other albums and removed emptied ones.
+                invalidate_album_catalog_cache()
             outcomes.append(outcome)
             done += len(batch)
             if progress is not None:
@@ -782,6 +787,7 @@ class PlexVariousArtistsSplitOperations:
                 "album_container_merge_count",
                 "album_consolidation_verified_count",
                 "album_consolidation_remaining_count",
+                "held_split_albums",
                 "failed_count",
                 "elapsed_seconds",
             )

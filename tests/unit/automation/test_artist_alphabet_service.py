@@ -522,7 +522,7 @@ def test_a_conversion_and_a_later_rename_are_undone_in_either_order(
     assert first == "rename" or refused
 
 
-def test_the_preview_names_the_playlists_whose_lines_a_move_leaves_behind(
+def test_a_move_keeps_its_playlist_and_names_one_that_cannot_be_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _musicbrainz(monkeypatch)
@@ -547,19 +547,22 @@ def test_the_preview_names_the_playlists_whose_lines_a_move_leaves_behind(
         result = service.execute_artist_name_unify(
             confirmation_id=moving["confirmation_id"], identity_ids=["k:tikhiylis"]
         )
+        after = playlist.read_bytes().decode()
     finally:
         service.close()
 
     assert moving["rename_count"] == 2 and moving["playlists_checked"]
-    assert moving["playlists_not_updated"] == [str(playlist)]
-    assert moving["playlists_not_checked"] == [str(playlist.parent / "Broken.m3u")]
+    assert [item["path"] for item in moving["playlist_changes"]] == [str(playlist)]
+    assert moving["playlist_line_count"] == 2
+    assert moving["playlists_not_updated"] == [str(playlist.parent / "Broken.m3u")]
     warning = moving["playlist_warning"]
-    assert "1 local playlist names songs this moves (as of the last playlist check" in warning
-    assert "Mix.m3u8" in warning and "stop working" in warning
-    assert "Standardize paths" in warning and "1 local playlist could not be checked" in warning
-    # Nothing moves, nothing is said; the warning is no part of the confirmation.
-    assert kept["rename_count"] == 0 and "playlist_warning" not in kept
-    assert result["status"] == "completed" and playlist.read_bytes() == before
+    assert "1 local playlist can't be updated" in warning and "Broken.m3u" in warning
+    assert "Mix.m3u8" not in warning
+    # Nothing moves, nothing is said.
+    assert kept["rename_count"] == 0
+    assert "playlist_warning" not in kept and "playlist_changes" not in kept
+    assert result["status"] == "completed" and result["playlists_updated"] == [str(playlist)]
+    assert after == before.decode().replace("Тихий Лис - ", "Tikhiy Lis - ")
 
 
 @pytest.mark.parametrize("state", ["never_checked", "busy", "index_off"])
@@ -575,7 +578,7 @@ def test_the_preview_never_walks_the_folders_for_playlists(
     monkeypatch.setattr(PlaylistIndex, "search", no_walk)
     if state != "index_off":
         known = KnownPlaylists(None, busy=state == "busy")
-        monkeypatch.setattr(PlaylistIndex, "known_playlists", lambda self, changes: known)
+        monkeypatch.setattr(PlaylistIndex, "known_playlists", lambda self, changes, **_: known)
     service, _library = _service(tmp_path)
     try:
         if state == "index_off":

@@ -47,7 +47,7 @@ class PendingPlaylist:
             )
         return (
             f"A change to {self.path.name} is still open. If it stopped, restart BeatNeat "
-            "or the automation server."
+            "or the background server."
         )
 
 
@@ -165,7 +165,7 @@ def guard_playlist_paths(factory: SessionFactory, paths: Iterable[Path]) -> None
     if path := pending_playlist_target(factory, targets.values()):
         raise ValueError(
             f"A playlist rule change to {path.name} is still open. "
-            "If it stopped, restart BeatNeat or the automation server."
+            "If it stopped, restart BeatNeat or the background server."
         )
 
 

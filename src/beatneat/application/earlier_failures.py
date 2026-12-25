@@ -354,7 +354,7 @@ def _format(head: FailedHead, events: tuple[JournalEvent, ...]) -> _Plan | None:
         or proof.get("companions")
         or start.get("playlist_bound")
         or entry.outcome.get("leveling_album_compensation")
-        or (entry.outcome and entry.outcome != proof)
+        or (entry.outcome and conversion._proof(entry) != proof)
     ):
         return _item(head, action, source, undo, target=target)
     return _item(

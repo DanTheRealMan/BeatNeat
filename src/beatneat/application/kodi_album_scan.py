@@ -41,7 +41,8 @@ def _line(
         plan = transactions.committed_plan(receipt)
         if plan.existing is not None:
             raise ValueError(
-                "For a replaced picture, refresh cached covers in Tools > Kodi library."
+                "For a replaced picture, refresh the folder in Tools > Media servers > Kodi > "
+                "Cached pictures."
             )
         if not plan.matches_scan_mapping(view):
             raise ValueError(_AGAIN)

@@ -44,7 +44,7 @@
    | Desktop-App (Qt-Plattform-Plugin) | Das Fenster lässt sich öffnen. |
    | Chromaprint fpcalc, ffmpeg (mit ffprobe) | Beide Programme laufen über ihren eingetragenen tatsächlichen Pfad. |
    | Erweiterung zur Spracherkennung | Die Erweiterung lässt sich laden. Wenn Sie das Modell heruntergeladen haben, liegt es im Zwischenspeicher. |
-   | Automatisierungsserver | Ein Server startet an einem freien Port, beantwortet `/health` und beendet sich. |
+   | Hintergrundserver | Ein Server startet an einem freien Port, beantwortet `/health` und beendet sich. |
    | Verknüpfungen und Start bei der Anmeldung | Sie rufen das vorhandene Startprogramm auf. |
    | Befehlszeile im PATH | Der Ordner `bin` steht in Ihrem PATH. |
 
@@ -55,7 +55,7 @@
 
    Schlägt eine Prüfung fehl, wird die Installation rückgängig gemacht und Sie erfahren,
    was Sie beheben müssen. Bestehen alle Prüfungen, bietet das Installationsprogramm an,
-   die Desktop-App oder den Automatisierungsserver zu starten.
+   die Desktop-App oder den Hintergrundserver zu starten.
 
 **Bezugsquelle für Programme.** „Automatisch“ bevorzugt
 eine unterstützte Version aus der Paketverwaltung. Bietet diese nur eine ältere Version
@@ -100,7 +100,7 @@ dem die Angaben `program_route` und `"tools": {"ffmpeg": "archive"}`. Prüfen Si
 **Von der Windows-Paketversion wechseln.** Wählen Sie unter **Einstellungen > Updates und Diagnose > Diagnose und Wartung**
 den Eintrag **Erweiterungen hinzufügen oder entfernen…**, um
 diese Anleitung zu öffnen. Schließen Sie diese BeatNeat-Version und stoppen Sie ihren
-Automatisierungsserver. Führen Sie dann als derselbe Windows-Benutzer die oben beschriebene
+Hintergrundserver. Führen Sie dann als derselbe Windows-Benutzer die oben beschriebene
 geführte Installation aus. Das Installationsprogramm verwendet die vorhandenen Einstellungen,
 Bibliotheksordner und die Datenbank Ihres Benutzerkontos. Es sichert die Datenbank, bevor
 es sie mit der neuen Version öffnet, und installiert die App in einem eigenen Programmordner.

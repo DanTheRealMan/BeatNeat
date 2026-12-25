@@ -5,6 +5,7 @@ from pydantic import ValidationError
 
 from beatneat.application.settings_profile import (
     V0980_PROFILE_FIELDS,
+    V0990_PROFILE_FIELDS,
     SettingsProfileError,
     SettingsProfileService,
 )
@@ -17,7 +18,7 @@ def test_conductor_is_separate_from_classical_work_tags() -> None:
     enabled = UserSettings(fill_missing_conductor=True)
     assert enabled.classical_work_tags is False
     document = profiles.portable_document(enabled)
-    assert document["schema"] == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v116"
     assert document["settings"]["fill_missing_conductor"] is True
     preview = profiles.preview_document(document, UserSettings())
     assert preview.settings == enabled
@@ -29,7 +30,7 @@ def test_profile_from_095_preserves_the_local_conductor_choice() -> None:
     document = profiles.portable_document(UserSettings(fill_missing_song_artists=True))
     document["schema"] = "mp3-cleaner-settings-profile-v112"
     del document["settings"]["fill_missing_conductor"]
-    for newer in V0980_PROFILE_FIELDS:
+    for newer in V0980_PROFILE_FIELDS | V0990_PROFILE_FIELDS:
         del document["settings"][newer]
     for selected in (False, True):
         current = UserSettings(fill_missing_conductor=selected)

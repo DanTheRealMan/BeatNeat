@@ -56,7 +56,7 @@ def _time(value: int | None) -> str:
 
 def _health(view: View | None) -> list[str]:
     state = _STATES.get(view.state, "unknown") if view is not None else "not checked"
-    rows = [f"BeatNeat server · {state}"]
+    rows = [f"BeatNeat background server · {state}"]
     if view is None or (facts := view.health) is None:
         return [*rows, "Health details and settings unavailable."]
     if view.observation is not None:

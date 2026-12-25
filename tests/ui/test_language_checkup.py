@@ -10,7 +10,7 @@ from beatneat.application.tool_states import ToolState, states_document
 from beatneat.db.ui_state_repository import ToolAuditRecord
 from beatneat.messages import load_catalog, using_catalog
 from beatneat.ui.tools_checkup import LibraryCheckup
-from beatneat.ui.tools_workspace import tool_badge
+from beatneat.ui.tools_list import make_badge, row_facts
 
 
 @pytest.mark.parametrize("language", ["en", "de", "fr", "es", "pseudo"])
@@ -28,21 +28,27 @@ def test_checkup_is_in_the_viewers_language(qtbot: Any, language: str) -> None:
         qtbot.addWidget(page)
         page.show_results(source, plex_enabled=False)
         card = page._cards["artist_names"]
-        assert card._detail.text() == audit.summary
-        card._review.click()
+        assert card.accessibleDescription() == audit.summary
+        card.button.click()
         assert opened == ["artist_names"]
-        assert ("Review " in card._review.text()) is (language == "en")
+        assert ("Review " in card.button.text()) is (language == "en")
         assert ("weeks ago" in card.accessibleName()) is (language == "en")
-        assert ("Missing covers" in page._missing.text()) is (language == "en")
+        # The texts of 0.9.9, in the languages that always have them.
+        for original, shown in (
+            ("artists spelled", card.what.text()),
+            ("has no cover", page._missing.text),
+        ):
+            assert language not in {"en", "pseudo"} or (original in shown) is (language == "en")
         assert ("Saved results" in page._status.text()) is (language == "en")
         page.show_results(
             source, plex_enabled=False, overview=CheckupRunOverview(11, 3, now, 14, 2)
         )
-        assert ("nothing was written" in page._status.text()) is (language == "en")
-        assert "11" in page._status.text() and "2" in page._changed.text()
-        for state in source.values():
-            badge = tool_badge(state)
+        assert "11" in page._status.text() and "2" in page._changed.text
+        for key, text in (("artist_names", "3 to fix"), ("cover_only", "Select tracks first")):
+            facts = row_facts(key, source[key])
+            assert facts.badge is not None
+            badge = make_badge(facts.badge)
             qtbot.addWidget(badge)
-            assert (badge.text() == state.text) is (language == "en")
+            assert language not in {"en", "pseudo"} or (text in badge.text()) is (language == "en")
             assert badge.text() == badge.accessibleName()
         assert states_document(source) == english

@@ -720,7 +720,8 @@ response fields and new operations may appear in any release, so clients should 
 response fields and read `system.capabilities` at startup.
 
 What changed in each release, including every new operation, argument, result field, setting and
-migration, is in the [changelog](../CHANGELOG.md).
+migration, is in the [changelog](../CHANGELOG.md). Since 0.9.8, a page of its own lists the
+[changes for scripts, the API and MCP](changelog/interface-changes.md).
 
 ## See also
 

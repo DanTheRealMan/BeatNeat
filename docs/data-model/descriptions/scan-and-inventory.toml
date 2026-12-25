@@ -190,7 +190,7 @@ details = [
     "A path that another current file holds now always resolves to that file, not through this history.",
 ]
 written_by = ["apply", "renames", "artwork"]
-read_by = ["library-views", "history", "re-audit", "deep-research", "audio-checks"]
+read_by = ["library-views", "history", "artist-names", "re-audit", "deep-research", "audio-checks"]
 retention = "Kept for good (append-only)."
 
 [tables.inventory_path_history.columns]

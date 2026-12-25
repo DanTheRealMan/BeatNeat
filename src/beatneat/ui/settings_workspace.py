@@ -85,7 +85,12 @@ from beatneat.ui.setting_info import (
     last_tab_target,
     show_choice_value_in_tooltip,
 )
-from beatneat.ui.settings_captions import field_caption, group_caption, section_caption
+from beatneat.ui.settings_captions import (
+    advanced_caption,
+    field_caption,
+    group_caption,
+    section_caption,
+)
 from beatneat.ui.settings_category_rail import (
     _ATTENTION_ROLE,
     _COUNT_ROLE,
@@ -1557,7 +1562,7 @@ class SettingsWorkspace(QWidget):
             toggle.setChecked(True)
             toggle.setArrowType(Qt.ArrowType.DownArrow)
         count = sum(len(row.references) for row in rows)
-        text = group.advanced_title(count) if count else "Advanced"
+        text = advanced_caption(group, count)
         toggle.setText(text)
         toggle.setAccessibleName(f"{section_caption(group.key, group.section(section))}: {text}")
         toggle.toggled.connect(lambda checked: _set_fold(toggle, advanced, checked))

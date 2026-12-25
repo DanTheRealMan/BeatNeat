@@ -706,7 +706,8 @@ def test_assistant_cover_card_opens_the_pinned_image_and_only_confirm_writes(
     from PIL import Image
 
     from beatneat.audio.media import read_media_embedded_front_cover
-    from beatneat.ui.write_cover_page import WriteCoverTool, _CoverPanel
+    from beatneat.ui.write_cover_cards import CoverCards
+    from beatneat.ui.write_cover_page import WriteCoverTool
 
     seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-assistant-cover")
     path = seeded.source_path
@@ -747,21 +748,27 @@ def test_assistant_cover_card_opens_the_pinned_image_and_only_confirm_writes(
         card.click()
         page = window.tools_workspace.run_page
         qtbot.waitUntil(lambda: not page.busy and page.apply_button.isEnabled())
-        assert page._preview is not None
-        assert page._preview.context.albums[0]["cohort_paths"] == [str(path)]
-        panel = page.findChild(_CoverPanel, "writeCoverPicturePanel")
-        assert panel is not None and not panel.new.pixmap().isNull()
+        assert [row.payload.path for row in page.checked_rows()] == [path]
+        panel = page.picture_panel
+        assert isinstance(panel, CoverCards)
+        (cover_card,) = panel.cards.values()
+        # The Assistant's cover stands in the card, and no other one can be chosen.
+        assert cover_card.new.covers and cover_card.sources is None
+        assert not cover_card.choose.isEnabled()
         assert path.read_bytes() == original
         confirm = iter((False, True))
         specifications: list[Any] = []
 
         def check(_parent: QWidget, spec: Any) -> bool:
             specifications.append(spec)
+            assert page._preview is not None
+            assert page._preview.context.albums[0]["cohort_paths"] == [str(path)]
             return next(confirm)
 
         page._confirm = check
         page.apply_button.click()
-        assert path.read_bytes() == original and len(specifications) == 1
+        qtbot.waitUntil(lambda: not page.busy and len(specifications) == 1, timeout=20_000)
+        assert path.read_bytes() == original
         page.apply_button.click()
         qtbot.waitUntil(lambda: not page.busy, timeout=20_000)
         assert len(specifications) == 2

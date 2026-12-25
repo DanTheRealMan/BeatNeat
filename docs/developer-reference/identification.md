@@ -460,7 +460,8 @@ Tests: `tests/unit/db/test_v0746_artist_name_authority_schema.py`.
   `AudioRepairOperations.backup_preview`; the carries reuse `DuplicateUserDataOperations`
   (`_plan_plex`, `apply`, `undo_entries`) and the removal `execute_library_delete`
   (`successor_paths`, `event_details`).
-- Desktop: `application/unreadable_files.health_fingerprint_failures` (Home's two lines),
+- Desktop: `application/unreadable_files.health_fingerprint_failures` (Home's two lines; since 0.9.9
+  also `unread` and `never`, the files whose audio nobody read),
   `ui/unreadable_files_dialog.py`, `ui/unreadable_flow.py`, `ui/v08xy_settings.py`,
   `ui/about_dialog.py` (Help > About: the GPL-3.0-or-later notice, `beatneat.LICENSE_NOTICE`).
 - `domain/content_class.personal_markers(..., name_words=)` and `untagged`

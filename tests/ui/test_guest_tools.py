@@ -47,38 +47,21 @@ def test_empty_comparison_uses_home_folder_action_until_there_is_music(guest, qt
     assert form.add_folder.isHidden()
 
 
-def test_playlist_setup_appears_above_editor_and_opens_plex_setting(guest, qtbot, monkeypatch):
+def test_playlist_setup_replaces_the_builder_and_opens_the_plex_setting(guest, qtbot, monkeypatch):
     window, _ = guest
     fields = []
     monkeypatch.setattr(window.navigation_controller, "setup_open_settings", fields.append)
     window.tools_wiring.open_plex_playlists()
-    form = window.tools_wiring._playlists_dialog
-    qtbot.waitUntil(lambda: form.available, timeout=15_000)
-    assert not form.status.text()
-    assert form.setup_prompt.text() == "Connect Plex first to use this page."
-    assert form.setup_prompt.isVisible() and form.setup_button.isVisible()
-    assert form.setup_prompt.geometry().top() >= 12
-    assert form.setup_button.geometry().top() >= 12
-    assert (
-        form.setup_button.geometry().bottom()
-        < form.editor.mapTo(form, form.editor.rect().topLeft()).y()
-    )
-    qtbot.keyClick(form.setup_button, Qt.Key.Key_Space)
-    assert fields == ["plex_enabled"]
-    form._fill_lists({"recipes": [], "targets": [], "changes": []})
-    assert form.setup_prompt.isHidden() and form.setup_button.isHidden()
-    form._failed("list", "Another problem")
-    assert form.status.text() == "Another problem"
-
-
-def test_playlist_second_step_tracks_m3u_source_and_keeps_write_warning(guest, qtbot):
-    window, _ = guest
-    window.tools_wiring.open_plex_playlists()
-    page = window.tools_wiring._playlists_page
-    form = page.form
-    qtbot.waitUntil(lambda: form.available, timeout=15_000)
-    for source, label in (("m3u", "Choose a file"), ("selection", "Review recipe")):
-        form.source.setCurrentIndex(form.source.findData(source))
-        assert page.steps.labels[1].text() == label
-        assert label in page.steps.labels[1].accessibleName()
-        assert "Changes a Plex playlist" in page.steps.labels[3].accessibleName()
+    page = window.tools_wiring._playlists_dialog
+    qtbot.waitUntil(lambda: page.available and page._needs_setup, timeout=15_000)
+    assert page.outcome.isHidden()
+    assert page.setup_panel.isVisible() and page.setup_button.isVisible()
+    assert not page.builder.isVisible()
+    qtbot.keyClick(page.setup_button, Qt.Key.Key_Space)
+    page.setup_file_button.click()
+    assert fields == ["plex_enabled", "media_server_navidrome"]
+    page._fill_lists({"recipes": [], "targets": [], "changes": []})
+    page._refresh_page()
+    assert page.setup_panel.isHidden() and page.builder.isVisible()
+    page._failed("list", "Another problem")
+    assert page.outcome.message_label.text() == "Another problem"

@@ -135,10 +135,12 @@ class MediaServerOperations:
                 "mapped_change_count": 0,
                 "folder_count": 0,
                 "left_out": len(ids),
+                "in_other_folders": 0,
                 "servers": [],
                 "targets": {},
             }
-        receipts, changes = self._project_receipts(ids, scope)
+        elsewhere: set[str] = set()
+        receipts, changes, _moves = self._project_receipt_moves(ids, scope, elsewhere)
         mapping = self._refresh.preview_changes(changes)
         all_mapped = frozenset().union(*mapping.mapped.values())
         folder_counts = {key: _folder_count(group) for key, group in receipts.items()}
@@ -168,18 +170,17 @@ class MediaServerOperations:
             "mapped_change_count": len(all_mapped),
             "folder_count": folder_count,
             "left_out": len(ids) - len(receipts),
+            # 0.9.9: of ``left_out``, the writes that changed files, but none in ``folder``.
+            "in_other_folders": len(elsewhere),
             "servers": list(mapping.targets),
             "targets": mapping.targets,
         }
 
-    def _project_receipts(
-        self, ids: Sequence[str], scope: PurePath | None = None
-    ) -> tuple[dict[str, Sequence[MediaChange]], tuple[MediaChange, ...]]:
-        receipts, notified, _moves = self._project_receipt_moves(ids, scope)
-        return receipts, notified
-
     def _project_receipt_moves(
-        self, ids: Sequence[str], scope: PurePath | None = None
+        self,
+        ids: Sequence[str],
+        scope: PurePath | None = None,
+        elsewhere: set[str] | None = None,
     ) -> tuple[
         dict[str, Sequence[MediaChange]],
         tuple[MediaChange, ...],
@@ -190,6 +191,7 @@ class MediaServerOperations:
         notified: dict[MediaChange, None] = {}
         for operation_id in ids:
             changes, receipt_moves = self._read_moves(operation_id)
+            verified = bool(changes)
             if scope is not None:
                 changes = tuple(
                     change
@@ -204,6 +206,8 @@ class MediaServerOperations:
                     move for move in receipt_moves if move[0] in kept and move[1] in kept
                 )
                 notified.update(dict.fromkeys(changes))
+            elif verified and elsewhere is not None:
+                elsewhere.add(operation_id)
         return receipts, tuple(notified), moves
 
     def refresh_receipts(

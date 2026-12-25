@@ -360,6 +360,56 @@ def test_coverage_counts_current_facts_in_the_library_scope(library: Any) -> Non
     assert cover_facts_coverage(service.session_factory).tracks_with_facts == 3
 
 
+def test_coverage_counts_what_no_read_knows(library: Any) -> None:
+    """0.9.9: a tag nobody can read (also in an earlier read) and the files the last scan could not
+    reach or could not read are counted apart; one that is gone is only named, and a file
+    BeatNeat removed itself is not."""
+
+    from sqlalchemy import text
+
+    from beatneat.db.inventory_scope import MISSING_FROM_SCAN_REASON, UNREACHABLE_AT_SCAN_REASON
+
+    service, _music, files = library
+    clean = service.invoke("library.cover_facts.read", {})["coverage"]
+    counted = ("tracks_unreadable", "scan_errors", "not_found", "gone")
+    assert [clean[key] for key in counted] == [0, 0, 0, 0]
+    with service.session_factory.begin() as session:
+        session.execute(
+            text("UPDATE cover_facts SET status = 'tag_unreadable' WHERE status = 'no_picture'")
+        )
+    again = service.invoke("library.cover_facts.read", {})
+    assert again["selected"] == 0
+    assert again["coverage"]["tracks_with_facts"] == 4 and not again["by_outcome"]
+    assert [again["coverage"][key] for key in counted] == [1, 0, 0, 0]
+
+    def in_tools() -> tuple[str, str, int]:
+        from beatneat.application.tool_states import read_tool_states
+
+        state = read_tool_states(service.session_factory)["cover_facts"]
+        assert state.badge is not None
+        return state.state, state.text, state.badge.unread
+
+    # The list of tools does not say OK either.
+    assert in_tools() == ("ready", "1 not checked", 1)
+
+    def mark(name: str, status: str, reason: str | None) -> None:
+        with service.session_factory.begin() as session:
+            row = session.query(InventoryRecordModel).filter_by(path=str(files[name])).one()
+            row.status, row.error_message = status, reason
+
+    mark("one", "error", "Not an audio file")
+    mark("two", "unavailable", UNREACHABLE_AT_SCAN_REASON)
+    mark("three", "unavailable", "Moved to the Recycle Bin.")
+    status = service.invoke("library.cover_facts.status", {})["coverage"]
+    assert [status[key] for key in counted] == [1, 1, 1, 0]
+    assert status["tracks_in_scope"] == 1
+    assert in_tools() == ("ready", "3 not checked", 3)
+    mark("two", "unavailable", MISSING_FROM_SCAN_REASON)
+    status = service.invoke("library.cover_facts.status", {})["coverage"]
+    assert [status[key] for key in counted] == [1, 1, 0, 1]
+    assert in_tools() == ("ready", "2 not checked", 2)
+
+
 def test_summaries_group_re_encodes_and_take_the_majority_picture(library: Any) -> None:
     service, _music, _files = library
     albums = _albums(service)

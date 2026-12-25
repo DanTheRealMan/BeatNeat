@@ -176,9 +176,9 @@ def test_the_first_write_check_uses_the_start_up_count_instead_of_walking_again(
 @pytest.mark.parametrize(
     ("stop", "said"),
     [
-        ("drain", "Counting stopped: the automation server is stopping"),
+        ("drain", "Counting stopped: the background server is stopping"),
         ("deploy", "Counting stopped: BeatNeat is being updated"),
-        ("shutdown", "Counting stopped: the automation server is stopping"),
+        ("shutdown", "Counting stopped: the background server is stopping"),
     ],
 )
 def test_a_drain_a_deploy_and_the_shutdown_stop_the_count_and_say_so(
@@ -216,7 +216,7 @@ def test_closing_during_the_delay_starts_no_walk(
     count.close()
     count.join(_WAIT)
     assert walks.count == 0
-    assert count.state()["status"] == "Counting stopped: the automation server is stopping"
+    assert count.state()["status"] == "Counting stopped: the background server is stopping"
 
 
 def test_the_status_reads_name_the_count_so_far(tmp_path: Path) -> None:

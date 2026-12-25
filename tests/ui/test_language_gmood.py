@@ -13,6 +13,7 @@ from pytestqt.qtbot import QtBot
 from tests.unit.application.genre_history_support import Track, build_library
 from tests.unit.application.test_genre_mood_map import _measure
 
+from beatneat.application.genre_history.reads import reopen_worker
 from beatneat.domain.analytics import AnalyticsFilters
 from beatneat.domain.mood_map import COLUMNS, ROWS, map_extent
 from beatneat.messages import load_catalog, using_catalog
@@ -31,6 +32,7 @@ _DRAFTS = ["de", "fr", "es", "pseudo"]
 
 @pytest.fixture(scope="module")
 def figures(tmp_path_factory: pytest.TempPathFactory) -> tuple[Any, Any]:
+    reopen_worker()  # a window an earlier test closed stops these reads for the whole process
     factory, ids = build_library(
         tmp_path_factory.mktemp("mood"),
         tuple(

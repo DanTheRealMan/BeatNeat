@@ -600,6 +600,7 @@ def test_large_plex_comparison_uses_indexed_path_queries_before_catalog_fallback
             date="2000",
             year=2000,
             artwork_count=0,
+            status="ok",
         )
         for index, path in enumerate(paths)
     ]
@@ -703,6 +704,7 @@ def test_very_large_plex_comparison_uses_one_catalog_pass_instead_of_path_probes
             date="2000",
             year=2000,
             artwork_count=0,
+            status="ok",
         )
         for index, path in enumerate(paths)
     ]
@@ -801,6 +803,7 @@ def test_large_indexed_plex_lookup_caches_selected_paths_for_the_next_comparison
             date="2000",
             year=2000,
             artwork_count=0,
+            status="ok",
         )
         for index, path in enumerate(paths)
     }

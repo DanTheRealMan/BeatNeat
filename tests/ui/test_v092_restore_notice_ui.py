@@ -26,6 +26,23 @@ def test_a_restored_batch_shows_each_notice() -> None:
     assert shown.args[1] == _NOTICE
 
 
+def test_a_move_that_broke_off_does_not_say_that_no_file_changed() -> None:
+    for phase, unchanged in (("preview", True), ("execute", False)):
+        controller = MagicMock(_using_server=False, _library_delete_phase=phase)
+        controller._library_delete_result = None
+        controller._library_delete_error = "The disk is full."
+        controller.job.preview_abandoned = controller.job.cancel_requested = False
+        controller._hold_continuing.return_value = False
+        LibraryDeleteController._on_library_delete_thread_finished(controller)
+        (said,) = controller._window.status_label.setText.call_args.args
+        assert ("files unchanged" in said) is unchanged, said
+    for phase, unchanged in (("restore_preview", True), ("restore", False)):
+        controller = MagicMock(_using_server=False)
+        LibraryDeleteController._finish_restore(controller, phase, None, "The disk is full.")
+        (said,) = controller._end_restore.call_args.args
+        assert ("files unchanged" in said) is unchanged, said
+
+
 def test_undo_of_one_removed_copy_shows_the_notice(monkeypatch) -> None:
     monkeypatch.setattr(look_alikes_controller, "job_seconds", lambda _thread: 1.0)
     controller = MagicMock()
@@ -52,8 +69,8 @@ def test_restored_folder_pictures_show_the_notice() -> None:
         "recycle_bin_note": None,
         "restores": [{"notices": [_NOTICE]}],
     }
-    outcome = tool_adapters_folder_art.FolderArtworkTool.undo(
-        MagicMock(), service, f"{tool_adapters_folder_art.QUARANTINE}:1"
+    outcome = tool_adapters_folder_art.FolderArtworkTool().undo(
+        service, f"{tool_adapters_folder_art.QUARANTINE}:1"
     )
     assert _NOTICE in outcome.message
 

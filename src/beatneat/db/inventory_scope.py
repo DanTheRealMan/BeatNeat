@@ -17,9 +17,14 @@ from sqlalchemy.sql.elements import ColumnElement
 from beatneat.db.models import InventoryRecordModel
 from beatneat.domain.library import InventoryFilter
 
-# Persisted by a completed scan. A frozen measurement can encounter this precise
-# condition when a disconnected drive returns before the next scan.
+# Persisted by a completed scan, for a file it did not find. 0.9.9: the first one says that the
+# scan could look into the file's folder, so the file was deleted or moved; the second one that it
+# could not (the drive, the share or the folder did not answer). Older versions wrote the first
+# for both; ``db/left_out_files`` tells what a row means.
 MISSING_FROM_SCAN_REASON = "File was not present in the completed library rescan."
+UNREACHABLE_AT_SCAN_REASON = "The file's folder could not be reached at the last library rescan."
+# A frozen measurement can encounter either when a disconnected drive returns before the next scan.
+ABSENT_AT_SCAN_REASONS = (MISSING_FROM_SCAN_REASON, UNREACHABLE_AT_SCAN_REASON)
 
 
 def normalize_path(path: str | Path) -> str:
@@ -63,4 +68,10 @@ def scope_expressions(
     return expressions
 
 
-__all__ = ["normalize_path", "scope_expressions"]
+__all__ = [
+    "ABSENT_AT_SCAN_REASONS",
+    "MISSING_FROM_SCAN_REASON",
+    "UNREACHABLE_AT_SCAN_REASON",
+    "normalize_path",
+    "scope_expressions",
+]

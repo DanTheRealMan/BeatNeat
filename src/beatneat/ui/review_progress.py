@@ -309,7 +309,7 @@ class ReviewProgressLine(QFrame):
             tip = "End Approve all after the current group. Saved approvals stay."
         elif self._server_apply:
             name = "Cancel the confirmed Apply"
-            tip = "Ask the automation server to end Apply at the next safe point."
+            tip = "Ask the background server to end Apply at the next safe point."
         else:
             name = "Cancel: the checks before writing"
             tip = (
@@ -388,7 +388,7 @@ class ReviewProgressLine(QFrame):
         if self._server_approvals:
             question = CancelQuestion(
                 title="Cancel Approve all?",
-                text="The automation server will finish the current group, if one has started.",
+                text="The background server will finish the current group, if one has started.",
                 detail="Groups have up to 500 proposals. Saved approvals stay. No audio changes.",
             )
             if not ask_cancel(self.window(), question):
@@ -396,7 +396,7 @@ class ReviewProgressLine(QFrame):
         elif self._server_apply:
             question = CancelQuestion(
                 title="Cancel Apply?",
-                text="The automation server will end Apply at the next safe point.",
+                text="The background server will end Apply at the next safe point.",
                 detail=(
                     "If changes share a playlist file, the whole batch is put back. Otherwise, "
                     "completed files stay written. Check Activity for available Undo actions."

@@ -48,6 +48,7 @@ from uuid import uuid4
 
 from sqlalchemy import func, select
 
+from beatneat.application.audio_origins import AudioOrigins
 from beatneat.application.batch_planning import plan_digest
 from beatneat.application.companion_removal import (
     CompanionRemovalPlan,
@@ -55,6 +56,7 @@ from beatneat.application.companion_removal import (
 )
 from beatneat.application.duplicate_recycle import removal_destination
 from beatneat.application.fingerprint_service import FINGERPRINT_ENGINE_VERSION
+from beatneat.application.home_overview import plural
 from beatneat.application.recovery_reservation import (
     BatchReservation,
     owns_batch_reservation,
@@ -221,7 +223,7 @@ class UnreadableOperations:
                     found.setdefault(key, []).append(row)
         return found
 
-    def _item(self, row: Any, copies: Sequence[Any]) -> dict[str, Any]:
+    def _item(self, row: Any, copies: Sequence[Any], origins: AudioOrigins) -> dict[str, Any]:
         agrees, named = name_agreement(str(row.path), row.title)
         duration = row.duration_seconds
 
@@ -231,10 +233,14 @@ class UnreadableOperations:
                 and copy.duration_seconds is not None
                 and abs(float(copy.duration_seconds) - float(duration)) <= SAME_LENGTH_SECONDS
             )
+            # 0.9.9: a file made from a lossy one is worth what that file was.
+            made = origins.at(str(copy.path))
+            lossless = made is None and lossless_suffix(PureWindowsPath(str(copy.path)).suffix)
+            bitrate = copy.bitrate if made is None else (made.bitrate_kbps or 0) * 1000
             return (
                 0 if close else 1,
-                0 if lossless_suffix(PureWindowsPath(str(copy.path)).suffix) else 1,
-                -int(copy.bitrate or 0),
+                0 if lossless else 1,
+                -int(bitrate or 0),
                 str(copy.path).casefold(),
             )
 
@@ -285,10 +291,11 @@ class UnreadableOperations:
     def _items(self, rows: Sequence[Any]) -> list[dict[str, Any]]:
         keys = {key for row in rows if (key := _song_key(row.artist, row.title)) is not None}
         copies = self._ready_copies(keys)
+        origins = AudioOrigins(self._service.session_factory)
         items: list[dict[str, Any]] = []
         for row in rows:
             key = _song_key(row.artist, row.title)
-            items.append(self._item(row, copies.get(key, []) if key is not None else []))
+            items.append(self._item(row, copies.get(key, []) if key is not None else [], origins))
         return items
 
     def list_files(
@@ -364,7 +371,8 @@ class UnreadableOperations:
                     "operation": "library.fingerprint.missing",
                     "arguments": {"retry_outdated": True},
                     "note": (
-                        f"{outdated:,} file(s) failed on an older fingerprint engine; retrying "
+                        f"{plural(outdated, 'file')} failed on an older fingerprint engine; "
+                        "retrying "
                         "them first may fingerprint most of them."
                     ),
                 }

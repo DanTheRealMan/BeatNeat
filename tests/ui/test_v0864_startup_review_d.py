@@ -137,7 +137,7 @@ def test_a_read_only_close_keeps_the_never_the_server_committed_meanwhile(
         session_factory=object(),  # type: ignore[arg-type]
         settings=at_start,
         writer=SimpleNamespace(  # type: ignore[arg-type]
-            stop=lambda: None, holder="BeatNeat automation server", recovered_jobs=()
+            stop=lambda: None, holder="BeatNeat background server", recovered_jobs=()
         ),
         writer_held=False,
         first_install=False,

@@ -83,6 +83,9 @@ def test_file_recipe_can_preview_cancel_write_and_undo_without_plex(
         applied = service.invoke(operation, arguments)
         assert applied["status"] == "applied" and target.is_file()
         assert recipes.listing()["changes"][0]["id"] == applied["change_id"]
+        own = recipes.listing(recipe_id=identifier)["changes"]
+        assert [entry["id"] for entry in own] == [applied["change_id"]]
+        assert recipes.listing(recipe_id="0" * 32)["changes"] == []
         assert f"Artist/Album/{track.name}" in target.read_text(encoding="utf-8")
         queued = applied["media_server_refresh"]["servers"]["navidrome"]
         unread = service.media_server_operations.navidrome.waiting

@@ -39,7 +39,9 @@ the audit settings' `prefer_fitting_folders` is bound into a removal's confirmat
 groups again without and with the folder fit (read-only) and counts the kept copies that change.
 
 The copy with the best audio is kept (lossless, then higher effective bit rate, then the integrity
-audit's verdict). For tied audio, a location priority of `D:\Music\Main Library`, `*` and
+audit's verdict). A lossless file made from a lossy one
+[counts as its source](../business-logic/duplicate-copies.md#the-detailed-duplicate-quality-model).
+For tied audio, a location priority of `D:\Music\Main Library`, `*` and
 `D:\Music\Device Copies` prefers the main folder, then other folders, then device copies.
 For equal-length paths the last tie-break is A to Z, ignoring case. The default priority is `*`. Reviewed tags and standard names break later ties. Other copies go to
 managed recovery, their playlist entries to the kept copy. Run a pilot first,
@@ -215,7 +217,12 @@ Items:
   Bells.mp3"), 2 (no copy marker, plain typography), 1 (no copy marker) or 0 ("-Copy(1)", " (2)",
   " - Copy").
 - **`decided_by`** names the criterion that put the kept copy first (on the kept copy: against the
-  runner-up): `lossless`, `bitrate`, `integrity`, `location`, `tags`, `standard_name`, `path`.
+  runner-up): `lossless`, `bitrate`, `integrity`, `location`, `tags`, `standard_name`, `path`; and
+  `origin` when one of the copies was made from another file; and `reach` (0.9.9, detailed model:
+  the lossless copy whose measured audio reaches higher, just before `path`).
+- **`made_from`** (0.9.9) is null, or the lossy file that a lossless copy was made from, by
+  BeatNeat's conversion journal: `codec`, `bitrate_kbps` and `description` in words. Such a copy has
+  `lossless` false and `format_class` `lossy`. A measured cutoff never sets it.
 
 `not_removable` codes:
 
@@ -230,6 +237,13 @@ Items:
   reason;
 - `different_albums` (setting `duplicate_copies_album_scope`; a kept copy that receives carried
   values counts with their album);
+- `kept_copy_lossy` (0.9.9: a lossless copy would go for a lossy one; name the copy to keep in
+  `keep`);
+- `kept_copy_origin_unclear` (0.9.9: the kept lossless copy may have been made from a lossy file, and
+  a removed copy would win if it was; or both copies count as lossy, BeatNeat made one of them, and
+  only a measured cutoff speaks for the kept one; name the copy to keep in `keep`);
+- `kept_copy_detail_unproven` (0.9.9: the kept copy wins only by a higher bit depth or sample rate
+  that no decoded profile proves; run `library.audio_quality.analyze`, or name the copy to keep);
 - `carry_version_differs` (the removed copy's reviewed title names another version than the kept
   copy's; with the carry setting on).
 
@@ -382,6 +396,15 @@ uv run beatneat automation call library.duplicates.remove.preview --input \
 and writes the report, the counts and a pilot set (group ids and paths for the preview). With Retain
 full albums (`duplicate_copies_keep_whole_albums`) on it applies the whole-album rules like the
 report, and the pilot takes every removable group of an album decision together.
+
+`scripts/check_lossy_made_removals.py --database <inventory.sqlite3>` (0.9.9) counts the past
+removals that took a lossless file away for one that BeatNeat made from a lossy file, or for one that
+won only by its bit depth or sample rate. It says whether the removed file is still in the recovery
+folder.
+
+- `kept_file_ends_early` counts kept files with a clear cutoff. That is a hint only, so the check
+  compares the audio checksums in the two FLAC headers: `same_audio` means that nothing was lost.
+- The database is opened read-only, and the output has counts and operation ids alone.
 
 ## Whole albums kept together
 
@@ -942,7 +965,7 @@ playlists**.
 **The re-audit's churn** (`duplicate_reaudit_skip_tie_break_swaps`,
 `duplicate_reaudit_skip_truncated_frame_only`; both default true). A past removal group whose
 removed copy would rank first only by a tie-break (every quality factor tied; the location,
-folder fit, tags, standard name or path decided) is `tie_break_only`; one whose kept copy loses
+folder fit, tags, standard name, reach or path decided) is `tie_break_only`; one whose kept copy loses
 only because of a truncated final frame (with every such frame counted as repaired the kept copy
 still ranks first; only while `truncated_frame_handling` is `repair`) is `truncated_frame_only`.
 Both are counted in `by_verdict`, `not_listed` and `skipped` (`{"tie_break_only": n,

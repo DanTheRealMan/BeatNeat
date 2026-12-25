@@ -34,16 +34,16 @@ _SEGMENT_LISTS: Final = {
 }
 # Why a paused Full Auto run can no longer continue from this window, by its status now.
 NOT_PAUSED: Final = {
-    "completed": "it finished on the automation server meanwhile",
-    "cancelled": "it was cancelled on the automation server",
-    "failed": "it ended on the automation server",
-    "refused": "it ended on the automation server",
+    "completed": "it finished on the background server meanwhile",
+    "cancelled": "it was cancelled on the background server",
+    "failed": "it ended on the background server",
+    "refused": "it ended on the background server",
     "queued": "it was already continued elsewhere (Home's Running and next or another window)",
     "running": "it was already continued elsewhere (Home's Running and next or another window)",
 }
-GONE: Final = "the automation server no longer has it"
+GONE: Final = "the background server no longer has it"
 NOT_WRITER: Final = (
-    "the automation server no longer holds the database writer (Home's Running and next still "
+    "the background server no longer holds the database writer (Home's Running and next still "
     "lists it)"
 )
 

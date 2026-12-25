@@ -94,7 +94,7 @@ class _Server(DesktopServer):
         if verb in self.broken:
             raise RuntimeError("an answer that can't be read")
         if verb in self.unreachable:
-            raise DesktopServerUnavailable("The local automation server did not answer.")
+            raise DesktopServerUnavailable("The local background server did not answer.")
         if verb in self.gates:
             self.entered[verb].set()
             assert self.gates.pop(verb).wait(10), f"test did not release {verb}"
@@ -331,8 +331,8 @@ def test_cancel_without_the_writer_keeps_the_paused_job(
     assert not server.sent("/cancel") and server.runs["run-1"] == "paused"
     assert _saved(path) is not None and runs.paused is not None
     said = window.status_label.text()
-    assert said.startswith("Identifying tracks was not cancelled: the automation server no longer")
-    assert "cancelled on the automation server" not in said
+    assert said.startswith("Identifying tracks was not cancelled: the background server no longer")
+    assert "cancelled on the background server" not in said
 
 
 def test_cancel_the_server_cannot_answer_keeps_the_paused_job(
@@ -347,7 +347,7 @@ def test_cancel_the_server_cannot_answer_keeps_the_paused_job(
 
     assert server.runs["run-1"] == "paused" and _saved(path) is not None
     assert window.status_label.text() == (
-        "Identifying tracks was not cancelled: the automation server could not be reached. "
+        "Identifying tracks was not cancelled: the background server could not be reached. "
         "It stays paused here; Cancel again later."
     )
 
@@ -365,7 +365,7 @@ def test_a_cancel_whose_request_fails_keeps_the_job_paused_and_says_so(
     assert server.runs["run-1"] == "paused" and _saved(path) is not None
     assert runs.paused is not None
     assert window.status_label.text() == (
-        "Identifying tracks was not cancelled: the automation server's answer could not be "
+        "Identifying tracks was not cancelled: the background server's answer could not be "
         "read. It stays paused here; Cancel again later."
     )
 
@@ -436,7 +436,7 @@ def test_a_paused_answer_to_a_cancel_keeps_the_job_and_says_so(
 
     assert server.runs["run-1"] == "paused"
     assert _saved(path) is not None and runs.paused is not None
-    assert "was not cancelled: the automation server paused it instead" in (
+    assert "was not cancelled: the background server paused it instead" in (
         window.status_label.text()
     )
 

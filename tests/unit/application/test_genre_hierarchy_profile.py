@@ -30,6 +30,7 @@ from beatneat.application.settings_profile import (
     V0950_PROFILE_FIELDS,
     V0960_PROFILE_FIELDS,
     V0980_PROFILE_FIELDS,
+    V0990_PROFILE_FIELDS,
     SettingsProfileService,
 )
 from beatneat.config import UserSettings
@@ -48,7 +49,7 @@ def test_genre_hierarchy_profile_round_trip_and_earlier_profile_preservation(
     profiles.export(configured, path)
 
     saved = json.loads(path.read_text(encoding="utf-8"))
-    assert saved["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v115"
+    assert saved["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v116"
     assert saved["settings"]["genre_hierarchy"] == "prefer_specific"
     assert profiles.preview_import(path, defaults).settings.genre_hierarchy == "prefer_specific"
 
@@ -80,6 +81,7 @@ def test_genre_hierarchy_profile_round_trip_and_earlier_profile_preservation(
         | V0950_PROFILE_FIELDS
         | V0960_PROFILE_FIELDS
         | V0980_PROFILE_FIELDS
+        | V0990_PROFILE_FIELDS
     ):
         del saved["settings"][field]
     path.write_text(json.dumps(saved), encoding="utf-8")
@@ -130,6 +132,7 @@ def test_discogs_style_offer_is_portable_and_preserved_by_older_profiles(tmp_pat
         | V0950_PROFILE_FIELDS
         | V0960_PROFILE_FIELDS
         | V0980_PROFILE_FIELDS
+        | V0990_PROFILE_FIELDS
     ):
         del saved["settings"][field]
     path.write_text(json.dumps(saved), encoding="utf-8")

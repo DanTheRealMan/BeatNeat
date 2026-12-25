@@ -10,9 +10,13 @@ says, per file, what a repair writes.
 metadata write of the tool (``file_transaction_events`` ``file_apply`` ``COMMITTED`` or
 ``RECOVERED_COMMITTED``, not undone). The write that set its album identity is that write, or,
 when it was transaction-only (an artist-name unification, a release-identity repair), the
-write before it in the file's lineage (the committed write whose target is its source). A file
-whose album tag no longer is the album that write wrote changed since (``changed_since_write``)
-and is left alone.
+write before it in the file's lineage (the committed write whose target is its source).
+
+**The album is the file's own** (0.9.9): it is read with the identifiers, never taken from the
+last scan. A file whose album or album artist differs from the last scan was changed by another
+program and not scanned since (``changed_since_scan``). One whose album is no longer the album
+that write wrote, as the last scan knows too, is another album by now (``changed_since_write``).
+Both are left alone.
 
 **Classification** (``status``):
 
@@ -30,7 +34,8 @@ and is left alone.
 * ``ok``: the identifiers describe what was written, the approval kept the file's album (the
   candidate's release is not the written album, so the write left the release alone), or
   there are none to correct;
-* ``changed_since_write``, ``unreadable``, ``not_album_write`` (only transaction-only writes).
+* ``changed_since_scan``, ``changed_since_write``, ``unreadable``, ``not_album_write`` (only
+  transaction-only writes).
 
 **Conflict groups** (case c): files that share one release id (``MusicBrainz Album Id``) but
 carry different written albums; complete only when every written file is read (``report``).
@@ -63,17 +68,18 @@ from beatneat.application.release_identity import (
     release_entry,
 )
 from beatneat.audio.formats import media_format_for_path
-from beatneat.audio.release_identity import read_musicbrainz_identifiers
+from beatneat.audio.release_identity import AlbumTags, read_album_tags
 from beatneat.db.compressed_text import journal_document_sql
+from beatneat.db.left_out_files import UNUSABLE_STATES, LeftOut
 from beatneat.db.models import (
     IdentificationCandidateModel,
     InventoryRecordModel,
     ProviderResultModel,
     ReviewDecisionModel,
 )
-from beatneat.db.repositories import normalize_path
 from beatneat.domain.album_title import album_title_key, album_titles_match
-from beatneat.domain.identification import TRANSACTION_ONLY_PROVIDERS
+from beatneat.domain.artist_names import artist_spelling_key
+from beatneat.domain.identification import TAG_EDITOR_WRITE_PROVIDER, TRANSACTION_ONLY_PROVIDERS
 from beatneat.domain.release_identity import (
     MusicBrainzIdentifiers,
     ReleaseContext,
@@ -87,17 +93,19 @@ type AuditStatus = Literal[
     "set_release",
     "remove_stale",
     "unverified",
+    "changed_since_scan",
     "changed_since_write",
     "unreadable",
     "not_album_write",
 ]
-type IdentifierReader = Callable[[str | PathLike[str]], MusicBrainzIdentifiers | None]
+type AlbumReader = Callable[[str | PathLike[str]], AlbumTags | None]
 
 AUDIT_STATUSES: Final[tuple[str, ...]] = (
     "ok",
     "set_release",
     "remove_stale",
     "unverified",
+    "changed_since_scan",
     "changed_since_write",
     "unreadable",
     "not_album_write",
@@ -118,6 +126,10 @@ STATUS_MESSAGES: Final[dict[str, str]] = {
         "The write had no MusicBrainz release and nothing tells which album the file's release "
         "is; include unverified releases when requesting a repair."
     ),
+    "changed_since_scan": (
+        "The file's album or album artist is not what the last scan read: another program changed "
+        "it. Scan its folder, then check again."
+    ),
     "changed_since_write": (
         "The file's album is no longer the album the tool wrote; it changed since and is left "
         "alone."
@@ -130,7 +142,6 @@ STATUS_MESSAGES: Final[dict[str, str]] = {
     "not_album_write": "The tool wrote only the artist spelling of this file.",
 }
 _INVENTORY_BATCH: Final = 500
-_UNUSABLE_STATES: Final = ("unavailable", "error")
 MAX_READ_WORKERS: Final = 8
 
 
@@ -155,7 +166,9 @@ class FileWrite:
 
 @dataclass(frozen=True, slots=True)
 class WrittenFile:
-    """A current inventory file, the tool's latest write of it and the write of its album."""
+    """A current inventory file, the tool's latest write of it and the write of its album.
+
+    ``album``, ``album_artist`` and ``artist`` are the last scan's."""
 
     record_id: int
     path: Path
@@ -166,6 +179,8 @@ class WrittenFile:
     album_write: FileWrite | None
     candidate_album: str | None = None
     candidate_provider: str | None = None
+    # The album artists the tool wrote for this album: the album's write, and spellings after it.
+    written_album_artists: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -182,6 +197,18 @@ class AuditItem:
     release_group_conflict: bool = False
     ids_missing: bool = False
     conflict_group: str | None = None
+    # What the file says now; None when it could not be read.
+    now: AlbumTags | None = None
+
+    @property
+    def album(self) -> str | None:
+        """The album in the file; of a file that can't be read, the last scan's."""
+
+        return self.written.album if self.now is None else self.now.album
+
+    @property
+    def album_artist(self) -> str | None:
+        return self.written.album_artist if self.now is None else self.now.album_artist
 
     @property
     def repairable(self) -> bool:
@@ -197,8 +224,8 @@ class AuditItem:
             "format": None if media_format is None else media_format.key,
             "status": self.status,
             "reason": self.reason,
-            "album": written.album,
-            "album_artist": written.album_artist,
+            "album": self.album,
+            "album_artist": self.album_artist,
             "artist": written.artist,
             "write": (
                 None
@@ -616,13 +643,18 @@ def _load_write_index_in_workers(
     return index
 
 
-def album_write_of(index: WriteIndex, latest: FileWrite) -> FileWrite | None:
-    """The write that set the album identity: ``latest``, or before a transaction-only write."""
+def album_write_of(
+    index: WriteIndex, latest: FileWrite, *, later: list[FileWrite] | None = None
+) -> FileWrite | None:
+    """The write that set the album identity: ``latest``, or before a transaction-only write.
+    ``later`` takes the transaction-only writes after it, newest first."""
 
     write: FileWrite | None = latest
     for _step in range(64):
         if write is None or write.provider not in TRANSACTION_ONLY_PROVIDERS:
             return write
+        if later is not None:
+            later.append(write)
         earlier = [
             item
             for item in index.by_target.get(library_key(write.source), [])
@@ -638,13 +670,17 @@ def written_files(
     *,
     paths: Sequence[Path] | None = None,
     folder: Path | None = None,
+    left_out: LeftOut | None = None,
 ) -> list[WrittenFile]:
-    """The current inventory files the tool wrote, sorted by path (read-only)."""
+    """The current inventory files the tool wrote, sorted by path (read-only).
+
+    ``left_out`` (0.9.9) counts those of the scope that the last scan left out
+    (``db/left_out_files``), from the same query."""
 
     # 0.7.98 part B: the selection's inventory keys (never resolved paths: a
     # resolved mapped drive is a UNC path no Library path matches).
     wanted = None if paths is None else selection_keys(paths)
-    folder_key = None if folder is None else normalize_path(folder).rstrip("\\/")
+    folder_key = None if folder is None else library_key(folder).rstrip("\\/")
     separator = os.sep
     table = InventoryRecordModel.__table__
     keys = list(index.by_target)
@@ -665,14 +701,18 @@ def written_files(
                     table.c.album,
                     table.c.album_artist,
                     table.c.artist,
-                ).where(
-                    table.c.normalized_path.in_(batch),
-                    table.c.status.not_in(_UNUSABLE_STATES),
-                )
+                    table.c.status,
+                    table.c.error_message,
+                ).where(table.c.normalized_path.in_(batch))
             ):
                 gui_yield.pause_for_gui()
+                if row.status in UNUSABLE_STATES:
+                    if left_out is not None:
+                        left_out.add(row.path, row.status, row.error_message)
+                    continue
                 latest = index.by_target[str(row.normalized_path)][-1]
-                album_write = album_write_of(index, latest)
+                later: list[FileWrite] = []
+                album_write = album_write_of(index, latest, later=later)
                 candidate = (
                     None
                     if album_write is None
@@ -689,22 +729,35 @@ def written_files(
                         album_write=album_write,
                         candidate_album=None if candidate is None else candidate[1],
                         candidate_provider=None if candidate is None else candidate[0],
+                        written_album_artists=(
+                            () if album_write is None else _album_artists(album_write, later)
+                        ),
                     )
                 )
     gui_yield.sort_pausing(found, lambda item: (str(item.path).casefold(), item.record_id))
     return found
 
 
-def read_identifiers(
+def _album_artists(album_write: FileWrite, later: Sequence[FileWrite]) -> tuple[str, ...]:
+    """The album artists the tool wrote for one album. What a person typed in the tag editor is
+    not one: another artist can have an album of the same title."""
+
+    names = [album_write.album_artist]
+    names += [write.album_artist for write in later if write.provider != TAG_EDITOR_WRITE_PROVIDER]
+    return tuple(dict.fromkeys(name for name in names if name))
+
+
+def read_albums(
     files: Sequence[WrittenFile],
-    reader: IdentifierReader = read_musicbrainz_identifiers,
+    reader: AlbumReader = read_album_tags,
     *,
     workers: int = MAX_READ_WORKERS,
     is_cancelled: Callable[[], bool] | None = None,
-) -> list[MusicBrainzIdentifiers | None]:
-    """Read every file's MusicBrainz identifiers in bounded parallel lanes (read-only)."""
+) -> list[AlbumTags | None]:
+    """Read every file's album and MusicBrainz identifiers in bounded parallel lanes
+    (read-only)."""
 
-    def read(item: WrittenFile) -> MusicBrainzIdentifiers | None:
+    def read(item: WrittenFile) -> AlbumTags | None:
         if is_cancelled is not None and is_cancelled():
             return None
         gui_yield.pause_for_gui()  # each lane, before each file's tags are parsed
@@ -794,23 +847,65 @@ def _candidate_run(session: Session, candidate_id: str | None) -> str | None:
     return None if candidate is None else candidate.identification_run_id
 
 
+def _same_title(one: str | None, other: str | None) -> bool:
+    """Whether two album tags name one album; a title of signs only counts as it is written."""
+
+    key = album_title_key(one)
+    if key != album_title_key(other):
+        return False
+    return bool(key) or (one or "").strip() == (other or "").strip()
+
+
+def _as_scanned(now: AlbumTags, written: WrittenFile) -> bool:
+    """Whether the file still names the album and the album artist the last scan read."""
+
+    return _same_title(now.album, written.album) and (
+        artist_spelling_key(now.album_artist) == artist_spelling_key(written.album_artist)
+    )
+
+
+def _as_written(now: AlbumTags, written: WrittenFile, album_write: FileWrite) -> bool:
+    """Whether the file still is of the album the tool wrote: its title, and an album artist the
+    tool gave it (another artist can have an album of the same title)."""
+
+    if not _same_title(now.album, album_write.album):
+        return False
+    names = {artist_spelling_key(name) for name in written.written_album_artists}
+    return not (now.album_artist and names) or artist_spelling_key(now.album_artist) in names
+
+
 def classify(
     session: Session,
     index: WriteIndex,
     written: WrittenFile,
-    current: MusicBrainzIdentifiers | None,
+    now: AlbumTags | None,
 ) -> AuditItem:
-    """Classify one written file (see the module docstring)."""
+    """Classify one written file by what it says now (see the module docstring)."""
 
+    item = _classify(session, index, written, now)
+    item.now = now
+    return item
+
+
+def _classify(
+    session: Session,
+    index: WriteIndex,
+    written: WrittenFile,
+    now: AlbumTags | None,
+) -> AuditItem:
     album_write = written.album_write
-    if current is None:
+    if now is None:
         return AuditItem(written, "unreadable", STATUS_MESSAGES["unreadable"], None)
+    current = now.identifiers
     if album_write is None:
         return AuditItem(written, "not_album_write", STATUS_MESSAGES["not_album_write"], current)
-    if album_title_key(written.album) != album_title_key(album_write.album):
-        return AuditItem(
-            written, "changed_since_write", STATUS_MESSAGES["changed_since_write"], current
-        )
+    left_alone: AuditStatus | None = None
+    if not _as_scanned(now, written):
+        left_alone = "changed_since_scan"
+    elif not _as_written(now, written, album_write):
+        left_alone = "changed_since_write"
+    if left_alone is not None:
+        return AuditItem(written, left_alone, STATUS_MESSAGES[left_alone], current)
     context, matches_credit = (
         candidate_release_context(
             session,
@@ -928,7 +1023,7 @@ def mark_conflict_groups(items: Sequence[AuditItem]) -> list[dict[str, Any]]:
             by_release[item.current.first_album_id].append(item)
     groups: list[dict[str, Any]] = []
     for album_id, members in sorted(by_release.items()):
-        albums = {album_title_key(item.written.album) for item in members}
+        albums = {album_title_key(item.album) for item in members}
         if len(albums) < 2:
             continue
         evidence = next((item.evidence for item in members if item.evidence), None)
@@ -943,7 +1038,7 @@ def mark_conflict_groups(items: Sequence[AuditItem]) -> list[dict[str, Any]]:
                 "files": [
                     {
                         "path": str(item.written.path),
-                        "album": item.written.album,
+                        "album": item.album,
                         "status": item.status,
                     }
                     for item in members
@@ -986,17 +1081,17 @@ def audit_files(
     index: WriteIndex,
     files: Sequence[WrittenFile],
     *,
-    reader: IdentifierReader = read_musicbrainz_identifiers,
+    reader: AlbumReader = read_album_tags,
     is_cancelled: Callable[[], bool] | None = None,
 ) -> list[AuditItem]:
     """Read and classify a batch of written files (read-only)."""
 
-    identifiers = read_identifiers(files, reader, is_cancelled=is_cancelled)
+    albums = read_albums(files, reader, is_cancelled=is_cancelled)
     items: list[AuditItem] = []
     with session_factory() as session:
-        for written, current in zip(files, identifiers, strict=True):
+        for written, now in zip(files, albums, strict=True):
             gui_yield.pause_for_gui()
-            items.append(classify(session, index, written, current))
+            items.append(classify(session, index, written, now))
     return items
 
 
@@ -1015,7 +1110,7 @@ __all__ = [
     "classify",
     "load_write_index",
     "mark_conflict_groups",
-    "read_identifiers",
+    "read_albums",
     "release_title_evidence",
     "summarize",
     "written_files",

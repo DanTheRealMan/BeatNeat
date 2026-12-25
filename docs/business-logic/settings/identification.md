@@ -43,8 +43,8 @@ How songs are recognised and which online services can help. This page explains 
 | `research_hard_track_threshold` | [Identification and research → Research → Advanced → Hard tracks](#setting-research-hard-track-threshold) | Below 85 % | `below_80` · `below_85` · `below_90` · `below_95` | Set the confidence below which Deep Research gathers additional evidence. | yes |
 | `research_confidence_routing` | [Identification and research → Research → Advanced → Confidence shown and acted on](#setting-research-confidence-routing) | The score | `score` · `calibrated` | Choose whether review and write decisions use research scores or evidence confidence. | yes |
 | `research_confidence_threshold_percent` | [Identification and research → Research → Advanced → Confidence threshold](#setting-research-confidence-threshold-percent) | 95 % | 80 to 94 % · 95 to 99 % | The calibrated percentage threshold used in Review evidence and by Full Auto. | yes |
-| `accuracy_report_schedule` | [Identification and research → Research → Advanced → Accuracy report](#setting-accuracy-report-schedule) | Monthly | `monthly` · `off` | Whether the automation server measures the confident proposals every month. | yes |
-| `accuracy_report_day` | [Identification and research → Research → Advanced → Accuracy report day](#setting-accuracy-report-day) | 1 | 1 · 2 to 28 | The day of each month the automation server makes the accuracy report. | yes |
+| `accuracy_report_schedule` | [Identification and research → Research → Advanced → Accuracy report](#setting-accuracy-report-schedule) | Monthly | `monthly` · `off` | Whether the background server measures the confident proposals every month. | yes |
+| `accuracy_report_day` | [Identification and research → Research → Advanced → Accuracy report day](#setting-accuracy-report-day) | 1 | 1 · 2 to 28 | The day of each month the background server makes the accuracy report. | yes |
 | `accuracy_report_time` | [Identification and research → Research → Advanced → Accuracy report time](#setting-accuracy-report-time) | 04:00 | 00:00-05:59 · 06:00-23:59 | The local time the monthly accuracy report runs (24-hour, HH:MM). | yes |
 | `accuracy_report_window_days` | [Identification and research → Research → Advanced → Accuracy report window](#setting-accuracy-report-window-days) | 30 days | 7 to 29 days · 30 to 365 days | How many days of decisions each accuracy report measures. | yes |
 | `accuracy_report_min_decisions` | [Identification and research → Research → Advanced → Accuracy report minimum decisions](#setting-accuracy-report-min-decisions) | 30 | 1-10,000 decisions · Larger counts | How many decisions an accuracy band needs before it can draw a conclusion. | yes |
@@ -965,7 +965,7 @@ System status checks its version once per session and recommends an upgrade belo
 
 **Example.** On 1 December the server reports on the decisions of the 30 days before.
 
-**Works with other settings.** The automation server runs it as an operation run with Pause, Continue and Cancel. Analytics \> Accuracy shows each report; Run report now makes one at any time.
+**Works with other settings.** The background server runs it as an operation run with Pause, Continue and Cancel. Analytics \> Accuracy shows each report; Run report now makes one at any time.
 
 **When to change it.** Turn it off when you only want reports on request.
 
@@ -1017,7 +1017,7 @@ System status checks its version once per session and recommends an upgrade belo
 
 **Works with other settings.** Used with Accuracy report day. A time the server was not running for is caught up soon after it starts.
 
-**When to change it.** Pick a time the automation server is usually running.
+**When to change it.** Pick a time the background server is usually running.
 
 **What never changes.** Changing it writes nothing; the report itself only reads the database.
 
@@ -2715,7 +2715,7 @@ The Cover Art Archive, AcoustID, Discogs, Deezer, Apple iTunes and Wikidata keep
 <details>
 <summary><b>MusicBrainz mirror requests per second</b> · <code>musicbrainz_mirror_requests_per_second</code> · default: 10.0</summary>
 
-**What it decides.** At the default 10, fresh research waits about a tenth as long for MusicBrainz as at musicbrainz.org's 1 per second, and each process, the desktop or an automation server, keeps its own limiter. Used only while a mirror is set.
+**What it decides.** At the default 10, fresh research waits about a tenth as long for MusicBrainz as at musicbrainz.org's 1 per second, and each process, the desktop or a background server, keeps its own limiter. Used only while a mirror is set.
 
 **Choices and their effect**
 
@@ -2727,7 +2727,7 @@ The Cover Art Archive, AcoustID, Discogs, Deezer, Apple iTunes and Wikidata keep
 
 **Example.** With a mirror configured, a rate of five allows up to five requests to start per second across the research lanes.
 
-**Works with other settings.** Ignored without MusicBrainz mirror. Independent of MusicBrainz requests per second, which governs musicbrainz.org only. Each process (the desktop app, an automation server) has its own limiter, so two researching at once can send twice the rate. Machine-local: not in settings profiles.
+**Works with other settings.** Ignored without MusicBrainz mirror. Independent of MusicBrainz requests per second, which governs musicbrainz.org only. Each process (the desktop app, a background server) has its own limiter, so two researching at once can send twice the rate. Machine-local: not in settings profiles.
 
 **When to change it.** Lower it if the mirror reports errors or slows down under research, and while it rebuilds its search index; raise it for a mirror with spare capacity when Activity shows research waiting for the musicbrainz mirror limiter (`provider_limiters`).
 

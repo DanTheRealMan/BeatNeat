@@ -203,7 +203,7 @@ def test_an_unknown_command_line_says_how_to_start_the_server(
 
     assert starts.calls == []
     [(title, text)] = boxes
-    assert title == "Start the automation API server again"
+    assert title == "Start the background server again"
     assert "beatneat automation api --host 127.0.0.1 --port 59998" in text
     assert TOKEN not in text
 
@@ -228,7 +228,7 @@ def test_a_failed_restart_is_a_banner_at_the_next_start(
     banner = later.banners.banner("server-restart-failed")
     assert banner is not None
     assert banner.objectName() == "serverRestartFailedBanner"
-    assert banner.title() == "The automation API server didn't restart"
+    assert banner.title() == "The background server didn't restart"
     assert "it exited at once (code 3)." in banner.text()
     assert "Start it again with:" in banner.text() and sys.executable in banner.text()
     assert not failure_file.exists()

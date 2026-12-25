@@ -112,7 +112,7 @@ def test_the_question_names_who_writes_and_asks_to_switch() -> None:
     ask = WriteAccessAsk("approve", SERVER, WriterOffer.TAKE_OVER, can_switch=True, continues=True)
     assert ask.text.startswith("To approve, BeatNeat must write to the library.")
     assert f"The background server (process {SERVER.process_id}) writes it now" in ask.text
-    assert ask.informative.startswith(SWITCH_QUESTION)
+    assert ask.informative.startswith(SWITCH_QUESTION())
     assert "continues where you clicked" in ask.informative
     assert "No: nothing changes." in ask.informative
     later = WriteAccessAsk("edit tags", SERVER, WriterOffer.CHECK, can_switch=True, continues=False)
@@ -137,7 +137,7 @@ def test_without_a_way_to_switch_the_box_explains_with_one_button(qtbot: Any) ->
     qtbot.addWidget(box)
     assert box.objectName() == QUESTION_NAME
     assert box.standardButtons() == QMessageBox.StandardButton.Ok
-    assert SWITCH_QUESTION not in box.informativeText()
+    assert SWITCH_QUESTION() not in box.informativeText()
     assert "Close the AI app" in box.informativeText()
     switch = WriteAccessAsk(
         "approve", SERVER, WriterOffer.TAKE_OVER, can_switch=True, continues=True
@@ -165,8 +165,8 @@ def test_with_work_in_flight_the_one_box_offers_wait_or_now(qtbot: Any) -> None:
     qtbot.addWidget(box)
     names = {button.objectName(): button for button in box.buttons()}
     assert set(names) == {"writeAccessWaitButton", "writeAccessNowButton", "writeAccessKeepButton"}
-    assert names["writeAccessWaitButton"].text() == WAIT_SWITCH_TEXT
-    assert names["writeAccessNowButton"].text() == NOW_RUNNING_TEXT
+    assert names["writeAccessWaitButton"].text() == WAIT_SWITCH_TEXT()
+    assert names["writeAccessNowButton"].text() == NOW_RUNNING_TEXT()
     assert box.defaultButton() is names["writeAccessKeepButton"]
     assert box.escapeButton() is names["writeAccessKeepButton"]
     assert "work in flight" in box.informativeText()
@@ -991,8 +991,8 @@ def test_the_tools_that_did_not_open_open_read_only(qtbot: Any, tmp_path: Path, 
     if key == "loudness_tags":
         assert wiring._loudness_dialog is not None and wiring._loudness_dialog.isVisible()
     elif key == "musicbrainz_recheck":
-        dialog = wiring._musicbrainz_recheck_dialog
-        assert dialog is not None and dialog.isVisible()
+        page = wiring._musicbrainz_recheck_dialog
+        assert page is not None and page.isVisible()
     else:
         assert window.navigation.currentRow() == Workspace.TOOLS
 
@@ -1019,7 +1019,7 @@ def test_their_write_buttons_ask(qtbot: Any, tmp_path: Path) -> None:
     _flush(qtbot)
 
     window.open_cover_facts_dialog()
-    facts = window._cover_facts_dialog
+    facts = window._cover_facts_page
     assert facts is not None
     assert facts.start() is False
     assert questions.asked[-1].action == "read cover facts"

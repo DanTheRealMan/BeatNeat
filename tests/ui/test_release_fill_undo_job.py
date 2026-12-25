@@ -1,6 +1,7 @@
 """History follows the writer's tracked Undo with Cancel between transactions."""
 
 from dataclasses import replace
+from functools import partial
 from unittest.mock import Mock
 
 from tests.unit.automation.test_release_fill_batches import apply, preview
@@ -25,6 +26,7 @@ def test_server_undo_reports_progress_can_stop_and_restores_job_controls(monkeyp
     controller = Mock(_closed=False)
     controller._undo_writer_blocker.return_value = None
     controller._undo_runner.busy = False
+    controller._begin_undo = partial(activity.ActivityController._begin_undo, controller)
     window = controller._window
     window.shell.undo_blocked_reason.return_value = ""
     lease = window.writer_lease_controller

@@ -1,4 +1,4 @@
-"""The refresh page reads receipts before it makes any request."""
+"""Media servers > Refresh after writes reads receipts before it makes any request."""
 
 from datetime import UTC, datetime
 from typing import Any
@@ -6,10 +6,11 @@ from typing import Any
 from pytestqt.qtbot import QtBot
 
 from beatneat.ui.media_servers_tool import MediaServersTool
-from beatneat.ui.tool_run import STEP_APPLY, STEP_PREVIEW, STEP_REVIEW, ToolRunPage
+from beatneat.ui.tool_run import ToolRunPage
+from beatneat.ui.tool_steps import PAGE_DONE, PAGE_REVIEW
 
 
-def test_refresh_is_available_only_after_preview_and_uses_a_primary_button(qtbot: QtBot) -> None:
+def test_a_refresh_is_sent_only_after_a_check_and_asks_no_question(qtbot: QtBot) -> None:
     receipt = "1" * 32
     calls: list[str] = []
     sent: list[list[str]] = []
@@ -66,23 +67,23 @@ def test_refresh_is_available_only_after_preview_and_uses_a_primary_button(qtbot
     qtbot.addWidget(page)
     page.open_tool(MediaServersTool(), last_audit=None)
     page.apply()
-    assert not sent
+    page.audit()  # and nothing is checked before a scope is chosen
+    assert not sent and not calls
+    page.set_filter_values({"scope": "recent"})
     page.audit()
     qtbot.waitUntil(lambda: not page.busy)
-    assert page.current_step() == STEP_REVIEW
+    assert page.current_step() == PAGE_REVIEW
     assert calls == ["history.activity", "media_servers.refresh.preview"]
     assert not sent
-    page.preview()
-    qtbot.waitUntil(lambda: not page.busy)
-    assert page.current_step() == STEP_PREVIEW
+    assert not page.checked_rows() and not page.apply_button.isEnabled()
+    page.set_checked([receipt])
     assert page.apply_button.isEnabled()
-    assert page.apply_button.property("kind") == "primary"
-    assert "Changes files" not in page.steps.labels[STEP_APPLY].accessibleName()
-    assert not sent
-    page.apply()
-    qtbot.waitUntil(lambda: not page.busy)
+    # It changes other programs, so it is amber like every change.
+    assert page.apply_button.property("kind") == "write"
+    page.apply_button.click()
+    qtbot.waitUntil(lambda: not page.busy and bool(sent))
     assert sent == [[receipt]]
-    assert page.current_step() == STEP_APPLY
+    assert page.current_step() == PAGE_DONE
     assert not page.undo_button.isEnabled()
     assert "Accepted the refresh request" in page.log.toPlainText()
 
@@ -150,17 +151,17 @@ def test_folder_scope_reports_exact_mapped_work_without_claiming_a_new_server_re
     page.set_filter_values({"scope": "folder", "scope_value": folder})
     page.audit()
     qtbot.waitUntil(lambda: not page.busy)
-    assert page.current_step() == STEP_REVIEW
-    assert page.select_key(receipt)
-    assert "3 of 4" in page.details.toPlainText()
-    assert "Latest saved server-wide reply" in page.details.toPlainText()
-    assert "Jellyfin" not in page.details.toPlainText()
-    page.preview()
-    qtbot.waitUntil(lambda: not page.busy)
-    assert page.current_step() == STEP_PREVIEW
-    assert "1 refresh request" in page.message_label.text()
-    assert "3 of 4 changes" in page.message_label.text()
-    assert "1 change outside the server mappings" in page.message_label.text()
+    assert page.current_step() == PAGE_REVIEW
+    tool, (row,) = page.adapter, page.rows
+    why = tool.why(row)
+    assert "3 of the 4 changed files" in why.text
+    # Its last answer is named with its age; a server without these files is not listed.
+    assert [name for name, _answer in why.facts] == ["Emby"]
+    assert why.facts[0][1].startswith("Accepted the refresh request")
+    plan = tool.preview(page._service_factory(), [row], query=page.query())
+    assert "1 refresh request" in plan.message
+    assert "3 of 4 changes" in plan.message
+    assert "1 change outside the server mappings" in plan.message
     assert [operation for operation, _ in calls] == [
         "history.activity",
         "media_servers.refresh.preview",

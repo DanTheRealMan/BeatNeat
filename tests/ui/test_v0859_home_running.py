@@ -111,7 +111,7 @@ def test_a_server_run_shows_its_plain_name_progress_current_file_and_pages(
 
     assert card.name_label.full_text() == "Re-auditing past removals"
     assert card.state_badge.word() == "Running"
-    assert card.where_chip.word() == "Running on the automation server"
+    assert card.where_chip.word() == "Running on the background server"
     assert card.writes_chip.isVisibleTo(card) and card.property("writes") is True
     assert card.percent_label.text() == "62%"
     assert card.count_label.full_text().startswith("524 of 845 files done · 62% · about 8 min left")
@@ -303,6 +303,29 @@ def test_later_lists_the_schedule_with_the_deep_checkup_and_the_accuracy_report(
     assert opened == ["deep_checkup"]
 
 
+def test_a_check_under_later_is_never_cut(home: HomeWorkspace, qtbot: Any) -> None:
+    """0.9.9: beside the two other lanes, "Library mani…" was all that a row said."""
+
+    now = datetime.now(UTC)
+    check = ScheduledCheck(
+        "Library manifest check", now + timedelta(days=2), "manifest", "Weekly", "file hashes"
+    )
+    panel = home.running_panel
+    home.resize(1080, 760)
+    home.show()
+    home.set_runtime(_runtime(scheduled=(check,)))
+    qtbot.waitUntil(lambda: panel._columns == 3 and bool(panel.width() < 1100), timeout=15_000)
+    row = panel.later_lane.findChild(QWidget, "homeScheduleRow")
+    for name, text in (
+        ("homeScheduleName", "Library manifest check"),
+        ("homeScheduleDetail", "Weekly · file hashes · server"),
+    ):
+        label = row.findChild(QLabel, name)
+        qtbot.waitUntil(lambda shown=label: shown.width() < 200)  # the lane has its real width
+        assert label.text() == text
+        qtbot.waitUntil(lambda shown=label: shown.height() >= shown.heightForWidth(shown.width()))
+
+
 def test_nothing_running_names_the_next_check_and_the_next_best_step(home: HomeWorkspace) -> None:
     soon = ScheduledCheck(
         "Intake check",
@@ -316,12 +339,12 @@ def test_nothing_running_names_the_next_check_and_the_next_best_step(home: HomeW
     panel = home.running_panel
 
     assert home.jobs_empty is panel.calm and panel.calm.isVisibleTo(home)
-    assert "the automation server is not running" in panel.calm_detail.full_text()
+    assert "the background server is not running" in panel.calm_detail.full_text()
     assert panel.soon_title.full_text().startswith("Next scheduled: Intake check")
     assert panel.soon_detail.full_text().startswith("in 2 h")
-    assert "waits for the automation server" in panel.soon_detail.full_text()
+    assert "waits for the background server" in panel.soon_detail.full_text()
     assert panel.badges["idle"].isVisibleTo(panel)
-    assert panel.server_label.full_text().startswith("Automation server not running")
+    assert panel.server_label.full_text().startswith("Background server not running")
     assert panel.step_card.property("highlighted") is True
     assert (
         panel.step_button.text() == "Start review"

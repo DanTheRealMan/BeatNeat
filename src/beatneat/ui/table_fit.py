@@ -38,7 +38,7 @@ from typing import Final, Literal, cast
 
 from PySide6.QtCore import QAbstractItemModel, QEvent, QObject, QPoint, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QAction, QFont, QFontMetrics, QHelpEvent, QMouseEvent
-from PySide6.QtWidgets import QApplication, QHeaderView, QMenu, QTableView, QToolTip
+from PySide6.QtWidgets import QApplication, QHeaderView, QMenu, QTableView, QToolTip, QWidget
 
 from beatneat.ui import review_messages as words
 
@@ -56,9 +56,12 @@ class TableFit:
     """Which logical columns stretch (with their minimum in characters) and which keep their
     content width (a sample of the widest content, or a width function of the font)."""
 
-    elastic: Mapping[int, float]
+    # 0.9.9: a minimum can be a width function of the font too (words that must stay whole).
+    elastic: Mapping[int, float | Callable[[QFont], int]]
     compact: Mapping[int, ContentWidth] = field(default_factory=dict)
-    # Each elastic column's share of the room (default: its default width).
+    # Each elastic column's share of the room. Without any, a column's share is its default
+    # width; with some, a column that is not named has a share of 1 (0.9.9: never its width in
+    # pixels, which left the named columns their minimum).
     weights: Mapping[int, float] = field(default_factory=dict)
     # 0.8.37 (V-04): the columns hidden, in this order, while the elastic columns cannot have
     # ``comfort`` characters each; shown again when they can.
@@ -69,7 +72,7 @@ class TableFit:
         overlap = set(self.elastic) & set(self.compact)
         if overlap:
             raise ValueError(f"Columns {sorted(overlap)} cannot be elastic and compact.")
-        if any(minimum <= 0 for minimum in self.elastic.values()):
+        if any(not callable(minimum) and minimum <= 0 for minimum in self.elastic.values()):
             raise ValueError("An elastic column's minimum must be positive.")
 
 
@@ -82,6 +85,8 @@ class FitColumn:
     width: int
     minimum: int = MIN_COLUMN_WIDTH
     weight: float = 1.0
+    # 0.9.9: the width in which the column's title stays whole, wherever there is room for it.
+    title: int = 0
 
 
 def fit_widths(available: int, columns: Sequence[FitColumn]) -> dict[int, int]:
@@ -107,6 +112,13 @@ def fit_widths(available: int, columns: Sequence[FitColumn]) -> dict[int, int]:
     if room <= sum(minimums.values()):
         widths.update(minimums)
         return widths
+    # The titles that fit: the ones that need the least more room first.
+    spare = room - sum(minimums.values())
+    for column in sorted(elastic, key=lambda column: column.title - minimums[column.logical]):
+        more = column.title - minimums[column.logical]
+        if 0 < more <= spare:
+            minimums[column.logical] += more
+            spare -= more
     # Water-filling: a column whose share falls below its minimum gets its minimum, and the
     # others share what remains, until every share holds.
     free = list(elastic)
@@ -158,14 +170,8 @@ class TableFitter(QObject):
         # Kept so the event filter never calls into a header being deleted.
         self._header_viewport = header.viewport()
         self._fit = fit
-        self._weights = {
-            column: float(
-                fit.weights.get(
-                    column, default_widths[column] if column < len(default_widths) else 1.0
-                )
-            )
-            for column in fit.elastic
-        }
+        shares = fit.weights or dict(enumerate(default_widths))
+        self._weights = {column: float(shares.get(column, 1.0)) for column in fit.elastic}
         self._user: dict[int, int] = dict(user_widths or {})
         # 0.8.37 (V-04): the give-way columns this fitter hid (it shows only those again).
         self._given_way: set[int] = set()
@@ -182,10 +188,8 @@ class TableFitter(QObject):
         table.viewport().installEventFilter(self)
         self._header_viewport.installEventFilter(self)
         if not getattr(table, "shows_full_text", False):
-            table.viewport().installEventFilter(_FULL_TEXT_TOOLTIPS)
-        # A title too long for its section ends in an ellipsis, its whole text on hover.
-        header.setTextElideMode(Qt.TextElideMode.ElideRight)
-        self._header_viewport.installEventFilter(_ELIDED_TITLE_TOOLTIPS)
+            _watch(table.viewport(), _FullTextTooltips, table)
+        explain_cut_titles(header)
         self.schedule()
 
     def release(self) -> None:
@@ -293,9 +297,14 @@ class TableFitter(QObject):
                 width = max(MIN_COLUMN_WIDTH, content, title_width) + extra
                 columns.append(FitColumn(logical, "compact", width))
             elif logical in self._fit.elastic:
-                # The title may elide at the minimum (its tooltip and sort still work).
+                # The title is whole while there is room; at the minimum it may elide (its tooltip
+                # and sort still work).
+                least = self._fit.elastic[logical]
                 minimum = max(
-                    MIN_COLUMN_WIDTH, int(self._fit.elastic[logical] * character) + CELL_PADDING
+                    MIN_COLUMN_WIDTH,
+                    least(self._table.font())
+                    if callable(least)
+                    else int(least * character) + CELL_PADDING,
                 )
                 columns.append(
                     FitColumn(
@@ -304,6 +313,7 @@ class TableFitter(QObject):
                         current,
                         minimum=minimum + extra,
                         weight=self._weights.get(logical, 1.0),
+                        title=title_width + extra,
                     )
                 )
             else:
@@ -412,7 +422,28 @@ class TableFitter(QObject):
         return False
 
 
-class _FullTextTooltips(QObject):
+class _TableTooltips(QObject):
+    """An event filter of one table, or of its header, that holds the table.
+
+    0.9.9: a table that nobody holds any more waits for Python's garbage collection, and Qt still
+    delivers its events. A filter is Python code, so the collection can start in the middle of
+    such an event. One filter for all tables let it delete the table there, which ended the
+    program. Python holds a filter while it runs, and so this one's table as well."""
+
+    def __init__(self, viewport: QWidget, table: QWidget | None) -> None:
+        super().__init__(viewport)
+        self._table = table
+
+
+def _watch(viewport: QWidget, kind: type[_TableTooltips], table: QWidget | None) -> None:
+    """Install a filter of this kind once."""
+
+    direct = Qt.FindChildOption.FindDirectChildrenOnly
+    if viewport.findChild(kind, options=direct) is None:
+        viewport.installEventFilter(kind(viewport, table))
+
+
+class _FullTextTooltips(_TableTooltips):
     """Shows a cell's complete value on hover (its own tooltip first), for tables that do not
     show it themselves (``SelectionCheckBoxTableView`` does)."""
 
@@ -434,9 +465,9 @@ class _FullTextTooltips(QObject):
         return True
 
 
-class _ElidedTitleTooltips(QObject):
-    """Shows a column's whole title on hover when its section is too narrow for it (the header's
-    own tooltip follows it)."""
+class _ElidedTitleTooltips(_TableTooltips):
+    """Shows a column's whole title on hover when its section is too narrow for it (the column's
+    own tooltip, or the header's, follows it)."""
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() != QEvent.Type.ToolTip or not isinstance(event, QHelpEvent):
@@ -452,14 +483,21 @@ class _ElidedTitleTooltips(QObject):
         room = header.sectionSize(logical) - TITLE_PADDING
         if not title or QFontMetrics(header.font()).horizontalAdvance(title) <= room:
             return False
-        general = header.toolTip()
-        text = f"{title}\n{general}" if general else title
+        own = model.headerData(logical, header.orientation(), Qt.ItemDataRole.ToolTipRole)
+        general = str(own or header.toolTip())
+        text = f"{title}\n{general}" if general and general != title else title
         QToolTip.showText(event.globalPos(), text, header)
         return True
 
 
-_FULL_TEXT_TOOLTIPS: Final = _FullTextTooltips()
-_ELIDED_TITLE_TOOLTIPS: Final = _ElidedTitleTooltips()
+def explain_cut_titles(header: QHeaderView) -> None:
+    """A title too long for its section ends in an ellipsis and shows whole on hover.
+
+    ``TableFitter`` and ``PersistentTableBehavior`` do this for their tables; any other table
+    with column titles calls it itself."""
+
+    header.setTextElideMode(Qt.TextElideMode.ElideRight)
+    _watch(header.viewport(), _ElidedTitleTooltips, header.parentWidget())
 
 
 def fitter_for(table: QTableView) -> TableFitter | None:
@@ -526,6 +564,7 @@ __all__ = [
     "TableFit",
     "TableFitter",
     "add_fit_action",
+    "explain_cut_titles",
     "fit_table",
     "fit_widths",
     "fitter_for",

@@ -261,8 +261,8 @@ combined shard evidence.
 
 ## Database and migrations
 
-The schema has 167 Alembic revisions in one linear chain under
-`src/beatneat/db/migrations/versions/`. The head is `0199_cover_facts_matroska_reread`.
+The schema has 168 Alembic revisions in one linear chain under
+`src/beatneat/db/migrations/versions/`. The head is `0201_conversion_settled_later`.
 
 - Add each migration test filename to `_REAL_MIGRATION_MODULES` in `tests/conftest.py` so
   pytest runs the packaged Alembic chain. Run `tests/unit/test_database_template_policy.py`.

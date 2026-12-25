@@ -198,7 +198,7 @@ The journal of approvals given back after a failed Apply. In earlier versions, a
 | | |
 |---|---|
 | **Written by** | [Review](how-data-is-used.md#review), [Undo](how-data-is-used.md#undo) |
-| **Read by** | [Review](how-data-is-used.md#review), [Undo](how-data-is-used.md#undo) |
+| **Read by** | [History and Activity](how-data-is-used.md#history-and-activity), [Review](how-data-is-used.md#review), [Undo](how-data-is-used.md#undo) |
 | **Kept** | Kept for good: the journal is append-only. While a database holds an entry, it cannot be downgraded below migration 0161. |
 
 **Columns**

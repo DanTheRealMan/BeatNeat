@@ -81,7 +81,7 @@ DETAILS: dict[str, SettingDetails] = {
             "installed plugin runs."
         ),
         when_to_change=(
-            "Turn it off on a computer whose automation server other programs reach, or when "
+            "Turn it off on a computer whose background server other programs reach, or when "
             "only you, at the desktop, should install plugins."
         ),
         safety=(

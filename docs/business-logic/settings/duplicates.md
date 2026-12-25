@@ -49,7 +49,7 @@ How copies are compared, which copy is kept and what moves to it. This page expl
 | `duplicate_copies_quality_vbr_preference` | [Duplicates → Audio quality → Advanced → Duplicate quality: VBR preference](#setting-duplicate-copies-quality-vbr-preference) | Comparable bit rates | `comparable` · `tie_only` · `off` | VBR over CBR at a comparable bit rate (with the VBR credit), only on a tie, or not at all. | yes |
 | `duplicate_copies_quality_vbr_credit_percent` | [Duplicates → Audio quality → Advanced → Duplicate quality: VBR credit](#setting-duplicate-copies-quality-vbr-credit-percent) | 25 % | 0 % · 1-100 % | Set the bit-rate credit for compatible variable or average bit-rate copies. | yes |
 | `duplicate_copies_quality_codec_equivalence` | [Duplicates → Audio quality → Advanced → Duplicate quality: codec equivalence](#setting-duplicate-copies-quality-codec-equivalence) | mp3 100, mp2 70, aac 130, vorbis 130, opus 160, wma 100 | Per codec · MP3 100 | A lossy codec's bit rate counts as this percentage of an MP3's. | yes |
-| `duplicate_copies_transcode_sensitivity` | [Duplicates → Audio quality → Advanced → Duplicate quality: transcode sensitivity](#setting-duplicate-copies-transcode-sensitivity) | Balanced (2 kHz) | `off` · `conservative` · `balanced` · `aggressive` | Set how far a measured cutoff must fall before a copy looks transcoded. | yes |
+| `duplicate_copies_transcode_sensitivity` | [Duplicates → Audio quality → Advanced → Duplicate quality: transcode sensitivity](#setting-duplicate-copies-transcode-sensitivity) | Balanced (2 kHz) | `off` · `conservative` · `balanced` · `aggressive` | Set how far below the expected range a measured cutoff must lie before it counts. | yes |
 | `lossy_origin_duplicate_ranking` | [Duplicates → Audio quality → Advanced → Duplicate quality from audio origin](#setting-lossy-origin-duplicate-ranking) | Off | On · Off | Let the detailed quality model use current measurements from the Audio origin audit. | yes |
 | `duplicate_copies_quality_clipping_per_minute` | [Duplicates → Audio quality → Advanced → Duplicate quality: clipping](#setting-duplicate-copies-quality-clipping-per-minute) | 50 runs a minute | 0.5-49 · 50-10,000 | Set how many clipped runs per minute make a copy lose on clipping. | yes |
 | `duplicate_copies_quality_quiet_margin_lu` | [Duplicates → Audio quality → Advanced → Duplicate quality: quiet rip margin](#setting-duplicate-copies-quality-quiet-margin-lu) | 10 LU | 1-9 LU · 10-40 LU | Set how far below the group's median loudness a copy counts as unusually quiet. | yes |
@@ -133,7 +133,7 @@ How copies are compared, which copy is kept and what moves to it. This page expl
 <details>
 <summary><b>Files with a video track in Duplicates</b> · <code>duplicate_copies_video_tracks</code> · default: Leave out</summary>
 
-**What it decides.** Under Leave out, an MP4 or M4A music video is never grouped, ranked, removed or swapped; Include compares it like any other file. A Matroska or WebM music video (.mkv, .webm) stays out under both: BeatNeat reads it and never removes or changes it. A music video saved as an MP4 or M4A file often has the same sound, title and length as the song, so Duplicates could group it with the song, rank the two, and offer one of them for removal. This setting is read by every comparison and removal of copies: Compare in Duplicates, the automation server's comparison, removals of a saved pattern, batch removals, the fingerprint look-alikes view, the re-audit of past removals, and the duplicate removal Full Auto suggests.
+**What it decides.** Under Leave out, an MP4 or M4A music video is never grouped, ranked, removed or swapped; Include compares it like any other file. A Matroska or WebM music video (.mkv, .webm) stays out under both: BeatNeat reads it and never removes or changes it. A music video saved as an MP4 or M4A file often has the same sound, title and length as the song, so Duplicates could group it with the song, rank the two, and offer one of them for removal. This setting is read by every comparison and removal of copies: Compare in Duplicates, the background server's comparison, removals of a saved pattern, batch removals, the fingerprint look-alikes view, the re-audit of past removals, and the duplicate removal Full Auto suggests.
 
 **Choices and their effect**
 
@@ -734,7 +734,7 @@ Only files whose container family, bit rate, sample rate, channel count and dura
 
 **Example.** Paper Lanterns was removed from Device Backups\\F01 in favour of the copy in Albums because Albums came first in Duplicate copies: location priority; both copies are the same 192 kbps CBR encode without a decoder error. After Device Backups is moved ahead of Albums in the list, the re-audit would swap them (the removed copy now has the preferred location); with this setting on the group is decided by a tie-break and both stay where they are.
 
-**Works with other settings.** The tie-break criteria are Duplicate copies: location priority (Duplicate copies: keep first under), Prefer fitting folders, the reviewed-tags status, the standard file name and the path. The value is bound into the re-audit's confirmation when it is not the default. Truncated final frames have their own setting (Duplicate re-audit: truncated final frames).
+**Works with other settings.** The tie-break criteria are Duplicate copies: location priority (Duplicate copies: keep first under), Prefer fitting folders, the reviewed-tags status, the standard file name, the higher measured reach of lossless copies and the path. The value is bound into the re-audit's confirmation when it is not the default. Truncated final frames have their own setting (Duplicate re-audit: truncated final frames).
 
 **When to change it.** Turn it off after changing the location priority on purpose, to move every past removal to the newly preferred folders.
 
@@ -926,7 +926,7 @@ A restored original keeps its older tags: no tag is written, the reviewed tags o
 <details>
 <summary><b>Duplicate quality: factors</b> · <code>duplicate_copies_quality_factors</code> · default: integrity, completeness, authenticity, resolution, bitrate, encoding, level, fingerprint</summary>
 
-**What it decides.** The order (and subset) of the detailed model's factors. Each factor holds fixed steps: integrity (the integrity verdict, then decoder errors and non-conformant frames by class and the FLAC MD5 check), completeness (missing audio, a cut-off start or end, dropouts, silent gaps), authenticity (a lossless file transcoded from lossy loses), resolution (real stereo, the real bit depth and sample rate, a full lossy sample rate), bitrate (the MP3-equivalent bit rate within its tie band; for lossless only an unusually low rate counts), encoding (VBR, the encoder and preset, no upconversion, a FLAC MD5 signature), level (a quiet rip, clipping, dynamic range, DC offset) and fingerprint (agreement with the group's recording).
+**What it decides.** The order (and subset) of the detailed model's factors. Each factor holds fixed steps: integrity (the integrity verdict, then decoder errors and non-conformant frames by class and the FLAC MD5 check), completeness (missing audio, a cut-off start or end, dropouts, silent gaps), authenticity (a lossless file that ends early loses to a lossless copy that reaches higher), resolution (real stereo, the real bit depth and sample rate, a full lossy sample rate), bitrate (the MP3-equivalent bit rate within its tie band; for lossless only an unusually low rate counts), encoding (VBR, the encoder and preset, no upconversion, a FLAC MD5 signature), level (a quiet rip, clipping, dynamic range, DC offset) and fingerprint (agreement with the group's recording).
 
 **Choices and their effect**
 
@@ -937,7 +937,7 @@ A restored original keeps its older tags: no tag is written, the reviewed tags o
 
 **Example.** Put Integrity ahead of Bit rate when decoder findings should settle the choice before the rates are compared.
 
-**Works with other settings.** Only the detailed model (Duplicate quality: model) reads it; DRM and the format class always come first and the location priority, folder fit, reviewed tags, standard name and path always last. The whole-album ranking uses the same order with the track profiles aggregated per album.
+**Works with other settings.** Only the detailed model (Duplicate quality: model) reads it; DRM and the format class always come first and the location priority, folder fit, reviewed tags, standard name, the higher measured reach of lossless copies and the path always last. The whole-album ranking uses the same order with the track profiles aggregated per album.
 
 **When to change it.** Move bitrate before integrity to prefer a higher bit rate over a clean decode, or drop level to ignore loudness and clipping entirely.
 
@@ -951,7 +951,7 @@ A restored original keeps its older tags: no tag is written, the reviewed tags o
 <details>
 <summary><b>Duplicate quality: bit rate tie band</b> · <code>duplicate_copies_quality_bitrate_band_percent</code> · default: 10 %</summary>
 
-**What it decides.** At the default 10 %, lossy copies at 245 and 256 kbps tie and the next factor decides, while 128 against 192 kbps still decides; 0 % ties only identical rates. The effective rate counts the codec equivalence, the VBR credit and a suspected transcode's cap, and a copy more than this share below the best one drops out. The same band ties the implied source bit rates of two transcoded lossless copies and two albums' mean bit rates.
+**What it decides.** At the default 10 %, lossy copies at 245 and 256 kbps tie and the next factor decides, while 128 against 192 kbps still decides; 0 % ties only identical rates. The effective rate counts the codec equivalence, the VBR credit and a suspected transcode's cap, and a copy more than this share below the best one drops out. The same band ties two albums' mean bit rates.
 
 **Choices and their effect**
 
@@ -1052,7 +1052,11 @@ A restored original keeps its older tags: no tag is written, the reviewed tags o
 <details>
 <summary><b>Duplicate quality: transcode sensitivity</b> · <code>duplicate_copies_transcode_sensitivity</code> · default: Balanced (2 kHz)</summary>
 
-**What it decides.** When a copy counts as a transcode. A lossless file keeps content to about 93 % of its Nyquist frequency (20.5 kHz at 44.1 kHz); a lossy file to about its encoder's lowpass at its claimed bit rate (the LAME tag names it; else LAME's defaults, 1 kHz less for other encoders). A brick-wall cutoff (25 dB or more across a few hundred hertz, an encoder's lowpass, not a recording's gradual roll-off) this far below that is a transcode: a lossless file loses to an authentic one (authenticity), and a lossy file counts only the bit rate its cutoff points to (16 kHz: 128 kbps).
+**What it decides.** Whether a file's audio stops early enough to hint at lossy compression. A lossless file keeps content to about 93 % of its Nyquist frequency (20.5 kHz at 44.1 kHz); a lossy file to about its encoder's lowpass at its claimed bit rate (the LAME tag names it; else LAME's defaults, 1 kHz less for other encoders). A brick-wall cutoff (25 dB or more across a few hundred hertz, not a recording's gradual roll-off) this far below that counts.
+
+A lossy file then counts only the bit rate its cutoff points to (16 kHz: 128 kbps). A lossless file stays lossless, because an old recording can end there as well as a converted MP3.
+
+It loses only to a lossless copy that reaches more than 1 kHz higher (authenticity). If it would replace a copy that doesn't end there too, you choose which stays.
 
 **Choices and their effect**
 
@@ -1063,7 +1067,7 @@ A restored original keeps its older tags: no tag is written, the reviewed tags o
 
 **Default.** Balanced: in a calibration sample of 51 real files it flagged a 192 kbps MP3 cut at 12.8 kHz and a LAME -V 1 file cut at 16.6 kHz, and none of the nine FLACs, whose sharpest cutoffs (a mastering filter at 20.4-21.1 kHz) stay within 2 kHz.
 
-**Example.** Two FLACs of a song: one with content to 22 kHz, one cut sharply at 16 kHz. Any sensitivity but off keeps the first and names the second "a 16.0 kHz cutoff (transcoded from lossy, about 128 kbps)".
+**Example.** Two FLACs of a song: one with content to 22 kHz, one cut sharply at 16 kHz. Any sensitivity but off keeps the first and says of the second "ends at about 16 kHz (an old recording or a converted MP3)".
 
 **Works with other settings.** Needs decoded profiles; detailed model only. The authenticity and bitrate factors read it.
 
@@ -1088,9 +1092,9 @@ A restored original keeps its older tags: no tag is written, the reviewed tags o
 
 **Default.** Off. Running the audit alone keeps the existing ranking inputs.
 
-**Example.** A lossless file with a sharp cutoff can rank below a copy with a fuller band.
+**Example.** A lossless file with a sharp cutoff can rank below another lossless copy with a fuller band. A cutoff never puts it behind a lossy copy.
 
-**Works with other settings.** Works with the Detailed quality model and the chosen transcode sensitivity. A file needs a current measurement for this setting to affect its ranking.
+**Works with other settings.** Works with the Detailed quality model and the chosen transcode sensitivity. A file needs a current measurement for this setting to affect its ranking. A file that BeatNeat itself made from a lossy file always counts as that file.
 
 **When to change it.** Enable after you have reviewed the library's audio origin findings.
 

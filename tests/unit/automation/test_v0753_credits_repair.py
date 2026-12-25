@@ -247,6 +247,10 @@ def test_a_file_changed_after_the_write_is_left_alone(
         tags = ID3(target)
         tags.add(cast(Any, TXXX)(encoding=3, desc="EDITED", text=["by another tagger"]))
         tags.save(target, v2_version=3)
+        # 0.9.9: nobody knows the change until a scan has seen it. Then it is somebody's own.
+        item = service.audit_credits(paths=[target])["items"][0]
+        assert item["status"] == "changed_since_scan"
+        service.scan(selected_files=[target])
         item = service.audit_credits(paths=[target])["items"][0]
         assert item["status"] == "changed_since_write"
     finally:

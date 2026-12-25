@@ -13,7 +13,7 @@ def _item(*, removal=False):
     return SimpleNamespace(
         backup_bytes=4096,
         backup_path=PureWindowsPath("E:/backup/track/file.mp3"),
-        managed_values=SimpleNamespace(cleared=("genre",) if removal else ()),
+        managed_values=SimpleNamespace(cleared=("genre",) if removal else (), song_artists=None),
         companions=(),
         playlist_edits=(),
         takes_files_along=False,

@@ -48,7 +48,7 @@ class OperationRunSettingsGroup(ScalarSettingsEditors):
             "research_lane_concurrent",
             "Research beside writes",
             "researchLaneConcurrentCheckBox",
-            "Let the automation server research other files while it writes media",
+            "Let the background server research other files while it writes media",
             "switch",
             text="Run research beside media writes on other files",
             tooltip=(
@@ -77,7 +77,7 @@ class OperationRunSettingsGroup(ScalarSettingsEditors):
             "operation_runs_resume_after_restart",
             RESUME_AFTER_RESTART_LABEL,
             "operationRunsResumeAfterRestartComboBox",
-            "What the restarted automation API server does with the runs a drain paused",
+            "What the restarted background server does with the runs a drain paused",
             "choice",
             RESUME_AFTER_RESTART_CHOICES,
             tooltip=(
@@ -107,7 +107,7 @@ class OperationRunSettingsGroup(ScalarSettingsEditors):
             "operation_runs_resume_after_outage",
             RESUME_AFTER_OUTAGE_LABEL,
             "operationRunsResumeAfterOutageComboBox",
-            "What the automation server does with a run a storage outage paused",
+            "What the background server does with a run a storage outage paused",
             "choice",
             RESUME_AFTER_OUTAGE_CHOICES,
             tooltip=(

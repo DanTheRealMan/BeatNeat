@@ -24,10 +24,10 @@ import json
 import os
 import stat
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final, Literal, cast
 from uuid import uuid4
@@ -44,6 +44,7 @@ from beatneat.application.duplicate_recycle import (
     is_network_path,
     restore_staging,
 )
+from beatneat.application.home_overview import plural
 from beatneat.application.intake_inbox import is_manual_lane
 from beatneat.application.metadata_mutation import (
     MetadataMutationError,
@@ -81,6 +82,8 @@ FOLDER_ART_ARTIFACT: Final = "folder_art"
 FOLDER_ART_RECOVERY_NAMESPACE: Final = "folder-art-recovery"
 MAX_FILES_PER_OPERATION: Final = 24
 MAX_IMAGE_BYTES: Final = 25_000_000
+# 0.9.9: Folder artwork compares no covers in a folder with more tracks.
+MAX_COMPARED_TRACKS: Final = 256
 _INVENTORY_CHUNK: Final = 400
 _FILE_ATTRIBUTE_READONLY: Final = 0x1
 _FILE_ATTRIBUTE_HIDDEN: Final = 0x2
@@ -105,7 +108,12 @@ class FolderArtError(RuntimeError):
 
 
 class NoLibraryRootError(ValueError):
-    """A whole-library folder-art audit found no available library root to walk."""
+    """A whole-library folder-art audit found no available library root to walk. ``away`` (0.9.9):
+    the saved library folders that can't be reached; none when no library folder is saved."""
+
+    def __init__(self, message: str, away: Sequence[Path] = ()) -> None:
+        super().__init__(message)
+        self.away = tuple(away)
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,6 +229,78 @@ class FolderArtAudit:
     errors: tuple[tuple[Path, str], ...]
     truncated: bool
     elapsed_seconds: float
+    # 0.9.9: the folders a ``truncated`` walk knew of and did not get to.
+    folders_not_scanned: int = 0
+
+
+# 0.9.9: what the folder's listing and tags say of its cover. "compare": only its covers can tell.
+type FolderFinding = Literal[
+    "shared",
+    "compare",
+    "nothing",
+    "not_repairable",
+    "by_hand",
+    "no_single_album",
+    "too_many",
+    "unreadable",
+    "unreachable",
+]
+# These are no answer: the covers of such a folder were not compared.
+UNREAD_FINDINGS: Final[frozenset[FolderFinding]] = frozenset(
+    {"by_hand", "no_single_album", "too_many", "unreadable", "unreachable"}
+)
+
+
+def folder_finding(facts: Mapping[str, Any]) -> FolderFinding:
+    """The one rule for a folder's item (``FolderArtFolder.document``), for the page of Folder
+    artwork and for the deep check of the Library check-up (0.9.9)."""
+
+    if failed := facts.get("unread"):
+        return "unreachable" if failed == "unreachable" else "unreadable"
+    if facts["classification"] == "no_audio":
+        return "nothing"
+    if facts.get("eligible_for_quarantine"):
+        return "shared"
+    several = facts["classification"] == "mixed_album" or int(facts["album_count"]) > 1
+    if several and not facts.get("art_files"):
+        # No image is shared (any more). An album without a cover of its own still has none.
+        return "not_repairable" if facts.get("albums_without_embedded_cover") else "nothing"
+    if facts["manual_lane"]:
+        return "by_hand"
+    if several:
+        return "not_repairable"
+    if int(facts.get("audio_track_count", 0)) > MAX_COMPARED_TRACKS:
+        return "too_many"
+    if facts["unread_track_count"]:
+        return "unreadable"
+    if facts["album_count"] != 1 or facts["untitled_track_count"]:
+        return "no_single_album"
+    return "compare"
+
+
+def unread_folder(folder: Path, message: str, *, away: bool = False) -> dict[str, object]:
+    """The item of a folder that could not be listed: no facts, and why (0.9.9)."""
+
+    empty = FolderArtFolder(
+        folder=folder,
+        classification="no_audio",
+        manual_lane=False,
+        eligible_for_quarantine=False,
+        skip_reason="unreadable",
+        art_files=(),
+        audio_track_count=0,
+        inventoried_track_count=0,
+        tag_fallback_track_count=0,
+        unread_track_count=0,
+        album_count=0,
+        album_title_count=0,
+        albums_without_embedded_cover=0,
+        tracks_without_embedded_cover=0,
+        untitled_track_count=0,
+        albums=(),
+    )
+    reason = "unreachable" if away else "unreadable"
+    return {**empty.document(), "unread": reason, "unread_message": message}
 
 
 def _skip_reason(classification: FolderClassification, manual_lane: bool) -> str | None:
@@ -261,6 +341,7 @@ class FolderArtAuditService:
         art: list[FolderArtFile] = []
         audio: list[tuple[Path, int, int]] = []
         subfolders: list[Path] = []
+        refused = ""
         try:
             with os.scandir(folder) as iterator:
                 for entry in iterator:
@@ -277,7 +358,10 @@ class FolderArtAuditService:
                         if kind is None and not is_library_media_path(entry.name):
                             continue
                         identity = entry.stat(follow_symlinks=False)
-                    except OSError:
+                    except FileNotFoundError:
+                        continue
+                    except OSError as exc:
+                        refused = refused or exc.strerror or type(exc).__name__
                         continue
                     attributes = int(getattr(identity, "st_file_attributes", 0) or 0)
                     if attributes & _FILE_ATTRIBUTE_REPARSE_POINT:
@@ -310,6 +394,8 @@ class FolderArtAuditService:
             art_files=tuple(art),
             audio_files=tuple(audio),
             subfolders=tuple(subfolders),
+            # 0.9.9: a folder whose files are all refused is not an empty one.
+            error=None if art or audio else refused or None,
         )
 
     def analyze(
@@ -433,7 +519,7 @@ class FolderArtAuditService:
         seen: set[str] = set()
         results: list[FolderArtFolder] = []
         errors: list[tuple[Path, str]] = []
-        scanned = 0
+        scanned = not_scanned = 0
         truncated = False
 
         def one(folder: Path) -> tuple[FolderListing, FolderArtFolder | None]:
@@ -447,13 +533,14 @@ class FolderArtAuditService:
         ) as executor:
             while frontier and not truncated:
                 batch: list[Path] = []
-                for folder in frontier:
+                for place, folder in enumerate(frontier):
                     key = os.path.normcase(str(folder))
                     if key in seen:
                         continue
                     seen.add(key)
                     if scanned + len(batch) >= max_folders:
                         truncated = True
+                        not_scanned = len(frontier) - place
                         break
                     batch.append(folder)
                 next_frontier: list[Path] = []
@@ -467,6 +554,8 @@ class FolderArtAuditService:
                     if progress is not None and (scanned % 50 == 0 or scanned == 1):
                         progress(scanned, None, str(listing.folder))
                 frontier = next_frontier
+        if truncated:
+            not_scanned += len(frontier)
         results.sort(key=lambda item: os.path.normcase(str(item.folder)))
         if progress is not None:
             progress(scanned, scanned, "")
@@ -477,6 +566,7 @@ class FolderArtAuditService:
             errors=tuple(errors),
             truncated=truncated,
             elapsed_seconds=round(time.monotonic() - started, 3),
+            folders_not_scanned=not_scanned,
         )
 
     # -- tags --------------------------------------------------------------------------------
@@ -505,7 +595,8 @@ class FolderArtAuditService:
                         InventoryRecordModel.artwork_count,
                     ).where(
                         InventoryRecordModel.normalized_path.in_(chunk),
-                        InventoryRecordModel.status != "unavailable",
+                        # 0.9.9: a track the scan could not read is not one without an album.
+                        InventoryRecordModel.status.not_in(("unavailable", "error")),
                     )
                 ).all()
                 for row in rows:
@@ -527,6 +618,8 @@ class FolderArtAuditService:
             result = self._inspect(path)
             metadata = result.metadata
         except Exception:  # an unreadable file only leaves its album unknown
+            return None
+        if getattr(result, "status", "") == "error" and not getattr(metadata, "album", None):
             return None
         artists = getattr(metadata, "artists", ()) or ()
         return (
@@ -903,7 +996,7 @@ class FolderArtJournal:
             event_type="STARTED",
             source_path=folder,
             message=(
-                f"Folder artwork quarantine started: {len(planned)} folder image(s) of a "
+                f"Folder artwork quarantine started: {plural(len(planned), 'folder image')} of a "
                 "mixed-album folder"
                 + (" (a compilation's sleeve, moved by Full Auto)." if origin else ".")
             ),
@@ -922,11 +1015,12 @@ class FolderArtJournal:
         event_type: Literal["COMPLETED", "FAILED"] = "COMPLETED" if receipts else "FAILED"
         managed = sum(receipt.get("destination") == "managed_recovery" for receipt in receipts)
         message = (
-            f"Folder artwork quarantined: {len(receipts)} image(s) moved "
+            f"Folder artwork quarantined: {plural(len(receipts), 'image')} moved "
             f"({managed} to verified managed recovery, {len(receipts) - managed} to the "
             f"Recycle Bin); {len(failed)} failed."
             if receipts
-            else f"Folder artwork quarantine failed for {len(failed)} image(s); nothing moved."
+            else f"Folder artwork quarantine failed for {plural(len(failed), 'image')}; "
+            "nothing moved."
         )
         self._store.append(
             operation_id=operation_id,
@@ -975,7 +1069,7 @@ class FolderArtJournal:
             message=(
                 " ".join(
                     (
-                        f"Folder artwork restored: {len(restored)} image(s) verified; "
+                        f"Folder artwork restored: {plural(len(restored), 'image')} verified; "
                         f"{len(blocked)} not restored.",
                         *shown_notices(notices),
                     )
@@ -983,7 +1077,7 @@ class FolderArtJournal:
                 if restored
                 else " ".join(
                     (
-                        f"Folder artwork restore refused for {len(blocked)} image(s).",
+                        f"Folder artwork restore refused for {plural(len(blocked), 'image')}.",
                         *shown_notices(notices),
                     )
                 )
@@ -1011,6 +1105,31 @@ class FolderArtJournal:
             *self._store.completed_for_batch(operation_id),
         ]
         return self._with_restores(events)
+
+    def images_left(self, batch_ids: Iterable[str]) -> dict[str, int]:
+        """How many images of each of these batches can still come back from managed recovery."""
+
+        removed: list[QuarantineOperation] = []
+        back: dict[str, set[str]] = {}
+        for event in self._store.completed_for_batches(batch_ids):
+            details = event.payload.get("details")
+            if not isinstance(details, dict) or details.get("artifact") != FOLDER_ART_ARTIFACT:
+                continue
+            if event.transaction_kind == "duplicate_restore":
+                back.setdefault(str(details.get("parent_operation_id")), set()).update(
+                    os.path.normcase(str(path)) for path in details.get("restored_paths") or ()
+                )
+            elif (operation := _operation_from_details(event.operation_id, details)) is not None:
+                removed.append(operation)
+        left: dict[str, int] = {}
+        for operation in removed:
+            images = replace(
+                operation, restored_paths=frozenset(back.get(operation.operation_id, ()))
+            ).remaining()
+            left[operation.batch_operation_id] = left.get(operation.batch_operation_id, 0) + sum(
+                receipt.get("destination") == "managed_recovery" for receipt in images
+            )
+        return left
 
     def latest_restorable_batch(self) -> str | None:
         """Locate the last confirmed batch if it still has managed recovery images."""

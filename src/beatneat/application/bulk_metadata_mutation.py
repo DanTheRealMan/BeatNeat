@@ -136,6 +136,9 @@ class BulkMetadataMutationError(RuntimeError):
     only the problem file was set aside (``StoppedBatch.set_aside``, with its reason).
     ``compensated`` is then ``False`` (nothing was put back), so a caller that does not know
     ``stopped`` treats the batch as one whose files stay as they are.
+
+    0.9.9: ``not_put_back`` are the indexes of the files that a batch which could not be
+    compensated had already written and did not restore. They are changed files.
     """
 
     def __init__(
@@ -156,6 +159,7 @@ class BulkMetadataMutationError(RuntimeError):
         refused_member_reasons: Mapping[int, str] | None = None,
         approvals_to_renew: tuple[str, ...] = (),
         stopped: StoppedBatch | None = None,
+        not_put_back: tuple[int, ...] = (),
     ) -> None:
         super().__init__(message)
         self.operation_id = operation_id
@@ -172,6 +176,7 @@ class BulkMetadataMutationError(RuntimeError):
         self.refused_member_reasons = dict(refused_member_reasons or {})
         self.approvals_to_renew = approvals_to_renew
         self.stopped = stopped
+        self.not_put_back = not_put_back
 
 
 # 0.8.65: what a stopped batch does with the files it already wrote. ``put_back`` restores
@@ -1163,6 +1168,7 @@ class BulkMetadataMutationExecutor:
                 companions.require_parent_undo_layout(failed_member_operation_id)
             except CompanionFileError:
                 compensation_failed = True
+        written = set(range(len(receipts)))  # 0.9.9: without those that were put back
         for index, receipt in reversed(tuple(enumerate(receipts))):
             if compensation_failed:
                 break
@@ -1191,6 +1197,7 @@ class BulkMetadataMutationExecutor:
                         "approval_kept": approval_kept,
                     },
                 )
+                written.discard(index)
             except Exception as undo_exc:
                 compensation_failed = True
                 put_back_failure = _put_back_failure(
@@ -1226,6 +1233,7 @@ class BulkMetadataMutationExecutor:
             reason=reason,
             next_step=step,
             approvals_to_renew=tuple(reversed(renew)),
+            not_put_back=tuple(sorted(written)),
         ) from cause
 
     def _review_checkpoint(self, path: Path) -> ReviewStateCheckpoint | Literal[False] | None:
@@ -1460,7 +1468,9 @@ class BulkMetadataMutationExecutor:
         )
         for member in receipt.member_receipts:
             if member.manifest.playlist_edits or member.manifest.playlist_bulk_undo:
-                MetadataMutationExecutor.require_undo_layout(member)
+                MetadataMutationExecutor.require_undo_layout(
+                    member, shared_lines=self._file_event_store.shared_playlist_lines
+                )
         # 0.8.67: before the first song is put back, as Apply asks before it writes one.
         self._require_no_waiting_change([item.manifest for item in receipt.member_receipts])
         operation_id = uuid4().hex

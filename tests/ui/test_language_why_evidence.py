@@ -18,7 +18,7 @@ from beatneat.messages import load_catalog, using_catalog
     [
         ("en", "US · Official", "fingerprint", "Existing tags", "Versions: "),
         ("de", "US · Offiziell", "Fingerabdruck", "Vorhandene Tags", "Versionen: "),
-        ("fr", "US · Officielle", "Empreinte acoustique", "Tags existants", "Versions : "),
+        ("fr", "US · Officielle", "Empreinte acoustique", "Tags existants", "Versions\u00a0: "),
         ("es", "US · Oficial", "Huella acústica", "Etiquetas existentes", "Versiones: "),
     ],
 )

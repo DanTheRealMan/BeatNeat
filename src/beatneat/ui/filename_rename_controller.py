@@ -481,8 +481,8 @@ class FilenameRenameController(JobController):
         delivery.succeeded.connect(self._on_filename_preview_ready)
         delivery.failed.connect(self._on_filename_preview_failed)
         self._set_filename_rename_status(
-            f"Preparing exact filename preview for {len(selected):,} selected "
-            f"{selection_source} track(s)…",
+            "Preparing exact filename preview for "
+            f"{plural(len(selected), f'selected {selection_source} track')}…",
             detail="Reading exact source identities in the background; no file has changed.",
         )
         self._window.library_actions_controller.update_library_actions()
@@ -525,7 +525,7 @@ class FilenameRenameController(JobController):
         if not plan.members:
             summary = f"No filename updates needed · {result.unchanged_count:,} already matched"
             if skipped_count:
-                summary += f" · {skipped_count:,} conflict(s) skipped safely"
+                summary += f" · {plural(skipped_count, 'conflict')} skipped safely"
                 detail = "\n".join(
                     f"{item.source_path.name}: {item.reason}" for item in result.skipped[:24]
                 )
@@ -775,7 +775,7 @@ class FilenameRenameController(JobController):
         delivery.failed.connect(self._on_filename_mutation_failed)
         delivery.released.connect(self._on_filename_mutation_thread_finished)
         self._set_filename_rename_status(
-            f"Renaming {len(plan.members):,} verified file(s)…"
+            f"Renaming {plural(len(plan.members), 'verified file')}…"
             + (f" · {SERVER_MODE_LABEL}" if server_plan is not None else ""),
             detail="Backups and exact destinations are being verified before each source moves.",
         )
@@ -828,9 +828,10 @@ class FilenameRenameController(JobController):
         if action is not None and not self._filename_mutation_remote:
             self._window.queue_media_server_refresh((result.operation_id,))
         status = (
-            f"Filename Undo completed · {len(result.plan.members):,} original path(s) restored"
+            "Filename Undo completed · "
+            f"{plural(len(result.plan.members), 'original path')} restored"
             if action == "undo"
-            else f"Filename update completed · {len(result.plan.members):,} file(s) verified"
+            else f"Filename update completed · {plural(len(result.plan.members), 'file')} verified"
         )
         detail = f"Operation {result.operation_id}; Undo is available from Activity."
         if result.lyrics_notes:
@@ -1032,7 +1033,7 @@ class FilenameRenameController(JobController):
         delivery.failed.connect(self._on_filename_mutation_failed)
         delivery.released.connect(self._on_filename_mutation_thread_finished)
         self._window.status_label.setText(
-            f"Restoring {len(receipt.plan.members):,} original filename(s)…"
+            f"Restoring {plural(len(receipt.plan.members), 'original filename')}…"
             + (f" · {SERVER_MODE_LABEL}" if remote else "")
         )
         self._window.library_actions_controller.update_library_actions()

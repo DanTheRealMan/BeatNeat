@@ -39,7 +39,7 @@ tool's writes; it is kept. ``unproven``: no evidence decides it, or the comments
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -53,7 +53,7 @@ from beatneat.application.credits_audit import (
     Hasher,
     JournalWrite,
     audio_window,
-    inventory_paths_by_size,
+    copy_candidates,
     sha256_file,
     snapshot_from_before_state,
 )
@@ -76,16 +76,27 @@ _ID3_FORMATS: Final = frozenset({"mp3", "mp2"})
 MAX_READ_WORKERS: Final = 8
 
 type FrameStatus = Literal[
-    "copied", "already_present", "unproven", "changed_since_write", "unreadable"
+    "copied",
+    "already_present",
+    "unproven",
+    "changed_since_scan",
+    "changed_since_write",
+    "unreadable",
 ]
 STATUSES: Final[tuple[str, ...]] = (
     "copied",
     "already_present",
     "unproven",
+    "changed_since_scan",
     "changed_since_write",
     "unreadable",
 )
-DEFAULT_ITEM_STATUSES: Final[tuple[str, ...]] = ("copied", "unproven", "changed_since_write")
+DEFAULT_ITEM_STATUSES: Final[tuple[str, ...]] = (
+    "copied",
+    "unproven",
+    "changed_since_scan",
+    "changed_since_write",
+)
 STATUS_MESSAGES: Final[dict[str, str]] = {
     "copied": (
         "Evidence of the file before the tool's writes has no such frame, and the frame holds "
@@ -96,6 +107,10 @@ STATUS_MESSAGES: Final[dict[str, str]] = {
     ),
     "unproven": (
         "No evidence proves that a tool write added the frame (see the reason); it is kept."
+    ),
+    "changed_since_scan": (
+        "The file changed after the last scan; it is not touched. Scan its folder, then check "
+        "again."
     ),
     "changed_since_write": (
         "The file is no longer exactly what the tool's last write produced; it is left alone."
@@ -294,10 +309,9 @@ def linked_writes(chain: Sequence[JournalWrite]) -> list[JournalWrite]:
 
 
 def matches_last_write(path: Path, write: JournalWrite, hasher: Hasher) -> bool:
-    try:
-        info = path.stat()
-    except OSError:
-        return False
+    """Whether the file is what the write produced; ``OSError`` when it cannot be read (0.9.9)."""
+
+    info = path.stat()
     if write.after_size is None or info.st_size != write.after_size:
         return False
     if write.after_modified_time_ns == info.st_mtime_ns:
@@ -369,7 +383,7 @@ def evidence_for(
 def audit_file(
     item: AuditedFile,
     *,
-    copies_by_size: dict[int, list[str]],
+    copies_by_size: Mapping[int, list[str]],
     hasher: Hasher = sha256_file,
     restore_trailer: bool = True,
 ) -> CommentFrameItem | Literal["not_id3"] | None:
@@ -413,7 +427,7 @@ def audit_file(
         )
 
     if not chain or not matches_last_write(path, chain[0], hasher):
-        return result("changed_since_write")
+        return result(item.changed_status())
     if value is None or copied_v1_comment_refusal(value) is not None:
         return result("unproven", "not_a_copied_comment")
     own = {normalize_path(Path(write.source)) for write in chain} | {
@@ -472,14 +486,15 @@ def audit_files(
     hasher: Hasher = sha256_file,
     workers: int = MAX_READ_WORKERS,
     restore_trailer: bool = True,
+    copies_by_size: Mapping[int, list[str]] | None = None,
 ) -> AuditResult:
-    """Audit ``files`` in bounded parallel lanes (read-only)."""
+    """Audit ``files`` in bounded parallel lanes (read-only). ``copies_by_size`` as in
+    ``credits_audit.audit_files``."""
 
     result = AuditResult(items=[], files_audited=len(files))
     if not files:
         return result
-    sizes = {write.before_size for item in files for write in item.chain}
-    copies = inventory_paths_by_size(session_factory, sizes)
+    copies = copy_candidates(session_factory, files) if copies_by_size is None else copies_by_size
 
     def audit_one(item: AuditedFile) -> CommentFrameItem | Literal["not_id3"] | None:
         # One file the audit cannot classify is reported, never ends the whole audit.

@@ -451,13 +451,15 @@ def test_a_files_undo_follows_its_tools_undo_conditions() -> None:
         _item(entry_id=CONVERTED, started={"target": "C:\\Music\\Album\\01 Song.mp3"})
     )
     assert converted is not None and converted.undo_operation == CONVERSION_UNDO_OPERATION
-    # An Undo that failed may be tried again; an undone file is listed as undone.
-    assert format_conversion_undo_item(_item(state="UNDO_FAILED")) is not None
+    # A write or an Undo that stopped may be tried again (0.9.9: the write too); an undone file is
+    # listed as undone.
+    for state in ("UNDO_FAILED", "RECOVERY_REQUIRED"):
+        assert format_conversion_undo_item(_item(state=state)) is not None
     undone = format_conversion_undo_item(_item(state="UNDONE"))
     assert undone is not None and undone.undone
     # Not offered: a stopped or running write, an album write waiting for its recovery, and a
     # write of a leveling album the app stopped in the middle of.
-    for state in ("FAILED", "RECOVERY_REQUIRED", "STARTED", "STAGED", "UNDO_STARTED"):
+    for state in ("FAILED", "STARTED", "STAGED", "UNDO_STARTED"):
         assert format_conversion_undo_item(_item(state=state)) is None, state
     assert (
         format_conversion_undo_item(_item(outcome={"leveling_album_compensation": {"x": 1}}))

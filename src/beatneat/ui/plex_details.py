@@ -1,10 +1,9 @@
 """The words of the Plex tools on the five-step page (0.8.37, part RD2: 6A stage 2).
 
-Until 0.8.37 Tools > Plex > Plex artist items opened a window of its own
-(``ui/plex_artists_dialog.py``, 0.7.62; the merge of duplicate items 0.7.63). The redesign
-moved it onto the five-step tool page (``ui/tool_run.py``, its adapter in
-``ui/tool_adapters_plex.py``) and the window retired; its labels and the readable account of an
-artist item moved here unchanged, with real plurals ("1 track", "3 tracks").
+The labels and the readable accounts of an artist item and of an album group. The pages of Plex
+artist items (``ui/plex_artists_tool.py``) and Duplicate albums (``ui/album_duplicates_tool.py``)
+say in plain words what is wrong; these accounts, with every ID, stay folded in the detail pane.
+What the two pages' confirmations share is here too.
 
 An artist item disagrees with its tracks' tags when its title is another spelling of its artist
 (the online agent's styling, Plex's ASCII punctuation), it holds another act's tracks, it holds
@@ -15,7 +14,9 @@ other acts' tracks by their tags; a merge folds an artist's duplicate items into
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import replace
 from typing import Any, Final
 
 from beatneat.domain.plex_artist_repair import BLOCKER_MESSAGES, CLASS_MESSAGES
@@ -24,6 +25,125 @@ from beatneat.ui import review_messages as msg
 from beatneat.ui.credit_details import code_text
 from beatneat.ui.tool_common import entries as _entries
 from beatneat.ui.tool_common import mapping as _mapping
+from beatneat.ui.tool_model import ToolRow
+
+# A confirmation lists at most this many items.
+CONFIRMATION_ROWS: Final = 200
+
+
+def artist_names(text: object) -> list[str] | None:
+    """The typed names. Semicolons part them: a name can hold a comma ("Beatles, The")."""
+
+    names = [name.strip() for name in str(text or "").split(";") if name.strip()]
+    return list(dict.fromkeys(names)) or None
+
+
+def forget_plex_lists(*, names: bool = False) -> None:
+    """Drop the album and artist lists this window keeps (for ten minutes). A change that a
+    server wrote drops only the server's own, and one tool's change shows in the other's list.
+    ``names``: artist items are gone, so the artist-name model that lists them is dropped too.
+    The list of split compilations needs none of it: a check always reads that one again."""
+
+    from beatneat.automation.artist_name_operations import invalidate_artist_name_model_cache
+    from beatneat.automation.plex_album_duplicate_operations import invalidate_album_catalog_cache
+    from beatneat.automation.plex_artist_repair_operations import invalidate_plex_artist_cache
+
+    invalidate_album_catalog_cache()
+    invalidate_plex_artist_cache()
+    if names:
+        invalidate_artist_name_model_cache()
+
+
+def plan_as_shown[Shown](
+    seen: Mapping[str, Shown],
+    plan: Callable[[Mapping[str, Shown]], Mapping[str, Any]],
+    planned: Callable[[Mapping[str, Any]], Mapping[str, Shown]],
+    is_cancelled: Callable[[], bool],
+) -> tuple[Mapping[str, Any] | None, tuple[str, ...]]:
+    """A plan of merges that are exactly what the rows showed, and the rows it leaves out.
+
+    Plex is read again for a plan, and a merge has no Undo. So each row (``seen``, by its key) is
+    compared with what the plan holds for it (``planned``); the rows that differ are left out and
+    the others are planned again, until all are as shown. A row the plan itself refuses stays:
+    the plan says why. None: nothing is left to merge, or the person gave the plan up."""
+
+    left = dict(seen)
+    while left and not is_cancelled():
+        found = plan(left)
+        now = planned(found)
+        same = {key: shown for key, shown in left.items() if now.get(key, shown) == shown}
+        if len(same) == len(left) and now.keys() <= left.keys():
+            return found, tuple(key for key in seen if key not in left)
+        # A plan for something nobody ticked is never confirmed.
+        left = same if len(same) < len(left) else {}
+    return None, () if left else tuple(seen)
+
+
+class LookAgain:
+    """What a row says when it comes back after an Apply (0.9.9).
+
+    A merge has no Undo, so a tick must never pass to something the person did not look at. The
+    page takes the tick from every row that comes back; here each one says why in the list, each
+    time in other words, and only a person ticks it again."""
+
+    def __init__(self) -> None:
+        self._why: dict[str, Message] = {}
+        self._attempts: Counter[str] = Counter()
+
+    def new_check(self) -> None:
+        self._why = {}
+        self._attempts.clear()
+
+    def expect(self, keys: Iterable[str]) -> None:
+        """A change of these rows starts. What comes back was refused, failed or is not
+        confirmed, unless ``changed`` or ``forget`` says otherwise."""
+
+        self._why = dict.fromkeys(keys, msg.PLEX_TOOLS_AGAIN_UNFINISHED)
+
+    def changed(self, keys: Iterable[str]) -> None:
+        self._why |= dict.fromkeys(keys, msg.PLEX_TOOLS_AGAIN_CHANGED)
+
+    def forget(self, keys: Iterable[str]) -> None:
+        for key in keys:
+            self._why.pop(key, None)
+
+    def reasons(self) -> dict[str, str]:
+        """Why each row would come back, for ``ApplyOutcome.left_out``: at its tick and in the
+        pane it says the same as in the list."""
+
+        return {key: why() for key, why in self._why.items()}
+
+    def marked(self, row: ToolRow, column: int) -> ToolRow:
+        """``row`` with the reason in its cell ``column``, when it could be ticked."""
+
+        why = self._why.pop(row.key, None)
+        if why is None or not row.selectable:
+            return row
+        self._attempts[row.key] += 1
+        text = why()
+        if (attempt := self._attempts[row.key]) > 1:
+            text = msg.PLEX_TOOLS_AGAIN_ATTEMPT(why=text, n=attempt)
+        cells = list(row.cells)
+        cells[column] = text
+        return replace(row, cells=tuple(cells))
+
+
+def unchanged() -> tuple[str, ...]:
+    return (msg.TOOL_PLEXPLAN_MEDIA(), msg.TOOL_PLEXPLAN_TAGS(), msg.TOOL_PLEXPLAN_OTHER())
+
+
+def undo_note(preview: Mapping[str, Any], fallback: str = "") -> str:
+    """Translate only built-in notices. Leave custom server guidance verbatim."""
+
+    note = str(_mapping(preview.get("undo")).get("note") or fallback)
+    if note == msg.TOOL_PLEXPLAN_REPAIR_REVERSIBLE.text:
+        return msg.TOOL_PLEXPLAN_REPAIR_REVERSIBLE()
+    if note == msg.TOOL_PLEXPLAN_MERGE_SEPARATE.text:
+        return msg.TOOL_PLEXPLAN_MERGE_SEPARATE()
+    if note == msg.ALBUM_DUPLICATES_NO_UNDO.text:
+        return msg.ALBUM_DUPLICATES_NO_UNDO()
+    return note
+
 
 _CLASS_WORDS: Final[Mapping[str, Message]] = {
     "ok": msg.TOOL_PLEXDETAIL_CODE_OK,
@@ -327,6 +447,7 @@ ALBUM_OUTCOME_LABELS: Final[Mapping[str, str]] = {
     "verified": "merged and verified",
     "unverified": "merged, not verified (see the journal)",
     "failed": "Plex refused the merge",
+    "changed": "left out, because Plex changed since the confirmation",
 }
 
 
@@ -436,13 +557,19 @@ __all__ = [
     "ALBUM_OUTCOME_LABELS",
     "ALBUM_REASON_LABELS",
     "CLASS_LABELS",
+    "CONFIRMATION_ROWS",
     "RELATION_LABELS",
     "album_cause_text",
     "album_group_details_text",
+    "artist_names",
     "class_text",
+    "forget_plex_lists",
     "item_details_text",
     "merge_text",
+    "plan_as_shown",
     "plan_text",
     "proposal_text",
     "relation_text",
+    "unchanged",
+    "undo_note",
 ]

@@ -23,6 +23,7 @@ from mutagen.mp4._atom import AtomError, Atoms
 from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 
+from beatneat.audio.id3_version import is_v24
 from beatneat.domain.conductor import ConductorPlan
 from beatneat.domain.song_artists import valid_artist_text
 
@@ -292,7 +293,7 @@ def _in_memory(tags: Any, kind: str) -> StoredConductor:
             return _UNSAFE
         if tags.f_unsynch or tags.f_extended:
             return _UNSAFE
-        native = "id3v24" if tags.size and tags.version[1] == 4 else "id3v23"
+        native = "id3v24" if is_v24(tags) else "id3v23"
         return _read(native, tags.items())
     if kind == "mp4" and getattr(tags, "_failed_atoms", None):
         return StoredConductor(kind, protected=True)

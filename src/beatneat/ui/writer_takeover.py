@@ -67,6 +67,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal, Protocol
 
+from beatneat.application.home_overview import plural
 from beatneat.automation.activity import WRITE_EFFECTS
 from beatneat.automation.drain_client import (
     DrainClient,
@@ -424,7 +425,9 @@ class ServerActivity:
                 + "."
             )
         if self.completed_since_start:
-            lines.append(f"{self.completed_since_start} operation(s) finished since it started.")
+            lines.append(
+                f"{plural(self.completed_since_start, 'operation')} finished since it started."
+            )
         return lines
 
     def summary(self, now: datetime) -> str:
@@ -516,18 +519,18 @@ def takeover_route(
     elif holder.kind == MCP_SERVER_KIND:
         message = (
             f"{name} holds the database writer lease: the automation MCP server. This "
-            f"window can drain only the automation API server, so it asks nothing of the "
+            f"window can drain only the background server, so it asks nothing of the "
             f"MCP server; the client that started it stops it (or drains it over MCP). "
         ) + after
     elif holder.kind != API_SERVER_KIND:
         message = (
-            f"{name} holds the database writer lease. This window can drain only the automation "
-            "API server, so it asks nothing of this process. " + after
+            f"{name} holds the database writer lease. This window can drain only the background "
+            "server, so it asks nothing of this process. " + after
         )
     elif holder.host != (socket.gethostname() if host is None else host):
         message = (
             f"{name} holds the database writer lease, but it runs on another computer "
-            f"({holder.host}); this window drains only an automation API server on this "
+            f"({holder.host}); this window drains only a background server on this "
             "computer, so it asks nothing of it. Drain it where it runs (beatneat automation "
             "drain). " + after
         )
@@ -535,7 +538,7 @@ def takeover_route(
         return TakeoverRoute(
             holder,
             True,
-            "Take over writing from the automation API server?",
+            "Take over writing from the background server?",
             confirmation_text(holder, wait_seconds=wait_seconds, restart_on_close=restart_on_close),
         )
     return TakeoverRoute(holder, False, unavailable, message)
@@ -646,7 +649,7 @@ def take_over_from_server(
         return TakeoverOutcome(
             "stopped", f"Stopped before the server was asked to drain. {_NOTHING_ASKED}"
         )
-    progress("draining", "asking the automation API server to drain")
+    progress("draining", "asking the background server to drain")
     try:
         response = client.drain(exit_when_drained=True, reason=DRAIN_REASON)
     except DrainClientError as exc:
@@ -673,14 +676,14 @@ def take_over_from_server(
         if cancellation.is_cancelled():
             return TakeoverOutcome(
                 "stopped",
-                f"Stopped waiting for the automation API server; this window stays read-only. "
+                f"Stopped waiting for the background server; this window stays read-only. "
                 f"{STOPPED_HINT}",
                 left_draining=holder,
                 drained=drained,
             )
         return TakeoverOutcome(
             "timeout",
-            f"The automation API server at {where} has not exited within "
+            f"The background server at {where} has not exited within "
             f"{_minutes(access.wait_seconds)}; this window stays read-only. {STOPPED_HINT}",
             left_draining=holder,
             drained=drained,
@@ -722,7 +725,7 @@ def _wait_until_idle(
         if cancellation.is_cancelled():
             return TakeoverOutcome(
                 "stopped",
-                "Stopped while waiting for the automation API server to be idle. " + _NOTHING_ASKED,
+                "Stopped while waiting for the background server to be idle. " + _NOTHING_ASKED,
             )
         if cancellation.drain_now_requested():
             progress("waiting_for_idle", "draining now (your choice), without waiting for idle")
@@ -739,7 +742,7 @@ def _wait_until_idle(
         if cancellation.clock() >= deadline:
             return TakeoverOutcome(
                 "not_idle",
-                "The automation API server did not stay idle for "
+                "The background server did not stay idle for "
                 f"{_duration(access.idle_seconds)} within {_minutes(access.idle_cap_seconds)}. "
                 f"{activity.summary(now)} {_NOTHING_ASKED} Take over writing… asks again; its "
                 "Drain now does not wait.",
@@ -784,7 +787,7 @@ def _read_status(
     if document is None:
         return TakeoverOutcome(
             "unreachable",
-            f"The automation API server at {where} did not answer (it may be starting, stopping "
+            f"The background server at {where} did not answer (it may be starting, stopping "
             f"or listening elsewhere). {_NOTHING_ASKED}",
         )
     server_pid = _process_id(document)
@@ -812,7 +815,7 @@ def _take_lease(
         if cancellation.is_cancelled():
             return TakeoverOutcome(
                 "stopped",
-                "The automation API server has exited; this window stopped before it took the "
+                "The background server has exited; this window stopped before it took the "
                 "database writer lease. The next change made here takes it.",
             )
         take_exact = getattr(writer, "check_takeover", None)
@@ -825,7 +828,7 @@ def _take_lease(
             # Taken: startup recovery runs (or has already run); the window follows the writer.
             return TakeoverOutcome(
                 "taken",
-                "The automation API server has exited and this window took the database writer "
+                "The background server has exited and this window took the database writer "
                 "lease; startup recovery runs first, then the window accepts changes. The server "
                 "stays stopped while this window writes"
                 + (
@@ -838,7 +841,7 @@ def _take_lease(
         if current is not None and current.holder != holder.holder:
             return TakeoverOutcome(
                 "held_by_other",
-                f"The automation API server has exited, but {current.describe()} took the "
+                f"The background server has exited, but {current.describe()} took the "
                 "database writer lease first; this window stays read-only.",
             )
         if time.monotonic() >= deadline:
@@ -846,13 +849,13 @@ def _take_lease(
                 # ``wait`` saw no answer before it learned the server's process: still running.
                 return TakeoverOutcome(
                     "held_by_other",
-                    f"The automation API server stopped answering, but its process "
+                    f"The background server stopped answering, but its process "
                     f"({current.describe()}) still holds the database writer lease; this window "
                     f"stays read-only. {STOPPED_HINT}",
                 )
             return TakeoverOutcome(
                 "held_by_other",
-                "The automation API server has exited, but this window could not take the "
+                "The background server has exited, but this window could not take the "
                 f"database writer lease ({refusal or 'the database did not answer'}); it stays "
                 "read-only. The next change made here tries again.",
             )
@@ -904,14 +907,14 @@ def cancel_server_drain(
         extra = exited if reached.result == "unreachable" else ""
         return CancelDrainOutcome(reached.result, reached.message + extra)
     where = reached.where
-    progress("asking the automation API server to cancel its drain")
+    progress("asking the background server to cancel its drain")
     try:
         document = reached.client.cancel()
     except DrainClientError as exc:
         if isinstance(exc, DrainExitStarted):
             return CancelDrainOutcome(
                 "exiting",
-                f"The automation API server at {where} has already started exiting (its running "
+                f"The background server at {where} has already started exiting (its running "
                 "batch had finished), so its drain can no longer be cancelled. Once it has "
                 "exited, the next change made here takes the database writer lease (startup "
                 "recovery runs first); the server stays stopped until it is started again "
@@ -935,13 +938,13 @@ def cancel_server_drain(
     if document.get("cancelled"):
         return CancelDrainOutcome(
             "cancelled",
-            f"The automation API server at {where} cancelled its drain and accepts writes again "
+            f"The background server at {where} cancelled its drain and accepts writes again "
             "(the clients that write through it are no longer refused). This window stays "
             "read-only; Take over writing… asks the server to drain again.",
         )
     return CancelDrainOutcome(
         "not_draining",
-        f"The automation API server at {where} was not draining (its drain had already been "
+        f"The background server at {where} was not draining (its drain had already been "
         "cancelled), so it accepts writes. This window stays read-only.",
     )
 
@@ -967,7 +970,7 @@ def _reach_server(
     if published is None:
         return _NotReached(
             "no_connection",
-            f"The automation API server's connection file ({connection_file}) was not found or "
+            f"The background server's connection file ({connection_file}) was not found or "
             "could not be read, so this window cannot tell where the server listens. "
             f"{_NOTHING_ASKED} {by_hand}; a server publishes that file when its token file is "
             "enabled.",
@@ -991,7 +994,7 @@ def _reach_server(
     where = target.url
     source = _TOKEN_SOURCES.get(target.token_source, target.token_source)
     client = access.client(target, sleep=sleep, clock=clock)
-    progress(f"checking the automation API server at {where}")
+    progress(f"checking the background server at {where}")
     try:
         document = client.busy()
     except DrainClientError as exc:
@@ -999,7 +1002,7 @@ def _reach_server(
     if document is None:
         return _NotReached(
             "unreachable",
-            f"The automation API server at {where} did not answer (it may be starting, stopping "
+            f"The background server at {where} did not answer (it may be starting, stopping "
             f"or listening elsewhere). {_NOTHING_ASKED}",
         )
     server_pid = _process_id(document)
@@ -1020,7 +1023,7 @@ def _refusal(where: str, source: str, exc: DrainClientError, state: str) -> str:
         if status in {401, 403}
         else ""
     )
-    return f"The automation API server at {where} refused the request ({exc}).{token} {state}"
+    return f"The background server at {where} refused the request ({exc}).{token} {state}"
 
 
 def _source(target: DrainTarget) -> str:

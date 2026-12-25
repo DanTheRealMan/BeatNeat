@@ -124,7 +124,8 @@ In each group the copies are ranked in this order:
 | 4. Folder fit | Among copies in the same of those places: the album's folder below the artist's folder (such as `REO Speedwagon\Hi Infidelity`), then the album's folder, then the artist's folder, then any other folder, and last an iPod's scrambled folder (`F05`) or another album's folder (Oasis' "Champagne Supernova" in Barenaked Ladies' `Stunt` folder). A copy in a sync tool's version or backup folder (GoodSync `_gsdata_` / `_saved_`, Syncthing `.stversions`, a recycle bin or a snapshot folder) comes last among those folders. |
 | 5. Reviewed tags | The copy whose tags BeatNeat wrote or you verified. |
 | 6. Standard name | The file with the standard name: the name your naming template gives it, else one without "-Copy(1)" or similar. |
-| 7. Path | The shorter path. |
+| 7. Reach | Only with the *Detailed* model: of lossless copies equal in everything above, the one whose measured audio reaches a higher frequency. |
+| 8. Path | The shorter path. |
 
 > [!NOTE]
 > By default the location list holds only `*` (every folder), so no folder is preferred and the
@@ -155,9 +156,11 @@ order:
 1. file errors: the integrity audit, errors the decoder reports, a FLAC whose audio no longer
    matches its MD5 signature;
 2. a complete track: no missing audio, cut-off end, dropouts or silent gaps;
-3. no sign of a transcode: a FLAC made from an MP3, or an MP3 labelled 192 kbps whose audio stops
-   at 12.8 kHz, which counts as about 80 kbps;
-4. a real resolution: 24 bits that are really 24, real stereo;
+3. no sign of a transcode: an MP3 labelled 192 kbps whose audio stops at 12.8 kHz counts as about
+   80 kbps; a FLAC that ends early loses to a FLAC that
+   [reaches higher](#a-lossless-file-that-ends-early);
+4. a real resolution: 24 bits that are really 24, a sample rate the audio really fills, real
+   stereo;
 5. the bit rate, counted as an MP3's: AAC 128 kbps counts as about 166, and a VBR copy counts 25 %
    more, so LAME `-V 0` beats CBR 256 kbps;
 6. the encoding: VBR over CBR, a good encoder preset over an old or poor encoder;
@@ -169,6 +172,60 @@ decides as above. The details name each copy's quality ("MP3 LAME 3.99.5 -V 0 VB
 (analysed)") and why a copy is removed ("removed because the kept copy has fewer decoder errors
 (no decoder error; this copy: 30 decoder error(s))"). A copy that is not analysed yet is compared
 by its header and the inventory.
+
+### Files made from a lossy file
+
+A FLAC file made from an MP3 file is bigger, but it holds no more than the MP3. BeatNeat counts
+such a file as the file it was made from:
+
+- It never beats a real lossless copy, whatever bit depth and sample rate it has.
+- Against other lossy copies it counts with its source's format and bit rate.
+- Between it and its own source, the source is kept.
+- Its line says so: "FLAC made from an MP3 file, 320 kbps". The reason says it too.
+
+BeatNeat knows it from its own [Format conversion](review-and-apply.md#format-conversion) history:
+
+- Rename, a move to another folder, new tags and a new scan change nothing. The file is still known
+  when the source is gone or waits in the recovery folder.
+- For a FLAC file converted with 0.9.9 or later, that also holds when another program changed its
+  tags. For any other converted file that another program changed, BeatNeat can't be sure. If that
+  file would be kept, the group waits for you.
+- A file that another program made isn't known. The measured audio can only
+  [give a hint](#a-lossless-file-that-ends-early).
+
+Earlier versions could prefer such a file and offer the real lossless copy for removal. Run
+**Find swaps** for past removals: it compares again with these rules and proposes to bring the real
+copy back.
+
+### A lossless file that ends early
+
+Its line says "ends at about 8 kHz (an old recording or a converted MP3)". Nobody can tell the two
+apart by that, so the file stays lossless:
+
+- It never goes for an MP3 or another lossy copy because of it.
+- With the *Detailed* model, a lossless copy that reaches more than 1 kHz higher is better, and is
+  kept. The *Basic* model doesn't compare this, but never lets the higher one go without you.
+- When all copies end within about 1 kHz of each other, the other steps decide. With the
+  *Detailed* model the copy that reaches higher is kept before the shorter path decides.
+- When such a file would replace a copy that isn't measured to end there too, the group waits for
+  you.
+- Two lossy copies can wait for you too, when one of them is a FLAC file that BeatNeat made from an
+  MP3. Say the recording ends at 15 kHz: then the measurement can favour the copy with the lower
+  bit rate. Nothing is removed until you choose.
+
+A lossless copy never goes for a lossy one without your own choice. When a rule would do that,
+nothing is removed. An album with such a song stays whole.
+
+### A higher bit depth or sample rate that nobody measured
+
+A file can say 24 bits and hold 16, or say 96 kHz and hold nothing above a CD's range. So a copy
+that would win only by its higher bit depth or sample rate must have been analysed:
+
+| The higher-resolution copy | What happens |
+|---|---|
+| Analysed, with real detail | It is kept, as before. |
+| Analysed, with empty bits or an empty upper range | It counts as what it holds. Of two equal copies, the genuine CD copy is kept. |
+| Not analysed | Nothing is removed. The group says why. Choose **Analyse the audio**, or choose the copy to keep. |
 
 ## Analyse the audio
 
@@ -426,14 +483,14 @@ albums", "full albums", "whole albums", "transcode", "VBR" or "ffmpeg"):
 | **Files with a video track in Duplicates** | leave out | Whether music videos and other files with a video track take part in Duplicates. |
 | **Duplicate quality: repairable findings** | repair the better copy | Whether a lossless-repairable finding can keep a clearly worse copy. |
 | **Duplicate quality: repair bit-rate gap** | 1 step | How many steps of the MP3 bit-rate ladder make a repairable copy clearly better. |
-| **Duplicate quality: repair over transcodes** | on | Whether a repairable copy without transcode signs wins over transcoded clean copies. |
+| **Duplicate quality: repair over transcodes** | on | Whether a repairable copy without transcode signs wins over clean copies with such signs. |
 | **Duplicate quality: repair kept copies** | repair it with the removal | Whether a kept copy's repairable finding is repaired with the removal or swap. |
 | **Duplicate quality: model** | *Detailed* (recommended) | *Detailed* or *Basic*. |
 | **Duplicate quality: factors** | all, in the order above | The factors and their order. |
 | **Duplicate quality: bit rate tie band** | 10 % | Effective bit rates that tie. |
 | **Duplicate quality: VBR preference** and **VBR credit** | *Comparable*, 25 % | How a VBR copy's bit rate counts. |
 | **Duplicate quality: codec equivalence** | AAC and Vorbis 130 %, Opus 160 % | A lossy codec's bit rate as a share of an MP3's. |
-| **Duplicate quality: transcode sensitivity** | *Balanced* | How readily a lowpass counts as a transcode. |
+| **Duplicate quality: transcode sensitivity** | *Balanced* | How far below the expected range a cutoff must lie before it counts. |
 | **Duplicate quality: clipping** | 50 clipped runs a minute | When a copy counts as clipped. |
 | **Duplicate quality: quiet rip margin** | 10 LU | How far below the group's median loudness a copy is a quiet rip. |
 | **Duplicate quality: dynamic range margin** | 3 dB | Dynamic ranges that tie. |

@@ -4,6 +4,7 @@ import hashlib
 import math
 import random
 import struct
+import subprocess
 import wave
 from array import array
 from collections.abc import Callable, Sequence
@@ -228,6 +229,53 @@ def test_each_target_encodes_and_fully_decodes_synthetic_audio(
         )
         proof = verify_converted_audio(recipe.plan, facts, expected, decoded)
         assert proof.source_frames == proof.output_frames == 48_000
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        ConversionTarget.MP3,
+        ConversionTarget.AAC,
+        ConversionTarget.OPUS,
+        ConversionTarget.OGG_VORBIS,
+    ],
+)
+def test_a_cd_song_keeps_its_treble_in_every_lossy_format(
+    codec: FfmpegCodec, tmp_path: Path, target
+):
+    """0.9.9: Opus has no 44.1 kHz and took 24 kHz, which cut off everything above 12 kHz."""
+
+    ffmpeg = codec.availability().ffmpeg
+    assert ffmpeg is not None
+    source, tone_hz, level = tmp_path / "cd.wav", 15_000, 8_000
+    with wave.open(str(source), "wb") as audio:
+        audio.setparams((1, 2, 44_100, 0, "NONE", "not compressed"))
+        audio.writeframes(
+            b"".join(
+                struct.pack("<h", int(level * math.sin(2 * math.pi * tone_hz * n / 44_100)))
+                for n in range(2 * 44_100)
+            )
+        )
+    stage = tmp_path / f".result{target.suffix}"
+    recipe = conversion_encoding(
+        source, stage, ConversionSourceAudio(44_100, 1, 16, True), ConversionOptions(target)
+    )
+    encoded = run_streaming(
+        [ffmpeg, *recipe.arguments], timeout=20, on_stdout=None, is_cancelled=None
+    )
+    assert encoded.returncode == 0 and not encoded.stderr, encoded.stderr
+    decoded = subprocess.run(
+        [ffmpeg, "-v", "error", "-i", str(stage), "-ar", "48000", "-ac", "1", "-f", "s16le", "-"],
+        capture_output=True,
+        check=True,
+        timeout=20,
+    ).stdout
+    middle = [sample for (sample,) in struct.iter_unpack("<h", decoded[2 * 24_000 : 2 * 72_000])]
+    turn = 2 * math.pi * tone_hz / 48_000
+    cosine = sum(sample * math.cos(turn * n) for n, sample in enumerate(middle))
+    sine = sum(sample * math.sin(turn * n) for n, sample in enumerate(middle))
+    heard = 2 * math.hypot(cosine, sine) / len(middle)
+    assert 20 * math.log10(max(heard, 1) / level) > -3
 
 
 def test_rate_and_depth_cap_is_deterministic_and_matches_the_independent_pcm_reference(

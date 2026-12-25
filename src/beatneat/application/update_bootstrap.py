@@ -247,7 +247,7 @@ def wait_for_update(data_dir: Path) -> QApplication | None:
             duration = f"{minutes} min {remainder} s" if minutes else f"{remainder} s"
             dialog.setLabelText(
                 f"{waiting}\n"
-                "The automation server is restarting. BeatNeat will open when it is ready.\n"
+                "The background server is restarting. BeatNeat will open when it is ready.\n"
                 f"{duration} elapsed"
             )
 

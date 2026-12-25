@@ -1506,9 +1506,9 @@ DOCUMENTATION_SECTIONS = (
                         "tracks or every track under saved roots.",
                     ),
                     (
-                        "<b>Scan And Synchronize</b>",
-                        "Confirm a preview that also needs a Plex "
-                        "library scan for unmatched tracks.",
+                        "<b>Update Plex</b>",
+                        "Send the ticked tracks after one confirmation. Plex "
+                        "scans the folders of tracks that it does not list yet.",
                     ),
                     ("<b>Cancel Plex Sync</b>", "End at the next bounded network checkpoint."),
                 ),
@@ -2007,7 +2007,8 @@ DOCUMENTATION_SECTIONS = (
                 "agreeing. Other versions (live, remix, edit, remaster, explicit or clean, mono or "
                 "stereo), longer or shorter cuts and two tracks of one album are kept separate. "
                 "The copy kept has the best audio (lossless, then the higher bit rate, then the "
-                "integrity audit); when the audio is equal, the copy whose most specific listed "
+                "integrity audit); a file made from a lossy one counts as that file. When the "
+                "audio is equal, the copy whose most specific listed "
                 "folder comes first in the location priority (for example Albums, then other "
                 "folders, then Device Backups; by default no folder is preferred), then "
                 "the copy whose folder fits its tags (its album's folder below its "
@@ -2281,9 +2282,9 @@ DOCUMENTATION_SECTIONS = (
                 "A removed copy's places in JRiver's static playlists go to the kept copy at the "
                 "same positions, before its old entry can go. Where a playlist holds the kept "
                 "copy already, the place goes: no playlist gets a second copy.",
-                "For past removals, open <b>Tools &gt; JRiver playlists</b>: Find lists each "
-                "place and the Smartlists, Repair… runs in Activity with Pause, Continue and "
-                "Cancel, and Undo the repair… rebuilds each playlist exactly. Find checks the "
+                "For past removals, open <b>Tools &gt; Media servers &gt; JRiver</b>: Check lists "
+                "each place and the Smartlists, Repair runs in Activity with Pause, Continue and "
+                "Cancel, and Undo the repair… rebuilds each playlist exactly. Check looks at the "
                 "removals since the last repair; choose All past removals to check older ones.",
                 "Each playlist is read again first; one changed in JRiver since the preview is "
                 "refused. Its full order is journaled, so Undo rebuilds it exactly.",
@@ -2336,13 +2337,14 @@ DOCUMENTATION_SECTIONS = (
                 "scan. BeatNeat waits, then waits for its scan to finish.",
                 "For a replaced picture, use <b>Kodi: Refresh cached covers</b>. For a new "
                 "picture, choose <b>More &gt; Scan saved folders in Kodi</b> after saving "
-                "in <b>Tools &gt; Kodi album covers</b>, or use Kodi's <b>Update library</b>.",
+                "in <b>Tools &gt; Media servers &gt; Kodi &gt; Album covers</b>, or use Kodi's "
+                "<b>Update library</b>.",
                 "Several devices on one MySQL or MariaDB library are recognised. Scans and "
                 "history go through the first device in Settings only, so plays are never added "
                 "twice; each device still gets its own cover refresh.",
                 "When Duplicates removes a copy, its Kodi rating, plays and last played go to "
                 "the copy you keep, as <b>Duplicate copies: user data</b> says. Kodi can't "
-                "remove one song, so the removed copy's song stays until <b>Clean the "
+                "remove one song, so the removed copy's song stays until <b>Clean "
                 "library</b> removes it. A Duplicates restore gives back exactly what the kept "
                 "copy received; Kodi can't clear a last-played time, so a kept copy that had "
                 "none keeps the carried one.",
@@ -2373,8 +2375,9 @@ DOCUMENTATION_SECTIONS = (
             DocHeading("Kodi's Clean", anchor="media-servers/kodi-clean"),
             bullets(
                 "Kodi's Clean removes every song whose file it can't find, with its history. It "
-                "never runs on its own: open Tools &gt; Kodi library, choose <b>Clean the "
-                "library</b>, review the exact songs it would remove and confirm.",
+                "never runs on its own: open <b>Tools &gt; Media servers &gt; Kodi &gt; Clean "
+                "library</b>, choose <b>Check</b>, review the songs it would remove and confirm. "
+                "Nothing undoes a Clean.",
                 "It is refused, with the reason, while a mapped folder is not reachable here, "
                 "while a Kodi music source looks missing from this computer (its folder isn't "
                 "reachable here, or none of its songs is on disk), while Kodi's own library no "
@@ -3611,14 +3614,18 @@ DOCUMENTATION_SECTIONS = (
         blocks=(
             # 0.8.36 (part DOC): the former paragraphs as a lead and a list.
             DocText(
-                "Tools lists every maintenance tool in groups: Plex (shown once Plex is set up), "
-                "Tags and names, and Audio files. Each shows what it does and its state as a badge:"
-                " Never run, N to fix, OK and when, N damaged, In sync and when."
+                "Tools lists every maintenance tool in four groups: Plex, Other media servers, "
+                "Tags and names, and Audio files. Some Plex tools appear once Plex is set up. Each "
+                "row shows what the tool does, what it changes and its state as a badge: Never "
+                "run, N to fix, OK and when, N damaged, Last update and when. Ctrl+K finds a tool."
             ),
             bullets(
-                "Artist names, Release IDs, Credits, Comment frames and Files named as another "
-                "format open in the same five steps. 1 Audit reads your files (and Plex) and never "
-                "writes; the line beside it says when it ran and what it read.",
+                "Most tools have the new tool page: Scope, Check, Review, Apply and Done. Apply "
+                "plans the ticked rows, shows every change and asks once, so there is no Preview "
+                "to run first.",
+                "Compare with backup copies, Audio leveling, Format conversion, BPM and key and "
+                "the file repairs open in five steps. 1 Audit reads your files and never writes; "
+                "the line beside it says when it ran and what it read.",
                 "2 Review results lists what it found: check the rows to change; a row that needs "
                 "your choice stays unchecked until you decide, and Use another value… saves which "
                 "value a row uses without writing a file. 3 Preview plans exactly the checked rows "
@@ -3628,18 +3635,17 @@ DOCUMENTATION_SECTIONS = (
                 "Undo… restores files when their verified backups are kept.",
                 "The step indicator shows where you are. If an action has to wait, its tooltip "
                 "or the tool's message names the job. A shortcut gives the same reason.",
-                "A tool that only reads (Research, Read cover facts, Full decode check) has three "
-                "steps instead: Choose what to check, Run and Results. Nothing is written, so "
+                "Read cover facts, Full decode check, Missing albums, Research and Check matched "
+                "tracks against MusicBrainz have the new tool page without Apply. Proposals from "
+                "the last two wait in Review.",
+                "Integrity audit, Check files again and Files that changed by themselves have "
+                "three steps: Choose what to check, Run and Results. They change no file, so "
                 "there is no Preview, Apply or Undo.",
                 "Every tool's More about this tool opens its Help topic. A tool can also have "
-                "filters above the results (the audit reads them; Credits' folder narrows the list "
-                "at once), Load more for the next page, options above the footer, More with its "
-                "actions that never write (Artist names: your saved spellings and its journal), "
-                "and under the results the selected row in full and the Results of each step.",
-                "Comment frames still opens its own window with Open the full tool. The other "
-                "tools open their window from their row: Sync to Plex, Sync a folder to Plex, Plex "
-                "artist items, Duplicate albums, Integrity audit, Repair final frames and Convert "
-                "WAV and SHN to FLAC. Folder artwork and Write a cover use the five-step page.",
+                "filters above the results, Load more for the next page, options above the footer, "
+                "More with its actions that never write (Artist names: your saved spellings and "
+                "its journal), and under the results the selected row in full and the Results of "
+                "each step.",
                 "Those that work on the tracks selected in Library open Library and run there.",
                 "A running audit shows its progress; it reads only, so it is safe to leave. A write"
                 " keeps the window open until it has finished, and its result appears in Activity "
@@ -3650,20 +3656,29 @@ DOCUMENTATION_SECTIONS = (
                 (
                     (
                         "<b>Plex</b>",
-                        "Sync to Plex, Sync a folder to Plex, Plex artist items, Duplicate albums.",
+                        "Sync to Plex, Plex artist items, Duplicate albums, Plex playlists, Plex "
+                        "playlist repeats and Plex music sidecars.",
+                    ),
+                    (
+                        "<b>Other media servers</b>",
+                        "Media servers: Jellyfin, Emby, Navidrome, Lidarr, Kodi and JRiver.",
                     ),
                     (
                         "<b>Tags and names</b>",
-                        "Artist names, Release IDs, Credits, Comment "
-                        "frames, Folder artwork and Write a cover.",
+                        "Artist names, Release IDs, Credits, Copied comments, Genres, Research, "
+                        "Missing albums, Give back lost approvals, Check matched tracks against "
+                        "MusicBrainz, Folder artwork, Write a cover and Read cover facts.",
                     ),
                     (
                         "<b>Audio files</b>",
-                        "Integrity audit, Repair final frames, Convert WAV and SHN to FLAC, "
-                        "Files named as another format (five steps: AAC and other audio under "
+                        "Duplicates, Fingerprint look-alikes, Integrity audit, Check files again, "
+                        "Files that changed by themselves, Full decode check, Audio leveling, Trim "
+                        "song starts and ends, BPM and key, Mood, the repairs of final frames, MP3 "
+                        "duration headers, FLAC files and MP4 containers, Format conversion, "
+                        "Files named as another format (AAC and other audio under "
                         "an .mp3 name renamed to its own extension, and audio-only .webm and "
                         ".mkv files renamed .mka for media servers while Matroska: rename "
-                        "audio-only WebM and MKV to .mka is on).",
+                        "audio-only WebM and MKV to .mka is on) and Compare with backup copies.",
                     ),
                 ),
                 stretch=(2, 5),
@@ -3683,17 +3698,17 @@ DOCUMENTATION_SECTIONS = (
         "tuning",
         "One spelling per artist across your files and Plex.",
         (
-            "Plex lists each spelling of an artist as its own artist. The audit finds artists "
-            "spelled more than one way, in your files and in Plex, and names the spelling to "
-            "use: your choice, else Plex's matched artist, else MusicBrainz, else the spelling "
-            "most files use. Spellings that differ only in case, dashes, quotes, 'The', '&' or "
-            "spacing, and featured credits, are unified; aliases, typos and diacritics need your "
-            "review, and two artists who may share a name need your choice.",
-            "Apply writes only the artist and album artist tags (backed up and verified), "
-            "renames files whose name follows the artist by your template, synchronizes Plex "
+            "Plex lists each spelling of an artist as its own artist. Check finds the artists "
+            "spelled more than one way, in your files and in Plex, and marks the spelling to "
+            "use: your choice, else Plex's, else MusicBrainz's, else the one most files have. "
+            "Click another spelling to use that one. Nothing is saved or written before Apply.",
+            "Artists whose spellings differ only in case, dashes, quotes, 'The', '&' or spacing "
+            "are ticked for you. Aliases, typos and accents wait for your tick. Two artists who "
+            "may share a name wait for your choice.",
+            "Apply shows every change and asks once. It writes only the artist and album artist "
+            "tags, with verified backups, renames the files by your template, synchronizes Plex "
             "and merges the emptied duplicate Plex artists. Undo restores the files when their "
-            "backups are kept. A Plex artist merge stays. Automation: audit artist names, then "
-            "preview, carry out or undo a unification.",
+            "backups are kept. A Plex artist merge stays.",
         ),
         Workspace.TOOLS,
         "Open Tools",
@@ -3713,9 +3728,11 @@ DOCUMENTATION_SECTIONS = (
                 "was on before, so Plex may group it with the wrong album."
             ),
             bullets(
-                "The audit reads the files BeatNeat wrote. A repair fills in missing identifiers "
-                "and replaces old ones if the album's release changes. Undo restores the files "
-                "when their backups are kept.",
+                "Check reads the files BeatNeat wrote and sorts them: to repair, nothing explains "
+                "them, changed since the write, can't be read, already right.",
+                "A repair fills in missing identifiers and replaces old ones if the album's "
+                "release changes. Identifiers that nothing explains are removed only if you turn "
+                "that on and tick the files. Undo restores the files when their backups are kept.",
                 _AUTOMATION + ": audit release identities, then preview, carry out or undo a "
                 "repair.",
             ),
@@ -3732,19 +3749,18 @@ DOCUMENTATION_SECTIONS = (
         blocks=(
             # 0.8.36 (part DOC): the former paragraphs as a lead and a list.
             DocText(
-                "Writes of older versions could drop the involved people or join several producers,"
-                " composers or labels into one value."
+                "An older version of BeatNeat could drop people from the credits, or join several "
+                "producers, composers or labels into one value. Credits brings them back."
             ),
             bullets(
-                "Where evidence of the original credits remains (the write's journaled tags, its "
-                "retained backup or an identical copy), the repair writes them back exactly. Undo "
-                "restores files from kept backups. While the audit reads, Pause "
-                "holds after the files being read and Continue goes on at the next file; Cancel "
-                "ends it and forgets where it was.",
-                "A paused audit keeps what it found and Continue goes on where it paused; Audit "
-                "asks Continue or Start over. "
-                + _AUTOMATION
-                + ": audit credits, then preview, carry out or undo a repair.",
+                "Check reads every file BeatNeat wrote, or those in one folder, and compares each "
+                "with what is known of it from before the write: what BeatNeat noted, a kept "
+                "backup or an exact copy.",
+                "Credits lost lists the files to repair and says what comes back. Can't be brought "
+                "back, Nothing to compare with and the other buttons say why a file is left alone.",
+                "Repair writes only what was lost, exactly as it was. Undo restores the files from "
+                "kept backups.",
+                _AUTOMATION + ": audit credits, then preview, carry out or undo a repair.",
             ),
         ),
     ),
@@ -3763,27 +3779,29 @@ DOCUMENTATION_SECTIONS = (
                 "counts as no genre everywhere: no proposal, approval or tool write carries it."
             ),
             bullets(
-                "The Genres tool plans every track whose genre is junk, missing, a minority "
-                "spelling, a merged name, several genres in one value, a descriptor or a Holiday "
-                "whose holiday is clear, with the real genre from MusicBrainz first, then the "
-                "earliest backup, then a mirror copy (Genre repair: sources), and the evidence for "
-                "each. Repair genres… shows the counts and a sample of each source in the write "
-                "confirmation, then writes in batches and synchronizes with Plex. Each batch has "
-                "one Activity row with Undo when its backups are kept.",
-                "Audit genre order uses the MusicBrainz genre hierarchy to show when a track's "
-                "existing genres could be ordered more specifically. Turn on More specific genres "
-                "first under Genre order. The audit keeps the full list and counts the tracks "
-                "that need Read every genre.",
-                "Pause holds after the batch being written and keeps the rest for Continue; "
+                "Check shows a card for each kind of fix: junk, no genre, another spelling, two "
+                "names for one genre, several in one value, a descriptor, a Holiday whose holiday "
+                "is clear, and genres an older write lost. Tick the groups to repair. The real "
+                "genre comes from MusicBrainz first, then the earliest backup, then a mirror copy "
+                "(Genre repair: sources). Tracks that no source can help are left alone.",
+                "Look at lists a group's tracks with the evidence for each. Genres this track "
+                "gets holds its genres in order: move one, leave one out or add another. The "
+                "first is the main genre.",
+                "Repair reads the ticked tracks again and shows one confirmation, then writes in "
+                "batches and synchronizes with Plex. Each batch has one Activity row with Undo "
+                "when its backups are kept.",
+                "Pause waits for the batch being written and keeps the rest for Continue; "
                 "Cancel (it asks first) ends there and discards the rest, and the written files "
-                "keep their Undo. Tracks that need several genres are listed and wait for "
-                "multi-genre writes.",
+                "keep their Undo.",
+                "The order of several genres (under Fix) uses the MusicBrainz genre hierarchy to "
+                "find tracks whose narrower genre could come first. Turn on More specific genres "
+                "first under Genre order. Every genre stays, and the tracks that need Read every "
+                "genre are counted.",
                 # 0.8.37 part QX.
                 "Genres an older write lost: older versions kept only the first genre when "
-                "they wrote a FLAC, Ogg, MP4, WMA or APE file. The plan lists such tracks (Genres "
-                "an older write "
-                "lost) with the genres their earliest backup held, and repairs them like any "
-                "other row (Genre repair: genres an older write lost).",
+                "they wrote a FLAC, Ogg, MP4, WMA or APE file. The group Lost by an older write "
+                "has such tracks with the genres their earliest backup held (Genre repair: genres "
+                "an older write lost).",
                 _AUTOMATION + ": classify genres, plan a genre repair, then preview, carry out "
                 "or undo it; the lost genres audit lists the lost genres alone.",
                 "Last.fm genre evidence stays off pending written approval, even for earlier "
@@ -3835,8 +3853,9 @@ DOCUMENTATION_SECTIONS = (
                 "after one confirmation. Unexpected files are ticked; the others wait for your "
                 "choice.",
                 "The scheduled Library manifest check (weekly, Sunday 03:00 by default) runs in "
-                "the API server. Its findings, such as a file that became empty since the last "
-                "check, join this list. Tick Run a Library manifest check first to run one now.",
+                "the background server. Its findings, such as a file that became empty since the "
+                "last check, join this list. Tick Run a Library manifest check first to run one "
+                "now.",
                 "Pause keeps what was found; Continue goes on from there, and Cancel starts the "
                 "next check from the beginning. "
                 + _AUTOMATION
@@ -3905,50 +3924,50 @@ DOCUMENTATION_SECTIONS = (
     # 0.8.63: approvals a failed Apply marked as used although it put the files back.
     DocumentationSection(
         "tool-rolled-back-approvals",
-        "Approvals put back by a failed Apply",
+        "Give back lost approvals",
         "tuning",
-        "Gives back the approvals a failed Apply marked as used although it put the files back.",
+        "Approvals a failed Apply used up although it put the files back.",
         (),
         Workspace.TOOLS,
         "Open Tools",
         blocks=(
             DocText(
-                "In earlier versions, a Bulk Apply that stopped part-way put every file it had "
-                "written back from its verified backup, but left each file's approval marked "
-                "as used. Review then showed the file as applied and no longer offered it to "
-                "write, though its tags were never written. A batch that stops keeps its "
+                "Before 0.8.62, a Bulk Apply that stopped part-way put every file it had written "
+                "back, but left each file's approval marked as used. Review then showed the file "
+                "as applied, though its tags were never written. A batch that stops keeps its "
                 "approvals now; this tool gives the earlier ones back."
             ),
             bullets(
-                "A file is listed when the journal shows its approval's write and then the "
-                "failed batch putting it back, with nothing newer about it. The file must hold "
-                "exactly its bytes from before the write: the tool reads each one to check.",
-                "Each row shows the file, what was approved and why it qualifies. A file in "
-                "doubt is left out with its reason: a newer decision of yours or an agent's "
-                "(a Keep counts, also without current research), a write or research since, a "
-                "changed file, or a write you undid yourself with Undo.",
-                "A file no longer in the library (removed to managed recovery, or gone from "
-                "disk) is listed apart, with no action.",
-                "Give back… asks once. It changes the database only: no file is written, and "
+                "Check finds these files in BeatNeat's record of its own writes and reads each "
+                "one. A file must hold exactly its bytes from before the write.",
+                "Can be given back lists the files that qualify, with what you approved and what "
+                "happened.",
+                "Left out lists files in doubt, with the reason: a newer decision of yours or an "
+                "agent's (a Keep counts, also without current research), a write or research "
+                "since, a changed file, or a write you undid yourself with Undo.",
+                "No longer in the Library lists files removed to managed recovery or gone from "
+                "disk. There is nothing to do.",
+                "Give back asks once. It changes only BeatNeat's records: no file is written, and "
                 "the files are approved and ready to write in Review again. Each file is read "
                 "again just before its record changes; one that changed is left out. Undo "
-                "marks them as used again, exactly as before, unless something about the file "
-                "changed since.",
+                "marks the approvals as used again, unless something about the file changed "
+                "since.",
                 _AUTOMATION + ": preview, give back and undo, as Tools does.",
             ),
         ),
     ),
     DocumentationSection(
         "tool-comment-frames",
-        "Comment frames",
+        "Copied comments",
         "tuning",
-        "Comments an older write copied from the ID3v1 trailer, removed.",
+        "Second comments an older write copied from the old-style (ID3v1) one, removed.",
         (
-            "Writes of older versions saved the ID3v1 trailer's comment as an extra ID3v2 "
-            "frame. Where evidence proves a write added it, the repair removes that frame (an "
-            "emptied trailer comment is written back first). The comment stays in the trailer. "
-            "Undo restores files from kept backups. Automation: audit comment frames, then "
-            "preview, carry out or undo a repair.",
+            "An older version of BeatNeat copied a file's old-style (ID3v1) comment into a second "
+            "one. This tool, named Comment frames until 0.9.8, removes the copy. It does so only "
+            "where the file is proven to have had no such comment before the write. The old-style "
+            "comment stays; one that a write emptied is put back first. Undo restores files from "
+            "kept backups. Automation: audit comment frames, then preview, carry out or undo a "
+            "repair.",
         ),
         Workspace.TOOLS,
         "Open Tools",
@@ -4100,7 +4119,7 @@ DOCUMENTATION_SECTIONS = (
             "Accuracy measures how often the proposals the evidence confidence called confident "
             "were right in your decisions of the last 30 days, by field and by kind of evidence, "
             "each with its 95 % interval and count. A band below the saved minimum is too small. "
-            "The automation server makes a report each month on the chosen day and time (the "
+            "The background server makes a report each month on the chosen day and time (the "
             "1st at 04:00 by default), and Run report now makes one at once. When the "
             "confident share falls behind the target, Preview refit compares the model before "
             "and after; a refit is applied only after you confirm it, and Undo brings the "
@@ -4192,7 +4211,7 @@ DOCUMENTATION_SECTIONS = (
         blocks=(
             DocText(
                 "Set Review in a browser to View only or Allow Review decisions, restart the "
-                "automation server, then choose More &gt; Open Review in a browser… in Review. "
+                "background server, then choose More &gt; Open Review in a browser… in Review. "
                 "Select Open Review on the page within a minute."
             ),
             bullets(
@@ -4211,7 +4230,7 @@ DOCUMENTATION_SECTIONS = (
                 "Apply in the browser needs a kept backup of every selected file. Full file "
                 "backup (the default) does that. With Database history only, the browser "
                 "usually sends you to the BeatNeat window.",
-                "The page lists the automation server's jobs with how many items are done and "
+                "The page lists the background server's jobs with how many items are done and "
                 "the time left. With Control jobs from browser Review on, Pause and Continue "
                 "work there; Pause keeps the progress.",
             ),
@@ -4558,7 +4577,7 @@ DOCUMENTATION_SECTIONS = (
                 "Export portable profile writes a versioned UTF-8 JSON document (schema "
                 f"v{_PROFILE_SCHEMA_NUMBER} of this version). Machine-local values are always "
                 "excluded and kept on import, because they name this computer's folders, "
-                "programs, credentials and Plex server, or time its automation server: "
+                "programs, credentials and Plex server, or time its background server: "
                 f"{_MACHINE_LOCAL_LABELS}."
             ),
             bullets(
@@ -4641,7 +4660,7 @@ DOCUMENTATION_SECTIONS = (
                 "Update checks decides when BeatNeat checks on its own "
                 "(Only when I check, At each start, Daily by default: at start when the last check "
                 "is older than 24 hours, then every 24 hours while it runs, or Weekly); the "
-                "desktop and the automation API server both schedule them and share one record "
+                "desktop and the background server both schedule them and share one record "
                 "of the last check, so a restart does not check again."
             ),
             bullets(
@@ -4691,7 +4710,7 @@ DOCUMENTATION_SECTIONS = (
                 "startup recovery to that server; a change made after the server stopped takes "
                 "the lease and recovers first.",
                 "<b>Take over writing…</b> (the Read-only chip's menu or the read-only notice) "
-                "asks a local automation API server holding the lease to drain and exit after a "
+                "asks a local background server holding the lease to drain and exit after a "
                 "confirmation, then takes the lease. A running batch finishes first. "
                 "By default the desktop restarts the server when you close the window.",
                 "It says what the server is running and by default waits until the server has run "
@@ -4705,7 +4724,7 @@ DOCUMENTATION_SECTIONS = (
                 "<b>Leave it stopped</b> and click <b>Save</b>. Close BeatNeat and open only "
                 "the desktop again without signing out.",
                 "<b>Hand writing to the server…</b> works the other way round: while this window "
-                "writes and a read-only automation server runs on this computer, the top bar shows "
+                "writes and a read-only background server runs on this computer, the top bar shows "
                 "<b>Writing here</b> with the action in its menu (also in Settings, beside the "
                 "take-over times). Once nothing runs here (it offers to wait, or to cancel), the "
                 "server takes writing and this window becomes read-only; changes that can run on "

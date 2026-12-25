@@ -80,6 +80,7 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
+from beatneat.application.audio_origins import AudioOrigins
 from beatneat.application.batch_planning import plan_digest
 from beatneat.application.library_boundaries import containing_mutation_root
 from beatneat.application.mutation_plan import keep_artist_list_version
@@ -105,7 +106,6 @@ from beatneat.db.plex_repair_journal import (
     validate_hex_id,
 )
 from beatneat.db.repositories import normalize_path
-from beatneat.domain.duplicate_copies import format_class, lossless_suffix
 from beatneat.domain.duplicate_playlist_target import choose_playlist_target
 from beatneat.domain.genre_policy import GenrePolicy, genre_write_fields
 from beatneat.domain.naming import with_visible_filename
@@ -944,7 +944,7 @@ class DuplicateUserDataOperations:
             for entry in (journal.entry(carry_id) for carry_id in dict.fromkeys(carry_ids))
             if entry is not None
         ]
-        entries.sort(key=lambda entry: entry.started_at, reverse=True)
+        entries.sort(key=lambda entry: entry.sequence, reverse=True)
         return [self._undo_one(journal, entry) for entry in entries]
 
     def run_carry_ids(self, run_id: str) -> list[str]:
@@ -1113,7 +1113,7 @@ class DuplicateUserDataOperations:
             found: list[JournalEntry] = []
             for value in resolved:
                 found.extend(store.list_recent(limit=int(limit), run_id=value, states=states))
-            found.sort(key=lambda entry: entry.updated_at, reverse=True)
+            found.sort(key=lambda entry: entry.last_sequence, reverse=True)
             entries: Sequence[JournalEntry] = tuple(found[: int(limit)])
         else:
             entries = store.list_recent(limit=int(limit), run_id=run_id, states=states)
@@ -1212,7 +1212,8 @@ class DuplicateUserDataOperations:
             or removal.run_id in wanted_runs
             or (removal.batch_run_id is not None and removal.batch_run_id in wanted_runs)
         }
-        group_retained = repair._group_retained(removals)
+        origins = AudioOrigins(self._service.session_factory)
+        group_retained = repair._group_retained(removals, origins)
         candidates = sorted(
             {
                 copy.path
@@ -1257,14 +1258,14 @@ class DuplicateUserDataOperations:
                     "same_class",
                     successor=successor,
                     retained=retained,
-                    removed_class=format_class(lossless_suffix(Path(removal.path).suffix)),
+                    removed_class=origins.format_class(removal.path),
                 )
             else:
                 choice = choose_playlist_target(
                     settings.duplicate_copies_playlist_target,
                     successor=successor,
                     retained=retained,
-                    removed_class=format_class(lossless_suffix(Path(removal.path).suffix)),
+                    removed_class=origins.format_class(removal.path),
                 )
             item: dict[str, Any] = {
                 "removed_path": removal.path,

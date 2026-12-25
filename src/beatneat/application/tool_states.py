@@ -1,7 +1,8 @@
 """Each tool's state for the Tools list (0.8.9, Activity and Tools): one short badge.
 
-A badge says where a tool stands in a few words ("In sync", "4 to fix", "Never run", "OK · 1 week
-ago", "1 damaged") and takes its tone and glyph from the state vocabulary (``ui/design_system``):
+A badge says where a tool stands in a few words ("Last update", "4 to fix", "Never run",
+"OK · 1 week ago", "1 damaged") and takes its tone and glyph from the state vocabulary
+(``ui/design_system``):
 ``not_started`` (neutral outline) for a tool that has not run, ``ready`` (indigo) when an audit
 found something to fix, ``applied`` (green) when the last run left nothing to do, ``blocked``
 (red outline) for damage and ``failed`` (red) for a run that failed.
@@ -14,26 +15,29 @@ final-frame repair receipts and the FLAC conversions. Nothing here writes.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Final
+from typing import Any, Final
 
 from sqlalchemy import and_, func, select, text
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.sql.elements import ColumnElement
 
 from beatneat.application.cover_facts import (
     FACTS_TABLE,
+    UNREADABLE_STATUSES,
     CoverFactsCoverage,
     count_stale_cover_facts,
     current_join_condition,
     library_scope,
 )
-from beatneat.application.library_checkup import read_checkup_audits, stale_checkup_audits
-from beatneat.db.audit_currency_sql import (
-    current_audit_expression,
-    outdated_audit_expression,
-)
+from beatneat.application.library_checkup import read_saved_audits, stale_checkup_audits
+from beatneat.application.library_checkup_sources import read_decode_audit
+from beatneat.application.plex_activity import last_update
+from beatneat.application.unchecked_files import count_formats, unchecked_columns
+from beatneat.db.audit_currency_sql import current_audit_expression
+from beatneat.db.library_checkup_repository import CheckupRepository
 from beatneat.db.lossless_conversion_repository import (
     LosslessConversionEventStore,
     LosslessConversionOperation,
@@ -42,7 +46,6 @@ from beatneat.db.models import DuplicateRecoveryEventModel, InventoryRecordModel
 from beatneat.db.plex_album_merge_repository import PlexAlbumMergeEventStore
 from beatneat.db.plex_artist_repair_repository import PlexArtistRepairEventStore
 from beatneat.db.ui_state_repository import ToolAuditRecord
-from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
 from beatneat.domain.pipeline import MetadataState
 
 # The tools converted to the five steps: their badge follows their last audit from Tools.
@@ -69,6 +72,13 @@ class BadgeFacts:
     count: int = 0
     total: int = 0
     stale: int = 0
+    # When a file of the Library changed last (Sync to Plex only).
+    changed_at: datetime | None = None
+    # How many items a check got no answer for, how many the tool can't put right, and how many
+    # no check has looked at yet.
+    unread: int = 0
+    unsolved: int = 0
+    never: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +127,32 @@ def audit_state(record: ToolAuditRecord | None, now: datetime) -> ToolState:
             f"{record.found:,} to fix",
             f"{record.summary} · audited {when}",
             badge=BadgeFacts("audit", record.at, now, record.found),
+        )
+    if record.attention:
+        return ToolState(
+            "ready",
+            f"{record.not_checked:,} not checked"
+            if record.unread
+            else f"{record.unsolved:,} can't be put right here",
+            f"{record.summary} · audited {when}",
+            badge=BadgeFacts(
+                "audit",
+                record.at,
+                now,
+                unread=record.unread,
+                unsolved=record.unsolved,
+                never=record.never,
+            ),
+        )
+    if not record.clear:
+        # 0.9.9: some files were never checked, or the result may come from one folder.
+        return ToolState(
+            "not_started",
+            f"{record.never:,} never checked" if record.never else "Check again",
+            f"{record.summary} · audited {when}",
+            badge=BadgeFacts(
+                "audit" if record.never else "again", record.at, now, never=record.never
+            ),
         )
     return ToolState(
         "applied",
@@ -183,13 +219,25 @@ def read_tool_states(
     states: dict[str, ToolState] = {}
     with session_factory() as session:
         session.connection().exec_driver_sql("BEGIN")
-        audits = read_checkup_audits(session)
-        stale = stale_checkup_audits(session, audits)
+        saved_audits = read_saved_audits(session)
+        clock = CheckupRepository(session).file_clock()
+        changed_at = clock.changed_at
         latest_runs = {
             key: _newest(session.scalar(_LAST_SAVED_RUN, {"operation": operation}))
             for key, operation in _MEASUREMENT_RUNS.items()
         }
-        integrity, recheck, coverage, covers = _inventory_states(session, current)
+        decoded, checked_up = latest_runs["decode_verify"], clock.checked_at
+        if (
+            "decode_verify" in saved_audits.audits
+            and decoded is not None
+            and (checked_up is None or decoded > _aware(checked_up))
+        ):
+            # 0.9.9: a decode check since then has more results than the check-up saved.
+            newest = read_decode_audit(session)
+            if newest is not None:
+                saved_audits.audits["decode_verify"] = newest
+        stale = stale_checkup_audits(session, saved_audits.audits)
+        unchecked, integrity, recheck, coverage, covers = _inventory_states(session, current)
         # A synchronous API check can have saved evidence without an operation run.
         if latest_runs["changed_files"] is None:
             saved = session.scalar(text("SELECT 1 FROM file_comparisons LIMIT 1"))
@@ -214,9 +262,12 @@ def read_tool_states(
                 text("SELECT max(created_at) FROM audio_repair_receipts WHERE state = 'done'")
             ).scalar_one_or_none()
         )
+    audits = saved_audits.checked(unchecked)
     for key in AUDITED_TOOLS:
         states[key] = audit_state(audits.get(key), current)
     sync = _plex_sync_state(session_factory, current)
+    if sync.badge is not None:
+        sync = replace(sync, badge=replace(sync.badge, changed_at=changed_at))
     states["plex_sync"] = sync
     states["plex_folder_sync"] = sync
     artist_repairs = PlexArtistRepairEventStore(session_factory).list_recent(limit=1)
@@ -285,13 +336,17 @@ def read_tool_states(
 
 def _inventory_states(
     session: Session, now: datetime
-) -> tuple[ToolState, ToolState, CoverFactsCoverage, ToolState]:
+) -> tuple[dict[str, int], ToolState, ToolState, CoverFactsCoverage, ToolState]:
+    """The states that come from the inventory. First the counts of the files that no check
+    looked at (0.9.9, ``application/unchecked_files``)."""
+
     record = InventoryRecordModel
     facts = FACTS_TABLE.c
     scope_filters = library_scope(session)
     scope = and_(*scope_filters)
     inspected = record.metadata_state == MetadataState.READ.value
-    inventory = (
+    open_files = unchecked_columns(session)
+    inventory: list[ColumnElement[Any]] = [
         func.count(record.id).filter(record.audio_integrity_state != "not_checked"),
         # 0.8.63: damage only from verdicts today's audit stands behind; the outdated ones are
         # counted apart (domain/audit_currency).
@@ -299,51 +354,91 @@ def _inventory_states(
             record.audio_integrity_state.in_(("attention", "fail")), current_audit_expression()
         ),
         func.max(record.audio_integrity_checked_at),
-        func.count(record.id).filter(scope),
-        # SQLite short-circuits aggregate FILTER conditions in order. Check the row first
-        # so the root and exclusion tests only repeat for candidates for each count.
-        func.count(record.id).filter(outdated_audit_expression(), scope),
-        # Library > No cover counts only tracks whose tags have actually been read.
+        # Library > No cover counts only tracks whose tags have actually been read. SQLite
+        # tests the conditions of a FILTER in their order: the row's own state first.
         func.count(record.id).filter(record.artwork_count == 0, inspected, scope),
-        func.count(record.id).filter(~inspected, scope),
-    )
+        *open_files.values(),
+    ]
     if session.scalar(select(facts.inventory_record_id).limit(1)) is None:
         # The inventory still contributes the available track count before any covers were read.
-        checked, damaged, checked_at, total, outdated, missing, unknown = session.execute(
-            select(*inventory)
-        ).one()
-        coverage = CoverFactsCoverage(0, int(total), None)
+        checked, damaged, checked_at, missing, *rest = session.execute(select(*inventory)).one()
+        counts = _named_counts(open_files, rest)
+        coverage = CoverFactsCoverage(0, counts["tracks"], None)
     else:
-        checked, damaged, checked_at, total, outdated, missing, unknown, covered, read_at = (
-            session.execute(
-                select(*inventory, func.count(facts.inventory_record_id), func.max(facts.read_at))
-                .select_from(record)
-                .outerjoin(FACTS_TABLE, and_(scope, current_join_condition(record)))
-            ).one()
-        )
+        (
+            checked,
+            damaged,
+            checked_at,
+            missing,
+            *rest,
+            covered,
+            read_at,
+            unreadable,
+        ) = session.execute(
+            select(
+                *inventory,
+                func.count(facts.inventory_record_id),
+                func.max(facts.read_at),
+                func.count(facts.inventory_record_id).filter(facts.status.in_(UNREADABLE_STATUSES)),
+            )
+            .select_from(record)
+            .outerjoin(FACTS_TABLE, and_(scope, current_join_condition(record)))
+        ).one()
+        counts = _named_counts(open_files, rest)
         coverage = CoverFactsCoverage(
             int(covered),
-            int(total),
+            counts["tracks"],
             _newest(read_at),
             count_stale_cover_facts(session, scope_filters),
+            tracks_unreadable=int(unreadable),
+            not_found=counts["left"],
         )
+    count_formats(session, counts)
+    counts["covers_never"] = coverage.tracks_in_scope - coverage.tracks_with_facts
+    counts["covers_unread"] = coverage.tracks_unreadable
+    unknown = counts["tags"]
     return (
-        _integrity_state(int(checked), int(damaged), _newest(checked_at), now),
-        _recheck_state(int(outdated)),
+        counts,
+        _integrity_state(
+            int(checked),
+            int(damaged),
+            _newest(checked_at),
+            now,
+            counts["left"] + counts["audio_old"],
+            counts["audio_never"],
+        ),
+        _recheck_state(counts["audio_old"], counts["left_old"], int(checked)),
         coverage,
         ToolState(
             "not_started",
             "Uses selected tracks",
             "Select tracks in Library, then open this tool.",
-            missing_covers=int(missing) if total > unknown else None,
-            unknown_covers=int(unknown),
+            missing_covers=int(missing) if counts["tracks"] > unknown else None,
+            unknown_covers=unknown,
         ),
     )
 
 
-def _recheck_state(outdated: int) -> ToolState:
-    """0.8.63: how many Library tracks an older version of the integrity audit checked."""
+def _named_counts(names: Iterable[str], values: Iterable[object]) -> dict[str, int]:
+    return {name: int(str(value or 0)) for name, value in zip(names, values, strict=True)}
 
+
+def _recheck_state(outdated: int, left_out: int = 0, checked: int = 1) -> ToolState:
+    """0.8.63: how many Library tracks an older version of the integrity audit checked.
+    ``left_out`` (0.9.9): the ones it can't check again, because the last scan did not find or
+    could not read the file. ``checked``: the tracks that have a verdict at all."""
+
+    if not checked:
+        return ToolState("not_started", "Never run", "No track's audio was checked yet.")
+
+    if left_out and not outdated:
+        noun = "track was" if left_out == 1 else "tracks were"
+        return ToolState(
+            "ready",
+            f"{left_out:,} not checked",
+            f"{left_out:,} {noun} checked by an older version of the integrity audit.",
+            badge=BadgeFacts("outdated", unread=left_out),
+        )
     if not outdated:
         return ToolState(
             "applied", "Up to date", "Every checked track was checked by today's integrity audit."
@@ -358,8 +453,16 @@ def _recheck_state(outdated: int) -> ToolState:
 
 
 def _integrity_state(
-    checked: int, damaged: int, checked_at: datetime | None, now: datetime
+    checked: int,
+    damaged: int,
+    checked_at: datetime | None,
+    now: datetime,
+    unread: int = 0,
+    never: int = 0,
 ) -> ToolState:
+    """``unread`` (0.9.9): the files the last scan did not find or could not read, and those only
+    an older version of the audit checked. ``never``: the ones no audit has looked at."""
+
     if not checked:
         return ToolState("not_started", "Never run", "No track's audio was checked yet.")
     when = f" · {ago(checked_at, now)}" if checked_at is not None else ""
@@ -368,7 +471,19 @@ def _integrity_state(
             "blocked",
             f"{damaged:,} damaged",
             f"{damaged:,} of {checked:,} checked tracks need attention{when}.",
-            badge=BadgeFacts("integrity", checked_at, now, damaged, checked),
+            badge=BadgeFacts(
+                "integrity", checked_at, now, damaged, checked, unread=unread, never=never
+            ),
+        )
+    if unread or never:
+        # Files that wait for their first check need nothing from the person but that check.
+        return ToolState(
+            "ready" if unread else "not_started",
+            f"{unread + never:,} not checked" if unread else f"{never:,} never checked",
+            f"{checked:,} tracks checked, none damaged.",
+            badge=BadgeFacts(
+                "integrity", checked_at, now, total=checked, unread=unread, never=never
+            ),
         )
     return ToolState(
         "applied",
@@ -396,6 +511,9 @@ def _cover_facts_state(coverage: CoverFactsCoverage, now: datetime) -> ToolState
             f", {coverage.tracks_stale:,} changed since "
             f"{'its' if coverage.tracks_stale == 1 else 'their'} cover facts were read"
         )
+    # 0.9.9: no read brings the cover of these: their tag or picture does not open, or the last
+    # scan could not reach the file or could not read it.
+    unread = coverage.unread
     facts = BadgeFacts(
         "covers",
         coverage.last_read_at,
@@ -403,25 +521,37 @@ def _cover_facts_state(coverage: CoverFactsCoverage, now: datetime) -> ToolState
         missing,
         coverage.tracks_in_scope,
         coverage.tracks_stale,
+        unread=unread,
     )
     if missing > 0:
         return ToolState("ready", f"{missing:,} to read", f"{read}{when}.", badge=facts)
+    if unread:
+        return ToolState("ready", f"{unread:,} not checked", f"{read}{when}.", badge=facts)
     return ToolState("applied", f"OK{when}", f"{read}.", badge=facts)
 
 
+UPDATE_OPEN: Final = (
+    "An update of Plex started, and its end is not recorded yet. Plex may have received some of "
+    "the changes."
+)
+
+
 def _plex_sync_state(session_factory: sessionmaker[Session], now: datetime) -> ToolState:
-    for event in WorkflowActivityEventStore(session_factory).list_recent(limit=200):
-        if event.operation_kind != "plex_sync" or "sync" not in event.message.casefold():
-            continue
-        when = ago(_aware(event.occurred_at), now)
-        badge = BadgeFacts("sync", _aware(event.occurred_at), now)
-        if event.event_type == "COMPLETED":
-            return ToolState("applied", f"In sync · {when}", event.message[:200], badge=badge)
-        if event.event_type == "FAILED":
-            return ToolState("failed", f"Failed · {when}", event.message[:200], badge=badge)
-        if event.event_type in {"CANCELLED", "BLOCKED"}:
-            return ToolState("not_started", f"Stopped · {when}", event.message[:200], badge=badge)
-    return ToolState("not_started", "Never run", "No Plex sync was recorded yet.")
+    event = last_update(session_factory)
+    if event is None:
+        return ToolState("not_started", "Never run", "No Plex sync was recorded yet.")
+    when = ago(_aware(event.occurred_at), now)
+    badge = BadgeFacts("sync", _aware(event.occurred_at), now)
+    if event.event_type == "COMPLETED":
+        # 0.9.9: never "In sync". An update speaks for its own tracks, not for the library, and
+        # its message ends with what still differs, failed or was not read back.
+        return ToolState("applied", f"Last update · {when}", event.message[:600], badge=badge)
+    if event.event_type == "FAILED":
+        return ToolState("failed", f"Failed · {when}", event.message[:600], badge=badge)
+    if event.event_type in {"CANCELLED", "BLOCKED"}:
+        return ToolState("not_started", f"Stopped · {when}", event.message[:600], badge=badge)
+    # 0.9.9: it runs, or it broke off and the next start closes its row.
+    return ToolState("not_started", f"Last run · {when}", UPDATE_OPEN, badge=badge)
 
 
 def _aware(value: datetime) -> datetime:

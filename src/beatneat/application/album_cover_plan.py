@@ -402,8 +402,11 @@ def album_cover_tracks(
     *,
     is_cancelled: Callable[[], bool] | None = None,
     progress: Callable[[int, int, str], None] | None = None,
+    outside: set[str] | None = None,
 ) -> tuple[tuple[Path, str], ...] | None:
-    """One current saved picture per mapped folder. Do not open any file during discovery."""
+    """One current saved picture per mapped folder. Do not open any file during discovery.
+    ``outside`` (0.9.9) gets the other folders with a saved picture: the device's mappings don't
+    reach them, so nothing is known about their covers."""
     view = album_cover_device(settings, device)
     folders: dict[str, tuple[Path, str]] = {}
     if progress is not None:
@@ -427,6 +430,8 @@ def album_cover_tracks(
                 if not _safe_path(path) or not map_network_path(
                     str(path), view.connection.mappings
                 ):
+                    if outside is not None and _current_cover(session, path) is not None:
+                        outside.add(normalize_path(path.parent))
                     continue
                 key = normalize_path(path.parent)
                 if key not in folders and _current_cover(session, path) is not None:

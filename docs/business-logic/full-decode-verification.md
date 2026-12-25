@@ -72,7 +72,7 @@ just the files that need another measurement.
 - A Verified WavPack, Matroska or WebM file is due again if an earlier check could read
   neither its codec nor its length. After a completed check, a missing length alone does
   not make it due again.
-- "Files not verified yet" and "not verified since" take them; "Every file again" takes all.
+- "Not verified yet" and "Not verified since a date" take them; "Every file again" takes all.
 - A run's result counts rechecks for glitches, checksums and headers.
 - Every other earlier MP3 result keeps its decode result, but its glitch check was never done. It
   counts as "decoded, not fully checked for glitches", not as verified, until it is checked again.
@@ -86,7 +86,7 @@ Both damaged files found so far had warnings.
 
 ## The glitch check alone
 
-"MP3s not checked for glitches yet (no decode)" does the glitch check for the earlier MP3 results
+"Quick glitch check for MP3s" does the glitch check for the earlier MP3 results
 without decoding them again. It walks each file's frames, as the full check does after its decode.
 
 - It takes an MP3 whose current result is a decode to the end with no failure and no stream check.
@@ -370,11 +370,11 @@ failed and the files tried 3 times (the next run takes those). No clock decides:
 - The tries it carries are only those of files it can still choose. A file made current
   meanwhile, or out of scope, frees its slot.
 
-"Verified" counts the files decoded to their end and checked whole, in the window's summary, after
+"Verified" counts the files decoded to their end and checked whole, above the page's cards, after
 a run and on Home. A run counts what it stored, not what it went through.
 
 - A file that can't be decoded is not among them. It is counted on its own ("328 can't be decoded"),
-  also in Analytics. It has a result, so "Files not verified yet" does not take it again until it
+  also in Analytics. It has a result, so "Not verified yet" does not take it again until it
   changes; "Every file again" does.
 - A damaged file was decoded to its end, so it is among them, and is also counted on its own.
 - An MP3 whose stream was not checked whole is not among them, also one measured before the stream
@@ -382,15 +382,15 @@ a run and on Home. A run counts what it stored, not what it went through.
 - Analytics' bars are the verdicts: its Verified are the files with nothing found.
 - Before 0.8.64 the figure was every file with a stored result about its current bytes: also one
   that can't be decoded, one "checked" without ffmpeg, and every MP3 (no glitch check existed).
-- The Verify button has no number: the run also takes changed files and files due to be checked
-  again, which the summary does not count.
+- The Check button has a number only for "Every file again": the other choices also take changed
+  files and files due to be checked again, which the summary does not count.
 
 ## Where the findings go
 
 - Review > Damaged sources lists the damaged files, each line starting "Full decode:".
 - A file that plays with glitches: Review's reason ends with where the music jumps; the Library's
   State filter "Plays with glitches" shows them; Home counts them apart from the failures; the
-  Full decode check window lists them. It is never held and never a damaged source.
+  Full decode check page lists them. It is never held and never a damaged source.
 - Under `decode_verify_damaged_files` = Hold (default) Approve All skips them and Full Auto leaves
   them, like the other damaged sources.
 - Home's health: "12 files failed the full decode check" with Show files. When none did, All good
@@ -399,7 +399,8 @@ a run and on Home. A run counts what it stored, not what it went through.
 - Analytics > Health: the "Full decode check" figure.
 - The Unreadable files list names the files that cannot be decoded.
 - Replace from backup takes a cleaner copy from the mirror folders. For a FLAC with an MD5
-  mismatch, a copy whose samples match its own signature counts as cleaner.
+  mismatch, a copy whose samples match its own signature counts as cleaner. The comparison, the
+  replacement and the Undo each stop between two files, also on the automation server.
 
 ## Pacing
 

@@ -68,7 +68,7 @@ if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
 
 # 0.8.65 (no silent refusals): an Apply or Undo asked while one runs on the server.
-SERVER_JOB_WAITS = "Available when the Apply or Undo running on the automation server finishes."
+SERVER_JOB_WAITS = "Available when the Apply or Undo running on the background server finishes."
 # 0.9.7: while a preview waits, how often (s) the server is asked whether it counts the recovery
 # folder for it.
 COUNT_POLL_SECONDS = 1.0
@@ -471,7 +471,7 @@ class ServerReviewApply(QObject):
         self._queue_failed: Callable[[str], None] | None = None
         self.job: WindowJob[QObject] = WindowJob(
             "server_review_apply",
-            label="Applying Review changes on the automation server",
+            label="Applying Review changes on the background server",
             busy=lambda: self._task.busy,
             unit="files",
         )
@@ -576,7 +576,7 @@ class ServerReviewApply(QObject):
                 if error.status not in {400, 404, 422}:
                     raise
                 raise ValueError(
-                    "Update the automation server to use Approve all from this window. "
+                    "Update the background server to use Approve all from this window. "
                     "You can continue reviewing until the server is updated."
                 ) from error
             return writer, data
@@ -1197,7 +1197,7 @@ class ServerReviewApply(QObject):
         if window.database_writer_state == "ready":
             return f"This window holds writing now. {then}"
         label = window.writer_lease_controller.database_refusal_label()
-        return f"The automation server isn't writing ({label}). {then}"
+        return f"The background server isn't writing ({label}). {then}"
 
     def _status(self, text: str) -> None:
         shown = display_status(text)

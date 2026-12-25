@@ -295,7 +295,7 @@ class ScanController(JobController):
         self._window.status_label.setToolTip("")
         selection_count = len(self._window.library_page.scope_view.selectionModel().selectedRows())
         scope_word = (
-            f"{selection_count} selected scope item(s)" if selection_count else "all scope items"
+            plural(selection_count, "selected scope item") if selection_count else "all scope items"
         )
         self.start_scan_scope(roots, selected_files, scope_label=scope_word)
 

@@ -108,6 +108,11 @@ _UNDO_RULES: Final[dict[str, _UndoRule]] = {
 }
 
 
+# The naming template of Files named as another format (``CONTENT_EXTENSION_TEMPLATE`` in
+# ``application/filename_rename``), as it stands in the plan inside a rename's payload.
+_FORMAT_RENAME: Final = r"\"naming_template\":\"content-extension:v1\""
+
+
 @dataclass(frozen=True, slots=True)
 class LibraryStatusCounts:
     """The library's size as Home's status line shows it."""
@@ -139,9 +144,12 @@ class JournalHead:
     # that authorized the write and the title, artist and album it wrote.
     written: tuple[str | None, str | None, str | None, str | None] | None = None
     # 0.8.67 (Activity): where a file write keeps its original, asked for with ``written``.
+    # 0.9.9: and where a cover write does.
     backup: str | None = None
     removal_batch: str | None = None
     letter_repair: bool = False
+    # 0.9.9: a rename by Files named as another format, which has an Undo of its own.
+    format_rename: bool = False
 
 
 class HomeOverviewRepository:
@@ -497,6 +505,8 @@ class HomeOverviewRepository:
         ]
 
     def _artwork_heads(self, limit: int) -> list[JournalHead]:
+        """Both paths come from one extraction: each one inflates the whole payload."""
+
         model = ArtworkTransactionEventModel
         rows = self._newest(
             model,
@@ -506,7 +516,7 @@ class HomeOverviewRepository:
                 model.parent_operation_id,
                 model.transaction_kind,
                 model.occurred_at,
-                func.json_extract(model.payload_document, "$.source_path"),
+                func.json_extract(model.payload_document, "$.source_path", "$.backup_path"),
             ),
             _COMMITTED,
             limit,
@@ -520,8 +530,10 @@ class HomeOverviewRepository:
                 transaction_kind=str(kind),
                 occurred_at=_required_time(occurred_at),
                 source=_text(source),
+                backup=_text(backup),
             )
-            for sequence, operation_id, parent, kind, occurred_at, source in rows
+            for sequence, operation_id, parent, kind, occurred_at, paths in rows
+            for source, backup in (json.loads(paths),)
         ]
 
     def _filename_heads(self, limit: int) -> list[JournalHead]:
@@ -535,6 +547,7 @@ class HomeOverviewRepository:
                 model.transaction_kind,
                 model.occurred_at,
                 func.json_extract(model.payload_document, "$.member_count"),
+                func.instr(model.payload_document, _FORMAT_RENAME),
             ),
             ("COMMITTED",),
             limit,
@@ -547,9 +560,10 @@ class HomeOverviewRepository:
                 parent_operation_id=_text(parent),
                 transaction_kind=str(kind),
                 occurred_at=_required_time(occurred_at),
-                member_count=_count(member_count),
+                member_count=_count(members),
+                format_rename=bool(format_rename),
             )
-            for sequence, operation_id, parent, kind, occurred_at, member_count in rows
+            for sequence, operation_id, parent, kind, occurred_at, members, format_rename in rows
         ]
 
     def _recovery_heads(self, limit: int) -> list[JournalHead]:
@@ -558,6 +572,12 @@ class HomeOverviewRepository:
         # summarizes the duplicate and Library removals and their restores.
         folder_art = func.coalesce(
             func.json_extract(model.payload_document, "$.details.artifact"), literal("")
+        )
+        # 0.9.9: how many images one of them moved, or its Undo put back. ``blocked``: the images
+        # that Undo could not put back; then the removal is not undone yet.
+        images = func.coalesce(
+            func.json_array_length(model.payload_document, "$.details.receipts"),
+            func.json_array_length(model.payload_document, "$.details.restored_paths"),
         )
         rows = self._newest(
             model,
@@ -570,6 +590,13 @@ class HomeOverviewRepository:
                 func.json_extract(model.payload_document, "$.details.parent_operation_id"),
                 func.json_extract(model.payload_document, "$.details.batch_operation_id"),
                 case((folder_art == "folder_art", literal(1)), else_=literal(0)),
+                case((folder_art == "folder_art", images)),
+                case(
+                    (
+                        folder_art == "folder_art",
+                        func.json_array_length(model.payload_document, "$.details.blocked"),
+                    )
+                ),
             ),
             _COMPLETED,
             limit,
@@ -579,11 +606,23 @@ class HomeOverviewRepository:
                 journal="recovery",
                 sequence=int(sequence),
                 operation_id=str(operation_id),
-                parent_operation_id=_text(parent),
-                transaction_kind="folder_art_remove" if is_folder_art else str(kind),
+                parent_operation_id=None if blocked else _text(parent),
+                transaction_kind=(
+                    str(kind)
+                    if not is_folder_art
+                    else "folder_art_restore"
+                    if kind == "duplicate_restore"
+                    else "folder_art_remove"
+                ),
                 occurred_at=_required_time(occurred_at),
                 source=_text(source),
-                removal_batch=_text(batch) if kind == "duplicate_remove" else None,
+                member_count=_count(count),
+                # The Undo of a removal takes its whole batch.
+                removal_batch=(
+                    _text(batch)
+                    if kind == "duplicate_remove" or (is_folder_art and kind == "library_delete")
+                    else None
+                ),
             )
             for (
                 sequence,
@@ -594,6 +633,8 @@ class HomeOverviewRepository:
                 parent,
                 batch,
                 is_folder_art,
+                count,
+                blocked,
             ) in rows
         ]
 

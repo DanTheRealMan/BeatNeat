@@ -37,6 +37,7 @@ from beatneat.application.settings_profile import (
     V0950_PROFILE_FIELDS,
     V0960_PROFILE_FIELDS,
     V0980_PROFILE_FIELDS,
+    V0990_PROFILE_FIELDS,
     SettingsProfileService,
 )
 from beatneat.config import UserSettings
@@ -47,7 +48,7 @@ def test_v84_profile_keeps_current_lyrics_setting_and_current_can_change_it(tmp_
     profiles = SettingsProfileService()
     profiles.export(UserSettings(lyrics_lookup="fill_empty"), path)
     document = json.loads(path.read_text(encoding="utf-8"))
-    assert document["schema"] == "mp3-cleaner-settings-profile-v115"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v116"
     assert profiles.preview_import(path, UserSettings()).settings.lyrics_lookup == "fill_empty"
 
     document["schema"] = "mp3-cleaner-settings-profile-v84"
@@ -86,6 +87,7 @@ def test_v84_profile_keeps_current_lyrics_setting_and_current_can_change_it(tmp_
         | V0950_PROFILE_FIELDS
         | V0960_PROFILE_FIELDS
         | V0980_PROFILE_FIELDS
+        | V0990_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     path.write_text(json.dumps(document), encoding="utf-8")
@@ -144,6 +146,7 @@ def test_companion_settings_default_off_and_round_trip(tmp_path: Path, field: st
         | V0950_PROFILE_FIELDS
         | V0960_PROFILE_FIELDS
         | V0980_PROFILE_FIELDS
+        | V0990_PROFILE_FIELDS
     ):
         document["settings"].pop(added)
     target.write_text(json.dumps(document), encoding="utf-8")
@@ -194,6 +197,7 @@ def test_group_undo_is_portable_and_v86_profiles_keep_the_current_choice(tmp_pat
         | V0950_PROFILE_FIELDS
         | V0960_PROFILE_FIELDS
         | V0980_PROFILE_FIELDS
+        | V0990_PROFILE_FIELDS
     ):
         data["settings"].pop(field)
     path.write_text(json.dumps(data), encoding="utf-8")
@@ -244,6 +248,7 @@ def test_shared_image_copy_setting_round_trips_and_v87_preserves_current_choice(
         | V0950_PROFILE_FIELDS
         | V0960_PROFILE_FIELDS
         | V0980_PROFILE_FIELDS
+        | V0990_PROFILE_FIELDS
     ):
         data["settings"].pop(field)
     path.write_text(json.dumps(data), encoding="utf-8")

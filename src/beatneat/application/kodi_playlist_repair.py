@@ -198,15 +198,25 @@ def preview_kodi_playlist_repair(
     inspected: dict[Path, tuple[_Move | None, str | _ReusedName]] = {}
     settled: list[str] = []
     bytes_left, entries_left = _MAX_BYTES, _MAX_ENTRIES
+    unlisted = 0
+    unread = [str(path) for path in listing.playlists if path in held]
 
     def report(path: Path, reason: str) -> None:
+        nonlocal unlisted
         if len(problems) < _MAX_PROBLEMS:
             problems.append(PlaylistProblem(path, reason))
-        elif problems[-1].path is not None:
+            return
+        unlisted += 1
+        if problems[-1].path is not None:
             problems[-1] = PlaylistProblem(None, "More Kodi playlist problems were found.")
+            unlisted += 1
+
+    def not_read(path: Path, reason: str) -> None:
+        unread.append(str(path))
+        report(path, reason)
 
     for path in listing.smart_playlists:
-        report(path, "Kodi smart playlists (XSP) are unsupported. Edit their rules in Kodi.")
+        not_read(path, "Kodi smart playlists (XSP) are unsupported. Edit their rules in Kodi.")
 
     with factory() as session:
         roots = tuple(
@@ -214,28 +224,29 @@ def preview_kodi_playlist_repair(
             for row in RootRepository(session).list_roots()
             if row.available
         )
-        for path in listing.playlists:
+        for number, path in enumerate(listing.playlists):
             if path in held:
                 continue
             maximum = min(MAX_PLAYLIST_BYTES, bytes_left)
             if maximum <= 0 or entries_left <= 0 or len(edits) >= MAX_PLAYLIST_EDITS:
                 report(path, "The Kodi playlist check reached its read or change limit here.")
+                unread.extend(str(rest) for rest in listing.playlists[number:] if rest not in held)
                 break
             try:
                 snapshot, data = read_sidecar_file(path, maximum_bytes=maximum)
             except SidecarReadLimitError as error:
                 bytes_left -= error.bytes_read
-                report(path, "The playlist exceeds the remaining file-read limit.")
+                not_read(path, "The playlist exceeds the remaining file-read limit.")
                 continue
             except (CompanionFileError, MetadataMutationError, OSError):
                 bytes_left -= maximum
-                report(path, "The playlist could not be read and verified.")
+                not_read(path, "The playlist could not be read and verified.")
                 continue
             bytes_left -= len(data)
             try:
                 entries = mapped_playlist_entries(path, data, source.form, limit=entries_left)
             except PlaylistFormatError as error:
-                report(path, str(error))
+                not_read(path, str(error))
                 continue
             entries_left -= len(entries)
             moves: dict[Path, _Move] = {}
@@ -284,7 +295,14 @@ def preview_kodi_playlist_repair(
             edit_changes.append(tuple(actual))
 
     plan = CatchUpPlan(
-        (), tuple(edits), changes, tuple(problems), tuple(settled), edit_changes=tuple(edit_changes)
+        (),
+        tuple(edits),
+        changes,
+        tuple(problems),
+        tuple(settled),
+        edit_changes=tuple(edit_changes),
+        unread=tuple(unread),
+        unlisted_problems=unlisted,
     )
     if not edits:
         return plan
@@ -311,6 +329,12 @@ def saved_kodi_playlist_source(settings: UserSettings, device: str) -> KodiPlayl
     return sources[0]
 
 
+def unread_folder(plan: CatchUpPlan) -> str:
+    """Why the playlist folder itself could not be read ("" when it was)."""
+
+    return next((problem.reason for problem in plan.problems if problem.kind == "folder"), "")
+
+
 def apply_kodi_playlist_repair(
     factory: SessionFactory, device: str, confirmation_id: str
 ) -> CatchUpResult:
@@ -320,6 +344,10 @@ def apply_kodi_playlist_repair(
         with factory() as session:
             settings = UserSettingsRepository(session).load()
         source = saved_kodi_playlist_source(settings, device)
-        return settings, preview_kodi_playlist_repair(factory, source)
+        plan = preview_kodi_playlist_repair(factory, source)
+        if not plan.edits and (away := unread_folder(plan)):
+            # 0.9.9: a folder that is away is no change of the playlists.
+            raise ValueError(f"{away} Nothing was changed.")
+        return settings, plan
 
     return apply_confirmed_playlist_plan(factory, confirmation_id, prepare)

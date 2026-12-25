@@ -34,7 +34,11 @@ from sqlalchemy.orm import Session
 from beatneat.audio.formats import SUPPORTED_MEDIA_SUFFIXES
 from beatneat.audio.measurement_windows import DECODER_RULE, DecoderWindow
 from beatneat.audio.musical_tags import musical_tag_write_format
-from beatneat.db.inventory_scope import MISSING_FROM_SCAN_REASON, normalize_path
+from beatneat.db.inventory_scope import (
+    MISSING_FROM_SCAN_REASON,
+    UNREACHABLE_AT_SCAN_REASON,
+    normalize_path,
+)
 from beatneat.db.models import (
     InventoryRecordModel,
     MeasurementDecoderEvidenceModel,
@@ -86,11 +90,14 @@ class MeasurementOutcome:
     returned_after_scan: bool = False
 
     @property
-    def missing_reason(self) -> str | None:
-        """Permit only the precise scan absence rechecked by a frozen batch."""
-        if self.returned_after_scan and self.path is not None:
-            return MISSING_FROM_SCAN_REASON
-        return None
+    def absent_at_scan(self) -> dict[str, str | None]:
+        """Permit only the precise scan absence rechecked by a frozen batch: the parameters of
+        its two reasons."""
+        returned = self.returned_after_scan and self.path is not None
+        return {
+            "missing": MISSING_FROM_SCAN_REASON if returned else None,
+            "unreachable": UNREACHABLE_AT_SCAN_REASON if returned else None,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,7 +168,7 @@ class TrackMeasurements:
                 "size": item.size_bytes,
                 "modified": item.modified_time_ns,
                 "path": None if item.path is None else normalize_path(item.path),
-                "missing": item.missing_reason,
+                **item.absent_at_scan,
             }
             if not item.decoder_windows and reason is None:
                 cleared.append(identity)
@@ -189,7 +196,7 @@ class TrackMeasurements:
                     "WHERE EXISTS (SELECT 1 FROM inventory_records WHERE id = :track "
                     "AND size_bytes = :size AND modified_time_ns = :modified "
                     "AND (:path IS NULL OR normalized_path = :path) "
-                    "AND (status <> 'unavailable' OR error_message = :missing)) "
+                    "AND (status <> 'unavailable' OR error_message IN (:missing, :unreachable))) "
                     "ON CONFLICT (track_id, kind) DO UPDATE SET size_bytes = excluded.size_bytes, "
                     "modified_time_ns = excluded.modified_time_ns, rule_version = "
                     "excluded.rule_version, "
@@ -207,7 +214,7 @@ class TrackMeasurements:
                     "AND EXISTS (SELECT 1 FROM inventory_records WHERE id = :track "
                     "AND size_bytes = :size AND modified_time_ns = :modified "
                     "AND (:path IS NULL OR normalized_path = :path) "
-                    "AND (status <> 'unavailable' OR error_message = :missing))"
+                    "AND (status <> 'unavailable' OR error_message IN (:missing, :unreachable)))"
                 ),
                 cleared,
             )
@@ -241,7 +248,7 @@ class TrackMeasurements:
                 "key_agreements": item.key_windows_agreeing,
                 "only_previous": item.outcome == "decode_failed",
                 "path": None if item.path is None else normalize_path(item.path),
-                "missing": item.missing_reason,
+                **item.absent_at_scan,
             }
             for item in outcomes
             if (
@@ -269,7 +276,7 @@ class TrackMeasurements:
             "WHERE EXISTS (SELECT 1 FROM inventory_records WHERE id = :track "
             "AND size_bytes = :size AND modified_time_ns = :modified "
             "AND (:path IS NULL OR normalized_path = :path) "
-            "AND (status <> 'unavailable' OR error_message = :missing)) "
+            "AND (status <> 'unavailable' OR error_message IN (:missing, :unreachable))) "
             "AND (NOT :only_previous OR EXISTS (SELECT 1 FROM track_measurements "
             "WHERE track_id = :track AND kind = :kind AND (bpm IS NOT NULL OR "
             "initial_key IS NOT NULL "

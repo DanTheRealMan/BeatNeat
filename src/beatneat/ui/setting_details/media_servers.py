@@ -361,7 +361,7 @@ DETAILS.update(
                 "last-played times for your mapped folders, and how often it refreshes it."
             ),
             options=(
-                choice("daily", "Daily at 03:00", "The automation server copies them each night."),
+                choice("daily", "Daily at 03:00", "The background server copies them each night."),
                 choice("weekly", "Weekly", "The copy is refreshed on Sundays at 03:00."),
                 choice("off", "Off", "No copy is kept."),
             ),
@@ -370,7 +370,7 @@ DETAILS.update(
                 "before BeatNeat reaches it; the copy still has it."
             ),
             interactions=(
-                "Used when JRiver Media Center is on, by the automation server. Copy now runs "
+                "Used when JRiver Media Center is on, by the background server. Copy now runs "
                 "it at once. A carry uses the copy only when JRiver's own entry is gone."
             ),
             when_to_change="Choose Weekly or Off for a library you rarely play in JRiver.",
@@ -649,15 +649,15 @@ DETAILS.update(
         "kodi_clean": SettingDetails(
             decides=(
                 "Kodi's Clean drops every song whose file Kodi can't find, with its history; "
-                "this decides whether Tools > Kodi library offers it."
+                "this decides whether Tools > Media servers offers it."
             ),
             options=(
                 choice(
                     "on_request",
                     "On request",
-                    "Tools > Kodi library previews the exact songs it would remove and runs it "
-                    "when you confirm. It is refused while a mapped folder or a Kodi music "
-                    "source is not reachable, or while Kodi lists songs outside your mapped "
+                    "Tools > Media servers > Kodi > Clean library lists the songs it would remove "
+                    "and runs it when you confirm. It is refused while a mapped folder or a Kodi "
+                    "music source is not reachable, or while Kodi lists songs outside your mapped "
                     "folders.",
                 ),
                 choice("never", "Never", "Clean is refused, even from Tools."),
@@ -690,8 +690,9 @@ DETAILS.update(
             default="On, your answer: Kodi never rechecks an embedded cover once cached.",
             interactions=(
                 "Used when a Kodi device is on, for every enabled device, a device sharing a "
-                "library included. Refresh replacements in Tools > Kodi library. For new "
-                "pictures use More > Scan saved folders in Kodi after saving in Kodi album covers."
+                "library included. Refresh replacements in Tools > Media servers > Kodi > Cached "
+                "pictures. For new pictures use More > Scan saved folders in Kodi after saving in "
+                "Album covers there."
             ),
             when_to_change="Turn it off if Kodi does not show your covers.",
             safety=("Only Kodi's cache changes. The picture files stay in place."),
@@ -703,11 +704,11 @@ DETAILS.update(
 # 0.8.63: the shared rows now cover Kodi too.
 DETAILS["media_server_history_copy"] = SettingDetails(
     decides=(
-        "How often the automation server reads each connected program's history (stars, "
+        "How often the background server reads each connected program's history (stars, "
         "play counts, last played) into its own table, so a later carry still has it."
     ),
     options=(
-        choice("daily", "Daily at 03:00", "The automation server copies them each night."),
+        choice("daily", "Daily at 03:00", "The background server copies them each night."),
         choice("weekly", "Weekly", "The copy is refreshed on Sundays at 03:00."),
         choice("off", "Off", "No copy is kept."),
     ),
@@ -716,7 +717,7 @@ DETAILS["media_server_history_copy"] = SettingDetails(
         "with its history before BeatNeat reaches it; the copy still has it."
     ),
     interactions=(
-        "Used when JRiver Media Center or a Kodi device is on, by the automation server. Copy "
+        "Used when JRiver Media Center or a Kodi device is on, by the background server. Copy "
         "now runs it at once. A Kodi library shared by several devices is copied once. A carry "
         "uses the copy only when the program's own entry is gone."
     ),

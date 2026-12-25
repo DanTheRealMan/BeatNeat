@@ -226,6 +226,56 @@ is told the old and new paths, as for any rename, and may list the renamed file 
 Keep the setting off when a web browser plays your files directly: browsers play `.webm`, not
 `.mka`. See [`.webm` and `.mkv` names media servers skip](scanning-and-the-library.md#webm-and-mkv-names-media-servers-skip).
 
+## The Media servers tool
+
+**Tools > Media servers** has a tab for each server, and each tab has its tasks:
+
+| Tab | Tasks |
+| --- | --- |
+| **All servers** | **Overview** and **Refresh after writes** |
+| **Kodi** | **Album covers**, **Playlists**, **Cached pictures** and **Clean library** |
+| **JRiver** | **Playlist places** |
+
+- **Overview** lists each server you set up, its last answer, how many changes wait for it and
+  what you can do there. **Check** reads what BeatNeat saved; it sends nothing. Each Kodi device
+  has a line of its own, and a change that stopped halfway is named. A server that BeatNeat hasn't
+  asked yet counts as **never checked**, not as one that couldn't be reached.
+- Every other task works the same way: choose what to check, choose **Check**, tick rows, then
+  choose the button with the number, such as **Repair 12 entries…**. Its confirmation shows the
+  exact change.
+- A change without an Undo starts with nothing ticked. **Tick all** ticks the whole list.
+  **Cached pictures** and **Clean library** have no Undo: their confirmation names every file or
+  song and says so.
+- Kodi's playlists, cached pictures and Clean, and JRiver's playlist places, are changed all at
+  once or not at all. Their button stays off, with the reason beside it, until all rows are ticked.
+- What changed since the check is left out of the change, and the tool says how much it left
+  out. When the other program doesn't answer, the check fails and says so.
+- A check says that nothing is to do only when it looked at everything you chose. A server or
+  device without a clear answer, a folder or playlist it couldn't read, and songs in no shared
+  folder are counted beside the result and named below it. **Show only what is left open** lists
+  the rows among them.
+- Saved covers and repaired Kodi entries leave the list at once. Kodi's Clean, its cached
+  pictures and JRiver's repair run in Activity, so their list stays until you check again. The
+  tool says when such a job is done, or what is left to look at.
+- **Show** above the list narrows it, for example to the entries that can't be repaired. Select
+  a row to see why it is there.
+- The Kodi device you choose stays chosen while you go from one Kodi task to the next. **Every
+  Kodi device** also stays chosen where a task offers it.
+- Each task remembers its own last check. The Media servers row in Tools adds them up and names
+  each task with something to do. It shows **OK** only after every task was checked for every
+  server you set up. A check of one folder, or of one write, doesn't count for the rest. A server
+  you add, or one that gets another address, counts as not checked until its next check.
+- **Set up servers** opens the settings of these servers.
+- When BeatNeat's background server does the writing, every task still works in this window. The
+  server runs the longer checks and the changes, and **Stop** ends a check there too.
+- When another program holds writing, a read-only window can still check everything except
+  **Clean library** and **Cached pictures**, whose checks save the list for the next step. Those
+  two, and every change, first ask to take over writing.
+
+The search in Tools still finds the names used before 0.9.9. Kodi library, Kodi album covers, Kodi
+playlists and JRiver playlists each open their task; Other media servers opens the Overview.
+**Back** and **Forward** at the top of the window also return to the task you were on.
+
 ## Retry a refresh
 
 Each automatic refresh starts with the verified write receipt. A file outside the configured
@@ -233,12 +283,16 @@ mappings stays out of the request. Review, filename and artwork writes, Full Aut
 removal and restore can show a separate notice when a refresh needs attention. Automation
 results include the server outcomes alongside the completed write.
 
-Open **Tools > Other media servers**. Choose **Recent writes**, **One write**, **A folder** or
-**Mapped recent writes**, then audit the receipts. Recent scopes inspect up to 256 receipts from
-the past seven days. From a supported single receipt in **Activity**, choose **Review media
-server refresh** to audit just that write. Preview counts the changes, folders and requests under
-your current mappings. Saved replies describe each server's last recorded follow-up across all
-writes. Select **Refresh servers** to send the requests.
+1. Open **Tools > Media servers > All servers > Refresh after writes**.
+2. Choose **Recent writes**, **One write** or **A folder**, then **Check**. Recent writes are up
+   to 256 receipts from the past seven days. For one write, paste its receipt ID, or choose
+   **Review media server refresh** on that write in **Activity**.
+3. Review the writes. **Can be sent** lists those with files in a folder your servers share;
+   **In no server's folders** lists the rest. Select a write to see each server's last saved
+   answer.
+4. Tick the writes, then choose **Refresh servers after 3 writes** (the button shows your
+   number). It sends the requests at once: a refresh changes no file and no rating, so there is
+   nothing to confirm or to undo.
 
 Through the CLI, HTTP API or MCP, supply 1 to 256 exact IDs in `operation_ids`. An optional
 absolute local `folder` limits the selected receipts to changes under that folder. Use
@@ -487,19 +541,36 @@ until they are given to a kept copy:
   kept copy (**Duplicate copies: playlist target**) at the same position, before the old entry
   can go. Where the playlist holds the kept copy already, the place goes instead: no playlist
   gets a second copy.
-- **For past removals** (made while JRiver was off or not yet verified), open **Tools > JRiver
-  playlists**. **Find** lists each place, the kept copy that takes it and the Smartlists.
-  **Repair…** (the amber write button) shows one confirmation and runs in Activity with "X of Y
-  playlists done", the time
-  left, Pause, Continue and Cancel. **Undo the repair…** rebuilds each playlist exactly.
-- **Find checks only the removals since the last repair** by default, so it stays quick. Choose
-  **Removals to check: All past removals** and Find again to look at older ones too, for example
-  a kept copy JRiver lacked at the last repair, or a playlist that was refused then.
+- **For past removals** (made while JRiver was off or not yet verified), open **Tools > Media
+  servers > JRiver > Playlist places**. **Check** lists each place, the kept copy that takes it
+  and the Smartlists. **Repair 12 places…** shows one confirmation and runs in Activity with
+  "X of Y playlists done", the time left, Pause, Continue and Cancel. When it has ended, choose
+  **Check** again: **Undo the repair…** then rebuilds each playlist exactly.
+- **Show** narrows the list to the places that go **To the kept copy**, those **Dropped, held
+  already**, and those that **Can't move**. The repair takes every place of the check together.
+- **Check looks only at the removals since the last repair** by default, so it stays quick.
+  Choose **Removals to check: All past removals** and check again to look at older ones too, for
+  example a kept copy JRiver lacked at the last repair, or a playlist that was refused then.
 
 Each playlist is read again just before its change; one that changed in JRiver since the preview
 is refused, and a fresh preview is needed. Its full order is journaled and read back, then the
 playlist is rebuilt with JRiver's Clear and AddFiles in the new order and read back. Undo rebuilds
-it the same way from the journaled order, unless you changed it in JRiver since.
+it the same way from the journaled order, unless you changed it in JRiver since. The question
+before Undo gives the date of the repair and names each playlist. **Activity** has one row for the
+repair, with the same Undo.
+
+**When a repair stops halfway,** for example because JRiver was closed, a playlist can be left
+without some of its songs. BeatNeat knows which: the task names them above the list. Choose
+**Continue the repair** to finish it, or **Undo the repair…** to put every playlist back as it was.
+Both fill such a playlist again. The repair stays open until none of them is short of songs, and
+until then no new check or change touches those playlists.
+
+Home shows JRiver as **Waiting** for as long, also after you cancelled the repair.
+
+This also holds when JRiver gets another address in the meantime. BeatNeat first makes sure that it
+is still the same JRiver library: it has to list that playlist, and the songs of the repair. If it
+can't tell, it changes nothing and says so: load that library in JRiver, or set its former address
+in Settings, then choose **Continue the repair** or **Undo the repair…** again.
 
 **Smartlists** are rules: they are listed and never read or edited. Smartlist rules aren't read;
 check rules that name a folder yourself.
@@ -695,8 +766,8 @@ in a folder mapped to the selected Kodi device. Choose full-file backups and a r
 folder outside the Library first. Kodi can be offline.
 
 1. In **Settings > Media servers > Kodi**, choose the saved device and select
-   **Check saved covers**. Open **Tools > Kodi album covers** and enter the same device
-   name. Use **Kodi** for an unnamed device. Both checks show how many folders have
+   **Check saved covers**. Open **Tools > Media servers > Kodi > Album covers**, choose the
+   same device and choose **Check**. Both checks show how many folders have
    been checked and estimate the time left. Choose **Cancel** to end the check without
    changing any files. The check uses the tags from the last scan. If a song's size
    or date has changed, scan its folder again before saving a picture.
@@ -717,8 +788,11 @@ folder outside the Library first. Kodi can be offline.
    Matching bytes need no write. A read-only picture must be made writable before
    replacement. On Windows, Undo restores the original picture's Hidden and System
    attributes.
-3. Select new covers together to review the count and folders. For a replacement, select
-   just that album and compare both pictures and sizes. Confirm the displayed change.
+3. New covers are ticked: save them together. The confirmation names the covers it leaves out
+   because their folder changed since the check. A replacement starts without a tick. Choose
+   **To replace**, tick just that album and compare both pictures and sizes in the
+   confirmation. **Can't be saved** lists the folders BeatNeat leaves alone; select one to see
+   why.
    The audio files stay unchanged.
 
    New pictures saved together share one **Activity** row. If you stop after 3 of 5
@@ -731,13 +805,14 @@ folder outside the Library first. Kodi can be offline.
 
    You can pause between local writes. Continue checks the confirmation again.
    If it expires or you cancel, review the remaining folders before starting again.
-4. For **new pictures**, stay in **Kodi album covers** and choose **More > Scan saved
+4. For **new pictures**, stay in **Album covers** and choose **More > Scan saved
    folders in Kodi…**. Check the device and folders, then choose **Scan folders**. If you
    stopped a save early, the list includes only the pictures already saved and verified.
    BeatNeat waits until Kodi is ready and scans one folder at a time. Follow progress or
    pause the scan in **Activity**.
-5. For a **replacement**, choose **Tools > Kodi library > Refresh a folder's cached covers**.
-   A refresh alone won't show a newly added picture.
+5. For a **replacement**, choose the task **Cached pictures** and enter the folder. The
+   confirmation lists the files whose pictures Kodi forgets. There is no Undo: Kodi reads the
+   files again the next time it shows them. A refresh alone won't show a newly added picture.
 
 Saving works even when Kodi is offline. The pictures stay in their folders if a scan
 cannot start or you cancel it. For a new picture saved earlier, you can also use
@@ -770,9 +845,8 @@ choice journals to be empty for a downgrade.
 ### Repair saved Kodi playlists
 
 Use **Settings > Media servers > Kodi > Check saved playlists** to check the selected saved
-device. Open **Tools > Kodi playlists**, select the same device and choose **Find** to see each
-proposed replacement and each unresolved entry. Use **Kodi** for an unnamed device. The check
-uses the saved **Playlist folder** and **Folders…** mappings and can run while Kodi is offline.
+device. Open **Tools > Media servers > Kodi > Playlists**, choose the same device and choose
+**Check** to see each proposed replacement and each unresolved entry. The check uses the saved **Playlist folder** and **Folders…** mappings and can run while Kodi is offline.
 
 A replacement needs one current library file proved by the exact old path in inventory
 history. Check ambiguous or unmapped entries and smart playlists in Kodi. BeatNeat leaves
@@ -781,9 +855,10 @@ If a name now belongs to a different song, BeatNeat warns you only for playlists
 saved before the earlier song left that name. Check the line and the earlier song's
 new name in Kodi. BeatNeat leaves that line unchanged.
 
-Select every proposed replacement and choose **Repair playlists…** to confirm that exact check.
+Leave every proposed replacement ticked and choose **Repair 12 entries…** to confirm that exact
+check. The button is off while one of them isn't ticked.
 BeatNeat reads the playlists again, keeps verified copies in the recovery folder, and
-preserves the other entries, comments, encoding and line endings. **Undo playlist repair…**
+preserves the other entries, comments, encoding and line endings. **Undo the repair…**
 restores the original bytes from the repair's receipt. You can also open the repair in
 **Activity** to find its Undo. If the repair or Undo result is unavailable, check **Activity**
 before trying again. If a playlist has changed since the check or the repair, check it again
@@ -791,7 +866,7 @@ before proceeding.
 
 If power fails while BeatNeat replaces a playlist, the next start can put the original
 back in the empty place. A file saved there since is left alone. If the folder is
-disconnected, Home and **Tools > Kodi playlists** name the waiting list. Choose
+disconnected, Home and the **Playlists** task name the waiting list. Choose
 **Open Activity** to see the change. Reconnect the folder and choose **Try again now**
 on Home.
 
@@ -807,25 +882,59 @@ each keeps its own cache. While the first device does not answer, the others' ch
 Kodi's Clean removes every song whose file it can't find, with its ratings and plays. It never
 runs on its own.
 
-1. Open **Tools > Kodi library** and choose **Clean the library**.
-2. Choose **Audit**. Review the songs and their history. A long list shows the first rows
-   and the number of additional songs. Clean applies to the whole library on that device.
-3. Choose **Preview**, then **Run in Kodi** (the red button: nothing undoes a clean). Check the
-   device, the total number of songs
-   and the first rows in the confirmation. Removing the songs also removes their ratings
-   and plays in Kodi. There is no Undo. Cancel to leave Kodi unchanged.
-4. If you confirm, Activity shows progress with **Pause**, **Continue** and **Cancel**.
+> **Clean can remove more than the songs listed.** Kodi looks for the files itself when Clean runs.
+> It also removes songs that went missing since the check, and every song on a share that Kodi
+> can't reach then. BeatNeat saves the ratings and plays of the listed songs only. Before you
+> confirm, make sure every share is on and that Kodi can play a song from each.
 
-Clean is refused, with the reason, while a mapped folder is not reachable on this computer,
-while a Kodi music source looks missing from it or Kodi's own library no longer knows one
-that has songs, or while Kodi lists songs outside your mapped folders. Just before it is sent, everything is checked again and the songs' ratings and
-plays are saved in the journal. Afterwards BeatNeat counts the songs Kodi still lists, and
+1. Open **Tools > Media servers > Kodi > Clean library** and choose the device.
+2. Choose **Check**. It lists every song Kodi would remove, with what the journal keeps of
+   each. In a large library this takes a while, and you can stop it. Nothing is ticked yet.
+3. If whole folders are gone, the task names them above the list, each with its number of songs.
+   BeatNeat can't tell a deleted folder from a drive that is off. Connect the drive and check
+   again, or tick **These folders were really deleted**. Every new check asks this again.
+4. Review the songs, then choose **Tick all**. Clean applies to the whole library on that
+   device: a single song can't be left out, so the button is off until all are ticked.
+5. Choose **Remove 41 songs from Kodi…** (the button shows your number; it is red because
+   nothing undoes a Clean). The confirmation names the device, the total and every song.
+   Removing the songs also removes their ratings and plays in Kodi. The button
+   stays off until you tick **I understand that Kodi's Clean has no Undo**. Cancel to leave
+   Kodi unchanged.
+6. If you confirm, Activity shows progress with **Pause**, **Continue** and **Cancel**. The task
+   says how the Clean ended. Activity keeps a row with the number of songs Kodi removed.
+
+A folder counts as gone when Kodi lists 20 or more songs in it and none is on disk. The task names
+the five largest and says how many more there are. Smaller folders are counted with their songs, such
+as "and 40 smaller folders (480 songs)": **Show the smaller folders** lists them, and the
+confirmation has the whole list too.
+
+Clean is refused, with the reason, in these cases:
+
+- A mapped folder is not reachable on this computer.
+- A folder could not be read, for example because access was denied or the drive didn't answer in
+  time. Only a clear "not found" counts as deleted. The reason names the folder.
+- A mapped folder or a Kodi music source looks missing: none of its songs is on disk, or more than
+  half of them are gone and that is at least 20 songs. A share that is off looks just like that.
+  Turn it on and check again. If you really removed that much, remove the songs in Kodi itself.
+- Kodi's own library no longer knows a source that has songs.
+- Kodi lists songs outside your mapped folders.
+
+Before it is sent, everything is checked again and the listed songs' ratings and plays are saved in
+the journal. Kodi may still be scanning then, and BeatNeat waits for it. As soon as Kodi is free,
+BeatNeat looks at the folders and the songs once more. If a drive went off or the songs differ,
+it sends nothing, says why and asks you to check again. That last look takes seconds, and up to
+about a minute in a library of 190,000 songs on a slow network drive.
+
+Afterwards BeatNeat counts the songs Kodi still lists, and
 says so if Kodi removed more than the preview showed (a share only Kodi couldn't reach). Kodi
 can't put removed songs back, so Clean has no Undo.
 
-**Refresh a folder's cached covers** in the same tool lists and drops the cached pictures
-so Kodi can show a replacement. If you added a new picture, [scan its folder](#save-a-shared-album-cover)
-even when Kodi reports no cached covers.
+The task **Cached pictures** lists and drops the pictures Kodi keeps of one folder, so Kodi
+can show a replacement. Tick them all first: a part of them can't be sent. With **Every Kodi
+device**, a device that doesn't answer, refuses the password or doesn't share the folder is named,
+and the pictures of the others are listed. If you
+added a new picture, [scan its folder](#save-a-shared-album-cover) even when Kodi reports no
+cached covers.
 
 ### Removed duplicates in Kodi
 
@@ -833,7 +942,7 @@ When Duplicates removes a copy, the waiting changes give its Kodi rating, plays 
 last-played time to the copy you keep, as **Duplicate copies: user data** and its target,
 ratings and play counts say. Duplicates never waits for Kodi, under either update mode, scans
 included. Kodi's remote control can't
-remove one song, so the removed copy's song stays until **Clean the library** removes the
+remove one song, so the removed copy's song stays until **Clean library** removes the
 songs whose files are gone. When Kodi doesn't list the kept copy yet, BeatNeat scans its
 folder first (and, when Kodi skips that scan, the folder above it, inside your mapped
 folder: the preview names that scan, and it goes at most once per send); if Kodi still doesn't

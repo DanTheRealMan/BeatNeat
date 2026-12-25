@@ -179,7 +179,7 @@ def test_refresh_preview_lists_verified_receipts_without_contacting_servers() ->
     assert result["status"] == "ready"
     assert result["operation_ids"] == [FIRST, SECOND]
     assert result["change_count"] == 1
-    assert result["left_out"] == 1
+    assert (result["left_out"], result["in_other_folders"]) == (1, 0)
     assert service.read == [FIRST, UNFINISHED, SECOND]
     assert refresh.batches == []
 
@@ -227,7 +227,9 @@ def test_refresh_preview_and_send_can_narrow_verified_changes_to_one_folder(
     assert scoped["change_count"] == 1
     assert scoped["folder_count"] == 1
     assert scoped["targets"]["Emby"]["last_reply"] is None
-    assert scoped["left_out"] == 1
+    # SECOND changed a file, but none in this folder: it isn't one that can't be read.
+    assert (scoped["left_out"], scoped["in_other_folders"]) == (1, 1)
+    assert (overall["left_out"], overall["in_other_folders"]) == (0, 0)
     assert called.batches == []
 
     operations.refresh_receipts(scoped["operation_ids"], folder=r"m:\music\JAZZ")

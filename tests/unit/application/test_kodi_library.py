@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 
 import pytest
@@ -87,6 +87,12 @@ def _setup(tmp_path: Path, fakes: list[FakeKodi], **settings: Any) -> Setup:
     def read() -> UserSettings:
         return UserSettings.model_validate(values)
 
+    def names(folder: str) -> set[str] | None:
+        """One look into a folder: the files in it, or None when it isn't there."""
+
+        found = {Path(path).name for path in files if str(Path(path).parent) == folder}
+        return found if found or folder in folders else None
+
     follow_up = KodiFollowUp(
         factory,
         read,
@@ -94,6 +100,7 @@ def _setup(tmp_path: Path, fakes: list[FakeKodi], **settings: Any) -> Setup:
         pace=lambda _per_second: None,
         folder_exists=lambda path: path in folders,
         file_exists=lambda path: path in files,
+        folder_names=names,
         timing=FAST,
     )
     library = KodiLibrary(follow_up, factory, read)
@@ -170,6 +177,7 @@ def test_the_check_reports_settings_counts_and_samples_read_only(
         "songs_read": 4,
         "matched": 2,
         "files_gone": 1,
+        "files_not_read": 0,
         "not_in_library": 0,
         "outside_mapped_folders": 1,
         "missing_in_kodi": 1,
@@ -450,10 +458,8 @@ def test_kodi_22_s_clean_is_decided_by_what_this_computer_sees(
         preview = setup.library.preview_clean()
         assert preview["status"] == "ready", preview.get("reasons")
         assert [line["songid"] for line in preview["lines"]] == [gone]
-        assert (
-            "Every mapped folder is reachable here and no music source looks missing"
-            in (preview["message"])
-        )
+        assert "1 small folder with 1 song" in preview["message"]
+        assert "no music source looks missing" not in preview["message"]
         done = setup.library.clean(preview["confirmation_id"])
         assert done["status"] == "completed" and done["beyond_preview"] == 0
         assert done["message"].startswith("Test Kodi's Clean removed 1 song.")
@@ -538,6 +544,52 @@ def test_clean_previews_the_exact_songs_and_removes_only_them(setup: Setup, fake
     with pytest.raises(ValueError, match="no Undo"):
         setup.follow_up.undo(done["follow_up_id"])
     assert fake.violations == []
+
+
+def test_the_window_s_clean_preview_names_every_song(setup: Setup, fake: FakeKodi) -> None:
+    """Clean has no Undo, so its question names each song; other callers keep the first 100."""
+
+    _one_song_on_disk(setup, fake)
+    # A Clean of most of a folder is refused (0.9.9): more songs stay than go.
+    kept = [f"{n:03}.mp3" for n in range(130)]
+    fake.library.add_many([setup.server_path("C", name) for name in kept])
+    setup.files.update(setup.local_path("C", name) for name in kept)
+    for n in range(120):
+        fake.library.add(setup.server_path("B", f"{n:03}.mp3"))
+        del fake.library.disk[setup.server_path("B", f"{n:03}.mp3")]
+    short = setup.library.preview_clean()
+    assert (short["count"], len(short["lines"]), short["more"]) == (120, 100, 20)
+    looked: list[tuple[int, int]] = []
+    every = setup.library.preview_clean(
+        every_song=True, progress=lambda done, total, _text: looked.append((done, total))
+    )
+    assert (every["count"], len(every["lines"]), every["more"]) == (120, 120, 0)
+    assert len({line["songid"] for line in every["lines"]}) == 120
+    # Each folder is listed once: one step for up to 50 of them, counted in songs.
+    assert looked == [(0, 251)]
+    # The saved preview stays small, and the Clean still keeps every song's history first.
+    events = setup.follow_up.journal.events(every["follow_up_id"])
+    (kept,) = [event.details["lines"] for event in events if event.event_type == "PREVIEWED"]
+    assert len(kept) == 100
+    # All of this folder's songs are gone, so the Clean needs its name.
+    gone = [item["folder"] for item in every["gone_folders"]]
+    assert gone == [str(PurePath(setup.local_path("B", "000.mp3")).parent)]
+    done = setup.library.clean(every["confirmation_id"], deleted_folders=gone)
+    assert (done["status"], done["removed"]) == ("completed", 120)
+    events = setup.follow_up.journal.events(done["follow_up_id"])
+    saved = [song for e in events if e.event_type == "ENTRY_BACKUP" for song in e.details["songs"]]
+    assert len(saved) == 120
+
+
+def test_a_stopped_clean_preview_keeps_nothing(setup: Setup, fake: FakeKodi) -> None:
+    _one_song_on_disk(setup, fake)
+    fake.library.add(setup.server_path("B", "gone.mp3"))
+    del fake.library.disk[setup.server_path("B", "gone.mp3")]
+    ready = setup.library.preview_clean()
+    stopped = setup.library.preview_clean(is_cancelled=lambda: True)
+    assert stopped["status"] == "stopped" and "confirmation_id" not in stopped
+    # The list before it is as good as it was.
+    assert setup.library.clean(ready["confirmation_id"])["removed"] == 1
 
 
 def test_clean_is_refused_when_the_library_changed_since_the_preview(

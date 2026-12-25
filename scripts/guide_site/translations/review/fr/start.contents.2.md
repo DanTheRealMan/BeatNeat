@@ -20,7 +20,7 @@
   - [Choix de la copie à conserver](user-guide/duplicates.md#which-copy-is-kept)
   - [Analyser l’audio](user-guide/duplicates.md#analyse-the-audio)
   - [Retirer et restaurer](user-guide/duplicates.md#remove-and-restore)
-  - [Rapports de contrôle, refus et reçus](user-guide/duplicates.md#audit-reports-refusals-and-receipts)
+  - [Rapports de contrôle, refus et justificatifs](user-guide/duplicates.md#audit-reports-refusals-and-receipts)
   - [Albums incomplets](user-guide/duplicates.md#broken-albums)
   - [Contrôler à nouveau les retraits antérieurs](user-guide/duplicates.md#re-audit-past-removals)
   - [Paramètres des doublons](user-guide/duplicates.md#duplicate-copies-settings)

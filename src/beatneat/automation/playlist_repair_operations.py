@@ -40,13 +40,14 @@ import os
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 from uuid import uuid4
 
 from sqlalchemy import select, text
 
+from beatneat.application.audio_origins import AudioOrigins
 from beatneat.application.batch_planning import plan_digest
 from beatneat.application.plex_integration import (
     PlexClient,
@@ -65,7 +66,6 @@ from beatneat.db.plex_repair_journal import (
     validate_hex_id,
 )
 from beatneat.db.repositories import normalize_path
-from beatneat.domain.duplicate_copies import format_class, lossless_suffix
 from beatneat.domain.duplicate_playlist_target import (
     PLAYLIST_TARGET_LABELS,
     RetainedCopy,
@@ -320,21 +320,26 @@ class DuplicatePlaylistRepair:
     @staticmethod
     def _group_retained(
         removals: Mapping[str, Removal],
+        origins: AudioOrigins | None = None,
     ) -> dict[tuple[str, str], list[RetainedCopy]]:
         """Per run and group, the copies the group's removals name as kept (before 0.7.89 the
-        journal named only the copy each removed copy was removed for)."""
+        journal named only the copy each removed copy was removed for). 0.9.9: a kept file made
+        from a lossy one is a lossy copy, also in a journal that called it lossless."""
 
+        origins = origins or AudioOrigins(None)
         groups: dict[tuple[str, str], dict[str, RetainedCopy]] = {}
         for removal in removals.values():
             bucket = groups.setdefault((removal.run_id, removal.group_id), {})
             for copy in removal.retained:
+                if copy.format_class == "lossless" and origins.at(copy.path) is not None:
+                    copy = replace(copy, format_class="lossy")
                 bucket.setdefault(normalize_path(Path(copy.path)), copy)
             if removal.kept_path:
                 bucket.setdefault(
                     normalize_path(Path(removal.kept_path)),
                     RetainedCopy(
                         path=removal.kept_path,
-                        format_class=format_class(lossless_suffix(Path(removal.kept_path).suffix)),
+                        format_class=origins.format_class(removal.kept_path),
                         rank=None,
                     ),
                 )
@@ -354,7 +359,8 @@ class DuplicatePlaylistRepair:
         policy = self._service._settings().duplicate_copies_playlist_target
         removals = self.removals()
         captured = self._captured(removals) if removals else {}
-        group_retained = self._group_retained(removals)
+        origins = AudioOrigins(self._service.session_factory)
+        group_retained = self._group_retained(removals, origins)
         wanted = None if playlist_keys is None else {str(key) for key in playlist_keys}
         try:
             playlists = [
@@ -437,7 +443,7 @@ class DuplicatePlaylistRepair:
                 policy,
                 successor=successor,
                 retained=retained,
-                removed_class=format_class(lossless_suffix(Path(item.removal.path).suffix)),
+                removed_class=origins.format_class(item.removal.path),
             )
             item.target, item.target_reason = choice.path, choice.reason
             if item.target is None:
@@ -855,7 +861,7 @@ class DuplicatePlaylistRepair:
         results: list[dict[str, Any]] = []
         tally = Counter[str]()
         with _APPLY_LOCK:
-            for entry in sorted(entries, key=lambda value: value.started_at, reverse=True):
+            for entry in sorted(entries, key=lambda value: value.sequence, reverse=True):
                 result = self._undo_one(client, journal, entry, machine_identifier)
                 tally[result["result"]] += 1
                 results.append(result)

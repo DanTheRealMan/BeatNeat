@@ -47,7 +47,7 @@ def test_finished_panel_counts_deferred_album_changes(qtbot: Any, tmp_path: Path
         }
     )
     assert panel.state_badge.text() == "Attention"
-    assert "1 album change(s) deferred, cover unavailable (not written)" in (
+    assert "1 album change deferred, cover unavailable (not written)" in (
         panel.summary_label.text()
     )
 

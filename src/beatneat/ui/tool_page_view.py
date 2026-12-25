@@ -1,0 +1,1019 @@
+"""The redesigned look of the shared tool page (0.9.9): a ``ToolShell`` the page's tool fills.
+
+``ToolRunPage`` keeps the work: the checks, the plan, the one confirmation, the write, Undo and
+every write check. This view keeps the look. The page shows it for a tool that declares
+``page_style = "scope"`` and its older arrangement for every other tool; both share the page's one
+table. ``parts`` names the widgets under the page's own attribute names, so the page's code and
+its callers use one name for both.
+
+When the last tool has moved, the older arrangement goes and this view is the page.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
+from inspect import signature
+from itertools import filterfalse
+from operator import attrgetter
+from typing import TYPE_CHECKING, Any, Final, cast
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QLineEdit, QWidget
+
+from beatneat.messages import Message, current_catalog, using_catalog
+from beatneat.ui import review_messages as labels
+from beatneat.ui import tool_run_labels as display
+from beatneat.ui.action_availability import set_action_blocker
+from beatneat.ui.service_task import Progress, TaskRunner
+from beatneat.ui.tool_action_bar import ApplyKind, set_kind
+from beatneat.ui.tool_changes import ChangeCellDelegate
+from beatneat.ui.tool_chips import CountChip, CountChips, FilterRow, OptionRow
+from beatneat.ui.tool_header import OUTSIDE, UNDO_KINDS, Touch, touch_words
+from beatneat.ui.tool_inspector import InspectorAction, WhyInspector
+from beatneat.ui.tool_model import ApplyOutcome, ToolAdapter, ToolFilter, ToolRow, Why
+from beatneat.ui.tool_scope import CoverageLine, ScopeCards, ScopeChoice
+from beatneat.ui.tool_shell import ToolShell
+from beatneat.ui.tool_status_line import Tone
+from beatneat.ui.tool_steps import PAGE_APPLY, PAGE_CHECK, PAGE_DONE, PAGE_REVIEW, PAGE_SCOPE
+
+if TYPE_CHECKING:
+    from beatneat.ui.tool_run import ToolRunPage
+
+# Read for every result of a list, which can hold 190,000 of them: no Python step for each.
+_KEY: Final = attrgetter("key")
+_CHOICES: Final = attrgetter("choices")
+_SELECTABLE: Final = attrgetter("selectable")
+_WAITS: Final = attrgetter("needs_choice")
+
+# What the older look says, and what the redesigned pages say for it.
+_PAGE_WORDS: Final[dict[str, Message]] = {
+    old.context: new
+    for old, new in (
+        (labels.TOOL_RUN_NOT_AUDITED, labels.TOOL_PAGE_NOT_CHECKED),
+        (labels.TOOL_RUN_NOT_RUN, labels.TOOL_PAGE_NOT_CHECKED),
+        (labels.TOOL_RUN_AUDIT_TIP, labels.TOOL_PAGE_CHECK_TIP),
+        (labels.TOOL_RUN_AUDIT_TIP_KEEPS, labels.TOOL_PAGE_CHECK_TIP_KEEPS),
+        (labels.TOOL_RUN_AUDIT_NOTE, labels.TOOL_PAGE_CHECK_NOTE),
+        (labels.TOOL_RUN_AUDIT_NOTE_KEEPS, labels.TOOL_PAGE_CHECK_NOTE_KEEPS),
+        (labels.TOOL_RUN_LAST_AUDIT, labels.TOOL_PAGE_LAST_CHECK),
+        (labels.TOOL_RUN_LAST_RUN, labels.TOOL_PAGE_LAST_CHECK),
+        (labels.TOOL_RUN_AUDITED, labels.TOOL_PAGE_CHECKED),
+        (labels.TOOL_RUN_RAN, labels.TOOL_PAGE_CHECKED),
+        (labels.TOOL_RUN_READING, labels.TOOL_PAGE_CHECKING),
+        (labels.TOOL_RUN_AUDIT_CANCELLED, labels.TOOL_PAGE_CHECK_CANCELLED),
+        (labels.TOOL_RUN_FAIL_AUDIT, labels.TOOL_PAGE_CHECK_FAILED),
+        (labels.TOOL_RUN_FAIL_PREVIEW, labels.TOOL_PAGE_PLAN_FAILED),
+        (labels.TOOL_RUN_PREVIEW_CHANGED, labels.TOOL_PAGE_PLAN_CHANGED),
+        (labels.TOOL_RUN_PAUSED_NOTE, labels.TOOL_PAGE_PAUSED),
+        (labels.TOOL_RUN_CANCELLED_NOTE, labels.TOOL_PAGE_CANCELLED),
+        (labels.TOOL_RUN_CANCEL_RESULTS, labels.TOOL_PAGE_CANCELLED_RESULTS),
+        (labels.TOOL_RUN_ENDED_NOTE, labels.TOOL_PAGE_ENDED),
+        (labels.TOOL_RUN_CANCEL_AUDIT_TIP, labels.TOOL_PAGE_CANCEL_TIP),
+        (labels.TOOL_RUN_PAUSE_AUDIT_TIP, labels.TOOL_PAGE_PAUSE_TIP),
+        (labels.TOOL_RUN_NOT_PAUSED, labels.TOOL_PAGE_NOT_PAUSED),
+        (labels.TOOL_RUN_AUDITING, labels.TOOL_PAGE_AUDITING),
+        (labels.TOOL_RUN_FINISHING, labels.TOOL_PAGE_FINISHING),
+        (labels.TOOL_RUN_BUSY_AUDIT, labels.TOOL_PAGE_BUSY_CHECK),
+        (labels.TOOL_RUN_BUSY_PREVIEW, labels.TOOL_PAGE_BUSY_PLAN),
+        (labels.TOOL_RUN_OPEN_FIRST, labels.TOOL_PAGE_OPEN_FIRST),
+        (labels.TOOL_RUN_RESTART_AUDIT, labels.TOOL_RUN_RESTART_CHECK),
+        (labels.TOOL_RUN_RESTART_QUESTION, labels.TOOL_RUN_RESTART_CHECK_QUESTION),
+    )
+}
+
+FilterWidget = QLineEdit | QComboBox | CountChips | ScopeCards
+
+
+def on_new_page(adapter: object) -> bool:
+    """Whether the tool has the redesigned page (its ``page_style`` is "scope")."""
+
+    return getattr(adapter, "page_style", "") == "scope"
+
+
+def page_message(message: Message) -> Message:
+    return _PAGE_WORDS.get(message.context, message)
+
+
+# Beside another kind, each of these means that Undo is only for some of the changes.
+_NOT_ALL: Final = frozenset({"no_undo", "some_undo"})
+# Not "the next preview plans it again": only where a sentence or a clause starts with the word.
+_PREVIEW_AGAIN: Final = re.compile(
+    r"(^|[.;:,·!?]\s|\(|\b(?:and|then|or) )([Pp])review(?: [\w']+){0,4}? again\b"
+)
+
+
+def check_again_words(text: str) -> str:
+    """A service's refusal in this page's words: "Preview again" is right for its other callers
+    (the automation API, a page of the older look), but here only Check again reads anew."""
+
+    return _PREVIEW_AGAIN.sub(
+        lambda found: f"{found[1]}{'C' if found[2] == 'P' else 'c'}heck again", text
+    )
+
+
+def tool_touches(adapter: object) -> tuple[Touch, ...]:
+    """What the tool touches: its own ``touches``, else what its older declarations say."""
+
+    declared = getattr(adapter, "touches", None)
+    if declared:
+        return tuple(declared)
+    if not getattr(adapter, "writes", True):
+        return ("reads",)
+    kind = getattr(adapter, "apply_kind", "write")
+    undo = bool(getattr(adapter, "has_undo", True))
+    if kind in {"write", "remove"}:
+        return ("files", "undo" if undo else "no_undo")
+    return ("plex", "can_undo" if undo else "no_undo")
+
+
+class ToolPageView:
+    """Fills a ``ToolShell`` with what the page's tool found."""
+
+    def __init__(self, page: ToolRunPage) -> None:
+        self.page = page
+        self.shell = shell = ToolShell(writing=lambda: page.writing, running=lambda: page.busy)
+        # Its own name: the tour points at these steps, not at another tool page's.
+        shell.steps.setObjectName("toolRunPageSteps")
+        shell.back_requested.connect(page.back_requested)
+        shell.help_requested.connect(page.help_requested)
+        shell.header.full_tool_button.clicked.connect(page.open_full_tool)
+        shell.summary.check_button.clicked.connect(page.restart_or_audit)
+        shell.summary.load_more_button.clicked.connect(page.load_more)
+        shell.run_line.pause_button.clicked.connect(page.pause)
+        shell.run_line.continue_button.clicked.connect(page.continue_audit)
+        shell.run_line.cancel_button.clicked.connect(page.cancel)
+        bar = shell.bar
+        bar.more_menu.aboutToShow.connect(page._refresh_more_menu)
+        bar.choose_button.clicked.connect(lambda: page._row_menu(None))
+        bar.all_button.clicked.connect(self._choose_all)
+        bar.apply_button.clicked.connect(page.apply_checked)
+        bar.undo_button.clicked.connect(page.undo)
+
+        self.cards: dict[str, ScopeCards] = {}
+        self.chips: dict[str, CountChips] = {}
+        self._card_box, self._chip_box = QWidget(), QWidget()
+        self.scope_row, self.result_row = FilterRow(browse=True), FilterRow(browse=True)
+        self.options_row = OptionRow()
+        self.coverage = CoverageLine()
+        for row in (self.scope_row, self.result_row):
+            row.changed.connect(page._filter_changed)
+            row.submitted.connect(page.restart_or_audit)
+        self.scope_row.changed.connect(lambda _key: self.read_coverage())
+        self.options_row.changed.connect(page._option_changed)
+        self.options_row.changed.connect(lambda _key: self.read_coverage())
+        self._scope_widgets: list[QWidget] = []
+        self.why = WhyInspector()
+        self.delegate = ChangeCellDelegate(page.table, lambda: page.busy)
+        self._coverage_runner = TaskRunner(shell, asked=False)
+        self._coverage_runner.succeeded.connect(self._covered)
+        self._coverage_runner.failed.connect(lambda _phase, _message: self.coverage.show_text(""))
+        self._coverage_wanted = False
+        # What the tool's own ``read_undo`` answered last (None: it has none, or not yet).
+        self._undo_read: Touch | None = None
+        self._undo_runner = TaskRunner(shell, asked=False)
+        self._undo_runner.succeeded.connect(self._undo_known)
+        shell.shown.connect(self.read_undo)
+        shell.outcome.log_toggled.connect(page.lower_tabs.setVisible)
+        # Where the last check or write ended early (a step of the rail), or None.
+        self.stopped_at: int | None = None
+        # The last write is shown as done until the next check.
+        self.done = False
+        self._listed: tuple[ToolRow, ...] = ()
+        self._waiting = 0
+        self._counted: tuple[ToolRow, ...] | None = None
+        self._with_choices = False
+        # What Tick all ticks, and how many rows can be ticked: counted when the table is filled.
+        self._tickable: list[ToolRow] = []
+        self._waits_apart = False
+        self._selectable = 0
+        # The same for the whole result, also what a chip or a filter hides.
+        self.total = 0
+        self._shown: frozenset[str] = frozenset()
+        # How many listed rows each chip holds: {filter key: {chip value: rows}}.
+        self._held: dict[str, dict[str, int]] = {}
+        # Only the rows that are left open are listed (``open_button``), and whether the button
+        # has something to choose between.
+        self._only_open = False
+        self._open_apart = False
+        shell.summary.open_button.clicked.connect(self._toggle_open)
+        self.parts: dict[str, object] = {
+            "back_button": shell.header.back_button,
+            "title_label": shell.header.title_label,
+            "description_label": shell.header.description_label,
+            "help_button": shell.header.help_button,
+            "full_tool_button": shell.header.full_tool_button,
+            "waiting_label": shell.header.waiting_label,
+            "steps": shell.steps,
+            "headline_label": shell.summary.headline_label,
+            "note_label": shell.summary.note_label,
+            "load_more_button": shell.summary.load_more_button,
+            "audit_button": shell.summary.check_button,
+            "message_label": shell.outcome.message_label,
+            "options_row": self.options_row,
+            "progress_box": shell.run_line,
+            "progress_bar": shell.run_line.progress_bar,
+            "progress_label": shell.run_line.progress_label,
+            "pause_button": shell.run_line.pause_button,
+            "continue_button": shell.run_line.continue_button,
+            "cancel_button": shell.run_line.cancel_button,
+            "results_splitter": shell.splitter,
+            "selection_label": bar.selection_label,
+            "more_button": bar.more_button,
+            "more_menu": bar.more_menu,
+            "choose_button": bar.choose_button,
+            "apply_button": bar.apply_button,
+            "undo_button": bar.undo_button,
+        }
+
+    # A tool opens ----------------------------------------------------------------------------
+
+    def open(self, adapter: ToolAdapter, title: str) -> None:
+        """Name the tool, its steps and what it touches; build its scope and its filters."""
+
+        shell = self.shell
+        self.stopped_at, self.done = None, False
+        self._only_open = self._open_apart = False
+        self._listed, self._counted, self._waiting = (), None, 0
+        self._with_choices = False
+        self._tickable, self._shown, self._selectable = [], frozenset(), 0
+        self.total = 0
+        self.touches = self._declared = tool_touches(adapter)
+        self._undo_read = None
+        self.server = str(getattr(adapter, "server_name", "") or "")
+        shell.help_topic = adapter.help_topic
+        shell.set_tool(
+            title,
+            description=display.adapter_text(
+                adapter, str(getattr(adapter, "subtitle", "") or adapter.description)
+            ),
+            touches=self.touches,
+            server=self.server,
+            # What a tool that only reads offers besides: an export, a choice it saves.
+            actions=bool(getattr(adapter, "actions", ()) or getattr(adapter, "free_choice", "")),
+        )
+        shell.outcome.show_outcome("")
+        shell.outcome.set_log(False)
+        shell.set_inspector(self.why)
+        self._build_filters(getattr(adapter, "filters", ()))
+        self.options_row.build(getattr(adapter, "options", ()), self.page._tool_text)
+        shell.scope.setVisible(
+            bool(self.cards)
+            or bool(self.scope_row.widgets)
+            or bool(self.options_row.boxes)
+            or callable(getattr(adapter, "coverage", None))
+        )
+        self.why.show_why(None, writes=self.page._writes)
+        self.coverage.show_text("")
+        shell.refresh_write_access()
+        self.read_coverage()
+        self.read_undo()
+
+    def _build_filters(self, filters: Sequence[ToolFilter]) -> None:
+        """Cards, the other filters a check reads and the options stand in Scope; the chips and
+        the live filters stand above the results."""
+
+        text = self.page._tool_text
+        for widget in self._scope_widgets:
+            widget.hide()
+            widget.setParent(None)
+            widget.deleteLater()
+        self._scope_widgets, self.cards, self.chips = [], {}, {}
+        for spec in filters:
+            notes = (*spec.notes, *("" for _ in spec.choices[len(spec.notes) :]))
+            words = [
+                (str(value), name if spec.choices_are_data else text(name), text(note))
+                for (name, value), note in zip(spec.choices, notes, strict=False)
+            ]
+            if spec.kind == "cards":
+                cards = ScopeCards([ScopeChoice(*choice) for choice in words])
+                cards.setAccessibleName(text(spec.label))
+                cards.changed.connect(lambda _value, key=spec.key: self._scope_chosen(key))
+                self.cards[spec.key] = cards
+                self._scope_widgets.append(cards)
+                self.shell.add_scope(cards)
+            elif spec.kind == "chips":
+                chips = CountChips([CountChip(*choice) for choice in words])
+                chips.setAccessibleName(text(spec.label))
+                chips.chosen.connect(lambda _value, key=spec.key: self.page._filter_changed(key))
+                self.chips[spec.key] = chips
+                self._scope_widgets.append(chips)
+                self.shell.add_filters(chips)
+        rows = [spec for spec in filters if spec.kind in {"text", "choice"}]
+        self.scope_row.build([spec for spec in rows if not spec.live], text)
+        self.result_row.build([spec for spec in rows if spec.live], text)
+        self.shell.add_scope(self.scope_row, self.options_row, self.coverage)
+        self.shell.add_filters(self.result_row)
+
+    @property
+    def filter_widgets(self) -> dict[str, FilterWidget]:
+        return {**self.cards, **self.scope_row.widgets, **self.chips, **self.result_row.widgets}
+
+    @property
+    def option_boxes(self) -> dict[str, QCheckBox]:
+        return self.options_row.boxes
+
+    def _scope_chosen(self, key: str) -> None:
+        self.page._filter_changed(key)
+        self.read_coverage()
+
+    def scope_missing(self) -> bool:
+        """Cards are offered and none is chosen: there is nothing to check yet."""
+
+        return any(not cards.value() for cards in self.cards.values())
+
+    # What the scope covers ---------------------------------------------------------------------
+
+    def read_coverage(self) -> None:
+        """Ask the tool, off the window's thread, what its scope covers (an adapter's
+        ``coverage(service, query)``: a sentence). It only reads what the service knows."""
+
+        read = getattr(self.page.adapter, "coverage", None)
+        if not callable(read):
+            return
+        if self._coverage_runner.busy:
+            self._coverage_wanted = True
+            return
+        if self.scope_missing():
+            self.coverage.show_text("")
+            return
+        factory, query = self.page.service_factory, self.page.query()
+        adapter, catalog = self.page.adapter, current_catalog()
+
+        def work(_progress: Progress) -> object:
+            service = factory()
+            with using_catalog(catalog):
+                return adapter, str(read(service, query) or "")
+
+        self._coverage_runner.start("coverage", work)
+
+    def _covered(self, _phase: str, result: object) -> None:
+        adapter, text = cast("tuple[object, str]", result)
+        if self._coverage_wanted:
+            self._coverage_wanted = False
+            self.read_coverage()
+        elif adapter is self.page.adapter:
+            self.coverage.show_text(text)
+
+    def shutdown(self) -> None:
+        self._coverage_runner.discard()
+        self._undo_runner.discard()
+
+    # Undo --------------------------------------------------------------------------------------
+
+    def read_undo(self) -> None:
+        """Ask the tool, off the window's thread, how its changes can be taken back now (an
+        adapter's ``read_undo(service)``: a kind of Undo). A setting can take the Undo away, and
+        the page must not promise it even before the first check."""
+
+        adapter = self.page.adapter
+        read = getattr(adapter, "read_undo", None)
+        if not callable(read) or self._undo_runner.busy:
+            return
+        factory = self.page.service_factory
+        self._undo_runner.start("undo_kind", lambda _progress: (adapter, read(factory())))
+
+    def set_touches(self, touches: Sequence[Touch], *, server: str = "") -> None:
+        """What the tool touches from now on (``ToolRunPage.set_touches``)."""
+
+        self._declared = tuple(touches)
+        self.server = server or self.server
+        self.touches = ()
+        self._show_undo_kind()
+        self.update()
+
+    def _undo_known(self, _phase: str, result: object) -> None:
+        adapter, kind = cast("tuple[object, Touch | None]", result)
+        if adapter is self.page.adapter:
+            self._undo_read = kind
+            self._show_undo_kind()
+            self.update()
+
+    def _undo_kinds(self, rows: Iterable[ToolRow]) -> set[str]:
+        """How the changes of ``rows`` can be taken back: each row's own kind (an adapter's
+        ``undo_kind(row)``; "some_undo": only a part of that row's change), else the tool's."""
+
+        declared = [str(touch) for touch in self._declared if touch in UNDO_KINDS]
+        usual = str(self._undo_read or (declared[0] if declared else ""))
+        own = getattr(self.page.adapter, "undo_kind", None)
+        if not callable(own):
+            return {usual}
+        kinds: set[str] = set()
+        for row in rows:
+            if row.selectable:
+                kinds.add(str(own(row) or usual))
+                if len(kinds) > 1 and kinds & _NOT_ALL:
+                    break
+        return kinds or {usual}
+
+    def all_can_be_undone(self, rows: Sequence[ToolRow]) -> bool:
+        """Every one of ``rows`` has an Undo for its whole change. A tool with ``undo_in_plan``
+        says so itself in its question."""
+
+        if getattr(self.page.adapter, "undo_in_plan", False):
+            return False
+        kinds = self._undo_kinds(rows)
+        return bool(kinds) and kinds <= {"undo", "can_undo", "undo_here"}
+
+    def _show_undo_kind(self) -> None:
+        """The header's chip and the rail say what is true of the listed changes."""
+
+        kinds = self._undo_kinds(self._listed)
+        if len(kinds) == 1:
+            (kind,) = kinds
+        elif kinds & _NOT_ALL:
+            kind = "some_undo"
+        else:
+            kind = "undo_here" if "undo_here" in kinds else "can_undo"
+        others = tuple(touch for touch in self._declared if touch not in UNDO_KINDS)
+        touches = (*others, cast(Touch, kind)) if kind else others
+        if touches == self.touches:
+            return
+        self.touches = touches
+        self.shell.set_touches(touches, server=self.server)
+        if self.page._undo_operation is None:
+            self.shell.bar.done.set_only_here(kind == "undo_here")
+
+    # The results ----------------------------------------------------------------------------
+
+    @property
+    def listed(self) -> tuple[ToolRow, ...]:
+        """The rows the chips and live filters let through, as the table was last filled."""
+
+        return self._listed
+
+    def reordered(self, listed: tuple[ToolRow, ...]) -> None:
+        """The same rows as before, perhaps in another order: every number stays."""
+
+        self._listed = listed
+
+    def filled(self, listed: Sequence[ToolRow], counts: Any, *, complete: bool) -> None:
+        """The table shows new rows: count them once, not at every tick."""
+
+        page = self.page
+        self._listed = tuple(listed)
+        # A change that waits for the person's decision is ticked by hand, one at a time.
+        choices_too = bool(getattr(page.adapter, "tick_all_takes_choices", False))
+        self._waiting = sum(map(_WAITS, self._listed))
+        self._with_choices = any(map(_CHOICES, self._listed))
+        able = list(filter(_SELECTABLE, self._listed))
+        self._waits_apart = bool(self._waiting) and not choices_too
+        self._tickable = list(filterfalse(_WAITS, able)) if self._waits_apart else able
+        pictures = page.picture_panel is not None
+        # A picture tool's ticks stay valid while a filter hides them: they count too.
+        self._shown = frozenset(map(_KEY, self._listed)) if pictures else frozenset()
+        self._selectable = sum(map(_SELECTABLE, page._rows)) if pictures else len(able)
+        if self._counted is not page._rows:
+            self._count(counts, complete=complete)
+        self._only_open = self.only_open
+        # The button has something to show when others are listed too, or a filter hides them.
+        self._open_apart = self._only_open
+        if (count := len(page.open_rows)) and not self._only_open:
+            listed_open = sum(bool(row.unread or row.unsolved) for row in self._listed)
+            self._open_apart = (listed_open, len(self._listed)) != (count, count)
+        self._show_undo_kind()
+
+    @property
+    def only_open(self) -> bool:
+        """Whether the list holds only what is left open (off as soon as nothing is)."""
+
+        return self._only_open and bool(self.page.open_rows)
+
+    def _toggle_open(self) -> None:
+        self._only_open = not self.only_open
+        self.page._fill_table()
+
+    def _count(self, counts: Any, *, complete: bool) -> None:
+        page = self.page
+        self._counted = page._rows
+        self.total = sum(map(_SELECTABLE, page._rows))
+        self._held = {}
+        filters: Sequence[ToolFilter] = getattr(page.adapter, "filters", ())
+        for spec in filters:
+            chips = self.chips.get(spec.key)
+            if chips is None:
+                continue
+            held = {
+                chip.value: sum([bool(match(row, chip.value)) for row in page._rows])
+                if chip.value and (match := spec.match) is not None
+                else len(page._rows)
+                for chip in chips.chips
+            }
+            self._held[spec.key] = held
+            known = {str(value): int(count) for value, count in dict(counts).items()}
+            if not known and complete and page._audit_summary is not None:
+                known = held
+            chips.set_counts(known)
+
+    def recounted(
+        self, changes: Mapping[tuple[str, str], int], counts: Mapping[str, int], *, complete: bool
+    ) -> None:
+        """A few rows of the list changed after a write: the numbers follow without counting
+        the whole list again."""
+
+        if self.shell.outcome.tone == "ok" and not self._nothing_open():
+            self.shell.outcome.set_tone("neutral")  # the write is done, its files were not read
+        self._counted = self.page._rows
+        self.total = sum(map(_SELECTABLE, self.page._rows))
+        for (key, value), change in changes.items():
+            held = self._held.get(key)
+            if held is not None and value in held:
+                held[value] += change
+        for key, chips in self.chips.items():
+            chips.set_counts(counts or (self._held.get(key, {}) if complete else {}))
+
+    def hidden(self, rows: Sequence[ToolRow], planned: Sequence[str] | None = None) -> int:
+        """How many of these ticked rows the list does not show. Only a picture tool has any:
+        elsewhere a tick that a filter hides waits. ``planned``: the keys that a plan changes,
+        when it left some of ``rows`` out."""
+
+        if self.page.picture_panel is None:
+            return 0
+        if planned is not None:
+            wanted = frozenset(planned)
+            rows = [row for row in rows if row.key in wanted]
+        return sum(row.key not in self._shown for row in rows)
+
+    def _part_note(self) -> str:
+        """That the chosen chip counts more results than the check lists ("" when it lists
+        them all, or while more of them can be loaded)."""
+
+        page = self.page
+        if page._next_page is not None or page.audit_run.can_continue:
+            return ""
+        if self.only_open:
+            shown, n = len(self._listed), page.left_open.unread + page.left_open.unsolved
+            return labels.TOOL_PAGE_PART(shown=shown, n=n) if shown < n else ""
+        for key, chips in self.chips.items():
+            value = chips.value()
+            held = self._held.get(key, {}).get(value, 0)
+            if (count := chips.count(value) or 0) > held:
+                return labels.TOOL_PAGE_PART(shown=held, n=count)
+        return ""
+
+    def show_row(self, row: ToolRow | None) -> None:
+        """Why the selected result is listed, and Play and Show in Library for its file."""
+
+        page = self.page
+        adapter = page.adapter
+        if row is None or adapter is None:
+            self.why.show_why(None, writes=page._writes)
+            return
+        explain = getattr(adapter, "why", None)
+        why = explain(row) if callable(explain) else self._plain_why(adapter, row)
+        if reason := page.why_unticked(row.key):
+            why = replace(why, note=f"{reason} {why.note}".strip())
+        actions: tuple[InspectorAction, ...] = ()
+        if page.row_actions is not None:
+            actions = tuple(page.row_actions(row))
+        self.why.show_why(why, actions, writes=page._writes)
+
+    @staticmethod
+    def _plain_why(adapter: ToolAdapter, row: ToolRow) -> Why:
+        """The row's own cells, for a tool that has no ``why`` of its own."""
+
+        words, explanation, _tip = row.text_for_display()
+        headings = [display.adapter_text(adapter, heading) for heading in adapter.columns]
+        details = getattr(adapter, "details_text", None)
+        if getattr(adapter, "has_details", False) and callable(details):
+            explanation = str(details(row))
+        return Why(
+            title=words[0] if words else row.key,
+            path=row.key if getattr(adapter, "rows_are_files", False) else "",
+            text=explanation,
+            facts=tuple(
+                (heading, value)
+                for heading, value in list(zip(headings, words, strict=False))[1:]
+                if value
+            ),
+        )
+
+    def typed_filter(self) -> str:
+        """The words typed in a live text filter ("" without any)."""
+
+        return next(
+            (
+                widget.text().strip()
+                for widget in self.result_row.widgets.values()
+                if isinstance(widget, QLineEdit) and widget.text().strip()
+            ),
+            "",
+        )
+
+    def empty_text(self) -> str:
+        """Why the list is empty: nothing in this chip, no match, nothing found."""
+
+        page = self.page
+        if page.adapter is None or (page.busy and not page._rows):
+            return ""
+        if page._rows:
+            if query := self.typed_filter():
+                return labels.TOOL_RUN_NONE_MATCH(query=query)
+            return labels.TOOL_PAGE_CHIP_EMPTY() if self.chips else ""
+        if page._audit_summary is None:
+            start = str(getattr(page.adapter, "start_text", "") or "")
+            return display.adapter_text(page.adapter, start) if start else ""
+        return page._audit_summary[0]
+
+    # Running and ending ------------------------------------------------------------------------
+
+    def started(self, phase: str, text: str) -> None:
+        """A step runs: name it, and draw it in amber when it changes something outside."""
+
+        writes = phase in {"apply", "undo", "action_apply"}
+        if phase != "preview":
+            self.page._focus_on_apply &= phase == "apply"
+        outside = writes and any(touch in OUTSIDE for touch in self.touches)
+        note = labels.TOOL_PAGE_RUN_NOTE_WRITES() if writes else labels.TOOL_PAGE_RUN_NOTE()
+        if phase == "audit" and self.page._keeps():
+            note = labels.TOOL_PAGE_CHECK_NOTE_KEEPS()
+        self.shell.run_line.set_step(text, note, writes=outside)
+        # Cancel asks first, except while the change is only planned.
+        self.shell.run_line.cancel_button.setText(
+            labels.CANCEL() if phase in {"preview", "recheck"} else labels.TOOL_RUN_CANCEL()
+        )
+        if phase != "recheck":
+            self.stopped_at = None  # reading the rows of a broken write again ends nothing
+        if phase == "preview" or (phase == "audit" and self.page._refresh):
+            self.shell.outcome.show_outcome("")
+            self.done = False
+
+    def message(self, text: str, tone: str) -> None:
+        self.shell.outcome.show_outcome(
+            check_again_words(text), "danger" if tone == "danger" else "neutral"
+        )
+
+    def applied(self, result: ApplyOutcome, text: str) -> None:
+        """A write ended: say what it did in green, or in red when something went wrong, and
+        lead on to the next tool."""
+
+        page = self.page
+        self.done = not result.paused
+        if result.undo_operation_id is not None and page._written is not None:
+            kinds = self._undo_kinds(page._written.rows)
+            self.shell.bar.done.set_only_here("undo_here" in kinds)
+        # Green only when all is well: nothing is left open, and no chosen row was left out.
+        well = bool(result.count) and self._nothing_open() and not result.left_out
+        tone: Tone = "danger" if result.problems else "ok" if well else "neutral"
+        actions: list[tuple[str, Callable[[], object]]] = []
+        step = result.next_step
+        if step is not None:
+            if step.place is not None:
+                actions.append((step.text, lambda: page.place_requested.emit(step.place)))
+            else:
+                actions.append((step.text, lambda: page.open_requested.emit(step.tool)))
+        self.shell.outcome.show_outcome(check_again_words(text), tone, actions)
+
+    def failed(self, phase: str) -> None:
+        self.stopped_at = {
+            "audit": PAGE_CHECK,
+            "apply": PAGE_APPLY,
+            "action_apply": PAGE_APPLY,
+        }.get(phase)
+
+    def ended(self, phase: str) -> None:
+        """Move the focus to what the person waits for: the results after a check, the card
+        after a write. Only from inside the page, and never from a field they type in."""
+
+        if phase == "audit":
+            self.read_undo()
+        focus = QApplication.focusWidget()
+        came_from_apply = self.page._focus_on_apply and self.page.isVisible()
+        if phase == "preview" and not self.page.busy:
+            # Declined, cancelled or refused: back to Apply, or to the card that says why.
+            self.page._focus_on_apply = False
+            if came_from_apply and (focus is None or self.shell.isAncestorOf(focus)):
+                button = self.shell.bar.apply_button
+                target = button if button.isEnabled() else self.shell.outcome
+                target.setFocus(Qt.FocusReason.OtherFocusReason)
+            return
+        if phase == "apply":
+            self.page._focus_on_apply = False
+        if focus is None and came_from_apply:
+            focus = self.shell.bar
+        if (
+            focus is None
+            or isinstance(focus, QLineEdit)
+            or not (focus is self.shell or self.shell.isAncestorOf(focus))
+        ):
+            return
+        page = self.page
+        reason = Qt.FocusReason.OtherFocusReason
+        if phase in {"apply", "undo", "action_apply"} and not self.shell.outcome.isHidden():
+            self.shell.outcome.setFocus(reason)
+        elif phase == "audit" and page._refresh and self._listed:
+            if page._selected_row() is None:
+                page.table.selectRow(0)
+            page.table.setFocus(reason)
+
+    # State -------------------------------------------------------------------------------------
+
+    def step(self) -> int:
+        """Scope, Check, Review, Apply or Done, from what the page does and has."""
+
+        page = self.page
+        phase = page._runner.phase
+        if self.stopped_at is not None and not phase:
+            return self.stopped_at
+        if not phase and page.another_scope():
+            return PAGE_SCOPE
+        if phase in {"preview", "apply", "action_apply"} or page._apply_paused():
+            return PAGE_APPLY
+        if phase in {"undo", "undo_review"}:
+            return PAGE_DONE
+        if (phase == "audit" and page._refresh) or page.check_paused():
+            return PAGE_CHECK
+        if self.done and page._writes:
+            return PAGE_DONE
+        return PAGE_SCOPE if page._audit_summary is None else PAGE_REVIEW
+
+    def _facts(self, step: int) -> dict[int, str]:
+        page = self.page
+        phase = page._runner.phase
+        found = page._audit_total_found
+        checked = page._audit_summary is not None
+        facts = {PAGE_SCOPE: self._scope_words()}
+        if phase == "audit":
+            facts[PAGE_CHECK] = labels.TOOL_PAGE_FACT_CHECKING()
+        elif page.check_paused():
+            facts[PAGE_CHECK] = labels.TOOL_PAGE_FACT_PAUSED()
+        elif checked and (page._audit_read or not page.check_complete):
+            facts[PAGE_CHECK] = labels.TOOL_PAGE_FACT_READ(
+                n=max(0, page._audit_read - page.left_open.unread)
+            )
+        else:
+            facts[PAGE_CHECK] = labels.TOOL_PAGE_FACT_READS()
+        if checked:
+            facts[PAGE_REVIEW] = self._review_fact(found)
+        if not page._writes:
+            return facts
+        if phase == "preview":
+            facts[PAGE_APPLY] = labels.TOOL_PAGE_FACT_PLANNING()
+        elif phase in {"apply", "action_apply"}:
+            facts[PAGE_APPLY] = labels.TOOL_PAGE_FACT_WRITING()
+        else:
+            what = next((touch for touch in self.touches if touch in {*OUTSIDE, "records"}), None)
+            facts[PAGE_APPLY] = touch_words(what, server=self.server)[0] if what else ""
+        applied = page._applied
+        if step == PAGE_DONE and applied is not None and applied.count:
+            facts[PAGE_DONE] = labels.TOOL_PAGE_FACT_DONE(n=applied.count)
+        elif "no_undo" in self.touches:
+            facts[PAGE_DONE] = labels.TOOL_PAGE_FACT_NO_UNDO()
+        elif "undo_here" in self.touches:
+            facts[PAGE_DONE] = labels.TOOL_PAGE_FACT_UNDO_HERE()
+        elif "some_undo" in self.touches:
+            facts[PAGE_DONE] = labels.TOOL_PAGE_FACT_SOME_UNDO()
+        else:
+            facts[PAGE_DONE] = labels.TOOL_PAGE_FACT_UNDO()
+        return facts
+
+    def _review_fact(self, found: int) -> str:
+        page = self.page
+        if page.out_of_date():
+            return labels.TOOL_PAGE_FACT_STALE()
+        left = page.left_open.short()
+        if found:
+            words = labels.TOOL_PAGE_FACT_FOUND(n=found)
+            return f"{words} · {left}" if left else words
+        # Only a check that ended, and got an answer for everything, can say that there is nothing.
+        if not page.check_complete or self.stopped_at == PAGE_CHECK:
+            return labels.TOOL_PAGE_FACT_UNFINISHED()
+        return left or labels.TOOL_PAGE_FACT_NOTHING()
+
+    def _nothing_open(self) -> bool:
+        """Whether the last check ended with an answer for every item of its scope, and leaves
+        none wrong that the tool can't put right."""
+
+        return self.page.check_complete and not self.page.left_open
+
+    def _scope_words(self) -> str:
+        """The chosen card, folder or choice, or that the tool covers everything it can."""
+
+        page = self.page
+        described = getattr(page.adapter, "scope_text", None)
+        if callable(described) and (text := str(described(page.query()) or "")):
+            return text
+        for cards in self.cards.values():
+            chosen = cards.cards.get(cards.value())
+            return labels.TOOL_PAGE_FACT_CHOOSE() if chosen is None else chosen.choice.title
+        for widget in self.scope_row.widgets.values():
+            if isinstance(widget, QLineEdit) and widget.text().strip():
+                return widget.text().strip()
+        return labels.TOOL_PAGE_FACT_ALL()
+
+    def update(self) -> None:
+        """Every control follows the page's state. Runs at each tick and selection, so it counts
+        only the ticks; what the rows add up to was counted when the table was filled."""
+
+        page, shell = self.page, self.shell
+        adapter = page.adapter
+        busy_reason = page._tool_busy_reason()
+        busy = bool(busy_reason)
+        checked = page.checked_rows()
+        planned = page._planned(checked)
+        step = self.step()
+        stopped = self.stopped_at == step and not busy
+        partial = frozenset() if self._nothing_open() else frozenset({PAGE_CHECK, PAGE_REVIEW})
+        if (step, stopped, partial) != (
+            shell.steps.current,
+            shell.steps.stopped,
+            shell.steps.partial,
+        ):
+            shell.steps.set_current(step, stopped=stopped, partial=partial)
+        shell.steps.set_facts(self._facts(step))
+        self._update_check(adapter, busy_reason, step)
+        if not busy:
+            page._show_job_checkpoint(page._can_continue(), page._apply_paused())
+            if page._can_continue():
+                shell.run_line.set_step(
+                    labels.TOOL_PAGE_FACT_PAUSED(), "", writes=page._apply_paused()
+                )
+        # What narrows the results has nothing to narrow before the first check.
+        shell.filters.setVisible(
+            (bool(self.chips) or bool(self.result_row.widgets))
+            and (page._audit_summary is not None or bool(page._rows))
+            and not self.only_open
+        )
+        page._update_result_pager(busy)
+        if part := self._part_note():
+            page._result_cap_note.setText(part)
+            page._result_cap_note.show()
+        for widget in (*self.filter_widgets.values(), *self.option_boxes.values()):
+            widget.setEnabled(not busy)
+        if page.picture_panel is not None:
+            page.picture_panel.setEnabled(not busy)
+        page.empty_state.refresh()
+        shell.outcome.set_log(not page.log.document().isEmpty())
+        if page._writes:
+            self._update_bar(adapter, busy_reason, checked, planned)
+        self._update_more(adapter, busy_reason)
+
+    def _update_check(self, adapter: ToolAdapter | None, busy_reason: str, step: int) -> None:
+        page, summary = self.page, self.shell.summary
+        first = page._audited_at is None and page.audit_run.state not in {"paused", "stopped"}
+        text = str(getattr(adapter, "check_text", "") or "") if first else ""
+        summary.check_button.setText(
+            display.adapter_text(adapter, text)
+            if text
+            else labels.TOOL_PAGE_CHECK()
+            if first
+            else labels.TOOL_PAGE_CHECK_AGAIN()
+        )
+        summary.set_stale("" if busy_reason else page.out_of_date())
+        missing = labels.TOOL_PAGE_SCOPE_NONE() if self.scope_missing() else ""
+        set_action_blocker(
+            summary.check_button,
+            busy_reason or missing,
+            enabled=adapter is not None
+            and bool(getattr(adapter, "audit_available", True))
+            and not page._apply_paused(),
+        )
+        set_kind(summary.check_button, "primary" if step <= PAGE_CHECK else "plain")
+        can_continue = page._can_continue()
+        run_line = self.shell.run_line
+        run_line.continue_button.setVisible(can_continue)
+        run_line.continue_button.setEnabled(can_continue)
+        more = page._next_page is not None and not page.audit_run.can_continue
+        summary.load_more_button.setVisible(more)
+        set_action_blocker(summary.load_more_button, busy_reason, enabled=more)
+        summary.open_button.setVisible(self._open_apart)
+        summary.open_button.setText(
+            labels.TOOL_PAGE_OPEN_ALL() if self.only_open else labels.TOOL_PAGE_OPEN_SHOW()
+        )
+        summary.open_button.setAccessibleName(summary.open_button.text())
+        # The running line stands in for the summary of a check that has not ended.
+        summary.setVisible(page._runner.phase != "audit" or bool(page._rows))
+
+    def _update_bar(
+        self,
+        adapter: ToolAdapter | None,
+        busy_reason: str,
+        checked: Sequence[ToolRow],
+        planned_rows: Sequence[ToolRow],
+    ) -> None:
+        page, bar = self.page, self.shell.bar
+        chosen, planned, selectable = len(checked), len(planned_rows), self._selectable
+        if page._audit_summary is None:
+            bar.set_selection("")
+        elif chosen:
+            bar.set_selection(labels.TOOL_PAGE_CHOSEN(chosen=chosen, total=max(selectable, chosen)))
+        else:
+            bar.set_selection(labels.TOOL_PAGE_NONE_CHOSEN())
+        declared = getattr(adapter, "preview_limit", None)
+        limited = isinstance(declared, int) and 0 < declared < planned
+        count = declared if limited and isinstance(declared, int) else planned
+        enabled = False
+        if busy_reason:
+            why = busy_reason
+        elif page._apply_paused():
+            why = labels.TOOL_PAGE_WHY_PAUSED()
+        elif page._audit_summary is None:
+            why = labels.TOOL_PAGE_WHY_CHECK()
+        elif stale := page.out_of_date():
+            why = stale
+        elif not selectable:
+            why = (
+                labels.TOOL_PAGE_WHY_NOTHING()
+                if self._nothing_open()
+                else labels.TOOL_PAGE_WHY_OPEN()
+            )
+        elif blocked := page.apply_blocker(planned_rows):
+            why = blocked
+        elif not planned:
+            why = labels.TOOL_PAGE_WHY_CHOOSE()
+        else:
+            enabled = True
+            why = labels.TOOL_PAGE_WHY_READY()
+            if limited:
+                why += " " + labels.TOOL_PAGE_WHY_LIMIT(limit=count)
+        if hidden := self.hidden(planned_rows[:count]):
+            why += " " + labels.TOOL_PAGE_HIDDEN(n=hidden)
+        if self._waiting and not busy_reason:
+            why += " " + labels.TOOL_PAGE_WAITING(n=self._waiting)
+        bar.set_apply(self._apply_text(adapter, count), why, enabled=enabled, kind=self._kind())
+        # A tool that changes one item at a time has no Tick all (``tick_all = False``).
+        bar.all_button.setVisible(
+            len(self._tickable) > 1 and bool(getattr(adapter, "tick_all", True))
+        )
+        bar.all_button.setEnabled(not busy_reason)
+        bar.all_button.setText(
+            labels.TOOL_PAGE_CHOOSE_NONE()
+            if self._all_ticked(checked)
+            else labels.TOOL_PAGE_CHOOSE_ALL()
+        )
+        self._update_undo(adapter, busy_reason)
+
+    def _update_more(self, adapter: ToolAdapter | None, busy_reason: str) -> None:
+        """More and Use another value: a tool that only reads can have them too."""
+
+        page, bar = self.page, self.shell.bar
+        set_action_blocker(bar.more_button, busy_reason, enabled=adapter is not None)
+        selected = page._selected_row()
+        typed = bool(getattr(adapter, "free_choice", ""))
+        bar.choose_button.setVisible(typed or self._with_choices)
+        set_action_blocker(
+            bar.choose_button,
+            busy_reason,
+            enabled=selected is not None and (bool(selected.choices) or typed),
+        )
+
+    def _update_undo(self, adapter: ToolAdapter | None, busy_reason: str) -> None:
+        page, bar = self.page, self.shell.bar
+        has_undo = page._undo_operation is not None
+        bar.done.setVisible(has_undo or bool(getattr(adapter, "show_undo", False)))
+        text = display.adapter_text(adapter, str(getattr(adapter, "undo_text", "") or ""))
+        count = page._applied.count if page._applied is not None else 0
+        bar.undo_button.setText(
+            text
+            or (labels.TOOL_PAGE_UNDO_COUNT(n=count) if count else labels.TOOL_PAGE_UNDO_BUTTON())
+        )
+        outside = any(touch in OUTSIDE for touch in self.touches)
+        set_kind(bar.undo_button, "write" if outside else "primary")
+        reason = busy_reason or page._undo_selection_reason()
+        set_action_blocker(bar.undo_button, reason, enabled=has_undo and not page._apply_paused())
+
+    def _apply_text(self, adapter: ToolAdapter | None, count: int) -> str:
+        """Apply named for its result: the tool's ``apply_label(count)`` ("Repair 9 files…"), or
+        ``apply_label(count, query)`` when the chip or a filter decides its words, else its fixed
+        words, else the count of what it changes."""
+
+        fixed = str(getattr(adapter, "apply_text", "") or "")
+        if fixed:
+            return display.adapter_text(adapter, fixed)
+        if not count:
+            return labels.TOOL_PAGE_APPLY_BUTTON()
+        named = getattr(adapter, "apply_label", None)
+        if callable(named):
+            with_query = len(signature(named).parameters) > 1
+            return str(named(count, self.page.query()) if with_query else named(count))
+        if getattr(adapter, "noun", "") == "file":
+            return labels.TOOL_PAGE_APPLY_FILES(n=count)
+        return labels.TOOL_PAGE_APPLY_CHANGES(n=count)
+
+    def _kind(self) -> ApplyKind:
+        style = getattr(self.page.adapter, "apply_style", None)
+        if callable(style):
+            style = style(self.page.query())
+        if style == "remove" or getattr(self.page.adapter, "apply_kind", "") == "remove":
+            return "remove"
+        return "write" if any(touch in OUTSIDE for touch in self.touches) else "primary"
+
+    def _all_ticked(self, checked: Sequence[ToolRow]) -> bool:
+        if self.page.picture_panel is not None:  # a tick can be on a row that is not listed
+            return frozenset(map(_KEY, checked)).issuperset(map(_KEY, self._tickable))
+        by_hand = sum(map(_WAITS, checked)) if self._waits_apart else 0
+        return len(checked) - by_hand >= len(self._tickable)
+
+    def _choose_all(self) -> None:
+        """Tick every listed change that needs no decision (what is ticked by hand stays
+        ticked), or none of the listed ones when all of these are ticked."""
+
+        checked = self.page.checked_rows()
+        if self._all_ticked(checked):
+            self.page.set_checked([])
+        else:
+            self.page.set_checked([row.key for row in (*self._tickable, *checked)])
+
+
+__all__ = ["ToolPageView", "tool_touches"]

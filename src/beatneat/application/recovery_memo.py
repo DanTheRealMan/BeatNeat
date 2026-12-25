@@ -11,7 +11,13 @@ records, per entry it judged and left as it was, a fingerprint of everything tha
 * every absolute file path its events name (``*path`` keys, also inside the journaled manifest)
   with what ``os.lstat`` says about it: absent, or its size, modification time, change/creation
   time, file ID and device. BeatNeat keeps a file's modification time when it writes it, but a
-  write promotes a new staged file, so the file ID and creation time change.
+  write promotes a new staged file, so the file ID and creation time change;
+* the same for what a file entry's judgment reads beyond those paths (0.9.9): an Undo's safety
+  copy and, by the plan, the backups of its playlists and the copies prepared beside them.
+
+0.9.9: so are the format conversions that a start looked at and left alone (another file has the
+place, or the song was taken away since). One that a start could not finish (a full disk, for
+example) is not remembered: every start tries it again.
 
 A later start skips an entry whose fingerprint is unchanged and was judged within
 ``MAX_AGE`` (7 days, so every entry is still judged again at least weekly). Skipping only ever
@@ -31,7 +37,7 @@ import os
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PureWindowsPath
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from beatneat import __version__
 
@@ -48,10 +54,12 @@ MAX_ENTRIES: Final = 100_000
 _RULE_MODULES: Final = (
     "beatneat.application.artwork_recovery",
     "beatneat.application.file_recovery",
+    "beatneat.application.format_conversion_transactions",
     "beatneat.application.superseded_apply",
     "beatneat.application.superseded_after_promotion",
     "beatneat.filesystem.path_identity",
     "beatneat.application.interrupted_stage",
+    "beatneat.application.playlist_file_transactions",
     "beatneat.application.recovery_availability",
     "beatneat.application.transaction_recovery",
     "beatneat.application.recovery_memo",
@@ -105,6 +113,24 @@ def journaled_paths(payloads: Iterable[Mapping[str, object]]) -> list[str]:
     for payload in payloads:
         walk(payload)
     return sorted(found)
+
+
+def _planned_paths(latest: object) -> set[str]:
+    """The paths a judgment reads that no ``*path`` key names: an Undo's safety copy and what
+    follows from a plan with playlists. Any other plan isn't read again (it lacks the key)."""
+
+    from beatneat.application.file_recovery import recovery_paths
+
+    payload = getattr(latest, "payload", None)
+    if not isinstance(payload, dict):
+        return set()
+    safety, plan = payload.get("undo_safety"), payload.get("manifest_document")
+    found = {safety} if isinstance(safety, str) and _is_absolute(safety) else set()
+    if isinstance(plan, str) and '"playlist_edits"' in plan:
+        # A plan that can't be read is judged by its journal, as before.
+        with contextlib.suppress(AttributeError, KeyError, TypeError, ValueError):
+            found.update(str(path) for path in recovery_paths(cast(Any, latest))[0])
+    return found
 
 
 def file_state(path: str) -> list[object]:
@@ -178,9 +204,10 @@ class RecoveryMemo:
         """The fingerprint of one entry's journal and files (see the module)."""
 
         latest = events[-1] if events else None
-        paths = journaled_paths(
+        journaled = journaled_paths(
             event.payload for event in events if isinstance(getattr(event, "payload", None), dict)
         )
+        paths = sorted({*journaled, *_planned_paths(latest)})
         document = {
             "rules": self._rules,
             "events": [

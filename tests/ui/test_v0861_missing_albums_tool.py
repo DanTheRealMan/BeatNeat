@@ -1,6 +1,7 @@
-"""0.8.61: Tools > Missing albums, the three read-only steps, its CSV export and its start from a
-Library track. A fake MusicBrainz discography answers every page; nothing reaches the network,
-and only the CSV file the test chooses is written."""
+"""0.8.61: Tools > Missing albums, its read-only steps, its CSV export and its start from a
+Library track (0.9.9: on the redesigned page; more in ``test_v099k_missing_albums.py``). A fake
+MusicBrainz discography answers every page; nothing reaches the network, and only the CSV file the
+test chooses is written."""
 
 from __future__ import annotations
 
@@ -14,7 +15,6 @@ from typing import Any
 import pytest
 from PySide6.QtWidgets import QApplication
 from tests.albums_fixtures import SeedTrack, seed_tracks
-from tests.ui.progress_wait import wait_for_progress
 from tests.unit.automation.test_v0861_missing_albums import (
     ARTIST,
     ARTIST_ID,
@@ -36,7 +36,8 @@ from beatneat.ui.missing_albums_tool import (
 )
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.tool_catalog import ADAPTERS, TOOLS_BY_KEY, tool_steps
-from beatneat.ui.tool_run import READ_ONLY_STEP_NAMES, STEP_RESULTS, ToolRunPage
+from beatneat.ui.tool_run import READ_ONLY_STEP_NAMES, ToolRunPage
+from beatneat.ui.tool_steps import PAGE_REVIEW
 from beatneat.ui.track_context_menu import menu_action
 
 pytestmark = pytest.mark.allow_loopback
@@ -89,18 +90,19 @@ def test_the_years_and_the_filters_become_the_operations_arguments() -> None:
     )
     assert arguments == {
         "artist": "Juniper Vale",
-        "include_owned": False,
+        # 0.9.9: the albums you have are always read with the missing ones, under their own chip.
+        "include_owned": True,
         "types": ["ep"],
         "official_only": False,
         "year_from": 2015,
         "artist_id": ARTIST_ID,
     }
-    preset = report_arguments({"artist": ARTIST, "types": "albums", "owned": True}, {})
+    preset = report_arguments({"artist": ARTIST, "types": "albums"}, {})
     assert preset["types"] == ["album"] and preset["include_owned"] is True
     assert "types" not in report_arguments({"artist": ARTIST, "types": ""}, {})
 
 
-def test_the_tool_runs_in_three_steps_and_exports_only_a_whole_report(
+def test_the_tool_only_reads_and_exports_only_a_whole_report(
     qtbot: Any, service: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     assert TOOLS_BY_KEY["missing_albums"].writes is False
@@ -123,16 +125,16 @@ def test_the_tool_runs_in_three_steps_and_exports_only_a_whole_report(
     tool._chosen["junipervale"] = ARTIST_ID
     page.audit()
     _wait(qtbot, page)
-    titles = [row.cells[0] for row in page.rows]
+    titles = [row.cells[0] for row in page.visible_rows()]
     assert "Ember Tides" in titles and "Glasshouse" not in titles
     assert all(not row.selectable for row in page.rows)
     assert page.table.isColumnHidden(0)  # no check boxes: nothing to write
-    assert page.current_step() == STEP_RESULTS
+    assert page.current_step() == PAGE_REVIEW
     by_title = {row.cells[0]: row for row in page.rows}
     assert by_title["Small Hours"].cells[1:] == ("EPs", "2017-10", "Missing")
     assert "no file of yours" in by_title["Small Hours"].why
 
-    # The export writes the listed report, with its own filters, and reads nothing again.
+    # The export writes the listed albums, with the filters of their check, and reads nothing.
     requests = len(client.requests)
     page.set_filter_values({"types": "single", "releases": "all"})
     page.run_action(EXPORT_CSV)
@@ -151,10 +153,10 @@ def test_the_tool_runs_in_three_steps_and_exports_only_a_whole_report(
     page.audit()
     _wait(qtbot, page)
     assert "MusicBrainz did not answer" in page.note_label.text()
+    assert not page.rows  # nothing was read: there is nothing to export
     page.run_action(EXPORT_CSV)
     _wait(qtbot, page)
     assert asked == [ARTIST] and not target.exists()
-    assert "Not exported" in page.message_label.text()
 
 
 def test_pause_keeps_the_results_and_continue_reads_on(
@@ -186,16 +188,20 @@ def test_pause_keeps_the_results_and_continue_reads_on(
     page.pause()
     gate.set()
     _wait(qtbot, page)
-    first = len(page.rows)
-    assert first == 91
+    assert len(page.visible_rows()) == len(page.rows) == 91
     assert page.headline_label.text() == "91 found so far"
     assert page.audit_run.can_continue
-    # Continue goes on with the run's own filters, whatever the boxes say now.
+    # 0.9.9: with another artist or type on the page it does not go on (two scopes in one list).
+    asked = len(client.requests)
     page.set_filter_values({"types": "albums", "artist": "Someone Else"})
+    page.continue_audit()
+    assert not page.busy and len(client.requests) == asked and len(page.rows) == 91
+    # With the first run's filters back it does.
+    page.set_filter_values({"types": "single", "artist": ARTIST})
     page.continue_audit()
     _wait(qtbot, page)
     assert len(page.rows) == 141
-    assert page.headline_label.text() == f"141 release groups missing for {ARTIST}"
+    assert page.headline_label.text() == "141 missing of 141"
     titles = [row.cells[0] for row in page.rows]
     assert titles[:2] == ["Single 000", "Single 001"] and titles[-1] == "Ember"
     assert len({row.key for row in page.rows}) == 141
@@ -215,7 +221,8 @@ def test_several_artists_of_the_name_are_offered_and_one_is_used(
     page.set_filter_values({"artist": ARTIST})
     page.audit()
     _wait(qtbot, page)
-    assert [row.cells[2] for row in page.rows] == ["folk band", "DJ"]
+    assert [row.cells[0] for row in page.rows] == [f"{ARTIST} · folk band", f"{ARTIST} · DJ"]
+    assert page.headline_label.text() == f"Which {ARTIST}?"
     page.table.selectRow(0)
     QApplication.processEvents()
     page.run_action(USE_ARTIST)
@@ -278,45 +285,45 @@ def test_a_library_track_opens_the_tool_for_its_artist(
         window.close()
 
 
-def test_a_long_report_fills_a_batch_per_turn(qtbot: Any, service: Any) -> None:
-    """5,000 rows fill in batches of FILL_BATCH, each in under 50 ms of the GUI thread (a busy
-    computer may hold up a few of them: nine in ten are measured)."""
-
-    import time
-
-    from beatneat.ui.tool_run import FILL_BATCH, AuditOutcome, ToolRow
+def test_a_long_report_lists_a_page_at_a_time(qtbot: Any, service: Any) -> None:
+    """5,000 albums (the most one check reads) fill a page of the table, not all of it; the
+    chips and the heading count them all."""
 
     class LongReport(MissingAlbumsTool):
-        def audit(self, *_args: Any, **_kwargs: Any) -> AuditOutcome:
-            rows = tuple(
-                ToolRow(
-                    f"group-{n}",
-                    (f"Album {n:04d}", "Albums", "2001", "Missing"),
-                    "MusicBrainz lists it for the artist.",
-                    selectable=False,
-                    payload={"kind": "album", "in_library": False},
-                )
-                for n in range(5_000)
-            )
-            return AuditOutcome(rows=rows, headline="5,000 missing", read_note="", found=5_000)
+        pass
 
-    page = _page(qtbot, service)
-    tool = LongReport()
-    page.open_tool(tool, last_audit=None)
+    albums = [
+        {
+            "release_group_id": f"group-{n}",
+            "title": f"Album {n:04d}",
+            "release_type": "album",
+            "first_release_date": "2001",
+            "in_library": n % 5 == 0,
+            "matched_by": "title" if n % 5 == 0 else None,
+            "library_albums": [f"Album {n:04d}"] if n % 5 == 0 else [],
+        }
+        for n in range(5_000)
+    ]
+
+    class Service:
+        def missing_albums_report(self, **_arguments: Any) -> dict[str, Any]:
+            return {
+                "status": "complete",
+                "artist": {"name": ARTIST, "found_by": "library"},
+                "albums": albums,
+                "groups": [{"release_type": "album", "missing": 4_000, "in_library": 1_000}],
+                "read": 5_000,
+                "total": 5_000,
+            }
+
+    page = _page(qtbot, Service())
+    page.open_tool(LongReport(), last_audit=None)
     page.set_filter_values({"artist": ARTIST})
-    spans: list[float] = []
-    original = page._fill_rows
-
-    def timed(fill: Any, first: int, last: int) -> None:
-        started = time.perf_counter()
-        original(fill, first, last)
-        spans.append(time.perf_counter() - started)
-
-    page._fill_rows = timed  # type: ignore[method-assign]
     page.audit()
-    wait_for_progress(qtbot, lambda: not page.busy and not page.filling, lambda: len(spans))
-    assert page.table.rowCount() == 5_000
-    assert len(spans) == -(-5_000 // FILL_BATCH)
-    assert sorted(spans)[len(spans) * 9 // 10] < 0.05, spans
-    assert page.table.item(4_999, 1).text() == "Album 4999"
-    assert page.headline_label.text() == "5,000 missing"
+    _wait(qtbot, page)
+    assert page.headline_label.text() == "4,000 missing of 5,000"
+    assert page.table.rowCount() == page._result_page_size < 5_000
+    page.set_filter_values({"show": "both"})
+    assert len(page.visible_rows()) == 5_000
+    assert page.select_key("group-4999")
+    assert page.table.item(page.table.rowCount() - 1, 1).text() == "Album 4999"

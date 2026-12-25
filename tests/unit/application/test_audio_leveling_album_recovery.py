@@ -154,8 +154,8 @@ def test_startup_continues_compensation_after_generated_output_was_removed(
     class Interrupted(BaseException):
         pass
 
-    def interrupted_restore(backup, target, expected):
-        assert target == first and not first.exists()
+    def interrupted_restore(paths, _operation_id, _expected):
+        assert paths.source == first and not first.exists()
         raise Interrupted
 
     monkeypatch.setattr(conversion, "_restore", interrupted_restore)

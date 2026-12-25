@@ -223,6 +223,31 @@ def inspect_flac_source(
     )
 
 
+def frames_pass(
+    path: Path,
+    facts: FlacSourceFacts,
+    *,
+    ffmpeg: str,
+    is_cancelled: Callable[[], bool] | None = None,
+    runner: StreamingRunner = run_streaming,
+) -> bool:
+    """0.9.9: whether the audio is what was encoded: by the file's own MD5, else by the checksum of
+    each frame. An ordinary decode says nothing about a changed byte."""
+
+    if facts.md5_matches:
+        return True
+    return decode_audio(
+        path,
+        ffmpeg=ffmpeg,
+        sample_format=sample_format_for(facts.bits_per_sample),
+        channels=facts.channels,
+        sample_rate=facts.sample_rate,
+        require_valid_frame_checksums=True,
+        is_cancelled=is_cancelled,
+        runner=runner,
+    ).clean
+
+
 def _stray_padding(gap: bytes, offset: int) -> tuple[tuple[int, int], ...]:
     """The PADDING blocks (offset, total length) that exactly fill ``gap``, else ()."""
 
@@ -668,6 +693,7 @@ __all__ = [
     "carried_blocks",
     "carry_flac_metadata",
     "flac_comments",
+    "frames_pass",
     "inspect_flac_source",
     "read_flac_blocks",
     "rebuild_flac",

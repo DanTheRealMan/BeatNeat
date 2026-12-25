@@ -221,6 +221,24 @@ years differ and a folder name that leaves out both year and genre.
    Stale files, missing forms or placeholders, and choices driven by translated
    labels fail the checks.
 
+### Texts of the tool pages
+
+A tool page's texts have their own files, one for each group, so that several people can
+work on tools without sharing a file:
+
+- [messages_tools_plex.py](../../src/beatneat/ui/messages_tools_plex.py): Plex and media servers.
+- [messages_tools_tags.py](../../src/beatneat/ui/messages_tools_tags.py): tags, names and covers.
+- [messages_tools_audio.py](../../src/beatneat/ui/messages_tools_audio.py): audio files.
+- [messages_tools_shared.py](../../src/beatneat/ui/messages_tools_shared.py): the steps, chips and
+  buttons every tool page uses.
+
+`review_messages.py` offers them all, so a page keeps its one import. Start each context with
+`tools.` and each name with the tool's name. A name or context can be declared once only.
+
+Until all three drafts have a tool text, it shows in English and `--check` names it. The test
+`test_no_tool_text_waits_for_its_translation` fails for as long as one waits, and no other check
+does. Translate the texts before a release. `--template` lists the waiting texts too.
+
 For each new message, check where it appears. Include warnings and confirmations
 before a write, removal or restore, and messages about refusing a change, keeping
 a copy or losing Undo. Omit labels and headings. In

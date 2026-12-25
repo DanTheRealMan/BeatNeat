@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,7 @@ import pytest
 from mutagen.id3 import ID3, TIT2
 from PIL import Image
 from PySide6.QtCore import QPoint
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 from tests.unit.automation.test_v0764_reviewed_cover_kept_album import (
     _DEEZER_URL,
     _Artwork,
@@ -35,7 +36,8 @@ from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.tool_run import ToolRunPage
 from beatneat.ui.write_confirmation import WriteConfirmationSpec
-from beatneat.ui.write_cover_page import WriteCoverTool, _ChooseCover, _CoverPanel
+from beatneat.ui.write_cover_cards import CoverCards, CoverSources
+from beatneat.ui.write_cover_page import WriteCoverTool
 
 
 # 0.7.83: a reviewed cover is at least reviewed_cover_min_pixels (300) a side.
@@ -136,32 +138,59 @@ def _open_page(
     return page
 
 
-def _wait(qtbot: Any, tool: ToolRunPage | _ChooseCover) -> None:
+def _wait(qtbot: Any, tool: ToolRunPage | CoverSources) -> None:
     qtbot.waitUntil(
         lambda: not tool.busy if isinstance(tool, ToolRunPage) else not tool._runner.busy,
         timeout=30_000,
     )
 
 
-def _picker(page: ToolRunPage) -> _ChooseCover:
-    panel = page.findChild(_CoverPanel, "writeCoverPicturePanel")
-    assert panel is not None
-    panel.change.click()
-    picker = panel.findChild(_ChooseCover, "writeCoverSourceDialog")
-    assert picker is not None
-    return picker
+def _picker(page: ToolRunPage) -> CoverSources:
+    """The sources in the album's card: open, as it is the only one."""
+
+    panel = page.picture_panel
+    assert isinstance(panel, CoverCards)
+    (card,) = panel.cards.values()
+    until = time.monotonic() + 10
+    while card.sources is None or not card.sources.isVisibleTo(page):
+        assert time.monotonic() < until
+        QApplication.processEvents()  # Qt shows a new card in a later pass
+    return card.sources
 
 
-def _review(qtbot: Any, page: ToolRunPage, picker: _ChooseCover) -> dict[str, Any]:
-    picker.use.click()
+def _review(qtbot: Any, page: ToolRunPage, picker: CoverSources) -> None:
+    """Use the chosen picture: Apply is ready then."""
+
+    covers = picker.covers()
+    if covers is None:
+        picker.use.click()
+    else:
+        covers.itemClicked.emit(covers.currentItem())
     _wait(qtbot, picker)
-    still_open = page.findChild(_ChooseCover, "writeCoverSourceDialog")
-    assert still_open is None or not still_open.isVisible(), still_open.status.text()
-    page.preview()
+    assert page.apply_button.isEnabled(), picker.status.text()
+
+
+def _apply(
+    qtbot: Any, page: ToolRunPage, *, confirmed: Callable[[], None] = lambda: None
+) -> dict[str, Any]:
+    """Apply plans, asks and writes. Returns the plan that was confirmed; ``confirmed`` runs
+    while the confirmation is open."""
+
+    plans: list[dict[str, Any]] = []
+    answer = page._confirm
+
+    def confirm(parent: QWidget, spec: WriteConfirmationSpec) -> bool:
+        assert page._preview is not None
+        plans.append(page._preview.context.albums[0])
+        confirmed()
+        return answer(parent, spec)
+
+    page._confirm = confirm
+    page.apply_button.click()
     _wait(qtbot, page)
-    assert page.apply_button.isEnabled(), page.message_label.text()
-    assert page._preview is not None
-    return page._preview.context.albums[0]
+    page._confirm = answer
+    assert plans, page.message_label.text()
+    return plans[0]
 
 
 def test_cover_page_fits_a_short_work_area_without_the_plex_option(
@@ -173,11 +202,12 @@ def test_cover_page_fits_a_short_work_area_without_the_plex_option(
     page = _open_page(qtbot, service, track)
     assert page.height() == 720
     assert page.title_label.text() == "Write a cover"
-    assert page.preview_button.isVisibleTo(page)
-    top = page.preview_button.mapTo(page, QPoint()).y()
-    assert 0 <= top <= page.height() - page.preview_button.height()
-    options = page.options_row.mapTo(page, QPoint()).y()
-    assert 0 <= options <= top
+    # The bar with Apply stays in view; the cards scroll above it.
+    assert page.apply_button.isVisibleTo(page)
+    top = page.apply_button.mapTo(page, QPoint()).y()
+    assert 0 <= top <= page.height() - page.apply_button.height()
+    folder = page.option_checkbox("folder_original")
+    assert folder is not None and folder.isVisibleTo(page)
     assert page.option_checkbox("plex") is None
 
 
@@ -208,8 +238,13 @@ def test_cover_confirmation_and_undo_follow_the_previews_backup_strategy(
     page = _open_page(qtbot, service, track)
     picker = _picker(page)
     picker.picker.set_file(str(_photo(tmp_path / "front.png")))
-    _review(qtbot, page, picker)
-    seen = []
+    picker.use.click()
+    _wait(qtbot, page)
+    qtbot.waitUntil(lambda: not picker._runner.busy, timeout=20_000)
+    # 0.9.9: a change that can't be undone waits for the person's own tick.
+    assert bool(page.checked_rows()) is keep
+    page.set_checked([row.key for row in page.rows])
+    seen: list[str] = []
 
     def confirm(_parent: QWidget, spec: WriteConfirmationSpec) -> bool:
         seen.append(spec.plain_text())
@@ -217,7 +252,7 @@ def test_cover_confirmation_and_undo_follow_the_previews_backup_strategy(
         return True
 
     page._confirm = confirm
-    page.apply()
+    page.apply_button.click()
     _wait(qtbot, page)
     assert track.read_bytes() != original
     assert page.undo_button.isEnabled() is keep
@@ -239,10 +274,8 @@ def test_a_single_cover_undo_restores_the_trimmed_frame(qtbot: Any, tmp_path: Pa
         assert page.rows[0].payload.trim
         picker = _picker(page)
         picker.picker.set_file(str(_photo(tmp_path / "front.png")))
-        preview = _review(qtbot, page, picker)
-        assert preview["source_trim_paths"] == [str(track)]
-        page.apply()
-        _wait(qtbot, page)
+        _review(qtbot, page, picker)
+        assert _apply(qtbot, page)["source_trim_paths"] == [str(track)]
         assert read_media_embedded_front_cover(track) is not None
         page.undo()
         _wait(qtbot, page)
@@ -264,12 +297,13 @@ def test_a_declined_confirmation_and_option_change_write_nothing(
     picker = _picker(page)
     picker.picker.set_file(str(image))
     _review(qtbot, page, picker)
-    page.apply()
+    _apply(qtbot, page)
     assert confirmations and track.read_bytes() == before
     option = page.option_checkbox("folder_original")
     assert option is not None
     option.setChecked(not option.isChecked())
-    assert not page.apply_button.isEnabled()
+    # The next click plans anew, with the option as it is now.
+    assert page._preview is None or not page._preview_current()
     assert track.read_bytes() == before
 
 
@@ -284,17 +318,20 @@ def test_a_changed_file_is_refused_before_cover_writes(
     picker = _picker(page)
     picker.picker.set_file(str(image))
     _review(qtbot, page, picker)
-    if changed == "track":
-        tags = ID3(track)
-        tags.setall("TIT2", [TIT2(encoding=3, text=["Changed since preview"])])
-        tags.save(track, v2_version=3)
-    else:
-        image.write_bytes(_png("teal"))
-    before = track.read_bytes()
-    page.apply()
-    _wait(qtbot, page)
+
+    def change() -> None:
+        if changed == "track":
+            tags = ID3(track)
+            tags.setall("TIT2", [TIT2(encoding=3, text=["Changed since preview"])])
+            tags.save(track, v2_version=3)
+        else:
+            image.write_bytes(_png("teal"))
+        before.append(track.read_bytes())
+
+    before: list[bytes] = []
+    _apply(qtbot, page, confirmed=change)
     assert "changed" in page.message_label.text().casefold() or "exact" in page.message_label.text()
-    assert track.read_bytes() == before
+    assert track.read_bytes() == before[0]
 
 
 def test_a_reviewed_url_is_bounded_by_the_displayed_picture(
@@ -304,9 +341,9 @@ def test_a_reviewed_url_is_bounded_by_the_displayed_picture(
     client = _ImageClient({_DEEZER_URL: _SERVED})
     _use_artwork(monkeypatch, _NoDiscovery(Mock(), None, provider_image_clients={"deezer": client}))
     before = track.read_bytes()
-    page = _open_page(qtbot, service, track)
+    page = _open_page(qtbot, service, track, answer=False)
     picker = _picker(page)
-    picker.picker.set_source("url")
+    picker.show_source("url")
     picker.picker.url_edit.setText(_DEEZER_URL)
     picker.picker.url_sha_edit.setText("ab" * 10)
     picker.use.click()
@@ -314,10 +351,11 @@ def test_a_reviewed_url_is_bounded_by_the_displayed_picture(
     picker.picker.url_sha_edit.setText("0" * 64)
     picker.use.click()
     _wait(qtbot, picker)
-    assert page.findChild(_ChooseCover, "writeCoverSourceDialog") is not None
+    assert picker.status.text() and not page.checked_rows()
     assert track.read_bytes() == before
     picker.picker.url_sha_edit.clear()
-    preview = _review(qtbot, page, picker)
+    _review(qtbot, page, picker)
+    preview = _apply(qtbot, page)
     assert preview["payload_sha256"] == hashlib.sha256(_SERVED).hexdigest()
     assert preview["reviewer_image"]["kind"] == "image_url"
     assert track.read_bytes() == before
@@ -338,7 +376,7 @@ def test_images_discovered_by_album_values_can_be_reviewed_and_written(
     service.update_settings({"online_lookup_enabled": True})
     page = _open_page(qtbot, service, track)
     picker = _picker(page)
-    picker.picker.set_source("discovered")
+    picker.show_source("discovered")
     assert picker.picker.search_mode_combo.currentData() == "values"
     assert picker.picker.album_edit.text() == "Values Album"
     picker.picker.date_edit.setText("1964")
@@ -349,11 +387,10 @@ def test_images_discovered_by_album_values_can_be_reviewed_and_written(
     assert listed.currentRow() == 0 and "recommended" in listed.item(0).text()
     assert artwork.searched["album"] == "Values Album" and artwork.searched["reviewer_album"]
     listed.setCurrentRow(1)
-    preview = _review(qtbot, page, picker)
+    _review(qtbot, page, picker)
+    preview = _apply(qtbot, page)
     assert preview["cover_source"] == "values_discovery"
     assert preview["image_id"] == 8
-    page.apply()
-    _wait(qtbot, page)
     picture = read_media_embedded_front_cover(track)
     assert picture is not None and picture.data == _SERVED
 
@@ -372,9 +409,9 @@ def test_include_album_audits_siblings_and_only_writes_after_confirmation(
     before = {path: path.read_bytes() for path in (track, sibling)}
     page = _open_page(qtbot, service, track)
     assert len(page.rows) == 1
-    option = page.option_checkbox("whole_album")
-    assert option is not None
-    option.setChecked(True)
+    assert page.option_checkbox("whole_album") is None and not page.out_of_date()
+    page.set_filter_values({"whole_album": True})
+    assert page.out_of_date(), "the list is of one track, and the scope now of its album"
     page.audit()
     _wait(qtbot, page)
     assert len(page.rows) == 2
@@ -382,11 +419,10 @@ def test_include_album_audits_siblings_and_only_writes_after_confirmation(
     image.write_bytes(_png("navy"))
     picker = _picker(page)
     picker.picker.set_file(str(image))
-    document = _review(qtbot, page, picker)
-    assert set(document["cohort_paths"]) == {str(track), str(sibling)}
+    _review(qtbot, page, picker)
     assert all(path.read_bytes() == data for path, data in before.items())
-    page.apply()
-    _wait(qtbot, page)
+    document = _apply(qtbot, page)
+    assert set(document["cohort_paths"]) == {str(track), str(sibling)}
     page.undo()
     _wait(qtbot, page)
     assert all(path.read_bytes() == data for path, data in before.items())
@@ -446,14 +482,14 @@ def test_library_cover_only_opens_with_the_tracks_cover_decision(
     assert page.title_label.text() == "Write a cover"
     assert page.origin == "Library"
     assert page.checked_rows()[0].payload.path == track
-    assert page.preview_button.isEnabled()
+    assert page.apply_button.isEnabled()
     # A decision's image file that changed since is not used.
     image.write_bytes(_png("maroon"))
     page.back_button.click()
     window.library_page.cover_only_button.click()
     qtbot.waitUntil(lambda: not page.busy)
     assert page.rows[0].needs_choice
-    assert not page.preview_button.isEnabled()
+    assert not page.apply_button.isEnabled()
 
 
 def test_review_write_cover_only_offers_the_candidate_and_the_safe_mode_blocker(

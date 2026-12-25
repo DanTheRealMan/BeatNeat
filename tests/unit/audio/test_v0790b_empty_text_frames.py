@@ -124,6 +124,22 @@ def test_an_empty_user_text_frame_of_an_id3v24_tag_is_kept(tmp_path: Path) -> No
     assert [raw for _id, _key, raw in tag_preservation.empty_text_id3_frames(written)] == [txxx]
 
 
+def test_an_empty_utf16_comment_is_kept(tmp_path: Path) -> None:
+    """Mutagen reads and drops it like the other empty texts, so every write was refused."""
+    body = b"\x01eng\xff\xfe\x00\x00\xff\xfe"
+    comment = b"COMM" + len(body).to_bytes(4, "big") + b"\x00\x00" + body
+    source = _source(tmp_path, comment, TCOP)
+    loaded: Any = ID3(source, translate=False)
+    assert loaded["COMM::eng"].text == [""]
+    values = _values(source, title="Song (Remastered)")
+    assert rehearse_id3_write(source, values) is True
+    staged = tmp_path / ".comment.stage.mp3"
+
+    stage_id3_copy(source, staged, values)
+
+    assert _raw_frames(staged) == [comment, TCOP]
+
+
 def test_a_cover_write_keeps_the_empty_frames(tmp_path: Path) -> None:
     source = _source(tmp_path, TCOP, TCOM, TOPE)
     staged = tmp_path / ".cover.stage.mp3"

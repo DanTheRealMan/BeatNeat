@@ -9,7 +9,7 @@ import pytest
 
 from beatneat.application.playlist_catch_up import undo_id
 from beatneat.ui.kodi_playlist_tool import EXECUTE, PREVIEW, UNDO, KodiPlaylistTool
-from beatneat.ui.tool_catalog import TOOL_GROUPS
+from beatneat.ui.tool_catalog import TOOL_ALIASES
 from beatneat.ui.tool_run import ToolRow
 
 
@@ -54,7 +54,7 @@ def test_kodi_playlist_tool_checks_and_confirms_the_whole_plan() -> None:
                 "message": "The playlist is back.",
             }
 
-    assert any(entry.key == "kodi_playlists" for group in TOOL_GROUPS for entry in group.tools)
+    assert TOOL_ALIASES["kodi_playlists"].key == "media_servers"
     service = Service()
     tool = KodiPlaylistTool()
 
@@ -64,14 +64,16 @@ def test_kodi_playlist_tool_checks_and_confirms_the_whole_plan() -> None:
     audit = tool.audit(service, progress, lambda: False, query={"device": "Living room"})
     selected = tuple(row for row in audit.rows if row.selectable)
     assert len(selected) == 2
-    assert any("Unsupported" in row.why for row in audit.rows if not row.selectable)
+    assert [tool.why(row).text for row in audit.rows if not row.selectable] == ["Unsupported"]
     assert tool.preview(service, selected[:1]).spec is None
     preview = tool.preview(service, selected)
     assert preview.spec is not None and preview.spec.kind == "write"
     assert "2 confirmed playlist entries" in preview.spec.summary
     assert len(preview.spec.rows) == 2
     applied = tool.apply(service, preview, progress)
-    assert (applied.count, applied.undo_operation_id) == (1, "b" * 32)
+    # One playlist changed. The page counts what it lists: its two entries.
+    assert (applied.count, applied.undo_operation_id) == (2, "b" * 32)
+    assert applied.written == tuple(row.key for row in selected)
     assert tool.undo_spec(applied).kind == "write"
     assert tool.undo(service, "b" * 32) == "The playlist is back."
     assert service.calls == [
@@ -163,10 +165,10 @@ def test_only_checked_playlists_count_and_a_stopped_repair_can_report_no_changes
         tool.apply(service, preview, Mock())
 
 
-def test_the_playlist_check_offers_saved_devices_and_activity() -> None:
+def test_the_playlist_check_offers_the_devices_of_settings() -> None:
     tool = KodiPlaylistTool(("Den", "Upstairs"))
-    [device] = tool.filters
-    assert device.kind == "choice"
+    device = tool.filters[0]
+    assert device.key == "device" and device.kind == "choice"
     assert device.choices == (("Den", "Den"), ("Upstairs", "Upstairs"))
-    assert tool.full_tool_label == "Open Activity"
-    assert KodiPlaylistTool().full_tool_label == "Set up Kodi"
+    # A window that knows no device lets the person type its name.
+    assert KodiPlaylistTool().filters[0].kind == "text"

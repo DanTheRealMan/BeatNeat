@@ -18,12 +18,17 @@ class WrappingRowLayout(QLayout):
     width goes to its stretches, as in a box layout); a hidden widget takes no room; a nested
     layout (a split button) stays whole on one line. The minimum width is the widest single
     item, so the row never holds its pane wider than that.
+
+    0.9.9: a widget whose size policy has a horizontal stretch (a text field) takes its line's
+    spare width, and an item that is wider than the line and wraps itself (a named field) gets
+    the height it then needs.
     """
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._items: list[QLayoutItem] = []
         self._spacing = 8
+        self._line_spacing: int | None = None
         # 0.8.34 (part SB): heights already worked out, per width, until the layout changes
         # (every page's rows were laid out again for each width a layout pass asked about).
         self._heights: dict[int, int] = {}
@@ -63,6 +68,12 @@ class WrappingRowLayout(QLayout):
 
     def setSpacing(self, spacing: int) -> None:
         self._spacing = max(0, spacing)
+        self.invalidate()
+
+    def setLineSpacing(self, spacing: int) -> None:
+        """The room between two lines (without it: the room between two items)."""
+
+        self._line_spacing = max(0, spacing)
         self.invalidate()
 
     # -- sizes ------------------------------------------------------------------------------
@@ -133,8 +144,11 @@ class WrappingRowLayout(QLayout):
         width = max(1, area.width())
         lines: list[list[tuple[QLayoutItem, QSize]]] = [[]]
         used: list[int] = [0]
-        for item, size in self._visible():
+        for item, hint in self._visible():
             spacer = item.spacerItem() is not None
+            size = hint
+            if hint.width() > width and item.hasHeightForWidth():
+                size = QSize(width, item.heightForWidth(width))
             line = lines[-1]
             solid = [entry for entry in line if entry[0].spacerItem() is None]
             needed = size.width() + (self._spacing if solid and not spacer else 0)
@@ -146,6 +160,7 @@ class WrappingRowLayout(QLayout):
             line.append((item, size))
             used[-1] += needed
         top = area.top()
+        between = self._spacing if self._line_spacing is None else self._line_spacing
         for line, line_used in zip(lines, used, strict=True):
             solid_sizes = [size for item, size in line if item.spacerItem() is None]
             if not solid_sizes:
@@ -154,6 +169,9 @@ class WrappingRowLayout(QLayout):
             if apply:
                 spacers = sum(1 for item, _size in line if item.spacerItem() is not None)
                 spare = max(0, width - line_used)
+                growing = sum(1 for item, _size in line if _grows(item))
+                extra = spare // growing if growing else 0
+                spare = 0 if growing else spare
                 x = area.left()
                 placed = False
                 for item, size in line:
@@ -162,19 +180,121 @@ class WrappingRowLayout(QLayout):
                         continue
                     if placed:
                         x += self._spacing
+                    wide = size.width() + (extra if _grows(item) else 0)
                     item.setGeometry(
                         QRect(
                             x,
                             top + (height - size.height()) // 2,
-                            min(size.width(), width),
+                            min(wide, width),
                             size.height(),
                         )
                     )
-                    x += size.width()
+                    x += wide
                     placed = True
-            top += height + self._spacing
-        total = top - self._spacing - area.top() if top > area.top() else 0
+            top += height + between
+        total = top - between - area.top() if top > area.top() else 0
         return total + margins.top() + margins.bottom()
 
 
-__all__ = ["WrappingRowLayout"]
+def _grows(item: QLayoutItem) -> bool:
+    widget = item.widget()
+    return widget is not None and widget.sizePolicy().horizontalStretch() > 0
+
+
+class EqualColumnsLayout(QLayout):
+    """Cards side by side, all equally wide, on as many lines as the width asks for.
+
+    0.9.9: the steps and the scope cards of a tool page. A long word (German, a large text size)
+    moves cards to the next line; it is never cut."""
+
+    def __init__(self, parent: QWidget | None = None, *, minimum: int = 0) -> None:
+        super().__init__(parent)
+        self._items: list[QLayoutItem] = []
+        self._spacing = 6
+        self._minimum = minimum
+        self._heights: dict[int, int] = {}
+
+    def addItem(self, item: QLayoutItem) -> None:
+        self._items.append(item)
+        self.invalidate()
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int) -> QLayoutItem | None:
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index: int) -> QLayoutItem | None:
+        if not 0 <= index < len(self._items):
+            return None
+        item = self._items.pop(index)
+        self.invalidate()
+        return item
+
+    def spacing(self) -> int:
+        return self._spacing
+
+    def setSpacing(self, spacing: int) -> None:
+        self._spacing = max(0, spacing)
+        self.invalidate()
+
+    def expandingDirections(self) -> Qt.Orientation:
+        return Qt.Orientation.Horizontal
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def invalidate(self) -> None:
+        self._heights = {}
+        super().invalidate()
+
+    def heightForWidth(self, width: int) -> int:
+        height = self._heights.get(width)
+        if height is None:
+            height = self._heights[width] = self._arrange(QRect(0, 0, width, 0), apply=False)
+        return height
+
+    def _visible(self) -> list[QLayoutItem]:
+        return [item for item in self._items if not item.isEmpty()]
+
+    def _cell(self) -> int:
+        return max((self._minimum, *(item.minimumSize().width() for item in self._visible())))
+
+    def sizeHint(self) -> QSize:
+        items = self._visible()
+        width = len(items) * (self._cell() + self._spacing) - self._spacing if items else 0
+        return QSize(max(0, width), self.heightForWidth(max(1, width)))
+
+    def minimumSize(self) -> QSize:
+        items = self._visible()
+        height = max((item.minimumSize().height() for item in items), default=0)
+        return QSize(self._cell() if items else 0, height)
+
+    def setGeometry(self, rect: QRect) -> None:
+        super().setGeometry(rect)
+        self._arrange(rect, apply=True)
+
+    def _arrange(self, rect: QRect, *, apply: bool) -> int:
+        items = self._visible()
+        if not items:
+            return 0
+        width = max(1, rect.width())
+        columns = (width + self._spacing) // (self._cell() + self._spacing)
+        columns = max(1, min(len(items), columns))
+        cell = (width - self._spacing * (columns - 1)) // columns
+        top = rect.top()
+        for start in range(0, len(items), columns):
+            line = items[start : start + columns]
+            height = max(
+                item.heightForWidth(cell) if item.hasHeightForWidth() else item.sizeHint().height()
+                for item in line
+            )
+            if apply:
+                for column, item in enumerate(line):
+                    left = rect.left() + column * (cell + self._spacing)
+                    item.setGeometry(QRect(left, top, cell, height))
+            top += height + self._spacing
+        return top - self._spacing - rect.top()
+
+
+__all__ = ["EqualColumnsLayout", "WrappingRowLayout"]

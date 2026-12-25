@@ -13,6 +13,7 @@ _STEPS = {
     "integrity": msg.DUP_STEP_INTEGRITY,
     "completeness": msg.DUP_STEP_COMPLETENESS,
     "authenticity": msg.DUP_STEP_AUTHENTICITY,
+    "origin": msg.DUP_STEP_ORIGIN,
     "resolution": msg.DUP_STEP_RESOLUTION,
     "bitrate": msg.DUP_STEP_BITRATE,
     "encoding": msg.DUP_STEP_ENCODING,
@@ -24,6 +25,7 @@ _STEPS = {
     "folder_fit": msg.DUP_STEP_FOLDER_FIT,
     "tags": msg.DUP_STEP_TAGS,
     "standard_name": msg.DUP_STEP_STANDARD_NAME,
+    "reach": msg.DUP_STEP_REACH,
     "path": msg.DUP_STEP_PATH,
     "integrity.repair": msg.DUP_STEP_REPAIR,
 }
@@ -36,6 +38,7 @@ _CRITERIA = {
     "folder_fit": msg.DUP_FACTOR_FOLDER_FIT,
     "tags": msg.DUP_FACTOR_TAGS,
     "standard_name": msg.DUP_FACTOR_STANDARD_NAME,
+    "reach": msg.DUP_FACTOR_REACH,
     "path": msg.DUP_FACTOR_PATH,
     "remaster": msg.DUP_FACTOR_REMASTER,
     "album": msg.DUP_FACTOR_ALBUM,
@@ -48,6 +51,11 @@ _CRITERIA = {
     "completeness.dropouts": msg.DUP_FACTOR_COMPLETENESS_DROPOUTS,
     "completeness.gaps": msg.DUP_FACTOR_COMPLETENESS_GAPS,
     "authenticity": msg.DUP_FACTOR_AUTHENTICITY,
+    "authenticity.source": msg.DUP_FACTOR_AUTHENTICITY_SOURCE,
+    "origin": msg.DUP_FACTOR_ORIGIN,
+    "origin.source": msg.DUP_FACTOR_ORIGIN_SOURCE,
+    "origin.original": msg.DUP_FACTOR_ORIGIN,
+    "resolution.padding": msg.DUP_FACTOR_RESOLUTION_PADDING,
     "resolution.channels": msg.DUP_FACTOR_RESOLUTION_CHANNELS,
     "resolution.depth": msg.DUP_FACTOR_RESOLUTION_DEPTH,
     "resolution.sample_rate": msg.DUP_FACTOR_RESOLUTION_SAMPLE_RATE,
@@ -101,7 +109,19 @@ _VALUES: dict[str, tuple[Message, ...]] = {
     "repair": (msg.DUP_RANK_REPAIR, msg.DUP_RANK_NO_REPAIR),
     "remaster": (msg.DUP_RANK_YES, msg.DUP_RANK_NO),
     "lossless": (msg.DUP_RANK_LOSSLESS, msg.DUP_RANK_LOSSY),
+    "origin": (msg.DUP_STEP_ORIGIN,),
 }
+# What a lossless file was made from (domain ``LossyOrigin.phrase``), saved in English.
+_ORIGINS = (
+    msg.DUP_ORIGIN_MP3,
+    msg.DUP_ORIGIN_MP2,
+    msg.DUP_ORIGIN_AAC,
+    msg.DUP_ORIGIN_VORBIS,
+    msg.DUP_ORIGIN_OPUS,
+    msg.DUP_ORIGIN_WMA,
+    msg.DUP_ORIGIN_MUSEPACK,
+    msg.DUP_ORIGIN_LOSSY,
+)
 _RULES = {
     rule.text: rule for rule in (msg.DUP_RANK_TOGETHER, msg.DUP_RANK_DECIDED, msg.DUP_RANK_BOTH)
 }
@@ -118,6 +138,25 @@ def step_label(step: Mapping[str, object]) -> str:
     return label() if label and original == label.text else original
 
 
+def origin_text(text: str) -> str:
+    """The words "made from an MP3 file" in a saved fact, as displayed."""
+
+    if "made from " not in text or not viewing_draft():
+        return text
+    for source in _ORIGINS:
+        original = msg.DUP_ORIGIN_MADE.text.format(source=source.text)
+        if original in text:
+            return text.replace(original, msg.DUP_ORIGIN_MADE(source=source()))
+    return text
+
+
+def _origin_value(text: str) -> str:
+    """The same phrase as a table value, with its first letter in upper case."""
+
+    shown = origin_text(text[0].lower() + text[1:])
+    return shown[0].upper() + shown[1:]
+
+
 def step_value(step: Mapping[str, object], value: object) -> str:
     if not value:
         return msg.DUP_PROOF_UNMEASURED()
@@ -127,6 +166,8 @@ def step_value(step: Mapping[str, object], value: object) -> str:
         count, _, unit = original.partition(" ")
         if unit == "characters" and count.isascii() and count.isdecimal() and len(count) <= 8:
             return msg.DUP_RANK_CHARACTER(n=int(count))
+    if original.startswith("Made from "):
+        return _origin_value(original)
     return next((word() for word in _VALUES.get(step_id, ()) if word.text == original), original)
 
 

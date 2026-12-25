@@ -7,9 +7,10 @@ the same methods). Kodi's own operations:
   suggested mapping); read-only.
 * ``media_servers.kodi.check``: the read-only Check, a long job.
 * ``media_servers.kodi.clean.preview`` and ``media_servers.kodi.clean``: Kodi's Clean on request,
-  with the exact songs it would remove; refused while a mapped folder isn't reachable here
-  or a Kodi music source looks missing from this computer (0.8.64: Kodi 22 lists no
-  folder, so what this computer sees decides).
+  with the exact songs it would remove; refused while a mapped folder isn't reachable here,
+  or it or a Kodi music source looks missing from this computer (0.8.64: Kodi 22 lists no
+  folder, so what this computer sees decides). 0.9.9: a folder below one with no song on disk is
+  named, and the Clean needs the names of these folders as ``deleted_folders``.
 * ``media_servers.kodi.covers.preview`` and ``media_servers.kodi.covers.refresh``: drop one
   folder's cached covers on every enabled device, with a preview of what is removed.
 
@@ -22,6 +23,7 @@ at once; the hourly retry sends what waits once Kodi answers again.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -71,9 +73,21 @@ class KodiOperations:
         return kodi_enabled(self._settings())
 
     # ---- health ----------------------------------------------------------------------------
-    def save_health(self, state: str, *, detail: str = "") -> None:
+    def save_health(self, state: str, *, detail: str = "", device: str | None = None) -> None:
+        """Save the state of the last job. 0.9.9: and what each device that was asked in it
+        answered, so that one doesn't speak for another. ``device``: ``state`` is its own (None:
+        nobody's; the first device without a name is "")."""
+
+        said = {"": "clear", "not_configured": "not_configured"}
+        answers = {
+            url: (said.get(reason) or _state_of({"status": "waiting", "reason": reason}), text)
+            for url, (reason, text) in self.follow_up.take_answers().items()
+        }
         if self._health_data_directory is None:
             return
+        if device is not None:
+            with suppress(FollowUpRefused):
+                answers[self.follow_up.device(device).connection.url] = (state, detail)
         try:
             waiting = int(self.follow_up.waiting().get("change_count") or 0)
         except Exception:
@@ -83,7 +97,14 @@ class KodiOperations:
         save_media_server_health(
             self._health_data_directory,
             self._settings(),
-            {"kodi": {"status": state, "waiting": waiting, "detail": detail}},
+            {
+                "kodi": {
+                    "status": state,
+                    "waiting": waiting,
+                    "detail": detail,
+                    "answers": answers,
+                }
+            },
         )
 
     # ---- after each write --------------------------------------------------------------------
@@ -119,7 +140,7 @@ class KodiOperations:
             "certificate_changed": "certificate_changed",
         }.get(str(result.get("status")))
         if state is not None:
-            self.save_health(state, detail=_version_of(result))
+            self.save_health(state, detail=_version_of(result), device=device or "")
         return result
 
     def check(
@@ -147,26 +168,48 @@ class KodiOperations:
                 if result.get("shared_library")
                 else "clear",
                 detail=_version_of(result),
+                device=device or "",
             )
         return result
 
-    def preview_clean(self, device: str | None = None) -> dict[str, Any]:
-        return self.library.preview_clean(device)
+    def preview_clean(
+        self,
+        device: str | None = None,
+        *,
+        every_song: bool = False,
+        is_cancelled: Callable[[], bool] | None = None,
+        progress: Progress | None = None,
+    ) -> dict[str, Any]:
+        return self.library.preview_clean(
+            device, every_song=every_song, is_cancelled=is_cancelled, progress=progress
+        )
 
     def clean(
         self,
         confirmation_id: str,
         *,
+        deleted_folders: Sequence[str] = (),
         is_cancelled: Callable[[], bool] | None = None,
         progress: Progress | None = None,
     ) -> dict[str, Any]:
-        return self.library.clean(confirmation_id, is_cancelled=is_cancelled, progress=progress)
+        return self.library.clean(
+            confirmation_id,
+            deleted_folders=deleted_folders,
+            is_cancelled=is_cancelled,
+            progress=progress,
+        )
 
-    def preview_covers(self, folder: str, device: str | None = None) -> dict[str, Any]:
-        try:
-            return self.library.preview_covers(folder, device)
-        except MediaServerRequestError as error:
-            return {"server": "kodi", "status": "not_answering", "message": str(error)}
+    def preview_covers(
+        self,
+        folder: str,
+        device: str | None = None,
+        *,
+        is_cancelled: Callable[[], bool] | None = None,
+        progress: Progress | None = None,
+    ) -> dict[str, Any]:
+        return self.library.preview_covers(
+            folder, device, is_cancelled=is_cancelled, progress=progress
+        )
 
     def refresh_covers(
         self,
@@ -242,14 +285,14 @@ class KodiOperations:
             result = self.follow_up.send_waiting_automatically()
             self.save_health(_state_of(result), detail=_version_of(result))
             return result
-        try:
-            for view in self.follow_up.enabled_devices():
+        state = "waiting"
+        for view in self.follow_up.enabled_devices():  # each of them: one says nothing of another
+            try:
                 self.follow_up.connect(view)
-        except (MediaServerRequestError, FollowUpRefused):
-            self.save_health("not_answering")
-            return {"status": "not_answering"}
-        self.save_health("waiting")
-        return {"status": "waiting"}
+            except (MediaServerRequestError, FollowUpRefused):
+                state = "not_answering"
+        self.save_health(state)
+        return {"status": state}
 
 
 def _state_of(result: Mapping[str, Any]) -> str:

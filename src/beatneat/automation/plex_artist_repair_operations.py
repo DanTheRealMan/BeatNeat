@@ -28,6 +28,7 @@ import os
 import re
 import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,6 +37,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Final, cast
 from uuid import uuid4
 
 from beatneat.application.artist_names import ArtistNameModel, read_alias_graph
+from beatneat.application.home_overview import plural
 from beatneat.application.plex_artist_audit import (
     ArtistCatalog,
     AuditResult,
@@ -53,6 +55,7 @@ from beatneat.application.plex_integration import (
     PlexClient,
     PlexIntegrationError,
     PlexPathMapper,
+    PlexTrackMembership,
     plex_artist_names_same_identity,
 )
 from beatneat.config import UserSettings
@@ -88,6 +91,8 @@ if TYPE_CHECKING:
 
 MAX_AUDIT_LIMIT: Final = 500
 REPORT_CHUNK: Final = 256
+# 0.9.9: the tracks of a few artist items are read this many items at a time.
+MEMBERSHIP_WORKERS: Final = 8
 _CACHE_SECONDS: Final = 600.0
 _PREVIEW_ACTION: Final = "plex.artists.repair.preview"
 _RATING_KEY: Final = re.compile(r"\A[0-9A-Za-z_-]{1,128}\Z")
@@ -139,6 +144,8 @@ class _Snapshot:
     catalog: ArtistCatalog
     resolver: IdentityResolver
     sources: dict[str, Any]
+    # 0.9.9: when the artist items were listed (Unix time): newer ones are not in the catalog.
+    listed_at: float
 
 
 class _StepNotConfirmed(RuntimeError):
@@ -280,7 +287,13 @@ class PlexArtistRepairOperations:
                 **result.performance,
             },
         }
-        return _Snapshot(result=result, catalog=catalog, resolver=resolver, sources=sources)
+        return _Snapshot(
+            result=result,
+            catalog=catalog,
+            resolver=resolver,
+            sources=sources,
+            listed_at=model.built_at,
+        )
 
     # -- audit ----------------------------------------------------------------------------------
 
@@ -339,6 +352,10 @@ class PlexArtistRepairOperations:
             "items": items,
             "count": len(items),
             "total": len(selected),
+            # 0.9.9: how many of them hold tracks that could not be compared.
+            "partly_known_count": sum(
+                bool(analysis.classification.unknown) for analysis in selected
+            ),
             "offset": 0 if report else offset,
             "limit": limit,
             "next_offset": None if report or next_offset >= len(selected) else next_offset,
@@ -355,6 +372,83 @@ class PlexArtistRepairOperations:
             "read_only": True,
             "next_action": _PREVIEW_ACTION if any(item["repairable"] for item in items) else None,
         }
+
+    def items_now(
+        self, rating_keys: Sequence[str], *, is_cancelled: Callable[[], bool] | None = None
+    ) -> list[dict[str, Any]]:
+        """0.9.9: a few items as Plex has them now, in the documents of :meth:`audit`.
+
+        For the check after a write: it reads these items, the other items of the same artists
+        and their tracks, not every track of the library. An item Plex no longer lists is left
+        out; the other items of an artist follow the ones asked for."""
+
+        keys = _rating_keys(rating_keys, maximum=1_000)
+        settings, client, mapper = self._context()
+        model, _sources, _cached = self._service._artist_names().model(
+            require_plex=True, is_cancelled=is_cancelled
+        )
+        artists = {artist.rating_key: artist for artist in model.plex_items}
+        membership: dict[str, list[PlexTrackMembership]] = {}
+        resolver = IdentityResolver(model, read_alias_graph(self._service.session_factory))
+        authority = self._service._settings().plex_various_artists_tag_authority
+        result: AuditResult | None = None
+        waiting = list(keys)
+        while waiting and not (is_cancelled is not None and is_cancelled()):
+            # The kept artist list can be older than the change this is about.
+            read = {item.rating_key: item for item in client.read_artist_details(waiting)}
+            for key in waiting:
+                item, before = read.get(key), artists.pop(key, None)
+                if item is not None and item.title:
+                    artists[key] = PlexArtistItem(
+                        rating_key=key,
+                        title=item.title,
+                        guid=item.guid,
+                        album_count=None if before is None else before.album_count,
+                    )
+            listed = [key for key in waiting if key in artists]
+            with ThreadPoolExecutor(
+                max_workers=min(MEMBERSHIP_WORKERS, len(waiting)),
+                thread_name_prefix="plex-artist-tracks",
+            ) as executor:
+                tracks = executor.map(client.list_artist_membership, listed)
+                membership.update((key, list(own)) for key, own in zip(listed, tracks, strict=True))
+            everything = [track for own in membership.values() for track in own]
+            result = audit_catalog(
+                ArtistCatalog(
+                    artists=tuple(artists.values()),
+                    membership=membership,
+                    track_count=len(everything),
+                    tracks_without_artist=0,
+                    read_seconds=0.0,
+                ),
+                inventory=read_inventory_index(
+                    self._service.session_factory,
+                    normalized_paths=[
+                        normalize_path(Path(str(local)))
+                        for track in everything
+                        for path in track.file_paths
+                        if (local := mapper.to_windows(path)) is not None
+                    ],
+                    va_authority=authority,
+                ),
+                resolver=resolver,
+                mapper=mapper,
+                settings=repair_settings(settings),
+                merge=merge_settings(settings),
+                stale_sorts=self._sort_followups(),
+            )
+            waiting = list(
+                dict.fromkeys(
+                    other.rating_key
+                    for key in membership
+                    for other in result.analyses[key].other_items
+                    if other.rating_key not in membership
+                )
+            )
+        if result is None:
+            return []
+        analyses = result.analyses
+        return [analyses[key].document() for key in membership if key in analyses]
 
     def _write_report(
         self, selected: Sequence[ItemAnalysis], snapshot: _Snapshot
@@ -629,12 +723,12 @@ class PlexArtistRepairOperations:
         activity = WorkflowActivityEventStore(self._service.session_factory)
         batch_id = uuid4().hex
         entries = cast(list[dict[str, Any]], preview["items"])
-        scope = f"{len(entries)} Plex artist item(s)"
+        scope = plural(len(entries), "Plex artist item")
         activity.append(
             operation_kind="plex_sync",
             event_type="STARTED",
             source_path=scope,
-            message=f"Plex artist repair started: {len(entries)} item(s).",
+            message=f"Plex artist repair started: {plural(len(entries), 'item')}.",
             operation_id=batch_id,
         )
         outcomes: list[dict[str, Any]] = []
@@ -664,7 +758,8 @@ class PlexArtistRepairOperations:
             event_type="COMPLETED",
             source_path=scope,
             message=(
-                f"Plex artist repair: {counts.get('verified', 0)} item(s) repaired and verified, "
+                f"Plex artist repair: {plural(counts.get('verified', 0), 'item')} "
+                "repaired and verified, "
                 f"{counts.get('unverified', 0)} not verified, {counts.get('failed', 0)} failed."
             ),
             operation_id=batch_id,
@@ -932,7 +1027,7 @@ class PlexArtistRepairOperations:
             event_type="STEP",
             artist_rating_key=key,
             message=(
-                f"Re-filed {len(tracks) - failures} of {len(tracks)} track(s) by their tags"
+                f"Re-filed {len(tracks) - failures} of {plural(len(tracks), 'track')} by their tags"
                 + (f"; Plex refused {failures}." if failures else ".")
             ),
             details={"step": record},
@@ -1122,7 +1217,11 @@ class PlexArtistRepairOperations:
         try:
             current = next(iter(client.read_artist_details([key])), None)
         except PlexIntegrationError as exc:
-            return outcome | {"outcome": "failed", "message": f"Plex unreadable: {exc}"}
+            return outcome | {
+                "outcome": "failed",
+                "message": f"Plex unreadable: {exc}",
+                "can_retry": True,
+            }
         if current is None:
             return outcome | {"outcome": "failed", "message": "Plex no longer lists the item."}
         # A retried Undo (after UNDO_FAILED) may find the title already put back.
@@ -1192,7 +1291,12 @@ class PlexArtistRepairOperations:
                 message=f"Undo stopped: {message}",
                 details={"error": message, "actions": actions},
             )
-            return outcome | {"outcome": "failed", "message": message, "actions": actions}
+            return outcome | {
+                "outcome": "failed",
+                "message": message,
+                "actions": actions,
+                "can_retry": True,
+            }
         findings: dict[str, Any] = {}
         restored = False
         for delay in type(self).verify_delays_seconds:
@@ -1243,6 +1347,8 @@ class PlexArtistRepairOperations:
         )
         return outcome | {
             "outcome": "undone" if restored else "unverified",
+            # 0.9.9: a second Undo can finish this one (its state is UNDO_FAILED).
+            **({} if restored else {"can_retry": True}),
             "actions": actions,
             "verification": findings,
             "refiled_tracks_left": _refiled_tracks(operation),

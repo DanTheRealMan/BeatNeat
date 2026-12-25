@@ -13,7 +13,7 @@ change (``unmatch``, ``retitle``, ``refile``) with what Plex showed before and a
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final, Literal, cast
@@ -280,6 +280,24 @@ class PlexArtistRepairEventStore:
         return tuple(
             fold_operation(events[identifier]) for identifier in identifiers if identifier in events
         )
+
+    def of_batches(self, batch_ids: Iterable[str]) -> tuple[PlexArtistRepairOperation, ...]:
+        """The operations of these runs, the last one started first (0.9.9)."""
+
+        with self._session_factory() as session:
+            identifiers = [
+                str(row[0])
+                for row in session.execute(
+                    text(
+                        "SELECT operation_id FROM plex_artist_repair_events WHERE event_index = 1 "
+                        "AND json_extract(payload_document, '$.details.batch_id') IN "
+                        "(SELECT value FROM json_each(:batches)) ORDER BY sequence DESC"
+                    ),
+                    {"batches": json.dumps(list(batch_ids))},
+                )
+            ]
+        events = self.events_of(identifiers)
+        return tuple(fold_operation(events[identifier]) for identifier in identifiers)
 
     def interrupted_operation_ids(self) -> tuple[str, ...]:
         """Operations whose latest event is STARTED, STEP or UNDO_STARTED (a stopped process)."""

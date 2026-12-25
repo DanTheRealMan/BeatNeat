@@ -16,8 +16,8 @@ anything changes. BeatNeat verifies a backup before changing file contents. When
 your whole library, you choose whether to keep a copy of every song that moves. Use the
 desktop app, or just ask your AI agent.
 
-[New in 0.9.8](CHANGELOG.md#098-2026-12-24) · Add orchestras and soloists to classical music,
-write artist names in your own alphabet, and paste a track list for an album no database knows.
+[New in 0.9.9](CHANGELOG.md#099-2026-12-25) · Find what needs you in one list of tools, see every
+change before one confirmation, and learn which files a check couldn't read.
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE.md)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
@@ -82,7 +82,7 @@ up to work with AI.
 - 📊 **It shows you your collection.** Thirteen views of analytics and a Genre explorer, and
   every chart opens exactly the tracks it counts, ready for a playlist or a fix.
 - ⚖️ **Your rules, explained.** Which album a song belongs on, who the album artist is and how
-  compilations are filed are settings. All 838 settings come with a plain explanation, and the
+  compilations are filed are settings. All 846 settings come with a plain explanation, and the
   rules come with a real example.
 
 [See every feature](#features) or [how BeatNeat compares](#how-it-compares).
@@ -216,14 +216,14 @@ messy library from start to finish, safely, with or without an AI agent.
 |---|:-:|:-:|:-:|:-:|:-:|:-:|
 | Identifies songs by their audio | ✓ | ✓ | ✓ | ✗ | ✓ | ◐ |
 | Finds each track's original album, not the compilation | ✓ | ◐ | ✗ | ✗ | ◐ | ? |
-| Duplicates matched by their audio | ✓ | ✗ | ? | ✗ | ✓ | ✓ |
-| Playlists, ratings and plays move to the copy you keep | ✓ | ✗ | ? | ✗ | ? | ? |
+| Duplicates matched by their audio | ✓ | ✗ | ◐ | ✗ | ✓ | ✓ |
+| Playlists, ratings and plays move to the copy you keep | ✓ | ✗ | ? | ✗ | ? | ◐ |
 | Undo of tag changes | ✓ | ✗ | ✗ | ✓ | ✓ | ◐ |
-| Undo of renames and moves | ✓ | ✗ | ✗ | ? | ✓ | ? |
+| Undo of renames and moves | ✓ | ✗ | ✗ | ✓ | ✓ | ? |
 | Plex integration | ✓ | ✗ | ◐ | ✗ | ◐ | ✗ |
 | Server playlists, ratings and plays kept across moves | ✓ | ✗ | ✗ | ✗ | ? | ✗ |
-| MCP server for AI agents | ✓ | ✗ | ✗ | ✗ | ? | ◐ |
-| Built-in AI assistant | ✓ | ✗ | ◐ | ✗ | ? | ◐ |
+| MCP server for AI agents | ✓ | ✗ | ✗ | ✗ | ? | ✓ |
+| Built-in AI assistant | ✓ | ✗ | ◐ | ✗ | ? | ✓ |
 | Library statistics and charts | ✓ | ✗ | ✓ | ? | ◐ | ✓ |
 | Genres over time | ✓ | ✗ | ? | ? | ? | ◐ |
 | Charts that open exactly the tracks they count | ✓ | ✗ | ? | ? | ? | ? |
@@ -233,9 +233,9 @@ messy library from start to finish, safely, with or without an AI agent.
 | macOS | ◐ | ✓ | ✓ | ✓ | ✓ | ◐ |
 | Linux | ◐ | ✓ | ✓ | ✗ | ✓ | ◐ |
 
-<sub>✓ built in · ◐ partial, an add-on or a paid edition · ✗ not available · ? not verified.
-Every mark comes from the tool's own documentation, checked on 16 December 2026. The
-[full comparison](docs/competitor-parity.md) covers more than 60 tools, feature by feature.</sub>
+<sub>✓ built in, in a free or a paid edition · ◐ partial, or an add-on · ✗ not available · ? not found
+in its documentation. Every mark comes from the tool's own documentation, last refreshed on 24 December
+2026. The [full comparison](docs/competitor-parity.md) covers about 50 tools, feature by feature.</sub>
 
 ## Screenshots
 
@@ -643,10 +643,10 @@ See [Data safety](docs/data-safety.md).
 - **Size.** The largest version of a picture is always preferred; a cover smaller than the
   preferred minimum is written only when nothing larger exists.
 - **Folder artwork.** Plex shows a folder's `Folder.jpg` (and Windows Media Player's `AlbumArt`
-  images) as the poster of every album in that folder. **Library > Folder Artwork** audits folders
-  read-only, moves the images of mixed-album folders to verified recovery after a preview (never a
-  single-album folder or one of your Intake folders; Undo restores them), and gives each
-  album its embedded cover in Plex.
+  images) as the poster of every album in that folder. **Tools > Tags and names > Folder artwork**
+  audits folders read-only, moves the images of mixed-album folders to verified recovery after a
+  preview (never a single-album folder or one of your Intake folders; Undo restores them), and gives
+  each album its embedded cover in Plex.
 
 </details>
 
@@ -757,20 +757,20 @@ or play history on either server.
   containers. `plex.check.resync.*` re-synchronizes the differing ones in paced batches,
   `plex.misfiled.audit` checks any artist, and `plex.check.folder` diagnoses a folder Plex never
   adds back.
-- **Albums.** **Library > Duplicate Albums** merges one album Plex shows several times under an
-  artist, through Plex's merge command, with a journal and verification (there is no automatic
-  Undo, and media files never change). A compilation tagged
-  Various Artists is filed under Various Artists by every sync instead of once per track artist,
-  and `plex.various_artists_splits` repairs earlier splits. Plex's several Various Artists items
-  merge into one. One-track album containers Plex keeps after a tag write are merged into the album
-  the tags name (journaled and undoable).
-- **Artists.** **Library > Artist Names** unifies the spellings of one artist ("AC/DC" and a
-  look-alike, "Blink‐182" and "blink‐182"), choosing your spelling, else Plex's matched artist,
-  else MusicBrainz's, else the spelling most files use; aliases and typos go to a review list.
-  **Library > Plex Artists** repairs artist items Plex's online agent renamed or filled with another
-  act's songs, and merges duplicate items. An artist matched to another act of the same name is
-  found from its files' MusicBrainz ids and fixed, and a joint credit whose ids name one member is
-  offered a preview of the id rewrite.
+- **Albums.** **Tools > Plex > Duplicate albums** merges one album Plex shows several times under an
+  artist, through Plex's merge command, with a journal and verification (there is no automatic Undo,
+  and media files never change). A compilation tagged Various Artists is filed under Various Artists
+  by every sync instead of once per track artist, and `plex.various_artists_splits` repairs earlier
+  splits. Plex's several Various Artists items merge into one. One-track album containers Plex keeps
+  after a tag write are merged into the album the tags name (journaled and undoable).
+- **Artists.** **Tools > Tags and names > Artist names** unifies the spellings of one artist
+  ("AC/DC" and a look-alike, "Blink‐182" and "blink‐182"), choosing your spelling, else Plex's
+  matched artist, else MusicBrainz's, else the spelling most files use; aliases and typos go to a
+  review list. Your local playlists follow when files get new names. **Tools > Plex > Plex artist
+  items** repairs artist items Plex's online agent renamed or filled with another act's songs, and
+  merges duplicate items. An artist matched to another act of the same name is found from its files'
+  MusicBrainz ids and fixed, and a joint credit whose ids name one member is offered a preview of
+  the id rewrite.
 - **Playlists.** Plex makes a new item whenever a file's path changes, and drops the old item's
   playlist entries at its next scan. Before a rename, a conversion or a duplicate removal, BeatNeat records the file's static playlist entries and puts each one back on the new item
   (`plex.playlists.carry.*`); `plex.playlists.snapshot` saves every playlist to a report, and
@@ -997,10 +997,10 @@ See [Data safety](docs/data-safety.md),
 Settings are validated, stored in the application database and edited in the Settings workspace.
 Nothing is saved until you press **Save**.
 
-- **Thirteen categories:** Library and scanning, Identification and research, Albums and
+- **Fourteen categories:** Library and scanning, Identification and research, Albums and
   releases, Tags and names, Covers and art, Duplicates, Audio and formats, Plex and media servers,
-  AI providers, Automation, Backups and recovery, Appearance, and Updates and diagnostics. Each shows its essential
-  settings first and the rest under **Advanced**.
+  AI providers, Automation, Plugins, Backups and recovery, Appearance, and Updates and diagnostics.
+  Each shows its essential settings first and the rest under **Advanced**.
 - **Every setting explains itself.** The round **i** button beside its name (or `Shift+F1` on the
   setting) opens what it decides, every choice and its effect, the default and why, and the
   settings it works with. The Settings search finds a setting by those words too

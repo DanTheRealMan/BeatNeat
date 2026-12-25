@@ -37,7 +37,7 @@ from beatneat.db.engine import SessionFactory, create_database, create_session_f
 from beatneat.ui import albums_controller, shell_wiring, thread_lifetime, tools_workspace
 from beatneat.ui.albums_controller import AlbumsController, AlbumThumbnails
 from beatneat.ui.background_workers import ScanCancellationToken
-from beatneat.ui.cover_facts_dialog import CoverFactsDialog
+from beatneat.ui.cover_facts_dialog import CoverFactsPage
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.shell_wiring import ShellWiring
@@ -165,7 +165,7 @@ def test_a_deleted_window_leaves_no_qt_object_for_the_collector(
             assert control is not None and control.objectName() == "namingTemplateEdit"
         if mode == "cover_facts_window":
             window.open_cover_facts_dialog()
-            dialog = window._cover_facts_dialog
+            dialog = window._cover_facts_page
             assert dialog is not None
             qtbot.waitUntil(lambda: not dialog._coverage_runner.busy, timeout=_WAIT_MS)
         if mode == "every_workspace":
@@ -444,12 +444,12 @@ def test_a_window_deleted_during_the_cover_facts_coverage_read(
     )
     shown: list[object] = []
     # Patched before the window connects it (a connection keeps the method it was given).
-    monkeypatch.setattr(CoverFactsDialog, "_on_coverage", lambda _self, *_args: shown.append(1))
+    monkeypatch.setattr(CoverFactsPage, "_on_coverage", lambda _self, *_args: shown.append(1))
     window = MainWindow(session_factory)
     window.show()
     qtbot.waitExposed(window)
     window.open_cover_facts_dialog()
-    dialog = window._cover_facts_dialog
+    dialog = window._cover_facts_page
     assert dialog is not None
     qtbot.waitUntil(entered.is_set, timeout=_WAIT_MS)
     parked_before = thread_lifetime.parked_worker_count()

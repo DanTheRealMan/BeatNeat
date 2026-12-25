@@ -449,7 +449,7 @@ def test_a_refused_lease_records_the_other_holder(setup: _Setup) -> None:
 def test_a_lease_without_a_record_has_no_holder_record() -> None:
     class BareLease:
         held = False
-        other_holder = "automation API server (process 1, h:1:x)"
+        other_holder = "background server (process 1, h:1:x)"
         on_acquired = None
         admit = None
 
@@ -464,7 +464,7 @@ def test_only_a_local_api_server_can_be_drained() -> None:
     server = LeaseHolder(API_SERVER_KIND, 4242, f"{HOST}:4242:abcd1234")
     route = takeover_route(server)
     assert route.available and route.holder == server
-    assert route.title == "Take over writing from the automation API server?"
+    assert route.title == "Take over writing from the background server?"
     message = route.message
     # It names the holder, says a running batch finishes first and the server stays stopped.
     assert server.describe() in message
@@ -536,7 +536,7 @@ def test_the_status_names_running_and_recent_operations(setup: _Setup) -> None:
         == f"Running now: plex.compare started {_clock(T0 - timedelta(seconds=3))}, 3 s ago."
     )
     assert lines[2] == f"Last finished: review.approve (a write) at {_clock(finished)}, 45 s ago."
-    assert lines[3] == "12 operation(s) finished since it started."
+    assert lines[3] == "12 operations finished since it started."
 
 
 def test_idle_is_measured_from_the_last_finished_operation_of_any_kind() -> None:
@@ -746,7 +746,7 @@ def test_stopping_the_idle_wait_asks_nothing(setup: _Setup) -> None:
     outcome = setup.take_over(cancellation=cancellation, progress=progress, wait_for_idle=True)
 
     assert outcome.result == "stopped"
-    assert "while waiting for the automation API server to be idle" in outcome.message
+    assert "while waiting for the background server to be idle" in outcome.message
     assert "Nothing was asked of the server" in outcome.message
     assert server.drains() == []
     assert setup.writer.state == "read_only"
@@ -1014,8 +1014,8 @@ def test_cancelling_the_drain_lets_the_server_accept_writes_again(setup: _Setup)
     assert setup.server.cancels() == [{}]
     assert setup.server.drain_requested is False
     assert progress == [
-        "checking the automation API server at http://127.0.0.1:59999",
-        "asking the automation API server to cancel its drain",
+        "checking the background server at http://127.0.0.1:59999",
+        "asking the background server to cancel its drain",
     ]
     # The window stays read-only; the lease is still the server's; the token is never shown.
     assert setup.writer.state == "read_only"

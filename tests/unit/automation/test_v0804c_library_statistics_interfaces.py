@@ -275,7 +275,7 @@ def test_the_terminal_takes_and_reads_and_respects_a_live_writer(
     try:
         assert cli.main(["automation", "call", "library.statistics.snapshots.take"]) == 2
         error = capsys.readouterr().err
-        assert "holds the database writer lease" in error and "automation API server" in error
+        assert "holds the database writer lease" in error and "background server" in error
         assert cli.main(["automation", "call", "library.statistics.snapshots.list"]) == 0
         assert json.loads(capsys.readouterr().out)["total"] == 1
     finally:

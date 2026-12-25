@@ -351,9 +351,7 @@ class MediaRepairs:
             results: list[dict[str, Any]] = []
             for number, item in enumerate(ready, start=1):
                 if is_cancelled is not None and is_cancelled():
-                    results.append(
-                        {"path": item["path"], "state": "not_started", "cancelled": True}
-                    )
+                    results.append(self._not_started(item["path"]))
                     continue
                 if progress is not None:
                     progress(number - 1, len(ready), Path(item["path"]).name)
@@ -363,6 +361,25 @@ class MediaRepairs:
                 results.append(result)
             if progress is not None:
                 progress(len(ready), len(ready), "done")
+        left_out = [item for item in current["items"] if item["status"] != "ready"]
+        return self._outcome(run, results, left_out)
+
+    @staticmethod
+    def _not_started(path: object) -> dict[str, Any]:
+        """A file the batch was cancelled before."""
+
+        return {"path": str(path), "state": "not_started", "cancelled": True}
+
+    def _outcome(
+        self, run: str | None, results: list[dict[str, Any]], left_out: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """What a batch did; ``run`` is None when it was cancelled before it began."""
+
+        def of_run(operation: str) -> dict[str, Any] | None:
+            if run is None:
+                return None
+            return {"operation": f"{self.OPERATION}.{operation}", "arguments": {"run_id": run}}
+
         counts: dict[str, int] = {}
         for result in results:
             counts[str(result["state"])] = counts.get(str(result["state"]), 0) + 1
@@ -375,9 +392,9 @@ class MediaRepairs:
             "failed_count": counts.get("FAILED", 0),
             # Not settled: each start, and Undo, looks at them again.
             "kept_in_recovery_count": sum(counts.get(state, 0) for state in _UNFINISHED),
-            "not_ready": [item for item in current["items"] if item["status"] != "ready"],
-            "journal": {"operation": f"{self.OPERATION}.journal", "arguments": {"run_id": run}},
-            "undo": {"operation": f"{self.OPERATION}.undo", "arguments": {"run_id": run}},
+            "not_ready": left_out,
+            "journal": of_run("journal"),
+            "undo": of_run("undo"),
             "next_step": (
                 {
                     "operation": "plex.check.resync",
@@ -832,9 +849,17 @@ class MediaRepairs:
 
     # -- undo --------------------------------------------------------------------------------------
 
-    def _undo(self, identifiers: Sequence[str] | None, run_id: str | None) -> dict[str, Any]:
+    def _undo(
+        self,
+        identifiers: Sequence[str] | None,
+        run_id: str | None,
+        *,
+        is_cancelled: Callable[[], bool] | None = None,
+        progress: Progress | None = None,
+    ) -> dict[str, Any]:
         """Put songs back to their original bytes: the named entries, or all of one run. One that
-        fails stops no other."""
+        fails stops no other. 0.9.9: it counts the songs and stops between two of them; the ones
+        left are not in the results, and the same call goes on with them."""
 
         journal = self._journal()
         if (not identifiers) == (run_id is None):
@@ -852,7 +877,16 @@ class MediaRepairs:
         backup = self._backup()
         if backup is None:  # an unset folder is never the current folder
             raise ValueError("Choose a backup folder in Settings first.")
-        results = [self._undo_in_turn(entry, backup) for entry in entries]
+        results: list[dict[str, Any]] = []
+        stopped = False
+        for number, entry in enumerate(entries):
+            if progress is not None:
+                progress(number, len(entries), Path(entry.scope).name)
+            if stopped := is_cancelled is not None and is_cancelled():
+                break
+            results.append(self._undo_in_turn(entry, backup))
+        if progress is not None and not stopped:
+            progress(len(entries), len(entries), "done")
         undone = sum(
             result["state"] == "UNDONE" and not result.get("already_undone") for result in results
         )
@@ -862,6 +896,7 @@ class MediaRepairs:
             "undone_count": undone,
             # 0.8.64: an original put back changed media, its Undo recorded or not.
             "media_changed": undone > 0 or any(result.get("restored") for result in results),
+            **({"cancelled": True} if stopped else {}),
         }
 
     def _undo_in_turn(self, entry: JournalEntry, backup: Path) -> dict[str, Any]:

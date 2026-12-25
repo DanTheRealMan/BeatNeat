@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.ui import review_messages as words
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.window_text import safe_status_error
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
@@ -123,7 +124,7 @@ class ReviewDiscogsStylesDialog(QDialog):
         self.lookup.clicked.connect(self._lookup)
         controls.addWidget(self.lookup)
         controls.addStretch(1)
-        self.activity = QPushButton("Activity && Undo")
+        self.activity = QPushButton(words.ACTIVITY_AND_UNDO().replace("&", "&&"))
         self.activity.setAccessibleName("Open this genre write in Activity and Undo")
         self.activity.clicked.connect(self._show_activity)
         self.activity.hide()

@@ -18,6 +18,7 @@ from beatneat.application.mutation_plan import deserialize_mutation_manifest
 from beatneat.config import UserSettings
 from beatneat.messages import load_catalog, using_catalog
 from beatneat.ui import review_apply_controller
+from beatneat.ui import review_messages as words
 from beatneat.ui.accuracy_evidence_settings import AccuracyEvidenceSettingsGroup
 from beatneat.ui.full_auto_controller import FullAutoController
 from beatneat.ui.server_review_apply import _review_confirmation
@@ -88,7 +89,8 @@ def test_disc_title_drafts_keep_the_setting_key_and_values(approved, qtbot, lang
         qtbot.addWidget(control)
         assert control.isChecked() and control.text() != "Fill missing disc titles"
         assert field_caption(key, "Disc titles") != "Disc titles"
-        assert "Full Auto" in control.accessibleName()
+        name = words.SETTINGS_DISC_TITLES_ACCESS
+        assert control.accessibleName() == name() != name.text
         spec = _server_spec(service, seeded)
         (row,) = [r for r in spec.rows if r.after == DISC]
         assert row.field != "Disc 2 title" and "2" in row.field

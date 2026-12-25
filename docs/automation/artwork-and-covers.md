@@ -111,6 +111,9 @@ If a later member fails closed, the result truthfully includes `partial_failure`
 and all earlier committed receipts; Full Auto adds those paths to `artwork_retry_paths` and
 `artwork_retry_required_count`. A failed current path is not counted as artwork embedded.
 
+`recovery_paths` lists the failed files that may have changed and could not be put back.
+`partial_failure` then names such a file first. Its record is in Activity.
+
 <a id="artwork-embed-scope"></a>
 **Exact artwork scope.** `artwork.embed.preview` and `artwork.embed.execute` take an optional
 `scope`: `cohort` (the default, the behaviour above) or `exact`, which binds only the given `path`
@@ -601,7 +604,14 @@ accepted here, nor the reverse.
 **Cover writes for several albums.** Prepare each album with `artwork.cover_only.preview`,
 then submit `artwork.cover_only_batch.execute` with an ordered `albums` list. Each album
 names its preview's `path` and `confirmation_id`. The run reports progress and gives the
-artwork receipts for Undo. Pause and Cancel wait for the current album to finish. Continue
+artwork receipts for Undo.
+
+`synchronize_plex` decides about the posters in Plex. Leave it out to follow the update mode in
+Settings. True updates them also when that mode is Manual, and false never does. `plex_posters` in
+the result counts the albums whose poster is `updated`, `not_in_plex` or still `open`, with the
+first `reason`. `artwork.undo` does not change Plex.
+
+Pause and Cancel wait for the current album to finish. Continue
 uses the original remaining plans while the originating service holds them. If that service
 exits, check Activity for writes that finished and preview the remaining tracks again.
 
@@ -856,8 +866,20 @@ Plex Windows root). Optional: `excluded_roots`, `classification` (`all`, `mixed_
 `single_album_folder`, `no_album_tags`, `no_audio_tracks`), the `art_files` (name, kind
 `plex_poster`/`plex_background`/ `wmp_album_art`, size, mtime, Windows attributes), the track counts
 (`inventoried_track_count`, `tag_fallback_track_count`: tracks whose inventory row is not current
-are read from the file), `album_count`, `album_title_count`, `albums_without_embedded_cover` and the
+are read from the file; `unread_track_count` and `untitled_track_count`), `album_count`, `album_title_count`, `albums_without_embedded_cover` and the
 `albums`. `summary` counts folders, mixed folders, eligible folders and images by kind.
+
+What the audit could not check is counted too:
+
+- `errors` names up to 100 folders with `reason`: `unreadable` (it could not be listed) or
+  `unreachable` (a saved library folder that is away). `error_count` counts them all.
+- `folders_not_scanned` counts the known folders that a `truncated` walk did not get to.
+- `total` counts all folders of the `classification`. Read the next ones with `offset`.
+- `left_open` covers all folders of the audit, whatever `classification` lists. `unread` folders
+  have no answer, `unsolved` ones are not right and can't be put right here. The audit reads no
+  pictures, so `covers_not_compared` counts the folders that are right only as far as the tags say.
+
+An empty `items` list means "nothing to do" only when these counts are 0.
 
 A folder is mixed when its tracks carry two or more album titles (case, punctuation, bracketed
 qualifiers and disc numbers ignored). A single-album folder has one title and keeps its image.

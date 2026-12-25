@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from tests.ui.test_v08x_tools_workspace import FakeTool
 
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.models import AppSettingModel
@@ -129,44 +130,27 @@ def test_deeply_nested_damage_in_one_record_does_not_stop_its_list_from_opening(
 # -- Tools: a sort now covers one page of the loaded results --------------------------------------
 
 
-def _artist_service(count: int) -> Any:
-    class Service:
-        def audit_artist_names(self, **kwargs: Any) -> dict[str, Any]:
-            rows = [
-                {
-                    "identity_id": f"k:{index}",
-                    "name": f"Act {index:03}",
-                    "canonical": f"Act {index:03}",
-                    "classes": ["auto"],
-                    "status": "ok",
-                    "spellings": [{"value": f"Act {index:03}"}],
-                    "files_to_change": 1,
-                }
-                for index in range(count)
-            ]
-            return {
-                "items": rows,
-                "summary": {"reportable_identities": count},
-                "total": count,
-                "next_offset": None,
-            }
-
-    return Service
-
-
 def test_tools_sort_orders_every_loaded_result_not_one_page(qtbot: Any, tmp_path: Path) -> None:
     """Released 0.8.64 listed every loaded result in one table, so a click on a column title
     sorted all of them. The part shows 250 at a time and sorts inside the page: the first row
     after a descending sort is no longer the last name of the list, and nothing says so."""
 
-    from beatneat.ui.tool_catalog import ArtistNamesTool
-    from beatneat.ui.tool_run import ToolRunPage
+    from beatneat.ui.tool_run import AuditOutcome, ToolRow, ToolRunPage
 
-    page = ToolRunPage(_artist_service(60), session_factory=_factory(tmp_path))
+    class Sixty(FakeTool):
+        pages = True
+
+        def audit(self, *_args: Any, **_kwargs: Any) -> AuditOutcome:
+            rows = tuple(
+                ToolRow(f"k:{index}", (f"Act {index:03}", "", "1"), "why") for index in range(60)
+            )
+            return AuditOutcome(rows, "60 listed", "read", 60)
+
+    page = ToolRunPage(object, session_factory=_factory(tmp_path))
     qtbot.addWidget(page)
     page.resize(1200, 800)
     page.show()
-    page.open_tool(ArtistNamesTool(), last_audit=None)
+    page.open_tool(Sixty(), last_audit=None)
     page.audit_button.click()
     qtbot.waitUntil(lambda: not page.busy and len(page.rows) == 60, timeout=_WAIT)
     picker = page.results_pager.findChild(QComboBox)
@@ -182,10 +166,11 @@ def test_tools_last_page_explains_a_capped_result(qtbot: Any, tmp_path: Path) ->
     good, yet its tooltip promises it "once all results are counted". A disabled control must
     say why, and this reason can never come true."""
 
-    from beatneat.ui.tool_catalog import ArtistNamesTool
     from beatneat.ui.tool_run import AuditOutcome, ToolRow, ToolRunPage
 
-    class Capped(ArtistNamesTool):
+    class Capped(FakeTool):
+        pages = True
+
         def audit(self, *_args: Any, **_kwargs: Any) -> AuditOutcome:
             rows = tuple(
                 ToolRow(f"k:{index}", (f"Act {index:03}", "", "1"), "why") for index in range(60)
@@ -551,10 +536,10 @@ def test_pressed_tool_commands_explain_the_held_audit(qtbot: Any, tmp_path: Path
     (
         (
             "decode_verify_dialog",
-            "DecodeVerifyDialog",
+            "DecodeVerifyPage",
             "start",
             {"_closed": False, "_runner": "busy", "_paused_run": None},
-            "status_label",
+            "status",
             "decode check",
         ),
         (
@@ -620,7 +605,7 @@ def test_list_commands_explain_a_held_job(
         key: SimpleNamespace(busy=True, phase="held") if value == "busy" else value
         for key, value in fields.items()
     }
-    dialog = SimpleNamespace(**state, **{status_name: status})
+    dialog = SimpleNamespace(**state, **{status_name: status}, _refused=status.setText)
     method = getattr(dialog_class, command)
     if command == "_start":
         method(dialog, "test", lambda _: None)

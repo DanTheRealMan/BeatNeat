@@ -86,7 +86,7 @@ def _plain_writer(record: Any) -> str:
     )
     names = {
         "desktop app": "The desktop app",
-        "automation API server": "Another automation server",
+        "automation API server": "Another background server",
         "automation MCP server": "The MCP server",
     }
     if not isinstance(kind, str):
@@ -181,7 +181,7 @@ class WriterReadiness:
         recover: Callable[[], Mapping[str, Any] | None],
         writes_in_flight: Callable[[], int],
         activities_in_flight: Callable[[], int] | None = None,
-        label: str = "automation server",
+        label: str = "background server",
         report: Callable[[str], None] = _stderr,
         clock: Callable[[], float] = time.monotonic,
         poll_seconds: float = DRAIN_POLL_SECONDS,
@@ -235,7 +235,7 @@ class WriterReadiness:
 
     def _before_acquire(self) -> str | None:
         if self.draining:
-            return "The automation server is draining for restart."
+            return "The background server is draining for restart."
         handoff = self._upgrade_handoff
         return None if handoff is None else handoff.before_acquire()
 
@@ -451,7 +451,7 @@ class WriterReadiness:
         reservation = None
         with self._condition:
             if self._drain_monitor_closed:
-                raise ValueError("The automation server has closed.")
+                raise ValueError("The background server has closed.")
             if local is not None and (
                 self._drain is not None or self._installation_restart or self.exit_hook is None
             ):
@@ -524,7 +524,7 @@ class WriterReadiness:
 
         with self._condition:
             if self._drain_monitor_closed:
-                raise ValueError("The automation server has closed.")
+                raise ValueError("The background server has closed.")
             if self._installation_restart:
                 raise ValueError(INSTALLATION_CHANGED_MESSAGE)
             if self._local_drain is not local:

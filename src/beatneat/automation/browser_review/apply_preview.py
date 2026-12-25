@@ -287,6 +287,10 @@ class BrowserApplyPreview:
             "covers_note": str(preview.get("saved_covers_note") or ""),
             # 0.9.2: each new folder whose year not all songs of its album carry.
             "album_years": [str(album["message"]) for album in preview.get("album_years") or ()],
+            # 0.9.9: how many files move to ID3v2.4 for their list, and who may not read them.
+            **(
+                {"tag_version_note": str(note)} if (note := preview.get("tag_version_note")) else {}
+            ),
             **(
                 {
                     "media_server_warning": preview["media_server_warning"],
@@ -471,6 +475,10 @@ def _changes(manifest: MutationManifest) -> list[dict[str, Any]]:
         rows.append(
             {"field": "Separate artists", "before": artists["current"], "after": artists["planned"]}
         )
+        if (version := artist_changes.get("tag_version")) is not None:
+            rows.append(
+                {"field": "Tag version", "before": version["current"], "after": version["planned"]}
+            )
     if values.sort_names is not None:
         for key, change in values.sort_names.changes().items():
             label = "Artist sort" if key == "artist_sort" else "Album artist sort"

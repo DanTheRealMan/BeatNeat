@@ -37,10 +37,12 @@ gibt es eine eigene bernsteinfarbene Schaltfläche. Bei der Lautstärkeanpassung
   an dieser einen Datei mit seiner eigenen Funktion rückgängig.
 - Die geänderte Datei kommt in den verwalteten Wiederherstellungsbereich. Das Original
   steht wieder an seinem Platz.
-- Bei einem Abbruch während der Verarbeitung einer Datei oder eines Albums gibt es hier
-  keine Möglichkeit zum Rückgängigmachen. Um ein solches Album kümmert sich BeatNeat
-  beim nächsten Start. Hat sich eine Datei inzwischen geändert, lehnt BeatNeat die
-  Rücknahme ab und nennt den Grund.
+- Für eine fehlgeschlagene Datei und für ein Album, bei dem die App mittendrin stoppte, gibt
+  es hier keine Möglichkeit zum Rückgängigmachen. Um ein solches Album kümmert sich BeatNeat
+  beim nächsten Start. Hat sich eine Datei inzwischen geändert, lehnt BeatNeat die Rücknahme
+  ab und nennt den Grund.
+- Stoppte die Verarbeitung einer Datei mittendrin (0.9.9), steht bei ihr der vollständige Pfad
+  des Originals. Beim Rückgängigmachen kommt das Original wieder an seinen Platz.
 
 **Das Kürzen mehrerer Titel** ([Titelanfang und -ende kürzen](tools.md#trim-song-starts-and-ends))
 erscheint in einer Zeile, etwa *250 Titel gekürzt*.

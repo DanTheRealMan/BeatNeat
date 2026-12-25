@@ -165,7 +165,7 @@ def test_combined_review_on_verified_writer_preserves_both_consents(
     qtbot.waitUntil(lambda: not server_apply.busy(), timeout=15000)
     if case == "older_server":
         assert not seen
-        assert "Update the automation server" in window.review_page.review_action_status.text()
+        assert "Update the background server" in window.review_page.review_action_status.text()
         assert (
             window.writer_lease_controller.review_request_blocker()
             == writer.review_request_blocker()

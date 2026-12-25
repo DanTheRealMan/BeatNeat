@@ -71,12 +71,56 @@ preview. The audit reads no media or provider data and grants no write authority
 source, identifiers and relationships. The audit records the upstream snapshot and the
 SHA-256 of the exact graph bytes used.
 
-## Desktop genre order audit
+## The Genres page
 
-The explicit **Audit genre order** action calls the genre planning worker with `compare_hierarchy`.
-Kept plans use the original plan ID and paging filters. Hierarchy results show the number of
-tracks checked and how many need **Read every genre**. The action displays audit results and
-keeps the regular repair and its preview available through **Audit**.
+`ui/genres_page.py` (`GenresPage`) is a `ToolShell` with its own body (0.9.9):
+
+- `ui/genre_groups.py`: the cards. `read_groups` turns the plan's `groups` into `GenreGroup`s, in
+  the order of the cards. The last one (`left_alone`) has no tick.
+- `ui/genre_group_view.py`: `GroupTracks` (one page of a group) and `GenrePane` (why, and the
+  genres in order). The page keeps a choice by record ID and sends it as `genre_choices`.
+- `ui/genre_repair_text.py`: what a check, a track and a result say. No widget, no state.
+
+`plan_genre_repair` has two arguments for this page only. The API, MCP and the command line do not
+have them:
+
+- `groups=True` adds what each group holds: files, their bytes, sources, reasons to leave tracks
+  alone and the three commonest changes (`application/genre_repair.groups`).
+- `group="junk"` reads one page of that group from a kept plan. It does not measure the recovery
+  folder again. `group_of` uses the same test as the preview, so a card never counts a track that
+  the preview leaves out.
+
+`preview_genre_repair(every_row=True)` is for this page only too. Its `samples` then hold every
+track, so the question can name them all when no backup is kept.
+
+**The all-clear.** The page says "Every genre already follows the rules" only when
+`genre_repair_text.all_clear(plan)` holds: tracks were looked at and `left_open(plan)` has none.
+The two numbers are those of the shared tool page, from the plan's `stats` and `groups`:
+
+- not checked: `files_unread` (`unread_files`), `read_required` (only the first genre is known),
+  `not_reached` after Cancel, and 1 when MusicBrainz did not answer (`mirror_lookup_failures`);
+- can't be put right here: `missing_left_out` (left out by a setting), `unwritable` (the genre
+  order) and the group `left_alone`.
+
+`unchecked_lines(plan)` words each with its reason under the heading.
+
+**A repair that broke off.** `genre_repair_writes_since` counts what the journal has since the
+repair began. Until it answers, the card sends the person to Activity.
+
+Tests: `tests/ui/test_v099i_honest_end.py`, `tests/unit/automation/test_v099i_unchecked_counts.py`.
+
+**Repair** previews the ticked reasons, asks once (`confirm_preview`) and executes. The Assistant
+calls `confirm_preview` with a preview of its own. Pages of a group are read by a second
+`TaskRunner`, so they also open while a repair writes. The page asks its window for
+`tools_wiring` when it is first shown (`tools_open_tags.connect_genres_page`): the write blocker,
+Settings and Activity.
+
+## Genre order on the page
+
+**Fix > The order of several genres** calls the genre planning worker with `compare_hierarchy`.
+Kept plans use the original plan ID and paging. The result shows the number of tracks checked and
+how many need **Read every genre**. A check that was cancelled can't be repaired, because its list
+is only a part.
 
 Genre order previews recheck the scoped inventory and each selected file, bind the exact source
 identity and graph digest, and require retained backups. Execute uses the existing isolated

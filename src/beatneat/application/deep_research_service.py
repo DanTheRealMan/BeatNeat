@@ -2706,6 +2706,12 @@ class DeepResearchService:
         timestamp = _as_utc(self._now())
         with self._session_factory() as session:
             inventory = InventoryRepository(session).get_by_path(path)
+            if (
+                inventory is not None
+                and inventory.current_fingerprint_id is None
+                and IdentificationWorkRepository(session).link_stored_fingerprint(inventory.id)
+            ):
+                inventory = InventoryRepository(session).get_by_path(path)
             if inventory is None:
                 raise ValueError(f"Unknown inventory path: {path}")
             if inventory.current_fingerprint_id is None:

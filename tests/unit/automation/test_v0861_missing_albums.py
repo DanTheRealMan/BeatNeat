@@ -351,6 +351,10 @@ def test_the_filters_and_the_settings_defaults(
     # A year range leaves out the undated release group.
     years = service.invoke(OPERATION, {**base, "year_from": 2016, "year_to": 2021})
     assert _titles(years) == ["Ember Tides", "Small Hours"]
+    # 0.9.9: and counts it, of the chosen types only: nobody knows whether it belongs to the years.
+    assert years["undated"] == 1 and default["undated"] == 0
+    no_albums = service.invoke(OPERATION, {**base, "year_from": 2016, "types": ["ep"]})
+    assert no_albums["undated"] == 0
 
     # Official releases only by default; all releases add the bootleg (another page set).
     every = service.invoke(OPERATION, {**base, "official_only": False})
@@ -631,6 +635,7 @@ def test_the_settings_travel_in_profiles_and_older_profiles_open(tmp_path: Path)
         | settings_profile.V0950_PROFILE_FIELDS
         | settings_profile.V0960_PROFILE_FIELDS
         | settings_profile.V0980_PROFILE_FIELDS
+        | settings_profile.V0990_PROFILE_FIELDS
     ):
         older["settings"].pop(field, None)
     older["preserved_on_import"] = sorted(

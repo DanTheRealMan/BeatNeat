@@ -187,9 +187,39 @@ def _controller(*, local=False):
         "_on_tool_undo_failed",
         "_on_tool_undone",
         "_choose_sidecar",
+        "_begin_undo",
     ):
         setattr(controller, name, partial(getattr(ActivityController, name), controller))
     return controller
+
+
+@pytest.mark.parametrize("state", ["recovering", "ready"])
+def test_an_undo_says_that_the_start_is_still_settling_before_it_asks(monkeypatch, state):
+    """An Undo that runs in this window, as Artist names has one: it used to ask first and then
+    show the database's own refusal."""
+
+    controller = _controller(local=True)
+    window = controller._window
+    window.database_writer_state = state
+    window.shell.undo_route.return_value = None
+    said = "startup recovery is running; try again in a moment."
+    window.writer_lease_controller.unrouted_tool_reason.return_value = said
+    asked = Mock(return_value=False)
+    monkeypatch.setattr(activity_wiring, "confirm_write", asked)
+    monkeypatch.setattr(activity_wiring, "tool_undo_spec", Mock())
+    entry = replace(
+        _entry(), undo_operation="library.artist_names.unify.undo", undo_operation_id=TOKEN
+    )
+    controller._tool_undo = lambda _entry: True
+
+    ActivityController.undo(controller, entry)
+
+    controller._undo_runner.start.assert_not_called()
+    if state == "recovering":
+        asked.assert_not_called()
+        controller.workspace.show_notice.assert_called_once_with(said)
+    else:
+        asked.assert_called_once()
 
 
 @pytest.mark.parametrize("local", [False, True])
@@ -201,7 +231,7 @@ def test_choice_and_receipt_bind_to_the_preview_and_writer(monkeypatch, choice, 
     call = (
         window._create_ui_automation_service.return_value.invoke
         if local
-        else lease.connect_tool_server.return_value.call
+        else lease.connect_tool_server.return_value.run_operation
     )
     start = controller._undo_runner.start
     monkeypatch.setattr(activity_wiring, "ask_sidecar_choice", lambda *_args: choice)
@@ -211,7 +241,8 @@ def test_choice_and_receipt_bind_to_the_preview_and_writer(monkeypatch, choice, 
     assert operation == SETTLEMENT_PREVIEW
     call.return_value = _preview()
     controller._on_tool_undone(operation, work(Mock()))
-    call.assert_called_once_with(operation, {"operation_id": PARENT})
+    call.assert_called_once()
+    assert call.call_args.args == (operation, {"operation_id": PARENT})
     window.shell.announce.assert_not_called()
     if choice is None:
         assert start.call_count == 1
@@ -226,13 +257,14 @@ def test_choice_and_receipt_bind_to_the_preview_and_writer(monkeypatch, choice, 
         "message": "Verified.",
     }
     controller._on_tool_undone(operation, work(Mock()))
-    call.assert_called_with(operation, {"confirmation_id": TOKEN, "choice": choice})
+    assert call.call_args.args == (operation, {"confirmation_id": TOKEN, "choice": choice})
     assert window.shell.announce.call_args.args[1] == "Verified."
     if local:
         assert lease.change_refused.call_count == 2
         lease.connect_tool_server.assert_not_called()
     else:
         assert lease.connect_tool_server.call_count == 2
+        lease.connect_tool_server.return_value.call.assert_not_called()
         window._create_ui_automation_service.assert_not_called()
 
 

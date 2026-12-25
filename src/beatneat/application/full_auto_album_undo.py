@@ -191,7 +191,9 @@ class FullAutoAlbumMoveStore:
             identity = receipt.before
             companions = receipt.manifest.companions
             if check_files and not restored:
-                MetadataMutationExecutor.require_undo_layout(receipt)
+                MetadataMutationExecutor.require_undo_layout(
+                    receipt, shared_lines=self._metadata.shared_playlist_lines
+                )
         elif move.kind == "filename":
             rename_events = self._filename_events.load_transaction(move.operation_id)
             if not rename_events or rename_events[-1].transaction_kind != "filename_apply":

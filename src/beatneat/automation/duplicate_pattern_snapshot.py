@@ -124,7 +124,8 @@ class _FilterIndex:
         }
         for word in words:
             self.words.setdefault(word, []).append(position)
-        if any(member.get("lossless") for member in members):
+        # A lossless file made from a lossy one is found here too: its format is lossless.
+        if any(member.get("lossless") or member.get("made_from") for member in members):
             self.subsets.setdefault("lossless", []).append(position)
         if len(members) >= 6:
             self.subsets.setdefault("many_copies", []).append(position)

@@ -26,7 +26,7 @@ def test_finished_panel_counts_reviewed_covers_not_embedded(qtbot, tmp_path):
         }
     )
     assert panel.state_badge.text() == "Attention"
-    assert "1 reviewed cover(s) not embedded" in panel.summary_label.text()
+    assert "1 reviewed cover not embedded" in panel.summary_label.text()
 
 
 def test_finished_panel_without_unapplied_choices_is_unchanged(qtbot, tmp_path):

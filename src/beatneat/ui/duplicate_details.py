@@ -136,7 +136,9 @@ def group_details_text(item: Mapping[str, Any]) -> str:
     for member in _entries(item.get("members")):
         mark = "KEEP" if member.get("kept") else "remove" if status == "copies" else "-"
         rate = (
-            "lossless"
+            str(made.get("description"))
+            if (made := _mapping(member.get("made_from")))
+            else "lossless"
             if member.get("lossless")
             else f"{member.get('bitrate_kbps')} kbps"
             if member.get("bitrate_kbps")

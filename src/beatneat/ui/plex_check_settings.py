@@ -15,6 +15,7 @@ from typing import Any
 from PySide6.QtWidgets import QComboBox, QFormLayout, QLineEdit, QSpinBox
 
 from beatneat.config import UserSettings
+from beatneat.ui.settings_captions import field_caption
 from beatneat.ui.settings_workspace import set_search_terms
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 
@@ -208,7 +209,9 @@ class PlexCheckSettingsGroup:
         form.addRow("Plex check: leading album article", self.leading_article)
         form.addRow(FOLLOW_ROW, self.follow)
         form.addRow(VA_ROW, self.va_originals)
-        form.addRow(VA_ALBUMS_ROW, self.va_authority)
+        form.addRow(
+            field_caption("plex_various_artists_tag_authority", VA_ALBUMS_ROW), self.va_authority
+        )
         form.addRow(VA_SCOPE_ROW, self.va_scope)
         form.addRow(VA_CONVENTION_ROW, self.va_convention)
         form.addRow(SIMILARITY_ROW, self.similarity)

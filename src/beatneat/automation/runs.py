@@ -186,6 +186,7 @@ from beatneat.db.tempo_key_batch_repository import (
     measurement_restart_message,
 )
 from beatneat.db.writer_lease import WriterDrainingError, WriterLeaseUnavailableError
+from beatneat.process_alive import program_still_runs
 
 from .activity import BACKGROUND_SCHEDULES, ActivityRegistry
 from .lanes import LaneScope, LaneUnavailableError, lane_of
@@ -396,11 +397,15 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
     "review.approve_all.confirmed": RunSpec(
         hooks="review_approvals", items=None, stop="between_items"
     ),
+    # 0.9.9: a plan reads every track of the album's or artist's folder.
+    "plex.nfo.preview": RunSpec(hooks="progress", items=None),
+    "plex.nfo.execute": RunSpec(hooks="progress", items=None),
     "plex.playlists.m3u.preview": RunSpec(hooks="m3u", items=None, stop="before_write"),
     "plex.playlists.m3u.execute": RunSpec(hooks="m3u", items=None, stop="before_write"),
     "plex.playlists.m3u.undo": RunSpec(hooks="playlist_recipe", items=None, stop="before_write"),
+    # 0.9.9: Cancel also ends the lookups in Plex, one request for each folder.
     "plex.playlists.recipes.preview": RunSpec(
-        hooks="playlist_recipe", items=None, stop="before_write"
+        hooks="playlist_preview", items=None, stop="before_write"
     ),
     "plex.playlists.recipes.execute": RunSpec(
         hooks="playlist_recipe", items=None, stop="before_write"
@@ -597,6 +602,13 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
         resume="all_new_confirmation",
         preview="library.credits.repair.preview",
     ),
+    # 0.9.9: up to 256 files take longer than one answer may; the write is one batch.
+    "library.comment_frames.repair.execute": RunSpec(
+        hooks="items",
+        stop="at_end",
+        resume="all_new_confirmation",
+        preview="library.comment_frames.repair.preview",
+    ),
     # 0.8.22: the merge stops between artists (each artist's merge is journaled and
     # verified on its own); a resume needs a new preview of the artists left.
     "plex.artists.merge.execute": RunSpec(
@@ -633,6 +645,17 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
         preview="library.delete.preview",
     ),
     "plex.artists.various.consolidate.execute": RunSpec(hooks="progress", items=None),
+    # 0.9.9: up to 256 albums or items, each checked in Plex: longer than one request may take.
+    "plex.album_duplicates.consolidate.execute": RunSpec(hooks="progress", items="group_ids"),
+    "plex.artists.repair.execute": RunSpec(hooks="progress", items="rating_keys"),
+    # 0.9.9: up to 256 folders of images, and an album of up to 500 tracks, read file by file.
+    # The window's tools start them here when this server writes: one request would time out.
+    "artwork.cover_only.preview": RunSpec(hooks="progress", items=None),
+    "library.folder_art.quarantine.preview": RunSpec(hooks="progress", items=None),
+    "library.folder_art.quarantine.execute": RunSpec(hooks="progress", items=None),
+    "library.folder_art.restore": RunSpec(hooks="progress", items=None),
+    "plex.folder_art.repair.preview": RunSpec(hooks="progress", items=None),
+    "plex.folder_art.repair.execute": RunSpec(hooks="progress", items=None),
     # 0.7.81: a long prune reports the research runs handled, then the cache entries removed;
     # each batch is its own transaction.
     # 0.8.22: and it stops between those batches; a resume needs a new plan.
@@ -722,6 +745,14 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
         hooks="items", items=None, stop="between_items", resume="all"
     ),
     "media_servers.kodi.album_covers.check": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all"
+    ),
+    # 0.9.9: the two checks before a change without Undo read Kodi for longer than one request
+    # may take; a stopped one starts over.
+    "media_servers.kodi.clean.preview": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all"
+    ),
+    "media_servers.kodi.covers.preview": RunSpec(
         hooks="items", items=None, stop="between_items", resume="all"
     ),
     "media_servers.kodi.clean": RunSpec(
@@ -886,6 +917,14 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
         resume="all_new_confirmation",
         preview="audio.replace_from_backup.preview",
     ),
+    # 0.9.9: comparing the copies decodes every file and its copies whole, and an Undo copies
+    # and checks each original. Continue compares again; an Undo leaves the ones put back alone.
+    "audio.replace_from_backup.preview": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all"
+    ),
+    "audio.lossless_repairs.undo": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
+    ),
     # 0.8.63: the MP4 container repair, like the other lossless repairs.
     "audio.repair_mp4_container.execute": RunSpec(
         hooks="items",
@@ -902,6 +941,11 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
         resume="all_new_confirmation",
         preview="audio.trim.preview",
         resume_after_stop=True,
+    ),
+    # 0.9.9: the Undo of a trim copies and checks every original too. A stop comes between two
+    # songs; Continue leaves the ones put back alone.
+    "audio.trim.undo": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
     ),
     # 0.8.x (unreleased; part Y): the unreadable files' removal stops between files (each
     # file's carry and move is complete or not started); a resume needs a new preview.
@@ -1486,12 +1530,20 @@ AT_END_NOTE: Final = (
     "Cancel work only before it starts."
 )
 # 0.8.23: the bulk tools write in chunks and stop between them; the one operation left
-# that stops only before it starts says why in its own words.
+# that stops only before it starts says why in its own words (0.9.9: and two Plex ones).
 AT_END_NOTES: Final = {
     "plex.artists.various.consolidate.execute": (
         "One Plex merge request for the Various Artists items and a retitle, finished in "
         "seconds: it can't pause or be cancelled part-way, so Pause and Cancel work only before "
         "it starts."
+    ),
+    "plex.album_duplicates.consolidate.execute": (
+        "The merges you confirmed run one after another and each is checked in Plex: they can't "
+        "pause or be cancelled part-way, so Pause and Cancel work only before they start."
+    ),
+    "plex.artists.repair.execute": (
+        "The repairs you confirmed run one after another and each is checked in Plex: they can't "
+        "pause or be cancelled part-way, so Pause and Cancel work only before they start."
     ),
 }
 
@@ -1534,6 +1586,7 @@ SELF_PAUSE_REASONS = frozenset(
         # 0.8.64 (bus 0108): a JRiver send JRiver cut off (application/jriver_follow_up).
         "jriver_not_answering",
         "jriver_sign_in_refused",
+        "jriver_playlist_short",
         # 0.8.64 (review T1008l): the Full decode check left files to read again, each under its
         # few tries (decode_verify_runs.READ_AGAIN): Continue only.
         "read_again",
@@ -1949,6 +2002,13 @@ class _RunState:
                 "begin_write": self.begin_playlist_write,
                 "position": self.position_progress,
                 "is_cancelled": self.should_stop,
+            }
+        if kind == "playlist_preview":
+            return {
+                "progress": self.playlist_progress,
+                "begin_write": self.begin_playlist_write,
+                "is_cancelled": self.should_stop,
+                "position": self.position_progress,
             }
         if kind == "playlist_recipe":
             return {"progress": self.playlist_progress, "begin_write": self.begin_playlist_write}
@@ -2534,7 +2594,7 @@ class OperationRunManager:
 
             process_exists = _process_exists
         self._process_exists = process_exists
-        self.owner = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+        self.owner = run_owners.new_owner()
         # T1013d: this process runs the runs this owner names (a run of this process's number
         # under another owner is an earlier program's).
         run_owners.register(self.owner)
@@ -4277,7 +4337,9 @@ class OperationRunManager:
             and holder
             and holder[0] == socket.gethostname()
             and (
-                not self._process_exists(int(row.owner_process_id))
+                not program_still_runs(
+                    str(row.owner), int(row.owner_process_id), self._process_exists
+                )
                 # T1013d: this process's number under an owner that is none of its run
                 # managers: an earlier program's, whose number this process reuses.
                 or (

@@ -108,7 +108,7 @@ open them in that order. The window opens on **Home**.
 | **Library** | `Ctrl+2` | Scan roots, the inventory, fingerprint controls and the explicit pipeline state of every track. |
 | **Review** | `Ctrl+3` | Persisted proposals, before and after metadata, evidence, confidence, sources, explicit decisions, selectable artwork, and transactional Apply and Undo. |
 | **Duplicates** | `Ctrl+4` | Bounded groups of files that share the same current Chromaprint (algorithm 2) fingerprint evidence, per-file technical facts, optional background full-file SHA-256 verification, explicit playback, and confirmed recoverable removal. |
-| **Tools** | `Ctrl+5` | The maintenance tools in groups (Plex, Tags and names, Audio files), each with its state. Artist names, Release IDs, Credits, Comment frames, Plex artist items, Duplicate albums and Files named as another format run in five steps. See [Tools](tools.md). |
+| **Tools** | `Ctrl+5` | The maintenance tools in groups (Plex, Tags and names, Audio files), each with its state. Each opens on the Tools page and goes from what to check to the result, step by step. See [Tools](tools.md). |
 | **Activity** | `Ctrl+6` | One row per thing you did, newest first, with Undo, Revoke, the interrupted-changes banner and the full journal (**All journal entries**). It replaced History and the Transaction History drawer. See [Activity](activity-undo-and-recovery.md#activity). |
 | **Analytics** | `Ctrl+7` | Your library in charts: formats and quality, lengths, years, genres, artists and albums, tag health, changes, Plex and providers; every chart opens its tracks. See [Analytics](#analytics). |
 | **Settings** | `Ctrl+8` | Persisted preferences in 14 categories (Library and scanning, Identification and research, Albums and releases, Tags and names, Covers and art, Duplicates, Audio and formats, Plex and media servers, AI providers, Automation, Plugins, Backups and recovery, Appearance, and Updates and diagnostics), essentials first, with starting profiles and a save bar of unsaved changes. |
@@ -778,7 +778,8 @@ show about 2 h for 80,000 files that took about 11 h.
 | Byte check, cover lookup, checks before a write (but their playlist search) | no: it can't hold part-way | at the next item | start again; done work is skipped where it is stored |
 | Duplicates comparison | after the groups being compared (kept on disk) | at its next group | yes, after a restart too |
 | The playlist search before a rename or move Apply | at the next folder (the folders checked are kept) | yes; nothing is written | yes: Continue runs the Apply's checks again |
-| Tag, cover and rename writes, approvals, database backup and restore, final-frame repair, lossless repair, Full Auto undo, duplicate recycle, Duplicates write, Plex removal rescan, Activity's Undo, reviewer reconcile | no: one step (Undo reverses a write) | no | — |
+| Activity's Undo of a trim of several songs, a tag edit or an album's pictures | no (the pictures: before the next one, when this window writes) | after the current song or picture; what was put back stays back | Undo again takes the rest |
+| Tag, cover and rename writes, approvals, database backup and restore, final-frame repair, lossless repair, Full Auto undo, duplicate recycle, Duplicates write, Plex removal rescan, Activity's Undo of one change, reviewer reconcile | no: one step (Undo reverses a write) | no; an Undo on the automation server can be cancelled while it waits for its turn | — |
 
 **A paused job of the window survives a restart.** A job that runs in the window keeps the exact
 files, groups or folders a Pause left on disk, beside the library's database. At the next start
@@ -1137,7 +1138,7 @@ The menu is grouped by purpose, always in this order, with a line between groups
 | **Undo** | The Undo Activity offers for the file (Undo the last change to this file… and Undo the last cover change to this file… when the last change was that file's, a row's Undo… or Revoke, Undo managed removal), Show in Activity |
 
 A list shows only the groups it has actions for, and only the actions on the selected tracks:
-the library-wide tools (Release IDs…, Credits…, Artist name spellings…, Comment frames…, Plex
+the library-wide tools (Release IDs…, Credits…, Artist name spellings…, Copied comments…, Plex
 artist items…, Duplicate albums in Plex…, Folder artwork…, Open Duplicates, Convert WAV
 and SHN to FLAC…, Plex setup), Review's rechecks of the whole queue and the Undo of the last
 change of any file stay in **More**. Nothing in the menu is new: each item does exactly
@@ -1166,8 +1167,8 @@ with the button's tooltip saying why when it is not. These rules also apply:
   Audio leveling and BPM and key can plan the selected Library tracks and run their
   measurements and confirmed changes on the same writer.
   Plex playlists starts a new recipe with the selected tracks. The playlist's preview,
-  confirmed change and Undo use the same writer. Plex music sidecars opens its shared audit
-  and write tool for one track.
+  confirmed change and Undo use the same writer. Plex music sidecars checks one track's album
+  or artist folder and writes its sidecar after one confirmation.
   **Write a cover** can preview, write and undo a selected JPEG or PNG file through the server.
   Take over writing to use a cover choice that was inspected and stored in the desktop.
   Take over writing for several decisions together or for a proposal with a cover chosen

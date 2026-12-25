@@ -41,7 +41,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Final, Literal, cast
 from uuid import uuid4
 
 from mutagen import MutagenError
@@ -51,12 +51,14 @@ from beatneat.application import exact_files, navidrome_moves
 from beatneat.application import recovery_availability as availability
 from beatneat.application.companion_files import CompanionFileError
 from beatneat.application.duplicate_recycle import (
-    ReplacedMeanwhileError,
+    DuplicateRecycleError,
     _copy_verified,
     _move_to_managed_recovery,
     _stable_identity,
 )
 from beatneat.application.filename_rename import _remove_verified_source
+from beatneat.application.filesystem_safety import remove_verified_file_by_handle
+from beatneat.application.interrupted_stage import set_aside_interrupted_stage
 from beatneat.application.metadata_mutation import (
     capture_file_identity,
     checked_source_status,
@@ -872,6 +874,8 @@ class LosslessConversionService:
                 staged_content=(flac_size, flac_sha256),
             )
         except OSError:
+            if not self._drives_answer(source, target):
+                return self._waits(source, result)
             return self._fail(
                 operation_id,
                 source,
@@ -889,6 +893,8 @@ class LosslessConversionService:
         else:
             promoted_error = ""
         if promoted is None or promoted[0] != flac_size or promoted[2] != flac_sha256:
+            if promoted is None and not self._drives_answer(source, target):
+                return self._waits(source, result)
             return self._promoted_mismatch(
                 operation_id, source, target, result, error=promoted_error
             )
@@ -1129,25 +1135,30 @@ class LosslessConversionService:
                 expected_mtime_ns=expected[1],
                 recovery_namespace=RECOVERY_NAMESPACE,
                 bind_intent=record_intent if source_sha256 is not None else None,
-                operation_id=operation_id if source_sha256 is not None else None,
+                operation_id=operation_id,
             )
         except Exception as exc:
+            copy = _original_copy(recovery_directory, operation_id, source)
+            if not self._drives_answer(source, target, recovery_directory):
+                # 0.9.9: nobody knows whether the original has left. The next start looks.
+                raise LosslessConversionError(_unfinished(source, target, copy)) from exc
             if source_sha256 is not None and (
                 not _same_sha256(source, source_sha256)
                 or not settle_review_playlist_swaps(prepared, operation_id, commit=False)
             ):
                 raise LosslessConversionError(
-                    "The original and its playlist need recovery."
+                    f"The original and its playlist need recovery. "
+                    f"{_unfinished(source, target, copy)}"
                 ) from exc
             discard_prepared_playlist_swaps(prepared, operation_id)
-            kept = "The original was kept next to the FLAC: moving it to recovery failed"
-            return (
-                False,
-                None,
-                f"The original is no longer next to the FLAC. {exc}"
-                if isinstance(exc, ReplacedMeanwhileError)
-                else f"{kept} ({exc}).",
-            )
+            standing = _standing(source, expected)
+            if standing == "unread":
+                raise LosslessConversionError(_unfinished(source, target, copy)) from exc
+            moved = _moved_original(copy, expected, source_sha256)
+            if standing or moved is None:
+                return False, None, _not_moved(standing, source, moved, exc)
+            # 0.9.9: the original did leave, and only the answer got lost.
+            recovery_path, sha256 = moved
         self._store.append(
             operation_id=operation_id,
             event_type="ORIGINAL_RECOVERED",
@@ -1173,6 +1184,23 @@ class LosslessConversionService:
             recovery_path,
             f"The original moved to the recovery folder ({recovery_path}).",
         )
+
+    @staticmethod
+    def _drives_answer(*paths: Path) -> bool:
+        """After an error: Windows says "not found" for each file of a drive that went away."""
+
+        return availability.drives_answer([str(path) for path in paths], again=True)
+
+    @staticmethod
+    def _waits(source: Path, result: dict[str, Any]) -> dict[str, Any]:
+        """0.9.9: the drive went away while the FLAC got its name. The journal keeps the step, and
+        the next start looks at what is there."""
+
+        message = (
+            f'Not finished: the drive doesn\'t answer. The original stays at "{source}". '
+            "Connect the drive and start BeatNeat again."
+        )
+        return {**result, "outcome": "recovery_required", "message": message}
 
     def _registration(self, target: Path) -> RegistrationResult:
         try:
@@ -1288,8 +1316,26 @@ class LosslessConversionService:
         from beatneat.application.filename_playlist_recovery import guard_rename_paths
 
         guard_rename_paths(self._store.session_factory, (source, target))
-        flac_sha256 = str(promoted["flac_sha256"])
+        if not self._drives_answer(source, target, recovery_directory):
+            raise ValueError(
+                "A drive with files of this conversion doesn't answer. Connect it, then try again. "
+                "Nothing changed."
+            )
+        # A start that found the FLAC in place noted no SHA-256 of its own before 0.9.9.
+        checked = _details(events, "VERIFIED").get("verification", {})
+        flac_sha256 = str(promoted.get("flac_sha256") or checked["flac_sha256"])
         restored_before = any(event.event_type == "ORIGINAL_RESTORED" for event in events)
+        if not _exists(source) and (restored_before or not original):
+            # 0.9.9: the FLAC is the only file of this song here. Before, Undo took it away.
+            original = original or self._left_before(operation_id, source, events, started)
+            restored_before = False
+        if original.get("recovered") and not self._sounds_the_same(
+            platform_paths.managed_path(Path(str(original["recovery_path"]))), events
+        ):
+            raise ValueError(
+                f'Undo was refused: "{original["recovery_path"]}" is not the original of this '
+                "conversion. Nothing changed."
+            )
         recovery_path = (
             platform_paths.managed_path(Path(str(original["recovery_path"]))) if original else None
         )
@@ -1369,6 +1415,8 @@ class LosslessConversionService:
                     source,
                     expected_size=int(original["size_bytes"]),
                     expected_sha256=str(original["recovery_sha256"]),
+                    operation_id=operation_id,
+                    aside=recovery_directory,
                 )
                 restored = True
                 self._store.append(
@@ -1452,6 +1500,56 @@ class LosslessConversionService:
             **({} if notice is None else {"notice": notice}),
         }
 
+    def _left_before(
+        self,
+        operation_id: str,
+        source: Path,
+        events: tuple[LosslessConversionEvent, ...],
+        started: dict[str, Any],
+    ) -> dict[str, Any]:
+        """The recovery copy of an original that the journal calls kept, though it is gone. 0.9.8
+        wrote that when the original had left and the drive lost the answer."""
+
+        expected = _expected(started)
+        found = (
+            [
+                fits
+                for fits in _recovered_originals(source, started, operation_id)
+                if self._sounds_the_same(fits[0], events)
+            ]
+            if _details(events, "ORIGINAL_RECOVERY_INTENT")
+            else []
+        )
+        if len(found) != 1 or "playlist_source_sha256" in started:
+            flac = (
+                "The FLAC is the only file of the song here, so it stays."
+                if _exists(Path(str(started["target_path"])))
+                else "The FLAC is not at its place either."
+            )
+            said = f'Undo was refused: the original is not at "{source}" any more. {flac}'
+            raise ValueError(" ".join(filter(None, (said, _several(found), "Nothing changed."))))
+        ((path, digest),) = found
+        return {
+            "recovery_path": str(path),
+            "recovery_sha256": digest,
+            "size_bytes": expected[0],
+            "modified_time_ns": expected[1],
+        }
+
+    def _sounds_the_same(self, copy: Path, events: tuple[LosslessConversionEvent, ...]) -> bool:
+        """Whether a file that was found by its name, size and time holds the samples that were
+        converted. The journal has their checksum; without one, or without a decoder, nothing says
+        that it does not."""
+
+        checked = _details(events, "VERIFIED").get("verification", {})
+        wanted, bits = checked.get("pcm_md5"), checked.get("flac_bits")
+        if not isinstance(wanted, str) or not isinstance(bits, int):
+            return True
+        try:
+            return self._codec.pcm_digest(copy, sample_bits=bits).md5 == wanted
+        except (LosslessCodecError, OSError):
+            return True
+
     # ------------------------------------------------------------------ history and recovery
 
     def history(self, *, limit: int = 100) -> dict[str, Any]:
@@ -1503,6 +1601,17 @@ class _InterruptedConversionRecovery:
 
     def __init__(self, store: LosslessConversionEventStore) -> None:
         self._store = store
+        self._events: tuple[LosslessConversionEvent, ...] = ()
+
+    def _note(self, **event: Any) -> None:
+        """Note what the files said, when their drives still answer after they were read. Windows
+        says "not found" for each file of a drive that just went away."""
+
+        if not availability.drives_answer(
+            [(row.source_path, row.details) for row in self._events], again=True
+        ):
+            raise availability.RecoveryUnavailable
+        self._store.append(**event)
 
     def run(self) -> LosslessRecoverySummary:
         """Finish operations a crash left between checkpoints; never guesses bytes."""
@@ -1515,8 +1624,11 @@ class _InterruptedConversionRecovery:
             if not availability.drives_answer([(row.source_path, row.details) for row in events]):
                 required += 1
                 continue  # 0.8.67: judged when every drive it names is there
+            self._events = events
             try:
                 outcome = self._recover_one(operation_id, events, head)
+            except availability.RecoveryUnavailable:
+                outcome = "recovery_required"  # it went away meanwhile: the next start looks again
             except _PLAYLIST_ERRORS:
                 if "playlist_source_sha256" not in _details(events, "STARTED"):
                     raise
@@ -1550,7 +1662,7 @@ class _InterruptedConversionRecovery:
         started = _details(events, "STARTED")
         target = Path(str(started.get("target_path", "")))
         staging = Path(str(started.get("staging_path", "")))
-        kept = "Interrupted before the original moved; the original was kept next to the FLAC."
+        expected = _expected(started)
         if head.event_type in {"STARTED", "VERIFIED"}:
             verified = _details(events, "VERIFIED").get("verification", {})
             promoted = None
@@ -1570,22 +1682,17 @@ class _InterruptedConversionRecovery:
                 staged_modified = verified.get("flac_staged_modified_time_ns")
                 if type(staged_modified) is int and staged_modified >= 0:
                     modified = staged_modified
-                self._store.append(
+                self._note(
                     operation_id=operation_id,
                     event_type="PROMOTED",
                     source_path=source,
                     message="Recovery found the verified FLAC promoted.",
-                    details={
-                        "recovered": True,
-                        **(
-                            {"flac_sha256": verified.get("flac_sha256")}
-                            if "playlist_source_sha256" in started
-                            else {}
-                        ),
-                    },
+                    details={"recovered": True, "flac_sha256": verified.get("flac_sha256")},
                     verified_file=(target, size, modified),
                 )
-                self._complete_recovered(operation_id, source, target, kept)
+                self._complete_recovered(
+                    operation_id, source, target, _interrupted(source, expected)
+                )
                 return "completed"
             encoded = Path(str(started.get("encode_path", "")))
             removed = False
@@ -1606,7 +1713,7 @@ class _InterruptedConversionRecovery:
                                 return "recovery_required"
                     else:
                         removed = _remove_staging(leftover) or removed
-            self._store.append(
+            self._note(
                 operation_id=operation_id,
                 event_type="FAILED",
                 source_path=source,
@@ -1622,7 +1729,7 @@ class _InterruptedConversionRecovery:
                 source, str(started["playlist_source_sha256"])
             ):
                 return "recovery_required"
-            self._complete_recovered(operation_id, source, target, kept)
+            self._complete_recovered(operation_id, source, target, _interrupted(source, expected))
             return "completed"
         if "playlist_source_sha256" in started:
             if head.event_type in {"ORIGINAL_RECOVERY_INTENT", "ORIGINAL_RECOVERED"}:
@@ -1633,7 +1740,7 @@ class _InterruptedConversionRecovery:
                     events,
                     started,
                     head,
-                    kept,
+                    _KEPT,
                 )
             if head.event_type in {"UNDO_STARTED", "ORIGINAL_RESTORED", "FLAC_RECOVERED"}:
                 resumed = self._try_recover_playlist_undo(
@@ -1647,21 +1754,18 @@ class _InterruptedConversionRecovery:
                 if resumed is not None:
                     return resumed
         if head.event_type == "ORIGINAL_RECOVERY_INTENT":
-            size = int(started.get("size_bytes", -1))
-            mtime = int(started.get("modified_time_ns", -1))
-            try:
-                current = source.lstat()
-            except OSError:
-                current = None
-            if current is not None:
-                self._complete_recovered(operation_id, source, target, kept)
+            standing = _standing(source, expected)
+            if standing == "unread":
+                return "recovery_required"  # the next start looks again
+            candidates = [] if standing else _recovered_originals(source, started, operation_id)
+            if standing or len(candidates) > 1:
+                message = f"{_interrupted(source, expected)} {_several(candidates)}".strip()
+                self._complete_recovered(operation_id, source, target, message)
                 return "completed"
-            found = self._find_recovered_original(
-                source, size=size, mtime_ns=mtime, started=started
-            )
-            if found is None:
+            if not candidates:
                 return "recovery_required"
-            self._store.append(
+            (found,) = candidates
+            self._note(
                 operation_id=operation_id,
                 event_type="ORIGINAL_RECOVERED",
                 source_path=source,
@@ -1669,8 +1773,8 @@ class _InterruptedConversionRecovery:
                 details={
                     "recovery_path": str(found[0]),
                     "recovery_sha256": found[1],
-                    "size_bytes": size,
-                    "modified_time_ns": mtime,
+                    "size_bytes": expected[0],
+                    "modified_time_ns": expected[1],
                     "recovered": True,
                 },
             )
@@ -1693,7 +1797,7 @@ class _InterruptedConversionRecovery:
             )
             return "completed"
         if head.event_type in {"UNDO_STARTED", "ORIGINAL_RESTORED"}:
-            self._store.append(
+            self._note(
                 operation_id=operation_id,
                 event_type="UNDO_FAILED",
                 source_path=source,
@@ -1706,7 +1810,7 @@ class _InterruptedConversionRecovery:
             )
             return "undo_failed"
         if head.event_type == "FLAC_RECOVERED":
-            self._store.append(
+            self._note(
                 operation_id=operation_id,
                 event_type="UNDONE",
                 source_path=source,
@@ -1751,7 +1855,7 @@ class _InterruptedConversionRecovery:
             self._complete_recovered(operation_id, source, target, kept)
         else:
             if head.event_type == "ORIGINAL_RECOVERY_INTENT":
-                self._store.append(
+                self._note(
                     operation_id=operation_id,
                     event_type="ORIGINAL_RECOVERED",
                     source_path=source,
@@ -1804,7 +1908,7 @@ class _InterruptedConversionRecovery:
         ):
             return "recovery_required"
         if head.event_type != "FLAC_RECOVERED":
-            self._store.append(
+            self._note(
                 operation_id=operation_id,
                 event_type="FLAC_RECOVERED",
                 source_path=source,
@@ -1813,7 +1917,7 @@ class _InterruptedConversionRecovery:
             )
         if not settle_review_playlist_swaps(swaps, operation_id, commit=True):
             return "recovery_required"
-        self._store.append(
+        self._note(
             operation_id=operation_id,
             event_type="UNDONE",
             source_path=source,
@@ -1839,7 +1943,7 @@ class _InterruptedConversionRecovery:
         *,
         original_recovery: Path | None = None,
     ) -> None:
-        self._store.append(
+        self._note(
             operation_id=operation_id,
             event_type="COMPLETED",
             source_path=source,
@@ -1855,23 +1959,129 @@ class _InterruptedConversionRecovery:
             },
         )
 
-    def _find_recovered_original(
-        self, source: Path, *, size: int, mtime_ns: int, started: Mapping[str, Any]
-    ) -> tuple[Path, str] | None:
-        root_text = started.get("recovery_directory")
-        if not isinstance(root_text, str) or not root_text:
-            return None
-        root = platform_paths.managed_path(Path(root_text) / RECOVERY_NAMESPACE)
-        try:
-            candidates = [entry / source.name for entry in root.iterdir() if entry.is_dir()]
-        except OSError:
-            return None
-        for candidate in candidates:
-            with suppress(OSError):
-                identity = candidate.lstat()
-                if identity.st_size == size and identity.st_mtime_ns == mtime_ns:
-                    return candidate, _stable_identity(candidate)[2]
-        return None
+
+def _original_copy(recovery_directory: Path, operation_id: str, source: Path) -> Path:
+    """Where the original of a conversion goes."""
+
+    return recovery_directory / RECOVERY_NAMESPACE / operation_id / source.name
+
+
+def _unfinished(source: Path, target: Path, copy: Path) -> str:
+    where = (
+        f'A copy of the original is at "{copy}".'
+        if _exists(copy)
+        else f'The original is at "{source}" or at "{copy}".'
+    )
+    return (
+        f'The FLAC is at "{target}". {where} Connect the drive and start BeatNeat again. It then '
+        "finishes the conversion."
+    )
+
+
+def _expected(started: Mapping[str, Any]) -> tuple[int, int]:
+    """The size and the time of the original when its conversion began."""
+
+    return int(started.get("size_bytes", -1)), int(started.get("modified_time_ns", -1))
+
+
+def _standing(source: Path, expected: tuple[int, int]) -> str:
+    """0.9.9: what is at the original's place now: the "original", an "other" file, nothing (""),
+    or "unread" when nobody can tell: it can't be read, or its whole folder is missing."""
+
+    try:
+        found = source.lstat()
+    except FileNotFoundError:
+        return "" if _exists(source.parent) else "unread"
+    except OSError:
+        return "unread"
+    return "original" if (found.st_size, found.st_mtime_ns) == expected else "other"
+
+
+_KEPT: Final = "Interrupted before the original moved; the original was kept next to the FLAC."
+
+
+def _interrupted(source: Path, expected: tuple[int, int]) -> str:
+    """What a start says of the original of a conversion that stopped before it moved."""
+
+    standing = _standing(source, expected)
+    if standing == "original":
+        return _KEPT
+    now = {
+        "": f'The original is not at "{source}" now.',
+        "other": f'The file at "{source}" was changed since, and it stays.',
+    }.get(standing, f'The original at "{source}" could not be read now.')
+    return f"Interrupted before the original moved. {now}"
+
+
+def _not_moved(standing: str, source: Path, copy: tuple[Path, str] | None, error: Exception) -> str:
+    """What the run says of an original that did not go to the recovery folder."""
+
+    if standing == "original":
+        return f"The original was kept next to the FLAC: moving it to recovery failed ({error})."
+    now = (
+        f'The file at "{source}" is not the original any more, and it stays.'
+        if standing
+        else f'The original is not at "{source}" any more, and moving it was not finished.'
+    )
+    where = ""
+    if copy is not None and str(copy[0]) not in str(error):
+        where = f' A copy of the original is at "{copy[0]}".'
+    return f"{now}{where} ({error})"
+
+
+def _several(found: Sequence[tuple[Path, str]]) -> str:
+    """0.9.9: the files that can all be the original. Nobody can know which one is."""
+
+    if len(found) < 2:
+        return ""
+    names = ", ".join(f'"{path}"' for path, _digest in found[:5])
+    more = f", and {len(found) - 5} more" if len(found) > 5 else ""
+    return f"More than one file in the recovery folder can be it, so none was taken: {names}{more}."
+
+
+def _moved_original(
+    copy: Path, expected: tuple[int, int], sha256: str | None = None
+) -> tuple[Path, str] | None:
+    """The original's copy in the recovery folder, by its size and time, and by its checksum when
+    the journal has one."""
+
+    with suppress(OSError, DuplicateRecycleError):
+        found = copy.lstat()
+        if (found.st_size, found.st_mtime_ns) == expected:
+            digest = _stable_identity(copy)[2]
+            return (copy, digest) if sha256 in (None, digest) else None
+    return None
+
+
+def _recovered_originals(
+    source: Path, started: Mapping[str, Any], operation_id: str
+) -> list[tuple[Path, str]]:
+    """The files in the recovery folder that can be this conversion's original.
+
+    0.9.9: its folder has the conversion's id. Before, only some had it: those are looked for by
+    their name, size and time. With a checksum in the journal the first that has it is the one."""
+
+    root_text = started.get("recovery_directory")
+    if not isinstance(root_text, str) or not root_text:
+        return []
+    directory = platform_paths.managed_path(Path(root_text))
+    noted = started.get("playlist_source_sha256")
+    sha256 = noted if isinstance(noted, str) else None
+    expected = _expected(started)
+    if own := _moved_original(_original_copy(directory, operation_id, source), expected, sha256):
+        return [own]
+    try:
+        folders = sorted(
+            entry for entry in (directory / RECOVERY_NAMESPACE).iterdir() if entry.is_dir()
+        )
+    except OSError:
+        return []
+    found = [
+        fits
+        for folder in folders
+        if (fits := _moved_original(folder / source.name, expected, sha256)) is not None
+    ]
+    return found[:1] if sha256 is not None else found
 
 
 def managed_tag_values(comments: Mapping[str, str]) -> tuple[dict[str, str], dict[str, str]]:
@@ -2121,17 +2331,41 @@ def _promote_without_replace(staging: Path, target: Path, expected: exact_files.
 
 
 def _restore_from_recovery(
-    recovery_path: Path, original: Path, *, expected_size: int, expected_sha256: str
+    recovery_path: Path,
+    original: Path,
+    *,
+    expected_size: int,
+    expected_sha256: str,
+    operation_id: str,
+    aside: Path,
 ) -> tuple[int, int]:
-    """Copy a verified recovery file back to its free original path. Returns its size and time."""
+    """Copy a verified recovery file back to its free original path. Returns its size and time.
 
-    staged = original.with_name(
-        bounded_operation_name(
-            stem=original.name, token=uuid4().hex, marker="restore", parent=original.parent
+    0.9.9: the hidden copy has the conversion's id in its name, so an Undo that stopped with it is
+    finished with it. An unfinished one goes to the recovery folder first."""
+
+    def hidden(token: str) -> Path:
+        return original.with_name(
+            bounded_operation_name(
+                stem=original.name, token=token, marker="restore", parent=original.parent
+            )
         )
-    )
-    expected = (expected_size, expected_sha256)
-    _copy_verified(recovery_path, staged)
+
+    staged, expected = hidden(operation_id), (expected_size, expected_sha256)
+    if _exists(staged) and not _same_sha256(staged, expected_sha256):
+        set_aside_interrupted_stage(
+            staged=staged,
+            backup_root=aside,
+            operation_id=operation_id,
+            manifest_id=operation_id,
+            source=original,
+            reason="Undo of a conversion stopped while this copy was made.",
+            remove=remove_verified_file_by_handle,
+        )
+        if _exists(staged):
+            staged = hidden(uuid4().hex)
+    if not _exists(staged):
+        _copy_verified(recovery_path, staged)
     try:
         _promote_without_replace(staged, original, expected)
         restored = _stable_identity(original)

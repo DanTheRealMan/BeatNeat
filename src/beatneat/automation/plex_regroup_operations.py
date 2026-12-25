@@ -85,6 +85,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
+from beatneat.application.home_overview import plural
 from beatneat.application.plex_integration import PlexIntegrationError
 from beatneat.db.plex_repair_journal import (
     REGROUP_SPEC,
@@ -733,8 +734,9 @@ class PlexRegroupOperations:
                     "STARTED",
                     run,
                     scope,
-                    f"Regroup {plan['album']!r}: move {len(plan.get('moves') or ())} track(s), "
-                    f"merge {len(plan['merge'])} container(s) into "
+                    f"Regroup {plan['album']!r}: "
+                    f"move {plural(len(plan.get('moves') or ()), 'track')}, "
+                    f"merge {plural(len(plan['merge']), 'container')} into "
                     f"{(plan.get('target') or {}).get('rating_key') or 'the album the moves make'} "
                     f"({origin}).",
                     {

@@ -1,38 +1,46 @@
-"""Plex differences browse the preview without redoing it."""
+"""Sync to Plex lists every change of a comparison and remembers the table's layout."""
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
-
-from PySide6.QtWidgets import QComboBox, QToolButton
 
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.ui.plex_sync_form import PlexSyncForm
+from beatneat.ui.plex_sync_rows import sync_review
+from beatneat.ui.plex_sync_table import FIELD, TRACK
 
 
-def test_plex_preview_remembers_rows_per_page(qtbot: Any, tmp_path: Path) -> None:
-    class Controller:
-        def owns_tool_job(self, _form: PlexSyncForm) -> bool:
-            return False
-
+def test_every_change_is_in_one_list_with_a_remembered_layout(qtbot: Any, tmp_path: Path) -> None:
+    controller = SimpleNamespace(
+        owns_tool_job=lambda _form: False,
+        clear_tool_preview=lambda _form: None,
+        setup_reason=lambda: "",
+        selected_track_count=lambda: 0,
+        sync_job=None,
+    )
     factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
-    rows = tuple((f"Song {index:03}", "Title", "Old", "New") for index in range(51))
+    compared = [
+        {"source_path": f"C:/Music/Song {index:04}.mp3", "differences": {"title": ("New", "Old")}}
+        for index in range(1500)
+    ]
+    review = sync_review({"preview": {"comparisons": compared}})
 
     def build() -> PlexSyncForm:
-        form = PlexSyncForm(Controller(), session_factory=factory)
+        form = PlexSyncForm(controller, session_factory=factory)  # type: ignore[arg-type]
         qtbot.addWidget(form)
+        form.resize(1200, 700)
         form.show()
-        form.show_comparison(rows, len(rows), 0)
+        form.show_comparison(review)
         return form
 
     form = build()
-    pager = form.pager
-    picker = pager.findChild(QComboBox)
-    picker.setCurrentIndex(picker.findData(25))
-    assert form.table.model().rowCount() == 25
-    pager.findChild(QToolButton, "pageControlsLast").click()
-    assert form.table.model().rowCount() == 1
-    assert form.table.model().index(0, 0).data() == "Song 050"
+    model = form.table.model()
+    assert model.rowCount() == 1500
+    assert model.index(1499, TRACK).data() == "Song 1499.mp3"
     assert form.apply_button.isEnabled()
+    width = form.table.columnWidth(FIELD) + 40
+    form.table.horizontalHeader().resizeSection(FIELD, width)
+    form.table.layout_state.flush()
     form.close()
-    reopened = build()
-    assert reopened.table.model().rowCount() == 25
+
+    assert build().table.columnWidth(FIELD) == width

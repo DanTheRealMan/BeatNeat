@@ -18,8 +18,8 @@ décompte de Windows, où un emoji compte pour deux) ou l’espace disponible da
 **Full path limit (Longueur maximale du chemin complet)**. Le réglage **Paramètres > Tags et noms > File and folder names (Noms de fichiers et de dossiers) > Paths too long to write (Chemins trop longs pour l’écriture)**
 (`over_long_paths`) détermine ce qui se passe pour toute écriture qui conserverait ce chemin.
 Sont concernés la réparation des genres, Vérification et le Mode automatique avec **Conserver le chemin et le nom du fichier (tags et illustrations uniquement)**
-ou un nom de fichier verrouillé, ainsi que les outils Crédits, Identifiants de parution, Trames
-de commentaire, réécriture de l’identifiant d’artiste Plex et Noms des artistes.
+ou un nom de fichier verrouillé, ainsi que les outils Crédits, Identifiants de parution, Commentaires
+copiés, réécriture de l’identifiant d’artiste Plex et Noms des artistes.
 
 - **Shorten the name to fit · Recommended (Raccourcir le nom pour respecter la limite · Recommandé)**
   (par défaut). Au cours de la même écriture, BeatNeat renomme le fichier selon votre modèle,

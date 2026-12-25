@@ -1,16 +1,17 @@
 """Recovery and server guidance are display text. Receipts and journal entries are data."""
 
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from PySide6.QtWidgets import QMessageBox
+from pytestqt.qtbot import QtBot
 
 from beatneat.application.duplicate_recycle import DuplicateRecycleReceipt
 from beatneat.messages import load_catalog, using_catalog
+from beatneat.ui import review_messages as words
 from beatneat.ui.look_alikes_controller import LookAlikesController
-from beatneat.ui.tools_wiring import ToolsWiring
+from beatneat.ui.plex_sidecars_page import PlexSidecarsPage
 
 
 @pytest.mark.parametrize("language", ["de", "fr", "es", "pseudo"])
@@ -88,11 +89,10 @@ def test_announcements_keep_the_real_destination_and_undo(
         assert event["message"] != controller.set_duplicate_operation_status.call_args.args[0]
 
 
-def test_sidecar_guidance_follows_the_reader() -> None:
-    window = Mock()
-    window._user_settings.plex_music_nfo_enabled = True
-    window.library_actions_controller.inventory_selection_count.return_value = 0
+def test_sidecar_guidance_follows_the_reader(qtbot: QtBot) -> None:
     with using_catalog(load_catalog("de")):
-        ToolsWiring.open_plex_sidecars(SimpleNamespace(_window=window))
-    hint = window.status_label.setText.call_args.args[0]
-    assert "Plex" in hint and "Select one" not in hint
+        page = PlexSidecarsPage(lambda: pytest.fail("Nothing is read without a track"))
+        qtbot.addWidget(page)
+        page.open_for(None)
+        assert page.start_note.text() == words.PLEX_SIDECARS_CHOOSE_NOTE()
+        assert page.header.back_button.text() != "Back to Tools"

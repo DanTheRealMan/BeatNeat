@@ -66,6 +66,7 @@ from beatneat.domain.track_list import (
 from beatneat.messages import Message
 from beatneat.ui import review_messages as words
 from beatneat.ui.service_task import Progress, TaskRunner
+from beatneat.ui.table_fit import explain_cut_titles
 from beatneat.ui.tool_server_service import ToolServerService
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
 
@@ -369,6 +370,7 @@ class TrackListDialog(_ServiceDialog):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
         header = self.table.horizontalHeader()
+        explain_cut_titles(header)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.lines: list[QComboBox] = []

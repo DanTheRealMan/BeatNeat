@@ -206,7 +206,9 @@ def test_activitys_undo_says_when_the_cleanup_waits(qtbot: Any) -> None:
     )
     window = SimpleNamespace(
         repair_cleanup_controller=SimpleNamespace(check=lambda: checks.append("check")),
-        tools_wiring=SimpleNamespace(after_tool_write=lambda _source: None),
+        tools_wiring=SimpleNamespace(
+            after_tool_write=lambda _source: None, undone_in_activity=lambda _operations: None
+        ),
         shell=SimpleNamespace(
             announce=lambda title, detail="", **_kw: said.append((title, detail))
         ),
@@ -220,6 +222,7 @@ def test_activitys_undo_says_when_the_cleanup_waits(qtbot: Any) -> None:
         mark_stale=lambda: None,
         update_undo_state=lambda: None,
         open_latest=lambda: None,
+        _finish_picture_job=lambda: None,
     )
     ActivityController._on_tool_undone(
         controller,  # type: ignore[arg-type]
@@ -252,7 +255,9 @@ def _activity_undo(controller: Any, result: dict[str, Any]) -> list[tuple[str, s
     )
     window = SimpleNamespace(
         repair_cleanup_controller=controller,
-        tools_wiring=SimpleNamespace(after_tool_write=lambda _source: None),
+        tools_wiring=SimpleNamespace(
+            after_tool_write=lambda _source: None, undone_in_activity=lambda _operations: None
+        ),
         shell=SimpleNamespace(
             announce=lambda title, detail="", **_kw: said.append((title, detail))
         ),
@@ -266,6 +271,7 @@ def _activity_undo(controller: Any, result: dict[str, Any]) -> list[tuple[str, s
         mark_stale=lambda: None,
         update_undo_state=lambda: None,
         open_latest=lambda: None,
+        _finish_picture_job=lambda: None,
     )
     ActivityController._on_tool_undone(activity, "audio.repair.undo", result)  # type: ignore[arg-type]
     return said

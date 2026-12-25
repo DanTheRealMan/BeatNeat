@@ -519,9 +519,10 @@ class MediaServerWaitingPreviewRequest(BaseModel):
     server: Literal["jriver", "kodi"] | None = None
 
 
-class KodiDeviceRequest(BaseModel):
+class KodiCleanPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     device: str | None = Field(default=None, min_length=1, max_length=64)
+    every_song: bool = Field(default=False, strict=True)
 
 
 class KodiAlbumCoverCheckRequest(BaseModel):
@@ -569,6 +570,10 @@ class KodiPlaylistRepairRequest(KodiPlaylistCheckRequest):
 class KodiConfirmationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     confirmation_id: str = Field(min_length=32, max_length=32)
+
+
+class KodiCleanRequest(KodiConfirmationRequest):
+    deleted_folders: list[str] | None = None
 
 
 class KodiCoversPreviewRequest(BaseModel):
@@ -1764,7 +1769,8 @@ class CoverOnlyBatchRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     albums: list[CoverOnlyBatchItem] = Field(min_length=1, max_length=500)
-    synchronize_plex: bool = True
+    # 0.9.9: omitted, Settings decide; true also updates Plex when Settings leave it alone.
+    synchronize_plex: bool | None = None
 
 
 class CoverRetriesPreviewRequest(BaseModel):
@@ -2098,7 +2104,7 @@ class LibraryManifestCheckRequest(BaseModel):
 
 
 _BackupCompareClass = Literal[
-    "unexpected", "removed_by_app", "poorer_duplicate", "before_first_scan"
+    "unexpected", "not_compared", "removed_by_app", "poorer_duplicate", "before_first_scan"
 ]
 
 
@@ -2108,9 +2114,9 @@ class BackupCompareAuditRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mirror_roots: list[str] | None = Field(default=None, min_length=1, max_length=8)
     report_id: str | None = Field(default=None, min_length=32, max_length=64)
-    classes: list[_BackupCompareClass] | None = Field(default=None, min_length=1, max_length=4)
-    kinds: list[Literal["missing", "changed", "zero_length"]] | None = Field(
-        default=None, min_length=1, max_length=3
+    classes: list[_BackupCompareClass] | None = Field(default=None, min_length=1, max_length=5)
+    kinds: list[Literal["missing", "changed", "zero_length", "unreadable"]] | None = Field(
+        default=None, min_length=1, max_length=4
     )
     limit: int = Field(default=200, ge=1, le=1_000)
     offset: int = Field(default=0, ge=0, le=10_000_000)
@@ -2577,6 +2583,7 @@ ReleaseIdStatus = Literal[
     "set_release",
     "remove_stale",
     "unverified",
+    "changed_since_scan",
     "changed_since_write",
     "unreadable",
     "not_album_write",
@@ -2589,7 +2596,7 @@ class ReleaseIdAuditRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     paths: list[str] | None = Field(default=None, min_length=1, max_length=1_000)
     folder: str | None = Field(default=None, min_length=1, max_length=32_767)
-    statuses: list[ReleaseIdStatus] | None = Field(default=None, min_length=1, max_length=7)
+    statuses: list[ReleaseIdStatus] | None = Field(default=None, min_length=1, max_length=8)
     limit: int = Field(default=200, ge=1, le=1_000)
     offset: int = Field(default=0, ge=0)
     report: bool = False
@@ -2648,7 +2655,9 @@ class IdentificationRepairRequest(BaseModel):
     )
 
 
-CreditStatus = Literal["lost", "ok", "unverifiable", "changed_since_write", "unreadable"]
+CreditStatus = Literal[
+    "lost", "ok", "unverifiable", "changed_since_scan", "changed_since_write", "unreadable"
+]
 
 
 class CreditsAuditRequest(BaseModel):
@@ -2656,7 +2665,7 @@ class CreditsAuditRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     paths: list[str] | None = Field(default=None, min_length=1, max_length=1_000)
-    statuses: list[CreditStatus] | None = Field(default=None, min_length=1, max_length=5)
+    statuses: list[CreditStatus] | None = Field(default=None, min_length=1, max_length=6)
     limit: int = Field(default=200, ge=1, le=1_000)
     offset: int = Field(default=0, ge=0)
     report: bool = False
@@ -2679,7 +2688,12 @@ class CreditsUndoRequest(BaseModel):
 
 
 CommentFrameStatus = Literal[
-    "copied", "already_present", "unproven", "changed_since_write", "unreadable"
+    "copied",
+    "already_present",
+    "unproven",
+    "changed_since_scan",
+    "changed_since_write",
+    "unreadable",
 ]
 
 
@@ -2765,7 +2779,7 @@ class CommentFramesAuditRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     paths: list[str] | None = Field(default=None, min_length=1, max_length=1_000)
-    statuses: list[CommentFrameStatus] | None = Field(default=None, min_length=1, max_length=5)
+    statuses: list[CommentFrameStatus] | None = Field(default=None, min_length=1, max_length=6)
     limit: int = Field(default=200, ge=1, le=1_000)
     offset: int = Field(default=0, ge=0)
     report: bool = False
@@ -3360,6 +3374,7 @@ class M3uExecuteRequest(BaseModel):
 class PlexRecipeListRequest(BaseModel):
     limit: int = Field(default=100, ge=1, le=500)
     include_targets: bool = False
+    recipe_id: str | None = Field(default=None, description="List only this recipe's changes.")
 
 
 class PlexRecipeSaveRequest(BaseModel):
@@ -3728,7 +3743,7 @@ def create_api_app(
                 status_code=409,
                 detail={
                     "error": "desktop_writer_changed",
-                    "message": "The automation server no longer holds the requested writer lease.",
+                    "message": "The background server no longer holds the requested writer lease.",
                 },
             )
         request.state.desktop_writer_bound = binding is not None
@@ -6451,7 +6466,7 @@ def create_api_app(
                     "error": "browser_review_unavailable",
                     "message": (
                         "Review in a browser is not running on this server. Turn it on in "
-                        "Settings, then restart the automation server."
+                        "Settings, then restart the background server."
                     ),
                 },
             )
@@ -7518,18 +7533,24 @@ def create_api_app(
     @app.post(
         "/v1/media-servers/kodi/clean/preview", tags=["media servers"], dependencies=[secured]
     )
-    def media_servers_kodi_clean_preview(request: KodiDeviceRequest) -> dict[str, Any]:
+    def media_servers_kodi_clean_preview(request: KodiCleanPreviewRequest) -> dict[str, Any]:
         """Preview Kodi's Clean: the exact songs it would remove, or why it is refused."""
 
-        return _refusals_as_400(lambda: service.preview_kodi_clean(device=request.device))
+        return _refusals_as_400(
+            lambda: service.preview_kodi_clean(device=request.device, every_song=request.every_song)
+        )
 
     @app.post("/v1/media-servers/kodi/clean", tags=["media servers"], dependencies=[secured])
-    def media_servers_kodi_clean(request: KodiConfirmationRequest) -> dict[str, Any]:
+    def media_servers_kodi_clean(request: KodiCleanRequest) -> dict[str, Any]:
         """Run a previewed Kodi Clean (best submitted as an operation run)."""
 
         return _refusals_as_400(
             lambda: service.invoke(
-                "media_servers.kodi.clean", {"confirmation_id": request.confirmation_id}
+                "media_servers.kodi.clean",
+                {
+                    "confirmation_id": request.confirmation_id,
+                    "deleted_folders": request.deleted_folders,
+                },
             )
         )
 

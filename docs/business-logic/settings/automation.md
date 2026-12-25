@@ -55,10 +55,10 @@ Full Auto, batches and runs, and access for the API, MCP and command line. This 
 | `automation_token_file` | [Automation → Automation access → Advanced → Token file location](#setting-automation-token-file) | automation-api-token.txt in the selected application folder | Empty · A file path | Where the API token is published. A machine path: not in settings profiles. | machine-local |
 | `automation_playback_token_enabled` | [Automation → Automation access → Advanced → Playback token](#setting-automation-playback-token-enabled) | On | On · Off | Offer a separate API token limited to playback, Plex track links and status. | yes |
 | `automation_playback_token_file` | [Automation → Automation access → Advanced → Playback token location](#setting-automation-playback-token-file) | automation-api-playback-token.txt in the selected application folder | Empty · A file path | Where the playback token is published. A machine path: not in settings profiles. | machine-local |
-| `automation_client_retry_seconds` | [Automation → Automation access → Advanced → Bridge retry window](#setting-automation-client-retry-seconds) | 45 s | 0 · 1-600 | Set how long the playback bridge retries while the API server is unreachable. | yes |
+| `automation_client_retry_seconds` | [Automation → Automation access → Advanced → Bridge retry window](#setting-automation-client-retry-seconds) | 45 s | 0 · 1-600 | Set how long the playback bridge retries while the background server is unreachable. | yes |
 | `desktop_takeover_idle_seconds` | [Automation → Automation access → Advanced → Take-over idle time](#setting-desktop-takeover-idle-seconds) | 120 s | 10-119 · 120-900 | Set how long the server must be idle before the desktop asks to take over writing. | machine-local |
 | `desktop_takeover_wait_minutes` | [Automation → Automation access → Advanced → Take-over exit wait](#setting-desktop-takeover-wait-minutes) | 60 min | 1-59 · 60-1440 | Set how long the desktop waits for the server to exit during a writer takeover. | machine-local |
-| `restart_drained_server_on_close` | [Automation → Automation access → Advanced → After a take-over, on close](#setting-restart-drained-server-on-close) | Start the server again | `restart` · `leave` | Restart the automation server when the desktop that took over writing closes. | machine-local |
+| `restart_drained_server_on_close` | [Automation → Automation access → Advanced → After a take-over, on close](#setting-restart-drained-server-on-close) | Start the server again | `restart` · `leave` | Restart the background server when the desktop that took over writing closes. | machine-local |
 | `browser_review_port` | [Automation → Automation access → Advanced → Review in a browser port](#setting-browser-review-port) | 8767 | 8767 · Another port from 1024 to 65535 | The local port Review in a browser listens on. | machine-local |
 | `browser_review_session_hours` | [Automation → Automation access → Advanced → Browser session length](#setting-browser-review-session-hours) | 12 h | 12 hours · 1 to 11 hours | How long a browser stays signed in to Review. | machine-local |
 | `browser_review_idle_minutes` | [Automation → Automation access → Advanced → Browser idle limit](#setting-browser-review-idle-minutes) | 120 min | 120 minutes · 5 to 720 minutes | How long a browser left without use stays signed in. | machine-local |
@@ -253,7 +253,7 @@ Full Auto, batches and runs, and access for the API, MCP and command line. This 
 <details>
 <summary><b>Review in a browser</b> · <code>browser_review_mode</code> · default: Off</summary>
 
-**What it decides.** Whether the automation API server also serves Review to a browser on this computer, on its own local address, and what that page may do. The browser signs in with a one-time link that Open Review in a browser makes; it never receives the API token. The server reads this when it starts; a change ends every browser session at once. It is this computer's own setting: a settings profile never carries it, and importing one keeps this computer's value.
+**What it decides.** Whether the background server also serves Review to a browser on this computer, on its own local address, and what that page may do. The browser signs in with a one-time link that Open Review in a browser makes; it never receives the API token. The server reads this when it starts; a change ends every browser session at once. It is this computer's own setting: a settings profile never carries it, and importing one keeps this computer's value.
 
 **Choices and their effect**
 
@@ -265,11 +265,11 @@ Full Auto, batches and runs, and access for the API, MCP and command line. This 
 
 **Example.** With Allow Review decisions on, A in the browser approves the selected proposal; Apply in this window writes it.
 
-**Works with other settings.** Needs the automation API server; restart it after turning this on. Decisions go through the same checks and writer as this window's: while this window or another process writes, the browser reads only. Control jobs from browser Review needs Allow Review decisions. Apply files from browser Review is a separate option.
+**Works with other settings.** Needs the background server; restart it after turning this on. Decisions go through the same checks and writer as this window's: while this window or another process writes, the browser reads only. Control jobs from browser Review needs Allow Review decisions. Apply files from browser Review is a separate option.
 
 **When to change it.** Turn it on to review from a browser on this computer, for example on a second screen. Choose View only to read without deciding.
 
-**What never changes.** The page answers only this computer's own loopback address, refuses requests from other websites. A browser session can be signed out from its page or all together from the automation server.
+**What never changes.** The page answers only this computer's own loopback address, refuses requests from other websites. A browser session can be signed out from its page or all together from the background server.
 
 *Settings → Automation → Automation access → Review in a browser · machine-local: settings profiles do not export it.*
 
@@ -756,7 +756,7 @@ Full Auto, batches and runs, and access for the API, MCP and command line. This 
 <details>
 <summary><b>Runs a drain paused</b> · <code>operation_runs_resume_after_restart</code> · default: Continue them when the server is back</summary>
 
-**What it decides.** What the restarted automation API server does with the operation runs a drain paused. A deploy drains the server with `automation drain --stop-runs` (the writer handover with `stop_runs`): every run stops at its next safe boundary as `paused` with `stop_reason` `drain` (a tranche job between two tracks of a Full Auto batch, between two recorded decisions or two checked files; Deep Research between tracks) and the server exits once nothing is in flight. When the new server has taken the writer lease, finished its startup recovery and accepts writes, it looks at those runs once; Activity reports what it did under `runs` `restart_resume`.
+**What it decides.** What the restarted background server does with the operation runs a drain paused. A deploy drains the server with `automation drain --stop-runs` (the writer handover with `stop_runs`): every run stops at its next safe boundary as `paused` with `stop_reason` `drain` (a tranche job between two tracks of a Full Auto batch, between two recorded decisions or two checked files; Deep Research between tracks) and the server exits once nothing is in flight. When the new server has taken the writer lease, finished its startup recovery and accepts writes, it looks at those runs once; Activity reports what it did under `runs` `restart_resume`.
 
 **Choices and their effect**
 
@@ -767,7 +767,7 @@ Full Auto, batches and runs, and access for the API, MCP and command line. This 
 
 **Example.** A tranche job is writing track 380 of 1,200 when a deploy runs `automation drain --stop-runs`: track 380 finishes, the run is paused (drain), the server exits, the new version is installed and `automation api` starts. Once its recovery has finished the server resumes the run as segment 2: tracks 1-380 keep their receipts and are not written again, 381-1,200 are planned and written, then the Plex check, the finish step and the unwritten check run over all 1,200. With Leave them paused the run waits until `automation runs resume <run_id>`.
 
-**Works with other settings.** Only the API server resumes runs on its own; the MCP server (a stdio MCP server lives only as long as its client) and a one-shot `automation call` never do. Runs an operator paused (Pause, also when requested before the drain), interrupted runs (a process that ended without a drain: resume them as new runs with Continue) and cancelled runs are never resumed on their own. Research beside writes decides as for a submitted run whether a resumed write waits for research on its files; Run retention keeps paused runs until they are resumed.
+**Works with other settings.** Only the background server resumes runs on its own; the MCP server (a stdio MCP server lives only as long as its client) and a one-shot `automation call` never do. Runs an operator paused (Pause, also when requested before the drain), interrupted runs (a process that ended without a drain: resume them as new runs with Continue) and cancelled runs are never resumed on their own. Research beside writes decides as for a submitted run whether a resumed write waits for research on its files; Run retention keeps paused runs until they are resumed.
 
 **When to change it.** Choose Leave them paused when a deploy changes how the paused work would be done and you want to look at the new version first (then resume each run yourself), or when a server is started only to read.
 
@@ -808,7 +808,7 @@ No item is failed, skipped as missing or called `source_recovery_required` for a
 <details>
 <summary><b>Runs paused by an outage</b> · <code>operation_runs_resume_after_outage</code> · default: Continue them when the storage answers</summary>
 
-**What it decides.** What a background automation server does with an operation run that paused because its storage stopped answering (`stop_reason` `source_unreachable`: a tranche job whose volumes did not answer within Unreachable storage wait). Every 30 seconds the server checks the volumes each such run waited for (`unreachable.roots` in its result); Activity reports the last pass under `runs` `outage_resume`.
+**What it decides.** What the background server does with an operation run that paused because its storage stopped answering (`stop_reason` `source_unreachable`: a tranche job whose volumes did not answer within Unreachable storage wait). Every 30 seconds the server checks the volumes each such run waited for (`unreachable.roots` in its result); Activity reports the last pass under `runs` `outage_resume`.
 
 **Choices and their effect**
 
@@ -1084,7 +1084,7 @@ No item is failed, skipped as missing or called `source_recovery_required` for a
 <details>
 <summary><b>API token file</b> · <code>automation_token_file_enabled</code> · default: On</summary>
 
-**What it decides.** Whether the automation API server (`beatneat automation api`) writes its full-access bearer token to a file when it starts, so other programs on this PC can find and call the running server. Only that process reads the setting, once at start: a change takes effect the next time the API server starts, and the desktop and the MCP server publish no token files. The token itself does not depend on it: `--token`, else `BEATNEAT_API_TOKEN`, else a stable token kept in Windows Credential Manager.
+**What it decides.** Whether the background server (`beatneat automation api`) writes its full-access bearer token to a file when it starts, so other programs on this PC can find and call the running server. Only that process reads the setting, once at start: a change takes effect the next time the background server starts, and the desktop and the MCP server publish no token files. The token itself does not depend on it: `--token`, else `BEATNEAT_API_TOKEN`, else a stable token kept in Windows Credential Manager.
 
 **Choices and their effect**
 
@@ -1109,7 +1109,7 @@ No item is failed, skipped as missing or called `source_recovery_required` for a
 <details>
 <summary><b>Token file location</b> · <code>automation_token_file</code> · default: automation-api-token.txt in the selected application folder</summary>
 
-**What it decides.** Where the automation API server (`beatneat automation api`) publishes its full-access token while API token file is on. Only that process reads it, when it starts, so a change takes effect at its next start. A machine path: settings profiles do not carry it, and importing one keeps this computer's value.
+**What it decides.** Where the background server (`beatneat automation api`) publishes its full-access token while API token file is on. Only that process reads it, when it starts, so a change takes effect at its next start. A machine path: settings profiles do not carry it, and importing one keeps this computer's value.
 
 **Choices and their effect**
 
@@ -1134,7 +1134,7 @@ No item is failed, skipped as missing or called `source_recovery_required` for a
 <details>
 <summary><b>Playback token</b> · <code>automation_playback_token_enabled</code> · default: On</summary>
 
-**What it decides.** Whether the automation API server (`beatneat automation api`) issues a second, playback-only bearer token beside the full-access one and publishes it to its own user-only file. Only that process reads the setting, at start, so a change takes effect at its next start. The playback bridge (`beatneat automation mcp --client`, the installed `beatneat_playback_bridge.py` or BeatNeat's extension in the Claude app) calls the server with this token.
+**What it decides.** Whether the background server (`beatneat automation api`) issues a second, playback-only bearer token beside the full-access one and publishes it to its own user-only file. Only that process reads the setting, at start, so a change takes effect at its next start. The playback bridge (`beatneat automation mcp --client`, the installed `beatneat_playback_bridge.py` or BeatNeat's extension in the Claude app) calls the server with this token.
 
 **Choices and their effect**
 
@@ -1159,7 +1159,7 @@ No item is failed, skipped as missing or called `source_recovery_required` for a
 <details>
 <summary><b>Playback token location</b> · <code>automation_playback_token_file</code> · default: automation-api-playback-token.txt in the selected application folder</summary>
 
-**What it decides.** Where the automation API server (`beatneat automation api`) publishes the playback-only token while Playback token is on, and with it the folder of the connection file `automation-api.json`. Only that process reads it, at start, so a change takes effect at its next start. A machine path: settings profiles do not carry it, and importing one keeps this computer's value.
+**What it decides.** Where the background server (`beatneat automation api`) publishes the playback-only token while Playback token is on, and with it the folder of the connection file `automation-api.json`. Only that process reads it, at start, so a change takes effect at its next start. A machine path: settings profiles do not carry it, and importing one keeps this computer's value.
 
 **Choices and their effect**
 
@@ -1184,7 +1184,7 @@ No item is failed, skipped as missing or called `source_recovery_required` for a
 <details>
 <summary><b>Bridge retry window</b> · <code>automation_client_retry_seconds</code> · default: 45 s</summary>
 
-**What it decides.** A refused, timed-out or 502-504 call waits 0.5 s, then twice as long up to 5 s, and fails with 'retried for N s' after the window; 0 reports it at once. A call made before the connection or token file exists, as while the server restarts or a deploy replaces it, is retried the same way. The bridge never reads the saved settings: the API server writes the value into the connection file `automation-api.json` when it starts and the bridge reads it there, so a change takes effect at the server's next start. A bridge started with `--retry-seconds` uses that instead; without a connection file it waits 45 s.
+**What it decides.** A refused, timed-out or 502-504 call waits 0.5 s, then twice as long up to 5 s, and fails with 'retried for N s' after the window; 0 reports it at once. A call made before the connection or token file exists, as while the server restarts or a deploy replaces it, is retried the same way. The bridge never reads the saved settings: the background server writes the value into the connection file `automation-api.json` when it starts and the bridge reads it there, so a change takes effect at the server's next start. A bridge started with `--retry-seconds` uses that instead; without a connection file it waits 45 s.
 
 **Choices and their effect**
 
@@ -1220,7 +1220,7 @@ No item is failed, skipped as missing or called `source_recovery_required` for a
 
 **Example.** The last request finished a minute ago. With a two-minute idle wait, the desktop waits another minute if no request arrives.
 
-**Works with other settings.** Applies only to Wait until idle; the exit wait that follows the drain is Take-over exit wait. Only an automation API server on this computer holding the database writer lease is ever asked. Machine-local: it times this computer's server, so settings profiles neither export nor import it.
+**Works with other settings.** Applies only to Wait until idle; the exit wait that follows the drain is Take-over exit wait. Only a background server on this computer holding the database writer lease is ever asked. Machine-local: it times this computer's server, so settings profiles neither export nor import it.
 
 **When to change it.** Raise it when the clients of the server pause longer between the operations of one batch; lower it when the server is used interactively and short pauses are real ends of work.
 
@@ -1234,7 +1234,7 @@ No item is failed, skipped as missing or called `source_recovery_required` for a
 <details>
 <summary><b>Take-over exit wait</b> · <code>desktop_takeover_wait_minutes</code> · default: 60 min</summary>
 
-**What it decides.** How long a read-only window's Take over writing… waits, after asking the automation API server to drain and exit, for that server's process to end. When it has, the window takes the database writer lease (startup recovery first). When it has not by then, the window stays read-only and says so: the server keeps draining (new writes refused) and exits when its running batch has finished, and the notice offers Let the server continue (cancel the drain). The value is read when the take-over starts; the confirmation names it.
+**What it decides.** How long a read-only window's Take over writing… waits, after asking the background server to drain and exit, for that server's process to end. When it has, the window takes the database writer lease (startup recovery first). When it has not by then, the window stays read-only and says so: the server keeps draining (new writes refused) and exits when its running batch has finished, and the notice offers Let the server continue (cancel the drain). The value is read when the take-over starts; the confirmation names it.
 
 **Choices and their effect**
 
@@ -1284,18 +1284,18 @@ No item is failed, skipped as missing or called `source_recovery_required` for a
 <details>
 <summary><b>Review in a browser port</b> · <code>browser_review_port</code> · default: 8767</summary>
 
-**What it decides.** The local port the automation API server serves Review in a browser on, on this computer's IPv4 loopback address and, where available, its IPv6 one. It is read when the server starts. It is this computer's own setting: a settings profile never carries it, and importing one keeps this computer's value.
+**What it decides.** The local port the background server serves Review in a browser on, on this computer's IPv4 loopback address and, where available, its IPv6 one. It is read when the server starts. It is this computer's own setting: a settings profile never carries it, and importing one keeps this computer's value.
 
 **Choices and their effect**
 
 - **8767**: The default port, beside the automation API's 8765.
-- **Another port from 1024 to 65535**: Review listens on that port instead. When another program uses it, the automation server starts without Review and says so.
+- **Another port from 1024 to 65535**: Review listens on that port instead. When another program uses it, the background server starts without Review and says so.
 
 **Default.** 8767, beside the automation API's 8765 and the MCP server's 8766.
 
 **Example.** With 8770, Open Review in a browser opens an address ending in :8770/review.
 
-**Works with other settings.** Used only while Review in a browser is on. Restart the automation server after changing it; a sign-in link names the port.
+**Works with other settings.** Used only while Review in a browser is on. Restart the background server after changing it; a sign-in link names the port.
 
 **When to change it.** Change it only when another program needs 8767.
 
@@ -1359,7 +1359,7 @@ No item is failed, skipped as missing or called `source_recovery_required` for a
 <details>
 <summary><b>Control jobs from browser Review</b> · <code>browser_review_job_controls</code> · default: Off</summary>
 
-**What it decides.** On, each job the automation server lists in the browser gets the buttons its run offers at that moment, those that change files included. Without it the page shows the jobs and their progress only. It is this computer's own setting: a settings profile never carries it, and importing one keeps this computer's value.
+**What it decides.** On, each job the background server lists in the browser gets the buttons its run offers at that moment, those that change files included. Without it the page shows the jobs and their progress only. It is this computer's own setting: a settings profile never carries it, and importing one keeps this computer's value.
 
 **Choices and their effect**
 
@@ -1409,7 +1409,7 @@ No item is failed, skipped as missing or called `source_recovery_required` for a
 <details>
 <summary><b>Show cover thumbnails</b> · <code>browser_review_cover_thumbnails</code> · default: On</summary>
 
-**What it decides.** Each opened proposal can carry a scaled-down copy of its file's embedded picture, made by the automation server when the proposal opens; nothing is fetched from the internet and no folder image is read. It is this computer's own setting: a settings profile never carries it, and importing one keeps this computer's value.
+**What it decides.** Each opened proposal can carry a scaled-down copy of its file's embedded picture, made by the background server when the proposal opens; nothing is fetched from the internet and no folder image is read. It is this computer's own setting: a settings profile never carries it, and importing one keeps this computer's value.
 
 **Choices and their effect**
 
@@ -1459,7 +1459,7 @@ No item is failed, skipped as missing or called `source_recovery_required` for a
 <details>
 <summary><b>Apply files from browser Review</b> · <code>browser_review_apply_enabled</code> · default: Off</summary>
 
-**What it decides.** On, a session opened after the change gets Preview Apply in its Approved queue: up to 256 chosen tracks, each written by the automation server's one writer after a check in BeatNeat and a separate confirmation. Off, every write stays in the desktop. It is this computer's own setting: a settings profile never carries it, and importing one keeps this computer's value.
+**What it decides.** On, a session opened after the change gets Preview Apply in its Approved queue: up to 256 chosen tracks, each written by the background server's one writer after a check in BeatNeat and a separate confirmation. Off, every write stays in the desktop. It is this computer's own setting: a settings profile never carries it, and importing one keeps this computer's value.
 
 **Choices and their effect**
 
@@ -1561,7 +1561,7 @@ No item is failed, skipped as missing or called `source_recovery_required` for a
 <details>
 <summary><b>When you close the window during a server job</b> · <code>server_job_on_window_close</code> · default: Keep it running on the server</summary>
 
-**What it decides.** What closing the window does to a long job this window started or continued on the automation server (while the server holds the database writer): a fingerprint or identification run from a track's menu, a Full Auto run, a removal, a Plex sync, a tool's run, or a run you continued from Home. It is read when the window closes. Jobs that run in the window itself (a scan, fingerprinting or identification while this window writes, a conversion, a comparison of duplicates) always pause on close and keep their progress on disk, whatever this says: they can't go on once the window is gone.
+**What it decides.** What closing the window does to a long job this window started or continued on the background server (while the server holds the database writer): a fingerprint or identification run from a track's menu, a Full Auto run, a removal, a Plex sync, a tool's run, or a run you continued from Home. It is read when the window closes. Jobs that run in the window itself (a scan, fingerprinting or identification while this window writes, a conversion, a comparison of duplicates) always pause on close and keep their progress on disk, whatever this says: they can't go on once the window is gone.
 
 **Choices and their effect**
 
@@ -1570,7 +1570,7 @@ No item is failed, skipped as missing or called `source_recovery_required` for a
 
 **Default.** Keep it running on the server: a server job is meant to go on without the window. This default is provisional and may change.
 
-**Example.** You start identifying 2,000 tracks from Library's track menu while the automation server writes, and close the window after 600. With Pause it the job pauses at 600 of 2,000; the next day Home offers Continue, and it goes on from track 601.
+**Example.** You start identifying 2,000 tracks from Library's track menu while the background server writes, and close the window after 600. With Pause it the job pauses at 600 of 2,000; the next day Home offers Continue, and it goes on from track 601.
 
 **Works with other settings.** Only jobs this window started or continued are paused: a job another program or another window started on the server keeps running either way. A job that can't hold part-way (one step that runs to its end) keeps running either way. Pausing never asks for a new confirmation; a job that writes files needs one again only when it continues. After a take-over, on close decides whether a server this window drained starts again.
 

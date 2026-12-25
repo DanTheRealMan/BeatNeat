@@ -569,6 +569,12 @@ def _texts(tags: Any, key: str) -> tuple[str, ...]:
     )
 
 
+def metadata_from_asf_tags(tags: Any) -> ID3Metadata:
+    """The metadata the reader reports for loaded tags."""
+
+    return _metadata(tags)
+
+
 def _metadata(tags: Any) -> ID3Metadata:
     track_number, track_total = position(
         first_text(_texts(tags, _TRACK)),

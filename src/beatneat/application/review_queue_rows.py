@@ -14,20 +14,25 @@ by its inventory record id. Read-only.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.models import InventoryRecordModel
-from beatneat.db.review_repository import IdentificationReviewRepository
+from beatneat.db.review_repository import (
+    IdentificationReviewRepository,
+    review_candidate_keys,
+)
 from beatneat.domain.identification import ReviewQueueItem
 
 # More tracks than this are read as the whole queue (a batch of writes is at most 256 files).
 MAX_ROWS: int = 2_000
+_CHUNK: Final = 500
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,4 +87,22 @@ def read_queue_rows(
     return QueueRows(rows=tuple(rows), gone=tuple(gone))
 
 
-__all__ = ["MAX_ROWS", "QueueRows", "read_queue_rows"]
+def review_shows_any(session: Session, paths: Sequence[Path]) -> bool:
+    """Whether Review lists one of the tracks at these paths, as stored now (0.9.9: the rows a
+    window shows can be older)."""
+
+    keys = sorted({normalize_path(path) for path in paths})
+    for start in range(0, len(keys), _CHUNK):
+        ids = tuple(
+            session.scalars(
+                select(InventoryRecordModel.id).where(
+                    InventoryRecordModel.normalized_path.in_(keys[start : start + _CHUNK])
+                )
+            )
+        )
+        if ids and session.execute(review_candidate_keys(ids).limit(1)).first() is not None:
+            return True
+    return False
+
+
+__all__ = ["MAX_ROWS", "QueueRows", "read_queue_rows", "review_shows_any"]

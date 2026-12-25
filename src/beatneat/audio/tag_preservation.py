@@ -839,6 +839,12 @@ def _id3_frame_items(frame: Any) -> Iterator[TagItem]:
     )
 
 
+def id3_frame_items(frame: Any) -> tuple[TagItem, ...]:
+    """One loaded frame's items, as ``capture`` lists them."""
+
+    return tuple(_id3_frame_items(frame))
+
+
 def _capture_id3(path: Path) -> TagSnapshot:
     from mutagen.id3 import ID3, ID3NoHeaderError
 
@@ -1042,7 +1048,8 @@ def empty_text_id3_frames(data: bytes) -> tuple[tuple[str, str, bytes], ...]:
     dropped it and the tag preservation invariant refused the write (example:
     "Marshall Marz Mason - Ghetto Blues.mp3", "TCOP (ID3) (removed: 1 value(s) before, 0
     after); TCOM (ID3) (removed ...)"). ``id3_writer.keep_empty_text_frames`` writes them back
-    byte for byte. Empty when the raw walk is unsafe (``_raw_id3_frames_in``).
+    byte for byte. Mutagen treats a comment (COMM) without text the same way. Empty when the raw
+    walk is unsafe (``_raw_id3_frames_in``).
     """
 
     import io
@@ -1052,7 +1059,7 @@ def empty_text_id3_frames(data: bytes) -> tuple[tuple[str, str, bytes], ...]:
     major, frames = _raw_id3_frames_in(io.BytesIO(data))
     found: list[tuple[str, str, bytes]] = []
     for frame_id, raw in frames:
-        if not frame_id.startswith("T"):
+        if not frame_id.startswith("T") and frame_id != "COMM":
             continue
         loaded = _lone_frames(major, raw)
         if (

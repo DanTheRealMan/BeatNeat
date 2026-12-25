@@ -12,7 +12,7 @@ position), and ``start`` asks Continue or Start over when this job's run is paus
 
 The accuracy report and the model refit use them (``ui/accuracy_report_panel``,
 ``ui/refit_dialog``), and Check matched tracks against MusicBrainz
-(``ui/musicbrainz_recheck_dialog``).
+(``ui/musicbrainz_recheck_page``).
 
 0.8.61: a poll never holds a control up: Pause, Stop and Continue asked while a status read
 runs replace it (``TaskRunner.replace_when_idle``), and ``command_pending`` counts only the
@@ -85,7 +85,7 @@ def _where_now(service: Backend | None, factory: ServiceFactory, server: ServerF
 
 def _readable_error(message: str) -> str:
     if message == WRITER_REQUIRED or message.startswith(
-        ("The local automation server", "The database writer changed", "The automation server")
+        ("The local background server", "The database writer changed", "The background server")
     ):
         return message
     return message[:300] if message else "The action could not finish. Try again."
@@ -141,6 +141,9 @@ class OperationRunJob(QObject):
         self._service: Backend | None = None
         self.run: dict[str, Any] = {}
         self.error = ""
+        # 0.9.9: the run that was followed when its service stopped answering. It may be paused
+        # or go on: ``attach`` finds out.
+        self.lost_run_id = ""
         # 0.8.61: Start over's fresh run, started once the paused run's Cancel has ended it.
         self._start_after_cancel: dict[str, Any] | None = None
         self.job: WindowJob[QObject] = WindowJob(
@@ -180,7 +183,7 @@ class OperationRunJob(QObject):
         if self.active:
             return False
         values = dict(arguments or {})
-        self.error = ""
+        self.error = self.lost_run_id = ""
         self.run = {}
         self.job.begin(None)
         operation = self.operation
@@ -271,6 +274,8 @@ class OperationRunJob(QObject):
 
         if self.active:
             return False
+        self.error = ""
+        self.lost_run_id = run_id  # until it answers
         factory, server_factory = self._factory, self._server_factory
 
         def work(_progress: Any) -> tuple[Backend, dict[str, Any]]:
@@ -357,7 +362,7 @@ class OperationRunJob(QObject):
         if not isinstance(result, tuple):
             return
         self._service, run = result
-        self.run = dict(run)
+        self.run, self.lost_run_id = dict(run), ""
         self.job.label = f"{self.label} · {SERVER_MODE_LABEL}" if self.on_server else self.label
         progress = self.run.get("progress") or {}
         total, done = progress.get("total"), progress.get("done") or 0
@@ -398,6 +403,7 @@ class OperationRunJob(QObject):
     def _fail(self, _phase: str, message: str) -> None:
         self._timer.stop()
         self.error = _readable_error(message)
+        self.lost_run_id = str(self.run.get("run_id") or "") or self.lost_run_id
         self.run = {}
         self.job.state = "finished"
         self.changed.emit()

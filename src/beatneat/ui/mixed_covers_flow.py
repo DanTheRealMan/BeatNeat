@@ -42,6 +42,7 @@ from PySide6.QtWidgets import QWidget
 
 from beatneat.application.cover_fact_reader import read_front_picture
 from beatneat.application.mixed_covers import folder_of
+from beatneat.ui import review_messages as texts
 from beatneat.ui.image_decode import decode_image, encode_image
 from beatneat.ui.job_controls import track_progress
 from beatneat.ui.service_task import Progress, TaskRunner
@@ -73,6 +74,29 @@ _SMOOTH: Final = Qt.TransformationMode.SmoothTransformation
 
 def _plural(count: int, singular: str, plural: str | None = None) -> str:
     return f"{count:,} {singular if count == 1 else (plural or singular + 's')}"
+
+
+def not_written_lines(result: Mapping[str, Any]) -> list[str]:
+    """Why files of a write have another cover than planned. One that could not be put back is
+    never said to have kept its cover."""
+
+    lines = [
+        f"{album.get('album') or 'An album'}: {album.get('refusal')}"
+        for album in result.get("albums") or ()
+        if album.get("status") == "refused"
+    ]
+    if dropped := int(result.get("tracks_dropped") or 0):
+        lines.append(
+            f"{_plural(dropped, 'track')} changed after the confirmation (or its cover "
+            "did) and kept its cover."
+        )
+    doubt = len(result.get("recovery_paths") or ())
+    if doubt:
+        lines.append(texts.TOOL_FILES_IN_DOUBT(n=doubt))
+    if (failed := len(result.get("failed_paths") or ()) - doubt) > 0:
+        kept = "its" if failed == 1 else "their"
+        lines.append(f"{_plural(failed, 'file')} could not be written and kept {kept} cover.")
+    return lines
 
 
 def write_label(count: int) -> str:
@@ -693,27 +717,12 @@ class MixedCoversFlow(QObject):
         if keys:
             self.albums_written.emit(keys)
         operations = [str(item) for item in (result.get("undo") or {}).get("operation_ids", [])]
-        refused = [
-            album for album in result.get("albums") or () if album.get("status") == "refused"
-        ]
-        failed = [str(path) for path in result.get("failed_paths") or ()]
-        dropped = int(result.get("tracks_dropped") or 0)
-        if refused or failed or dropped:
-            lines = [
-                f"{album.get('album') or 'An album'}: {album.get('refusal')}" for album in refused
-            ]
-            if dropped:
-                lines.append(
-                    f"{_plural(dropped, 'track')} changed after the confirmation (or its cover "
-                    "did) and kept its cover."
-                )
-            if failed:
-                lines.append(
-                    f"{_plural(len(failed), 'file')} could not be written and kept their cover."
-                )
+        if lines := not_written_lines(result):
             self.host.problem(f"{ACTION_NAME}: some covers were not written", "\n".join(lines))
         if not written:
-            self.host.status(f"{ACTION_NAME}: no file was written" + self._unpicked_words())
+            doubt = len(result.get("recovery_paths") or ())
+            told = texts.TOOL_FILES_IN_DOUBT(n=doubt) if doubt else "no file was written"
+            self.host.status(f"{ACTION_NAME}: {told}" + self._unpicked_words())
             return
         albums = sum(1 for album in result.get("albums") or () if album.get("written"))
         detail = (

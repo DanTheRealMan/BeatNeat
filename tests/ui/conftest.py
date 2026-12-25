@@ -18,6 +18,12 @@ from beatneat.ui import thread_lifetime
 from beatneat.ui.appearance import set_application_style_sheet
 from beatneat.ui.theme_restyle import key_style
 
+# 0.9.9: Qt keeps the first thread that uses it as its main thread for the whole process. A test
+# without a window whose worker thread read a picture first (the folder pictures in
+# test_kodi_album_cover_visibility) took that place, and the first window a later test closed then
+# waited forever for a thread that had ended. The program itself makes its QApplication first.
+QThread.currentThread()
+
 
 @pytest.fixture(autouse=True)
 def genre_reads_open() -> None:

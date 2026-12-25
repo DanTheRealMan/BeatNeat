@@ -2,21 +2,45 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 from uuid import uuid4
 
+from beatneat.application.deep_check_facts import reading_seconds
+from beatneat.application.folder_art import (
+    FolderArtAuditService,
+    FolderArtJournal,
+    NoLibraryRootError,
+    folder_finding,
+)
+from beatneat.application.folder_covers import FolderCovers
 from beatneat.application.library_checkup import run_checkup
 from beatneat.application.manifest_schedule import (
     ManifestCheckStateStore,
     ScheduleSettings,
     decide,
 )
+from beatneat.application.page_check_counts import (
+    WRITTEN_FILES_TOOLS,
+    PageCounts,
+    album_duplicate_counts,
+    artist_names_counts,
+    backup_compare_counts,
+    content_mismatch_counts,
+    folder_art_counts,
+    plex_artist_counts,
+    written_files_counts,
+    written_files_headline,
+)
 from beatneat.db.decode_verify_repository import DecodeVerifyStore, verification_key
 from beatneat.db.library_checkup_repository import CheckupRepository
-from beatneat.db.ui_state_repository import ToolAuditRecord, ToolAuditRepository
+from beatneat.db.ui_state_repository import ToolAuditRepository
+from beatneat.domain.plex_artist_repair import CLASSES as PLEX_ARTIST_CLASSES
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
@@ -38,8 +62,13 @@ DEEP_AUDITS = (
     "album_duplicates",
 )
 _FILE_READS = ("cover_facts", "decode_verify")
-_PAGED_READS = ("release_ids", "credits", "comment_frames")
-_PAGE_SIZE = 200
+# A list of results is read this many at a time.
+_PLEX_PAGE = 500
+_ALBUM_PAGE = 100
+_BACKUP_PAGE = 1_000
+_NAMES_PAGE = 500
+# The page of Folder artwork lists as many folders; it says how many it did not check.
+_ART_FOLDERS = 5_000
 _NAMES = {
     "cover_facts": "Read cover facts",
     "decode_verify": "Full decode check",
@@ -47,7 +76,7 @@ _NAMES = {
     "artist_names": "Artist names",
     "release_ids": "Release IDs",
     "credits": "Credits",
-    "comment_frames": "Comment frames",
+    "comment_frames": "Copied comments",
     "content_mismatch": "Files named as another format",
     "folder_art": "Folder artwork",
     "plex_artists": "Plex artist items",
@@ -545,6 +574,34 @@ def _enabled(settings: UserSettings, key: str) -> bool:
     return True
 
 
+@dataclass(frozen=True, slots=True)
+class DeepCheckPlan:
+    """0.9.9: what a deep check started now would read, for the question before it."""
+
+    # Tracks it reads whole, tracks whose covers it reads, and backup folders it compares.
+    tracks: int = 0
+    covers: int = 0
+    backup_folders: int = 0
+    plex: bool = False
+    # How long reading the tracks takes at the speed of the last one (None: no run tells).
+    seconds: float | None = None
+
+
+def plan_deep_checkup(service: AutomationService) -> DeepCheckPlan:
+    """Count what the deep check has to read, from the database alone. It reads no file and
+    writes nothing."""
+
+    settings = service._settings()
+    tracks, covers = (
+        _count(_read_stage(service, key)(count_only=True), "selected")
+        for key in (_DECODE_STAGE, "cover_facts")
+    )
+    with service.session_factory() as session:
+        seconds = reading_seconds(session, tracks)
+    mirrors = settings.backup_compare_mirror_roots or settings.genre_restore_mirror_roots
+    return DeepCheckPlan(tracks, covers, len(mirrors), bool(settings.plex_enabled), seconds)
+
+
 def run_deep_checkup(
     service: AutomationService,
     settings: UserSettings,
@@ -585,7 +642,7 @@ def run_deep_checkup(
         if "backup_compare" in selected
         else None
     )
-    pages: dict[str, dict[str, int]] = {
+    pages: dict[str, dict[str, Any]] = {
         key: dict(value) for key, value in checkpoint.get("pages", {}).items()
     }
     scope: dict[str, int] = {}
@@ -776,9 +833,9 @@ def run_deep_checkup(
                 with service.session_factory() as session:
                     expected = ToolAuditRepository(session).load_all().get(key)
                 audit_started = datetime.now(UTC)
-                count, words = (
-                    _run_paged_audit(service, key, cancelled, stage_progress, pages)
-                    if key in _PAGED_READS
+                counts = (
+                    _run_written_files_audit(service, key, cancelled, stage_progress, pages)
+                    if key in WRITTEN_FILES_TOOLS
                     else _run_explicit_audit(
                         service, key, cancelled, stage_progress, backup_checkpoint=backup_checkpoint
                     )
@@ -790,12 +847,14 @@ def run_deep_checkup(
                     if service.derived_writes_allowed():
                         repository = ToolAuditRepository(session)
                         if repository.load_all().get(key) == expected:
-                            repository.save(key, ToolAuditRecord(audit_started, count, words))
+                            repository.save(key, counts.record(audit_started))
                 item = {
                     "tool": key,
                     "status": "current",
-                    "found": count,
-                    "summary": words,
+                    "found": counts.found,
+                    "unread": counts.unread,
+                    "unsolved": counts.unsolved,
+                    "summary": counts.summary,
                     "checked_at": audit_started.isoformat(),
                 }
         except _Interrupted:
@@ -919,46 +978,68 @@ def _library_generation(service: AutomationService) -> int:
         return CheckupRepository(session).file_clock().generation
 
 
-def _run_paged_audit(
+def _run_written_files_audit(
     service: AutomationService,
     key: str,
     cancelled: Callable[[], bool],
     progress: Callable[[int, int | None, str], None],
-    pages: dict[str, dict[str, int]],
-) -> tuple[int, str]:
-    methods = {
+    pages: dict[str, dict[str, Any]],
+) -> PageCounts:
+    """The files BeatNeat wrote, in the one call that the tool's page makes. A stop keeps what was
+    counted; Continue goes on there while the files are the same ones."""
+
+    audit = {
         "release_ids": service.audit_release_ids,
         "credits": service.audit_credits,
         "comment_frames": service.audit_comment_frames,
-    }
+    }[key]
     with service.session_factory() as session:
         observed = CheckupRepository(session).file_clock().generation
-    checkpoint = pages.get(key, {})
-    if checkpoint.get("generation") != observed:
-        # A scan or write can reorder the underlying written-file scope.
-        # Keep partial counts only when their source identity generation is unchanged.
-        checkpoint = pages[key] = {"generation": observed, "offset": 0, "found": 0}
-    while not cancelled():
-        offset = checkpoint["offset"]
-        result = methods[key](limit=_PAGE_SIZE, offset=offset, is_cancelled=cancelled)
-        if cancelled() and not result.get("cancelled"):
-            # Release ID audit only confirms complete pages.
-            break
-        with service.session_factory() as session:
-            if CheckupRepository(session).file_clock().generation != observed:
-                pages.pop(key, None)
-                raise ValueError("The audit scope changed while reading.")
-        scanned = _count(result, "scanned")
-        checkpoint["offset"] += scanned
-        checkpoint["found"] += sum(item.get("repairable") is True for item in result["items"])
-        progress(checkpoint["offset"], _count(result, "written_files_total"), _NAMES[key])
-        if result.get("cancelled"):
-            break
-        if result.get("next_offset") is None:
-            return checkpoint["found"], f"Written files with {_NAMES[key].lower()} to review."
-        if not scanned:
-            raise ValueError("The audit did not make progress.")
-    raise _Interrupted
+    before = pages.pop(key, {})
+    if before.get("generation") != observed or not isinstance(before.get("unread"), int):
+        # A scan or a write can change what the files hold. An older part has no such numbers.
+        before = {}
+    known = PageCounts(
+        _count(before, "found"), "", _count(before, "unread"), _count(before, "unsolved")
+    )
+    offset = _count(before, "offset")
+    result = audit(
+        limit=1,
+        offset=offset,
+        whole=True,
+        known_scope=before.get("scope_id") if offset else None,
+        is_cancelled=cancelled,
+        progress=lambda done, total, _said: progress(done, total, _NAMES[key]),
+    )
+    counts = written_files_counts(key, result)
+    if offset and _count(result, "offset") == offset:
+        counts = known.plus(counts)
+        counts = replace(counts, headline=written_files_headline(counts.found, offset))
+    if result.get("cancelled"):
+        pages[key] = {
+            "generation": observed,
+            "offset": _count(result, "offset") + _count(result, "scanned"),
+            "found": counts.found,
+            "unread": counts.unread,
+            "unsolved": counts.unsolved,
+            "scope_id": result.get("scope_id"),
+        }
+        raise _Interrupted
+    return counts
+
+
+def _listed(
+    read: Callable[..., Mapping[str, Any]], *, page: int, **scope: Any
+) -> Iterator[Mapping[str, Any]]:
+    """Every page of a list. Only the first call reads Plex anew."""
+
+    offset: int | None = 0
+    while offset is not None:
+        result = read(limit=page, offset=offset, **scope)
+        yield result
+        following = result.get("next_offset")
+        offset = following if isinstance(following, int) and following > offset else None
+        scope["refresh"] = False
 
 
 def _run_explicit_audit(
@@ -968,7 +1049,7 @@ def _run_explicit_audit(
     progress: Callable[[int, int | None, str], None],
     *,
     backup_checkpoint: str | None,
-) -> tuple[int, str]:
+) -> PageCounts:
     def guarded(done: int, total: int | None, message: str) -> None:
         if cancelled():
             raise _Interrupted
@@ -976,68 +1057,156 @@ def _run_explicit_audit(
 
     match key:
         case "backup_compare":
-            result = service.backup_compare_audit(
-                limit=1,
-                checkpoint_namespace=backup_checkpoint,
-                is_cancelled=cancelled,
-                progress=progress,
-            )
-            if result.get("stopped"):
-                progress(
-                    _count(result, "next_offset"),
-                    _count(result, "listed"),
-                    "Comparing with the backup copies",
-                )
-                raise _Interrupted
-            if any(mirror.get("skipped") for mirror in result["mirrors"]):
-                raise ValueError("A configured backup mirror could not be reached.")
-            return _count(result, "rows_total"), "Files that differ from their configured mirror."
+            return _backup_compare(service, cancelled, progress, backup_checkpoint)
         case "artist_names":
-            result = service.audit_artist_names(
-                classes=("auto", "featured", "review", "needs_decision"),
-                limit=1,
-                is_cancelled=cancelled,
-                progress=guarded,
+            pages = list(
+                _listed(
+                    service.audit_artist_names,
+                    page=_NAMES_PAGE,
+                    refresh=True,
+                    is_cancelled=cancelled,
+                    progress=guarded,
+                )
             )
-            return _count(result, "total"), "Artist names with a saved spelling decision to review."
+            return artist_names_counts(
+                (item for page in pages for item in page["items"]), pages[0]["sources"]
+            )
         case "content_mismatch":
             result = service.content_mismatch_audit(
-                limit=1,
-                is_cancelled=cancelled,
-                progress=guarded,
+                limit=1, is_cancelled=cancelled, progress=guarded
             )
-            # 0.8.62: with the .mka names proposed (matroska_rename_to_mka) among them.
-            mka = _count(result["counts"], "mka_names")
-            return (
-                _count(result["counts"], "mismatched") + mka,
-                "Files whose audio does not match their names"
-                + (", or audio-only .webm and .mkv files to name .mka." if mka else "."),
-            )
+            return content_mismatch_counts(result)
         case "folder_art":
-            result = service.audit_folder_art(
-                classification="mixed_album", limit=1, progress=guarded
-            )
-            if result.get("truncated") or result.get("error_count"):
-                raise ValueError("Folder artwork audit did not cover every selected folder.")
-            return _count(result, "total"), "Folders with artwork shared by several albums."
+            return _folder_art(service, cancelled, guarded)
         case "plex_artists":
-            result = service.audit_plex_artists(
-                repairable_only=True,
-                refresh=True,
-                limit=1,
-                is_cancelled=cancelled,
-                progress=guarded,
-            )
-            return _count(result, "total"), "Plex artist items that disagree with their tracks."
+            return _plex_artists(service, cancelled, guarded)
         case "album_duplicates":
-            result = service.audit_plex_album_duplicates(
-                status="consolidate",
-                limit=1,
-                details=False,
-                refresh=True,
-                is_cancelled=cancelled,
-                progress=guarded,
+            pages = list(
+                _listed(
+                    service.audit_plex_album_duplicates,
+                    page=_ALBUM_PAGE,
+                    refresh=True,
+                    is_cancelled=cancelled,
+                    progress=guarded,
+                )
             )
-            return _count(result, "total"), "Duplicate album groups Plex could consolidate."
+            return album_duplicate_counts(
+                (item for page in pages for item in page["items"]),
+                albums=_count(pages[-1], "albums_total"),
+                without_artist=_count(pages[-1], "albums_without_artist"),
+            )
         case _:
             raise ValueError("Unknown deep check-up audit.")
+
+
+def _folder_art(
+    service: AutomationService,
+    cancelled: Callable[[], bool],
+    progress: Callable[[int, int | None, str], None],
+) -> PageCounts:
+    """The folders with an image and those whose image was moved away last, by the page's one rule
+    (``folder_finding``). A folder of one album is right only when its covers were compared too."""
+
+    settings = service._settings()
+    try:
+        result = service.audit_folder_art(limit=_ART_FOLDERS, progress=progress)
+    except NoLibraryRootError as error:
+        if not error.away:
+            raise  # nothing was checked: the last result stays
+        return folder_art_counts({}, unread=len(error.away))
+    items = result["items"]
+    journal = FolderArtJournal(service.session_factory)
+    batch = journal.latest_restorable_batch()
+    auditor = FolderArtAuditService(service.session_factory, intake_folders=settings.intake_folders)
+    listed = {item["folder"] for item in items}
+    moved = {item.folder for item in journal.operations(batch)} if batch is not None else set()
+    for folder in moved:
+        inside = any(folder.is_relative_to(root) for root in result["scope"])
+        if inside and str(folder) not in listed:
+            listing = auditor.list_folder(folder)
+            if listing.error is None and listing.audio_files:
+                items.append(auditor.analyze(listing).document())
+    findings: Counter[str] = Counter(folder_finding(item) for item in items)
+    compare = [Path(item["folder"]) for item in items if folder_finding(item) == "compare"]
+    covers = FolderCovers(service.session_factory, settings)
+
+    def answer(folder: Path) -> str:
+        return "" if cancelled() else covers.answer(folder)
+
+    with ThreadPoolExecutor(max_workers=8, thread_name_prefix="folder-art-check") as pool:
+        for done, found in enumerate(pool.map(answer, compare), start=1):
+            progress(done, len(compare), _NAMES["folder_art"])
+            findings[found] += 1
+    not_listed = _count(result, "total") - _count(result, "count")
+    return folder_art_counts(
+        findings,
+        unread=not_listed + _count(result, "error_count") + _count(result, "folders_not_scanned"),
+    )
+
+
+def _backup_compare(
+    service: AutomationService,
+    cancelled: Callable[[], bool],
+    progress: Callable[[int, int | None, str], None],
+    backup_checkpoint: str | None,
+) -> PageCounts:
+    result = service.backup_compare_audit(
+        limit=_BACKUP_PAGE,
+        checkpoint_namespace=backup_checkpoint,
+        is_cancelled=cancelled,
+        progress=progress,
+    )
+    if result.get("stopped"):
+        progress(
+            _count(result, "next_offset"),
+            _count(result, "listed"),
+            "Comparing with the backup copies",
+        )
+        raise _Interrupted
+    if any(mirror.get("skipped") for mirror in result["mirrors"]):
+        raise ValueError("A configured backup mirror could not be reached.")
+    rows = list(result["rows"])
+    report_id, total = result.get("report_id"), _count(result, "rows_total")
+    while report_id and len(rows) < total:
+        more = service.backup_compare_audit(
+            report_id=str(report_id), limit=_BACKUP_PAGE, offset=len(rows)
+        )["rows"]
+        if not more:
+            break
+        rows.extend(more)
+    return backup_compare_counts(result, sum(bool(row.get("restore_operation_id")) for row in rows))
+
+
+def _plex_artists(
+    service: AutomationService,
+    cancelled: Callable[[], bool],
+    progress: Callable[[int, int | None, str], None],
+) -> PageCounts:
+    """The three lists that the page reads: what disagrees, what only sorts wrong, and how many
+    of the others have tracks that could not be compared."""
+
+    def read(refresh: bool, **scope: Any) -> list[Mapping[str, Any]]:
+        return list(
+            _listed(
+                service.audit_plex_artists,
+                page=_PLEX_PAGE,
+                refresh=refresh,
+                is_cancelled=cancelled,
+                progress=progress,
+                **scope,
+            )
+        )
+
+    wrong = read(True, classes=[name for name in PLEX_ARTIST_CLASSES if name != "ok"])
+    sorts = service.audit_plex_artists(
+        classes=["ok"], repairable_only=True, limit=1, is_cancelled=cancelled, progress=progress
+    )
+    right = service.audit_plex_artists(
+        classes=["ok"], limit=1, is_cancelled=cancelled, progress=progress
+    )
+    return plex_artist_counts(
+        (item for page in wrong for item in page["items"]),
+        sorted_wrong=_count(sorts, "total"),
+        partly=max(0, _count(right, "partly_known_count") - _count(sorts, "partly_known_count")),
+        total=_count(right["summary"], "items"),
+    )

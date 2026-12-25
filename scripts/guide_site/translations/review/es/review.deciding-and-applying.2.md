@@ -51,7 +51,8 @@ la ventana, lo primero que ves es un resumen.
    columna. Si dos copias de una canción tienen el mismo nombre, verás el archivo de cada una
    debajo del nombre. En un lote muy grande, los dos gráficos se contraen mientras la lista está
    abierta. Si solo hay un archivo, verás sus cambios de inmediato.
-6. **Cómo se hace** despliega los pasos de la transacción.
+6. **Cómo se hace** despliega los pasos de la transacción. Junto al título, **Se puede deshacer**
+   indica que es posible deshacer el cambio completo (en Herramientas).
 7. El único botón muestra el mismo texto que el título. `Ctrl+Enter` lo activa, `Enter` nunca lo
    activa y `Esc` cancela. Mientras se cuentan los cambios de un lote grande, el botón y
    `Ctrl+Enter` quedan en espera y el pie de la ventana indica «Contando los cambios…». No se

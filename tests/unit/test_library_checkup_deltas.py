@@ -61,9 +61,10 @@ def test_change_journal_limits_genre_recounts_to_the_changed_range(tmp_path: Pat
 
     refreshed = [item for item in result if not item["reused"]]
     assert [(item["tool"], item["found"]) for item in refreshed] == [("genres", 2)]
-    assert len(queries) == 1
-    assert "inventory_records.id >= " in queries[0][0]
-    assert "inventory_records.id < " in queries[0][0]
+    # 0.9.9: one read of the whole Library counts the files that nobody checked.
+    ranged = [sql for sql, _parameters in queries if "inventory_records.id >= " in sql]
+    assert len(ranged) == 1 and "inventory_records.id < " in ranged[0]
+    assert len(queries) == 2
     assert not checkup_due(factory)
 
 

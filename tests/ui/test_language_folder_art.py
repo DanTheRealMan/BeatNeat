@@ -2,13 +2,12 @@
 
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
-from PySide6.QtWidgets import QLabel, QPushButton
 from pytestqt.qtbot import QtBot
 
 from beatneat.messages import load_catalog, using_catalog
+from beatneat.ui import review_messages as words
 from beatneat.ui.folder_art_panel import FolderArtworkPanel, _effects
 from beatneat.ui.folder_art_review import FolderPicture, FolderReview
 from beatneat.ui.tool_adapters_folder_art import (
@@ -55,15 +54,15 @@ def _approved() -> FolderReview:
 def test_folder_filter_and_picture_ids_survive_the_draft(qtbot: QtBot, language: str) -> None:
     review = _approved()
     english = review_row(review)
-    assert english.cells == ("Approved", "300 \u00d7 300 px → 1,800 \u00d7 1,800 px", "Approved")
+    assert english.cells == ("Approved",)
     with using_catalog(load_catalog(language)):
         tool = FolderArtworkTool()
         row = review_row(review)
         assert row.cells[0] == row.key == "Approved" and row.payload is review
-        assert row.cells[2] != row.key and row.why != english.why
+        assert row.why != english.why
         assert row.selectable and not row.needs_choice
         match = tool.filters[2].match
-        assert match and match(replace(row, cells=english.cells), "approved")
+        assert match and match(row, "approved")
         assert not match(row, "waiting")
         assert adapter_text(tool, "Folder") != "Folder"
         assert "Folder.png" in _effects(review)[1]
@@ -73,28 +72,19 @@ def test_folder_filter_and_picture_ids_survive_the_draft(qtbot: QtBot, language:
         page.open_tool(tool, last_audit=None)
         panel = page.picture_panel
         assert isinstance(panel, FolderArtworkPanel)
-        assert panel.use.text() != "Use this cover"
-        assert panel.findChild(QLabel, "folderArtNowPicture").accessibleName() != "Now cover"
-        assert (
-            panel.findChild(QPushButton, "folderArtViewProposed").text()
-            != "View proposed full size"
-        )
+        if language == "pseudo":
+            # 0.9.9: the texts of the new page all come from the catalog.
+            assert panel.use.text() != words.FOLDER_ART_USE_IT.text
+            assert panel.now.accessibleName() != words.FOLDER_ART_TILE_NOW.text
+            assert panel.sheet.view.accessibleName() != words.FOLDER_ART_SHEET.text
 
 
-def test_approve_similar_preserves_the_underlying_reason_if_labels_coincide(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    chosen = _approved()
-    same = replace(chosen, decision="waiting", folder=Path("Same"))
-    other = replace(same, folder=Path("Other"), preferred_pixels=200)
-    assert chosen.reason == same.reason != other.reason
+def test_a_clear_upgrade_does_not_depend_on_the_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    clear = replace(_approved(), decision="waiting")
+    other = replace(clear, counts=(), folder=Path("Other"))
     monkeypatch.setattr(FolderReview, "reason", property(lambda _review: "Identical caption"))
-    panel = SimpleNamespace(
-        _review=chosen,
-        page=SimpleNamespace(rows=[review_row(same), review_row(other)]),
-    )
     with using_catalog(load_catalog("de")):
-        assert FolderArtworkPanel._similar(panel) == (same,)
+        assert clear.lane == "clear" and other.lane == "waiting"
 
 
 def test_folder_previews_keep_image_destinations_and_plex_actions_exact() -> None:
@@ -133,13 +123,12 @@ def test_folder_previews_keep_image_destinations_and_plex_actions_exact() -> Non
         assert "Unknown artist · Plex poster" in posters.lines[0]
 
 
-def test_initial_picture_choices_are_hidden_in_a_draft(qtbot: QtBot) -> None:
+def test_the_empty_drawer_offers_nothing_in_a_draft(qtbot: QtBot) -> None:
     with using_catalog(load_catalog("fr")):
         page = ToolRunPage(lambda: None)
         qtbot.addWidget(page)
         page.open_tool(FolderArtworkTool(), last_audit=None)
         panel = page.picture_panel
         assert isinstance(panel, FolderArtworkPanel)
-        assert panel.all_covers.isHidden()
-        assert panel.strip.isHidden()
-        assert panel.strip_title.isHidden()
+        for control in (panel.use, panel.keep, panel.skip, panel.others, panel.all_albums):
+            assert not control.isVisibleTo(panel)

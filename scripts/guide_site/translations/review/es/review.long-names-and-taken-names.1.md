@@ -16,8 +16,8 @@ el espacio que deja disponible **Full path limit (Límite de la ruta completa)**
 escribir el archivo en su ubicación actual. **Ajustes > Etiquetas y nombres > File and folder names (Nombres de archivos y carpetas) > Paths too long to write (Rutas demasiado largas para escribir)**
 (`over_long_paths`) determina qué sucede en las escrituras que conservarían esa ruta. Abarca la
 reparación de géneros, Revisión y el Modo automático con **Conservar la ruta y el nombre del archivo (solo etiquetas e imágenes)**
-o con el nombre de archivo bloqueado, y las herramientas Créditos, Identificadores de edición, Tramas de
-comentarios, reescritura del ID de artista de Plex y Nombres de artistas.
+o con el nombre de archivo bloqueado, y las herramientas Créditos, Identificadores de edición, Comentarios
+copiados, reescritura del ID de artista de Plex y Nombres de artistas.
 
 - **Shorten the name to fit · Recommended (Acortar el nombre para que quepa · Recomendado)** (opción predeterminada).
   Durante la misma escritura se cambia el nombre según tu patrón, en la carpeta actual si el

@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QEvent
@@ -38,7 +39,7 @@ from beatneat.ui.help_panel import MIN_WIDTH, PANEL_WIDTH, WORKSPACE_ROOM, HelpP
 from beatneat.ui.home_running import DENSE_BELOW
 from beatneat.ui.overflow_toolbar import KEEP, OverflowToolbar
 from beatneat.ui.pipeline_ribbon import PipelineRibbon
-from beatneat.ui.plex_playlists_dialog import PlexPlaylistsDialog
+from beatneat.ui.plex_playlists_dialog import PlexPlaylistsDialog, _Builder
 from beatneat.ui.review_cover_strip import ReviewCoverStrip
 from beatneat.ui.review_genre_chips import ReviewGenreChips
 from beatneat.ui.review_title_label import ReviewTitleLabel
@@ -51,10 +52,12 @@ from beatneat.ui.settings_workspace import (
     SettingsWorkspace,
 )
 from beatneat.ui.shell_banners import Banner, BannerAction, BannerSpec
+from beatneat.ui.tool_adapters_folder_art import FolderArtworkTool
 from beatneat.ui.tool_catalog import TOOLS_BY_KEY
 from beatneat.ui.tool_run import ToolRunPage
 from beatneat.ui.tools_checkup import LibraryCheckup
-from beatneat.ui.write_cover_page import WriteCoverTool, _CoverPanel
+from beatneat.ui.write_cover_cards import AlbumCard
+from beatneat.ui.write_cover_page import AuditedCover, WriteCoverTool
 
 
 def _ignore(*args: object) -> None:
@@ -185,9 +188,7 @@ def _banner() -> Banner:
 
 
 def _playlist() -> PlexPlaylistsDialog:
-    dialog = PlexPlaylistsDialog(lambda: pytest.fail("A layout test must not open a service"))
-    dialog._preview = {"order_summary": {}}
-    return dialog
+    return PlexPlaylistsDialog(lambda: pytest.fail("A layout test must not open a service"))
 
 
 def _checkup() -> LibraryCheckup:
@@ -216,15 +217,21 @@ def _panel_service():
     pytest.fail("Resizing a picture panel must not start an operation")
 
 
-def _folder_art() -> FolderArtworkPanel:
-    return FolderArtworkPanel(ToolRunPage(_panel_service), recent_quarantine=lambda _result: None)
+def _folder_art() -> ToolRunPage:
+    page = ToolRunPage(object)
+    page.open_tool(FolderArtworkTool(), last_audit=None)
+    return page
 
 
 def _write_cover() -> ToolRunPage:
     page = ToolRunPage(_panel_service)
-    panel = _CoverPanel(page, WriteCoverTool(UserSettings(), _panel_service))
-    page.picture_panel = panel
-    page.results_splitter.addWidget(panel)
+    tool = WriteCoverTool(UserSettings(), _panel_service)
+    page.open_tool(tool, last_audit=None)
+    tracks = [
+        AuditedCover(Path(f"{name}.mp3"), "Cinder", name, name)
+        for name in ("Paper Moons", "Glass Orchard")
+    ]
+    page.update_review_rows(tool._review_rows(tracks, shared=False))
     return page
 
 
@@ -238,19 +245,19 @@ def _write_cover() -> ToolRunPage:
         (ChartGrid, _grid, "_relayout", 640),
         (ChartLegend, _legend, "setFixedHeight", 191),
         (DuplicateComparison, _duplicates, "_fit_cards", 1298),
-        (FolderArtworkPanel, _folder_art, "_widths", 940),
+        (FolderArtworkPanel, _folder_art, "_fit_tiles", 940),
         (OverflowToolbar, _overflow_toolbar, "_relayout", 270),
         (_Groups, _groups, "_arrange", 540),
         (LibraryCheckup, _checkup, "_arrange", 1400),
         (PipelineRibbon, PipelineRibbon, "_fit_form", 1290),
-        (PlexPlaylistsDialog, _playlist, "_layout_orders", 1400),
+        (_Builder, _playlist, "_arrange", 1400),
         (ReviewCoverStrip, _strip, "_fit_height", 290),
         (ReviewGenreChips, _genres, "_style_chip", 250),
         (ReviewTitleLabel, _title, "_refresh_title", 250),
         (ReviewWhyPanel, _why, "_fit_compact_figures", 380),
         (SettingsWorkspace, _settings, "_set_narrow", NARROW_WIDTH),
         (StatRow, _stats, "_relayout", 600),
-        (_CoverPanel, _write_cover, "_draw", 1600),
+        (AlbumCard, _write_cover, "_arrange", 760),
     ],
     ids=[
         "actions",
@@ -292,8 +299,8 @@ def test_resizing_does_not_run_layout_mutations_inline(
         return original(widget, *args, **kwargs)
 
     monkeypatch.setattr(cls, method, observe)
-    if cls is PlexPlaylistsDialog:
-        monkeypatch.setattr(cls, "_refresh", _ignore)
+    if cls is _Builder:
+        monkeypatch.setattr(PlexPlaylistsDialog, "_load", _ignore)
     widget = build()
     window = _mount(qtbot, widget, embedded=embedded)
     window.resize(center + 52, 900)
@@ -400,8 +407,9 @@ def _settled_height(qtbot, widget: QWidget) -> int:
 
 @pytest.mark.parametrize(
     ("build", "is_short", "threshold"),
-    [(_running, lambda w: w.dense, DENSE_BELOW), (_folder_art, lambda w: w._side == 192, 940)],
-    ids=["running", "folder-art"],
+    # 0.9.9: Folder artwork's drawer scrolls by itself (test_v099j_folder_artwork.py).
+    [(_running, lambda w: w.dense, DENSE_BELOW)],
+    ids=["running"],
 )
 def test_shorter_narrow_forms_settle_in_a_scroll_area(qtbot, build, is_short, threshold):
     scroll = QScrollArea()

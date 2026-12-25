@@ -44,7 +44,7 @@
    | Bureau (module de plateforme Qt) | La fenêtre peut s’ouvrir. |
    | Chromaprint fpcalc, ffmpeg (avec ffprobe) | Chaque outil démarre à partir du chemin réel enregistré. |
    | Module de reconnaissance vocale | Le module se charge et son modèle est en cache si vous l’avez téléchargé. |
-   | Serveur d’automatisation | Un serveur démarre sur un port libre, répond à `/health` et s’arrête. |
+   | Serveur en arrière-plan | Un serveur démarre sur un port libre, répond à `/health` et s’arrête. |
    | Raccourcis et démarrage à l’ouverture de session | Le lanceur existe et les raccourcis et le démarrage automatique l’exécutent. |
    | Ligne de commande dans le PATH | Le dossier `bin` figure dans votre PATH. |
 
@@ -55,7 +55,7 @@
 
    Si une vérification échoue, le programme annule l’installation et vous indique ce qu’il faut
    corriger. Si toutes réussissent, il propose de lancer l’application de bureau ou le serveur
-   d’automatisation.
+   en arrière-plan.
 
 **Source des programmes.** « Automatique » privilégie une
 version prise en charge par le gestionnaire de paquets. Si celui-ci ne propose qu’une version
@@ -98,7 +98,7 @@ sélectionne l’archive prédéfinie. Dans le fichier de réponses, les options
 **Passer de la version Windows prête à installer à l’installation guidée.** Dans
 **Paramètres > Mises à jour et diagnostic > Diagnostic et maintenance**,
 choisissez **Ajouter ou supprimer des modules…** pour ouvrir ce guide.
-Fermez cette copie de BeatNeat et arrêtez son serveur d’automatisation. Lancez ensuite le
+Fermez cette copie de BeatNeat et arrêtez son serveur en arrière-plan. Lancez ensuite le
 programme d’installation guidée présenté plus haut avec le même compte Windows. Il utilise les
 paramètres de ce compte, les dossiers de la bibliothèque et la base de données existants.
 Il sauvegarde la base avant de l’ouvrir avec la nouvelle version et installe l’application

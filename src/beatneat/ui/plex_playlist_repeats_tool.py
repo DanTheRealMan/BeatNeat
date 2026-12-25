@@ -1,25 +1,65 @@
-"""Find and review repeated Plex track occurrences on the shared Tools page."""
+"""Tools > Plex > Plex playlist repeats: the adapter of its page.
+
+* **Check** lists the static music playlists and reads each one's order
+  (``plex.playlists.repeats.audit`` and ``.preview``): how often a track repeats, which entries
+  would go, and whether this Plex server is ready for a removal. It only reads.
+* **Apply** removes the repeats of one ticked playlist, after a question that names every entry
+  (``.prepare`` and ``.execute``). **Restore** puts them back at their places (``.undo``); it
+  belongs to that playlist and is offered while its row is selected. The bar has the newest one;
+  a playlist changed before it has its own in More.
+* **More** also reads a playlist's full order, and runs the test that removing needs once on a
+  server (``.verify.*``, on a scratch playlist). Until it passed, the bar says so beside Apply,
+  which is off. The test leaves the playlist and its tick as they are.
+* After Apply and Restore only that playlist is read again (``recheck``).
+"""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from dataclasses import replace
+from typing import Any, Final
 
 from beatneat.application.plex_integration import PlexIntegrationError
-from beatneat.messages import load_catalog, using_catalog, viewing_draft
+from beatneat.application.plex_playlist_repeat_writer import MAX_REPEAT_EDIT_ENTRIES
+from beatneat.automation.plex_playlist_repeats import UNVERIFIED, WRITE_DISABLED
+from beatneat.messages import (
+    Message,
+    display_number,
+    load_catalog,
+    using_catalog,
+    viewing_draft,
+)
 from beatneat.ui import review_messages as msg
+from beatneat.ui.program_undo import repeats_answer, repeats_question
 from beatneat.ui.service_task import Progress
-from beatneat.ui.tool_run import (
+from beatneat.ui.tool_common import mapping, plural
+from beatneat.ui.tool_left_open import UNREADABLE
+from beatneat.ui.tool_model import (
     ActionOutcome,
     ApplyOutcome,
     AuditOutcome,
     PreviewOutcome,
     ToolAction,
+    ToolFilter,
     ToolRow,
+    Why,
 )
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
-_OPERATIONS = "plex.playlists.repeats"
+_OPERATIONS: Final = "plex.playlists.repeats"
+_WITH: Final = "repeats"
+_WITHOUT: Final = "none"
+_RESTORE: Final = "restore"
+# The states of a removal that can still be put back, also when it or its Undo was interrupted.
+_RESTORABLE: Final = frozenset({"STARTED", "EDIT_STEP", "EDITED", "UNDO_STARTED", "UNDO_STEP"})
+_CHIPS: Final[tuple[tuple[str, Message], ...]] = (
+    (_WITH, msg.PLEX_REPEATS_WITH),
+    (_WITHOUT, msg.PLEX_REPEATS_WITHOUT),
+)
+# What a row says about the server, not about its playlist.
+_READINESS: Final = frozenset({"blocked", "untested"})
+# The detail pane names at most this many tracks; the question before a change names them all.
+_NAMED: Final = 12
 
 
 def _position(item: Mapping[str, Any], total: int) -> str:
@@ -73,48 +113,138 @@ def _removal_review(result: Mapping[str, Any]) -> tuple[list[ChangeRow], list[st
     return changes, lines
 
 
-def _recent_receipt(service: Any) -> ApplyOutcome | None:
+def _open_receipts(service: Any) -> dict[str, ApplyOutcome]:
+    """The newest removal of each playlist that can still be restored, the newest playlist first.
+    An older one of the same playlist opens again once the newer one is restored."""
+
     try:
         history = service.invoke(f"{_OPERATIONS}.history", {})
     except (PlexIntegrationError, ValueError):
-        return None
-    receipt = next(
-        (
-            row
-            for row in history["changes"]
-            if row["started"].get("kind") == "remove"
-            and row["state"] in {"STARTED", "EDIT_STEP", "EDITED", "UNDO_STARTED", "UNDO_STEP"}
-        ),
-        None,
-    )
-    if receipt is None:
-        return None
-    started = receipt["started"]
-    title = started["title"]
-    # 0.9.8: the playlist it belongs to; the page's Undo acts only while it is selected.
-    return ApplyOutcome(
-        f"Repeat removal receipt for {title}",
-        str(receipt["id"]),
-        context=(str(started.get("playlist_key") or ""), title),
-    )
+        return {}
+    receipts: dict[str, ApplyOutcome] = {}
+    for receipt in history["changes"]:
+        started = receipt["started"]
+        if started.get("kind") != "remove" or receipt["state"] not in _RESTORABLE:
+            continue
+        key, title = str(started.get("playlist_key") or ""), started["title"]
+        # 0.9.8: the playlist it belongs to; the page's Undo acts only while it is selected.
+        receipts.setdefault(
+            key,
+            ApplyOutcome(
+                f"Repeat removal receipt for {title}", str(receipt["id"]), context=(key, title)
+            ),
+        )
+    return receipts
+
+
+def _blocked(result: Mapping[str, Any]) -> str:
+    """Why repeats cannot be removed here yet, in plain words ("" when they can)."""
+
+    if result.get("removal_available"):
+        return ""
+    reason = str(result.get("reason") or "")
+    if reason == WRITE_DISABLED:
+        return msg.PLEX_REPEATS_BLOCK_SETTING()
+    if reason == UNVERIFIED:
+        return msg.PLEX_REPEATS_BLOCK_CHECK()
+    if len(result.get("before") or ()) > MAX_REPEAT_EDIT_ENTRIES:
+        return msg.PLEX_REPEATS_BLOCK_SIZE(n=MAX_REPEAT_EDIT_ENTRIES)
+    return msg.PLEX_REPEATS_BLOCK_SERVER()
+
+
+def _summary(result: Mapping[str, Any]) -> dict[str, Any]:
+    """What the page shows of a playlist, without its full order: a library can hold hundreds of
+    playlists with thousands of entries."""
+
+    before = result["before"]
+    entries = {row["playlist_item_id"]: row for row in before} if result["decisions"] else {}
+    return {
+        "total": len(before),
+        "repeats": result["remove_count"],
+        "keep": result.get("keep") or "first",
+        "blocked": _blocked(result) if result["remove_count"] else "",
+        "untested": result.get("reason") == UNVERIFIED,
+        "tracks": [
+            (
+                _track(entries[decision["kept"]["playlist_item_id"]]),
+                entries[decision["kept"]["playlist_item_id"]]["position"],
+                [entries[row["playlist_item_id"]]["position"] for row in decision["removed"]],
+            )
+            for decision in result["decisions"][:_NAMED]
+        ],
+        "repeated_tracks": len(result["decisions"]),
+    }
+
+
+def _in_chip(row: ToolRow, value: str) -> bool:
+    """A playlist whose repeats were removed stays beside the others: Restore needs its row. One
+    that Plex did not return is in neither list, because nobody knows its repeats."""
+
+    item = mapping(row.payload)
+    if value == _WITHOUT:
+        return not item.get("repeats") and not row.unread
+    return bool(item.get("repeats") or item.get("restorable"))
+
+
+def _named(row: ToolRow, text: str) -> bool:
+    needle = " ".join(text.split()).casefold()
+    return not needle or needle in row.cells[0].casefold()
 
 
 class PlexPlaylistRepeatsTool:
     key = "plex_playlist_repeats"
+    name = "Plex playlist repeats"
+    page_style = "scope"
+    touches = ("plex", "can_undo")
     apply_kind = "change"
+    apply_style = "remove"
     apply_progress = "Removing repeated entries from the Plex playlist…"
     undo_progress = "Restoring the Plex playlist entries…"
-    name = "Plex playlist repeats"
-    description = "Find repeated tracks in a static music playlist and preview the exact entries."
+    subtitle = msg.PLEX_REPEATS_SUBTITLE.text
+    description = msg.PLEX_REPEATS_START.text
+    start_text = msg.PLEX_REPEATS_START.text
     help_topic = "plex"
-    columns = ("Playlist", "Entries")
-    why_column = "Playlist entries"
+    columns = (
+        msg.PLEX_REPEATS_COL_PLAYLIST.text,
+        msg.PLEX_REPEATS_COL_TRACKS.text,
+        msg.PLEX_REPEATS_COL_REPEATS.text,
+        msg.PLEX_REPEATS_COL_CHANGE.text,
+    )
+    column_widths = (260, 75, 75, 220)
+    change_column = msg.PLEX_REPEATS_COL_CHANGE.text
+    why_column = ""  # the detail pane says why
     noun = "playlist"
-    cancellable = False
+    cancellable = True
+    resumable = False
     has_full_tool = False
+    rows_are_files = False
     apply_text = "Remove repeats…"
-    undo_text = "Restore repeats…"
-    actions = (
+    undo_text = msg.PLEX_REPEATS_RESTORE.text
+    tick_all = False  # one playlist is changed at a time
+    filters = (
+        ToolFilter(
+            "show",
+            msg.PLEX_REPEATS_SHOW.text,
+            kind="chips",
+            choices=tuple((label.text, value) for value, label in _CHIPS),
+            match=_in_chip,
+        ),
+        ToolFilter(
+            "find",
+            msg.PLEX_REPEATS_FIND.text,
+            placeholder=msg.PLEX_REPEATS_FIND.text,
+            live=True,
+            match=_named,
+        ),
+    )
+    actions: tuple[ToolAction, ...] = (
+        ToolAction(
+            _RESTORE,
+            msg.PLEX_REPEATS_RESTORE.text,
+            msg.PLEX_REPEATS_RESTORE_TIP.text,
+            needs_row=True,
+            writes="change",
+        ),
         ToolAction(
             "ordered_audit",
             "Read original playlist order",
@@ -131,48 +261,191 @@ class PlexPlaylistRepeatsTool:
         ),
     )
 
+    def __init__(self) -> None:
+        # The playlist whose newest removal the bar's own Restore puts back.
+        self._in_bar = ""
+        # Every playlist of the last check (its key, title and number of entries).
+        self._playlists: dict[str, Mapping[str, Any]] = {}
+        # Removing waits for the test on this server. A passed one counts for every playlist.
+        self._waits = False
+        self.actions = tuple(
+            replace(action, applies=self._restores_earlier) if action.key == _RESTORE else action
+            for action in type(self).actions
+        )
+
+    def _restores_earlier(self, row: ToolRow) -> bool:
+        """The bar has one Restore, for the newest removal; the other playlists have theirs in
+        More."""
+
+        return bool(mapping(row.payload).get("restorable")) and row.key != self._in_bar
+
+    def scope_text(self, _query: Mapping[str, Any]) -> str:
+        return msg.PLEX_REPEATS_EVERY()
+
     def audit(
-        self, service: Any, progress: Progress, _is_cancelled: Callable[[], bool]
+        self, service: Any, progress: Progress, is_cancelled: Callable[[], bool]
     ) -> AuditOutcome:
-        progress(0, 1, "Reading static Plex music playlists")
-        rows = tuple(
-            ToolRow(
-                item["rating_key"],
-                (
-                    item["title"],
-                    str(item["leaf_count"]) if item["leaf_count"] is not None else "",
-                ),
-                "Select this playlist to read its order or preview repeat removal.",
-                # 0.9.8: one playlist is checked to preview; the others wait for no choice.
-                starts_unchecked=True,
-                tooltip=f"Plex playlist key {item['rating_key']}",
-                display_text=lambda row: (
-                    row.cells,
-                    msg.TOOL_SERVERAUDIT_ORDER(),
-                    msg.TOOL_SERVERAUDIT_PLAYLIST_KEY(key=str(row.key)),
+        progress(0, 0, msg.PLEX_REPEATS_READING_LIST())
+        playlists = service.invoke(f"{_OPERATIONS}.audit", {})["playlists"]
+        self._playlists = {item["rating_key"]: item for item in playlists}
+        receipts = _open_receipts(service)
+        receipt = next(iter(receipts.values()), None)
+        self._in_bar = receipt.context[0] if receipt is not None else ""
+        rows: list[ToolRow] = []
+        for item in playlists:
+            if is_cancelled():
+                break
+            progress(len(rows), len(playlists), msg.PLEX_REPEATS_READING(title=item["title"]))
+            rows.append(self._read(service, item, restorable=item["rating_key"] in receipts))
+        stopped = len(rows) < len(playlists)
+        with_repeats = [row for row in rows if mapping(row.payload).get("repeats")]
+        self._waits = any(row.payload["untested"] for row in with_repeats)
+        unread = sum(row.unread for row in rows)
+        read_note = msg.PLEX_REPEATS_READ(n=len(rows) - unread)
+        # The wait for the test ends on this page, so it stands beside Apply (``apply_blocker``).
+        blocked = next(
+            (
+                str(row.payload["blocked"])
+                for row in with_repeats
+                if row.payload["blocked"] and not row.payload["untested"]
+            ),
+            "",
+        )
+        found = len(with_repeats)
+        # The saved record of the last check stays in English.
+        none = "No playlist has repeats" if playlists else "Plex has no playlist to check"
+        return AuditOutcome(
+            tuple(rows),
+            f"{plural(found, 'playlist')} with repeats" if found else none,
+            msg.PLEX_REPEATS_READ_BLOCKED(read=read_note, reason=blocked) if blocked else read_note,
+            found,
+            cancelled=stopped,
+            read=len(rows),
+            total=len(playlists),
+            recent_undo=receipt,
+            counts={_WITH: found, _WITHOUT: sum(_in_chip(row, _WITHOUT) for row in rows)},
+            unread_reasons={UNREADABLE: unread},
+        )
+
+    def recheck(
+        self,
+        service: Any,
+        keys: Sequence[str],
+        progress: Progress,
+        is_cancelled: Callable[[], bool],
+        *,
+        query: Mapping[str, Any] | None = None,
+    ) -> list[ToolRow]:
+        """These playlists as Plex has them now; the others aren't read. A changed playlist keeps
+        its row: its Restore needs it."""
+
+        del query
+        receipts = _open_receipts(service)
+        rows: list[ToolRow] = []
+        for key in keys:
+            if is_cancelled():
+                break
+            item = self._playlists[key]
+            progress(len(rows), len(keys), msg.PLEX_REPEATS_READING(title=item["title"]))
+            rows.append(self._read(service, item, restorable=key in receipts))
+        return rows
+
+    @staticmethod
+    def _read(service: Any, item: Mapping[str, Any], *, restorable: bool) -> ToolRow:
+        key, title = item["rating_key"], item["title"]
+        payload: dict[str, Any] = {"restorable": restorable}
+        left_out = ""
+        try:
+            result = service.invoke(f"{_OPERATIONS}.preview", {"playlist_key": key})
+        except (PlexIntegrationError, ValueError) as error:
+            payload |= {"unread": str(error), "blocked": ""}
+            left_out = msg.PLEX_REPEATS_UNREAD()
+            count = item["leaf_count"]
+            tracks = "" if count is None else display_number(count)
+            repeats, after = "", left_out
+        else:
+            payload |= _summary(result)
+            total, removed = payload["total"], payload["repeats"]
+            tracks = display_number(total)
+            repeats = display_number(removed) if removed else msg.PLEX_REPEATS_NO_REPEATS()
+            after = msg.PLEX_REPEATS_LEAVES(n=total - removed) if removed else ""
+            if restorable and not removed:
+                after = msg.PLEX_REPEATS_RESTORABLE()
+        return ToolRow(
+            key,
+            (title, tracks, repeats, after),
+            "",
+            # 0.9.8: one playlist is ticked to change; the others wait for no choice.
+            starts_unchecked=True,
+            selectable=bool(payload.get("repeats")),
+            tooltip=title,
+            payload=payload,
+            left_out=left_out,
+            unread="unread" in payload,
+        )
+
+    def apply_blocker(self, rows: Sequence[ToolRow], total: int) -> str:
+        """Removing waits for the test on this server, whichever playlist is ticked."""
+
+        del rows, total
+        return msg.PLEX_REPEATS_BLOCK_CHECK() if self._waits else ""
+
+    def proposal(self, row: ToolRow) -> object:
+        """What a tick stands for: the entries that go, not whether the server is ready."""
+
+        payload = mapping(row.payload)
+        return {key: value for key, value in payload.items() if key not in _READINESS}
+
+    def found_in(self, rows: Sequence[ToolRow]) -> int:
+        return sum(row.selectable for row in rows)
+
+    def found_text(self, found: int) -> str:
+        if found:
+            return msg.PLEX_REPEATS_FOUND(n=found)
+        return (msg.PLEX_REPEATS_NONE if self._playlists else msg.PLEX_REPEATS_NO_PLAYLIST)()
+
+    def why(self, row: ToolRow) -> Why:
+        item = mapping(row.payload)
+        technical = ((msg.PLEX_REPEATS_KEY(), row.key),)
+        if unread := item.get("unread"):
+            text = msg.PLEX_REPEATS_WHY_UNREAD(reason=str(unread))
+            return Why(row.cells[0], text=text, technical=technical)
+        repeats, total = int(item["repeats"]), int(item["total"])
+        restore = msg.PLEX_REPEATS_WHY_RESTORE() if item.get("restorable") else ""
+        if not repeats:
+            text = restore or msg.PLEX_REPEATS_WHY_NONE()
+            return Why(row.cells[0], text=text, technical=technical)
+        more = int(item["repeated_tracks"]) - len(item["tracks"])
+        facts = [
+            (
+                track,
+                msg.PLEX_REPEATS_KEEPS(
+                    kept=str(kept),
+                    removed=", ".join(str(position) for position in removed),
+                    total=str(total),
                 ),
             )
-            for item in service.invoke(f"{_OPERATIONS}.audit", {})["playlists"]
+            for track, kept, removed in item["tracks"]
+        ]
+        if more > 0:
+            facts.append((msg.PLEX_REPEATS_MORE(n=more), msg.PLEX_REPEATS_MORE_WHERE()))
+        keeps = (
+            msg.PLEX_REPEATS_NOTE_LAST if item["keep"] == "last" else msg.PLEX_REPEATS_NOTE_FIRST
         )
-        progress(1, 1, "Read static Plex music playlists")
-        count = len(rows)
-        return AuditOutcome(
-            rows,
-            f"{count:,} static Plex music playlists",
-            "Select one playlist. More opens the original order or the restoration check.",
-            len(rows),
-            read=1,
-            total=1,
-            recent_undo=_recent_receipt(service),
-            display_summary=lambda: (
-                msg.TOOL_SERVERAUDIT_LISTS_READ(n=count),
-                msg.TOOL_SERVERAUDIT_SELECT(),
-            ),
+        # A passed test ends only the wait for the test: a list that is too long stays blocked.
+        tested = item.get("untested") and not self._waits
+        blocked = "" if tested else str(item["blocked"])
+        return Why(
+            row.cells[0],
+            text=" ".join(filter(None, (msg.PLEX_REPEATS_WHY(n=repeats), restore))),
+            facts=tuple(facts),
+            note=" ".join(filter(None, (blocked, keeps()))),
+            technical=technical,
         )
 
     def preview(self, service: Any, rows: Sequence[ToolRow]) -> PreviewOutcome:
         if len(rows) != 1:
-            return PreviewOutcome(None, 0, msg.TOOL_REPEAT_SELECT())
+            return PreviewOutcome(None, 0, msg.PLEX_REPEATS_ONE())
         key = rows[0].key
         result = service.invoke(f"{_OPERATIONS}.preview", {"playlist_key": key})
         title = result["playlist"]["title"]
@@ -182,7 +455,8 @@ class PlexPlaylistRepeatsTool:
             with using_catalog(load_catalog("en")):
                 _, lines = _removal_review(result)
         if not result["removal_available"]:
-            return PreviewOutcome(None, 0, str(result["reason"]), lines=tuple(lines))
+            message = _blocked(result) if changes else msg.PLEX_REPEATS_CHANGED()
+            return PreviewOutcome(None, 0, message, lines=tuple(lines))
         count = len(changes)
         spec = WriteConfirmationSpec(
             title=msg.TOOL_REPEAT_REMOVE(n=count, quantity=str(count)),
@@ -221,13 +495,30 @@ class PlexPlaylistRepeatsTool:
         result = service.execute_plex_playlist_repeats(
             key, decision["confirmation_id"], progress=progress, is_cancelled=is_cancelled
         )
+        removed = int(result.get("removed_count", 0))
+        unproven = result.get("status") == "interrupted"
+        stopped = result.get("status") == "stopped"
+        said = [msg.PLEX_REPEATS_DONE(n=removed, title=title)] if removed or unproven else []
+        if stopped:
+            said.append(msg.PLEX_REPEATS_STOPPED())
+        reason = str(result.get("reason") or "")
+        if result.get("change_id"):
+            self._in_bar = key
         return ApplyOutcome(
-            str(
-                result.get("reason", f"Removed {result.get('removed_count', 0)} repeated entries.")
-            ),
+            " ".join(said),
             result.get("change_id"),
-            int(result.get("removed_count", 0)),
+            removed,
+            (msg.PLEX_REPEATS_UNPROVEN(),) if unproven else (),
+            lines=(
+                f"Removed {plural(removed, 'repeated entry', 'repeated entries')}: {title}",
+                *((reason,) if reason else ()),
+            ),
             context=(key, title),
+            # The row is never done: it stays for Restore, and a stop leaves repeats in it. Its
+            # tick stays only when the stop came before the first entry.
+            written=(),
+            left_out={key: msg.PLEX_REPEATS_STOPPED()} if stopped else {},
+            not_reached=(key,) if stopped and not removed else (),
         )
 
     def undo_row(self, outcome: ApplyOutcome) -> tuple[str, str] | None:
@@ -242,34 +533,32 @@ class PlexPlaylistRepeatsTool:
     def undo_spec(self, outcome: ApplyOutcome) -> WriteConfirmationSpec:
         row = self.undo_row(outcome)
         title = row[1] if row is not None else str(outcome.context)
-        return WriteConfirmationSpec(
-            title=msg.TOOL_REPEAT_RESTORE(),
-            summary=msg.TOOL_REPEAT_RESTORE_SUMMARY(),
-            rows=(
-                ChangeRow(
-                    title,
-                    msg.TOOL_REPEAT_PLAYLIST_ORDER(),
-                    msg.TOOL_REPEAT_AFTER(),
-                    msg.TOOL_REPEAT_ORIGINAL(),
-                ),
-            ),
-            kind="change",
-            steps=(msg.TOOL_REPEAT_RESTORE_VERIFY(),),
-            eyebrow=msg.TOOL_REPEAT_CHANGES(),
-            scope=title,
-        )
+        return repeats_question(title)
 
     def undo(self, service: Any, operation_id: str) -> ActionOutcome:
-        result = service.invoke(f"{_OPERATIONS}.undo", {"change_id": operation_id})
-        return ActionOutcome(
-            f"Restored {result['restored_count']} repeated entries in their original positions.",
-            reaudit=True,
-        )
+        said = self._restore(service, operation_id)
+        self._in_bar = ""
+        return ActionOutcome(said, recheck=True)
+
+    @staticmethod
+    def _restore(service: Any, change_id: str) -> str:
+        return repeats_answer(service.invoke(f"{_OPERATIONS}.undo", {"change_id": change_id}))
+
+    def choose(self, service: Any, row: ToolRow, value: str) -> str:
+        del service, row, value
+        return ""  # nothing here is chosen by hand
 
     def run_action(
         self, service: Any, key: str, rows: Sequence[ToolRow], _query: Mapping[str, Any]
     ) -> ActionOutcome | PreviewOutcome:
         playlist_key = rows[0].key
+        if key == _RESTORE:
+            receipt = _open_receipts(service).get(playlist_key)
+            if receipt is None:
+                return PreviewOutcome(None, 0, msg.PLEX_REPEATS_CHANGED())
+            return PreviewOutcome(
+                self.undo_spec(receipt), 1, "", context=str(receipt.undo_operation_id)
+            )
         request = {"playlist_key": playlist_key}
         if key == "ordered_audit":
             result = service.invoke(f"{_OPERATIONS}.audit", request)
@@ -320,21 +609,31 @@ class PlexPlaylistRepeatsTool:
         )
 
     def apply_action(
-        self, service: Any, _key: str, preview: PreviewOutcome, progress: Progress
+        self, service: Any, action: str, preview: PreviewOutcome, progress: Progress
     ) -> ApplyOutcome:
+        if action == _RESTORE:
+            progress(0, 1, self.undo_progress)
+            return ApplyOutcome(self._restore(service, preview.context), None, 1, written=())
         key, confirmation_id = preview.context
         progress(0, 1, "Checking repeat restoration on the scratch Plex playlist")
         result = service.invoke(
             f"{_OPERATIONS}.verify.execute",
             {"playlist_key": key, "confirmation_id": confirmation_id},
         )
+        # The playlist itself was only read: it keeps its row and its tick.
+        untouched = ApplyOutcome("", None, written=(), not_reached=(key,))
         if result["status"] == "verified":
-            return ApplyOutcome(
-                "Plex verified exact restoration and deleted the scratch playlist.", None
+            self._waits = False
+            return replace(
+                untouched,
+                message=msg.PLEX_REPEATS_VERIFIED(),
+                lines=("Plex verified exact restoration and deleted the scratch playlist.",),
             )
         attention = (
             f"Check the scratch playlist in Plex by title {result['scratch_title']}."
             if not result.get("scratch_deleted")
             else "Plex deleted the scratch playlist."
         )
-        return ApplyOutcome("Plex did not verify repeat restoration.", None, problems=(attention,))
+        return replace(
+            untouched, message="Plex did not verify repeat restoration.", problems=(attention,)
+        )

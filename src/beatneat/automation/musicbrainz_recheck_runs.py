@@ -14,7 +14,14 @@
   latest run (or ``run_id``): status, progress, controls, counts per outcome and a page of
   tracks; the setting and where MusicBrainz requests go (a mirror or musicbrainz.org, and the
   rate); and, unless ``include_library`` is false, how many Library tracks are matched and how
-  many are due now.
+  many are due now (``unavailable_count`` and ``unavailable_due_count``: how many more, whose
+  drive, share or folder could not be reached; ``gone_count``: whose file somebody deleted or
+  moved, so nobody has to check it, ``db/left_out_files``), how many of the tracks the run
+  did not compare are gone since (``gone_since``), how many of the
+  run's proposals still wait in Review, which fields those change (tracks and one example a
+  field) and the tracks whose recording MusicBrainz merged or removed and nobody researched
+  since (0.9.9). Each item has the file's present path; a
+  proposal's item says whether it still waits in Review (``waiting``).
 
 Outcomes: ``proposed`` (a proposal waits in Review), ``unchanged``, ``offered_before`` (every
 change found was offered before: a proposal waits or was rejected), ``no_match_data`` (no
@@ -39,7 +46,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import func, select, text
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    and_,
+    column,
+    func,
+    literal_column,
+    select,
+    table,
+    text,
+)
+from sqlalchemy.orm import Session
 
 from beatneat.application.library_boundaries import available_mutation_roots
 from beatneat.application.musicbrainz_recheck import (
@@ -59,7 +77,9 @@ from beatneat.application.provider_runtime import (
     musicbrainz_web_service,
 )
 from beatneat.automation.format_conversion_operations import ConversionScope
-from beatneat.automation.tempo_key_batch import BatchControls, _scope_query
+from beatneat.automation.tempo_key_batch import BatchControls, _inside, _scope_query
+from beatneat.db.left_out_files import left_out_sql
+from beatneat.db.models import InventoryRecordModel
 from beatneat.db.operation_run_repository import retry_when_busy
 from beatneat.db.repositories import RootRepository
 from beatneat.db.tempo_key_batch_repository import BatchTrack, TempoKeyBatchRepository
@@ -88,6 +108,23 @@ MAX_PAGE: Final = 256
 # The outcomes whose comparison ran (or recorded a first baseline): the check is stamped.
 _COMPARED: Final = frozenset(
     {"proposed", "unchanged", "offered_before", "below_review_floor", "no_match_data"}
+)
+# The outcomes that answered for the track as it is: nothing is left to check there.
+_ANSWERED: Final = (_COMPARED - {"no_match_data"}) | {"not_found", "recording_merged"}
+_REMAINING: Final = "remaining"
+_TRACKS: Final = table(
+    "tempo_key_batch_tracks", column("run_id"), column("inventory_id"), column("outcome")
+)
+# A checked track's Library record, and whether its proposal still waits in Review: the reads of
+# a finished check join them (0.9.9).
+_RECORD: Final = (
+    "inventory_records AS record "
+    "ON record.id = json_extract(track.measurement_document, '$.track_id')"
+)
+_WAITING: Final = (
+    "(track.outcome = 'proposed' AND record.review_state = 'required' "
+    "AND record.status != 'unavailable' AND record.current_identification_run_id = "
+    "json_extract(track.measurement_document, '$.identification_run_id'))"
 )
 
 
@@ -309,6 +346,7 @@ class MusicBrainzRecheckRuns:
                     document: dict[str, Any] = {
                         "path": str(item.track.path),
                         "track_id": item.track.inventory_id,
+                        "checked_at": stamp.isoformat(),
                         **item.details,
                     }
                     match, comparison = item.match, item.comparison
@@ -436,9 +474,18 @@ class MusicBrainzRecheckRuns:
             "run_id": run_id,
             "status": run.get("status"),
             "stop_reason": run.get("stop_reason"),
+            "finished_at": run.get("finished_at"),
             "progress": run.get("progress"),
             "controls": run.get("controls"),
             "counts": summary,
+            "gone_since": self._gone_since(run_id) if include_library else None,
+            "waiting_count": self._waiting_count(run_id) if include_library else None,
+            "changed_fields": self._changed_fields(run_id) if include_library else None,
+            "replaced_recordings": (
+                self._replaced_recordings(run_id, run.get("submitted_at"))
+                if include_library
+                else None
+            ),
             "items": items,
             "total": total,
             "offset": int(offset),
@@ -449,39 +496,198 @@ class MusicBrainzRecheckRuns:
     def _page(
         self, run_id: str, offset: int, limit: int, proposed_only: bool
     ) -> tuple[list[dict[str, Any]], int]:
-        where = "run_id = :run AND outcome IS NOT NULL" + (
-            " AND outcome = 'proposed'" if proposed_only else ""
+        """One page of the checked tracks: each stored document with the file's present path, and
+        whether a proposal still waits in Review (0.9.9)."""
+
+        where = "track.run_id = :run AND track.outcome IS NOT NULL" + (
+            " AND track.outcome = 'proposed'" if proposed_only else ""
         )
         with self.sessions() as session:
             total = int(
                 session.scalar(
-                    text(f"SELECT count(*) FROM tempo_key_batch_tracks WHERE {where}"),  # nosec B608
+                    text(f"SELECT count(*) FROM tempo_key_batch_tracks AS track WHERE {where}"),  # nosec B608
                     {"run": run_id},
                 )
                 or 0
             )
-            documents = session.scalars(
+            rows = session.execute(
                 text(
-                    f"SELECT measurement_document FROM tempo_key_batch_tracks WHERE {where} "  # nosec B608
-                    "ORDER BY ordinal LIMIT :limit OFFSET :offset"
+                    "SELECT track.measurement_document AS document, record.path AS path, "  # nosec B608
+                    f"coalesce({_WAITING}, 0) AS waiting FROM tempo_key_batch_tracks AS track "
+                    f"LEFT JOIN {_RECORD} WHERE {where} "
+                    "ORDER BY track.ordinal LIMIT :limit OFFSET :offset"
                 ),
                 {"run": run_id, "limit": limit, "offset": offset},
             ).all()
-        return [json.loads(item) for item in documents], total
+        items = []
+        for row in rows:
+            item = json.loads(row.document)
+            item["path"] = row.path or item["path"]
+            if item.get("outcome") == "proposed":
+                item["waiting"] = bool(row.waiting)
+            items.append(item)
+        return items, total
+
+    def _gone_since(self, run_id: str) -> dict[str, int]:
+        """The tracks the run did not compare whose file somebody deleted or moved since, by
+        outcome (``remaining``: the run did not reach them). They are not due any more, so no
+        later check could answer for them: they are not left open (0.9.9,
+        ``db/left_out_files``)."""
+
+        outcome = func.coalesce(_TRACKS.c.outcome, literal_column(f"'{_REMAINING}'"))
+        with self.sessions() as session:
+            rows = session.execute(
+                select(outcome, func.count())
+                .join_from(
+                    _TRACKS,
+                    InventoryRecordModel,
+                    InventoryRecordModel.id == _TRACKS.c.inventory_id,
+                )
+                .where(
+                    _TRACKS.c.run_id == run_id,
+                    outcome.not_in(sorted(_ANSWERED)),
+                    left_out_sql(session).gone,
+                )
+                .group_by(outcome)
+            ).all()
+        return {str(name): int(count) for name, count in rows}
+
+    def _waiting_count(self, run_id: str) -> int:
+        """How many of the run's proposals Review still offers: nobody decided them, no later
+        research replaced them and their file is there (0.9.9)."""
+
+        with self.sessions() as session:
+            waiting = session.scalar(
+                text(
+                    "SELECT count(*) FROM tempo_key_batch_tracks AS track "  # nosec B608
+                    f"JOIN {_RECORD} WHERE track.run_id = :run AND {_WAITING}"
+                ),
+                {"run": run_id},
+            )
+        return int(waiting or 0)
+
+    def _changed_fields(self, run_id: str) -> list[dict[str, Any]]:
+        """What the proposals that still wait change: tracks per field and the first one as an
+        example, the field with the most tracks first (0.9.9)."""
+
+        with self.sessions() as session:
+            rows = session.execute(
+                text(
+                    "SELECT json_extract(change.value, '$.field') AS field, count(*) AS tracks, "  # nosec B608
+                    "min(track.ordinal) AS ordinal FROM tempo_key_batch_tracks AS track "
+                    f"JOIN {_RECORD}, json_each(track.measurement_document, '$.changes') AS change "
+                    f"WHERE track.run_id = :run AND {_WAITING} "
+                    "GROUP BY field ORDER BY tracks DESC, field"
+                ),
+                {"run": run_id},
+            ).all()
+            examples = {
+                row.ordinal: (row.path, json.loads(row.document))
+                for row in session.execute(
+                    text(
+                        "SELECT track.ordinal AS ordinal, record.path AS path, "  # nosec B608
+                        "track.measurement_document AS document "
+                        f"FROM tempo_key_batch_tracks AS track JOIN {_RECORD} "
+                        "WHERE track.run_id = :run AND track.ordinal IN "
+                        "(SELECT value FROM json_each(:ordinals))"
+                    ),
+                    {"run": run_id, "ordinals": json.dumps([row.ordinal for row in rows])},
+                )
+            }
+        fields = []
+        for name, tracks, ordinal in rows:
+            path, document = examples[ordinal]
+            change = next(item for item in document["changes"] if item["field"] == name)
+            fields.append(
+                {
+                    "field": name,
+                    "tracks": int(tracks),
+                    "example": {
+                        "path": path,
+                        "current": change["current"],
+                        "proposed": change["proposed"],
+                    },
+                }
+            )
+        return fields
+
+    def _replaced_recordings(self, run_id: str, submitted_at: object) -> dict[str, Any]:
+        """The run's tracks whose recording MusicBrainz merged into another or removed and that
+        nobody researched since: how many, and the first :data:`MAX_PAGE` paths (research finds
+        their current recording; 0.9.9). A check stored before 0.9.9 has no time per track:
+        there, research after the check was asked for counts."""
+
+        source = (
+            f"FROM tempo_key_batch_tracks AS track JOIN {_RECORD} "  # nosec B608
+            "WHERE track.run_id = :run "
+            "AND track.outcome IN ('recording_merged', 'not_found') "
+            "AND record.status != 'unavailable' AND record.review_state != 'required' "
+            "AND NOT EXISTS (SELECT 1 FROM identification_runs AS research "
+            "WHERE research.inventory_record_id = record.id AND julianday(research.created_at) > "
+            "julianday(coalesce(json_extract(track.measurement_document, '$.checked_at'), "
+            ":submitted)))"
+        )
+        values = {
+            "run": run_id,
+            "submitted": submitted_at if isinstance(submitted_at, str) else None,
+        }
+        with self.sessions() as session:
+            count = session.scalar(text(f"SELECT count(*) {source}"), values)  # nosec B608
+            paths = session.scalars(
+                text(f"SELECT record.path {source} ORDER BY track.ordinal LIMIT :limit"),  # nosec B608
+                {**values, "limit": MAX_PAGE},
+            ).all()
+        return {"count": int(count or 0), "paths": [str(path) for path in paths]}
 
     def _library_counts(self, settings: UserSettings) -> dict[str, int]:
+        """The matched and the due tracks a check can reach, and the ones it leaves out: those
+        nothing is known of, and apart from them the files that are gone."""
+
         minimum = minimum_age(settings.musicbrainz_recheck_age)
         cutoff = None if minimum is None else self._now() - minimum
-        library = RecheckScope.model_validate({"library": True})
-        query = _scope_query(library, self._roots(settings))
         with self.sessions() as session:
-            matched = session.scalar(select(func.count()).select_from(matched_in(query).subquery()))
-            due = session.scalar(select(func.count()).select_from(due_in(query, cutoff).subquery()))
-        return {"matched_count": int(matched or 0), "due_count": int(due or 0)}
+            listed = RootRepository(session).list_roots()
+        roots = available_mutation_roots(listed, settings)
+        every = tuple(dict.fromkeys((*roots, *(root.path.absolute() for root in listed))))
+        library = RecheckScope.model_validate({"library": True})
+        query = _scope_query(library, every, not_found_too=True)
+        # The tracks of ``_scope_query(library, roots)``: the ones a check starts with.
+        reached = and_(InventoryRecordModel.status != "unavailable", _inside(roots))
+        with self.sessions() as session:
+            gone = left_out_sql(session).gone
+            matched, deleted, unavailable = _reached(session, matched_in(query), reached, gone)
+            due, _deleted, unavailable_due = _reached(session, due_in(query, cutoff), reached, gone)
+        return {
+            "matched_count": matched,
+            "due_count": due,
+            "unavailable_count": unavailable,
+            "unavailable_due_count": unavailable_due,
+            "gone_count": deleted,
+        }
 
     def _roots(self, settings: UserSettings) -> tuple[Path, ...]:
         with self.sessions() as session:
             return available_mutation_roots(RootRepository(session).list_roots(), settings)
+
+
+def _reached(
+    session: Session,
+    tracks: Select[int],
+    reached: ColumnElement[bool],
+    gone: ColumnElement[bool],
+) -> tuple[int, int, int]:
+    """How many of ``tracks`` a check reaches, how many files are gone, and the others: the ones
+    nothing is known of."""
+
+    total, inside, deleted = map(
+        int,
+        session.execute(
+            tracks.with_only_columns(
+                func.count(), func.count().filter(reached), func.count().filter(gone)
+            )
+        ).one(),
+    )
+    return inside, deleted, total - inside - deleted
 
 
 def result_counts(result: Mapping[str, Any]) -> tuple[int, int, int]:

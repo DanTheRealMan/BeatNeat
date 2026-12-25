@@ -32,8 +32,8 @@ def _ready(qtbot: Any, window: Any, monkeypatch: Any, models: Any, entry: str = 
 
 
 def _preview(qtbot: Any, dialog: Any) -> None:
-    dialog.preview_button.click()
-    qtbot.waitUntil(lambda: dialog.available, timeout=30_000)
+    dialog.summary.check_button.click()
+    _first._settled(qtbot, dialog, 30_000)
 
 
 def _writes(plex: Any, monkeypatch: Any) -> list[tuple[str, str]]:
@@ -59,8 +59,7 @@ def test_a_refused_preview_says_why(
     plex, dialog = _ready(qtbot, verified_menu_window, monkeypatch, playlist_models)
     plex.lists["9"] = ("Synthetic evening", [])
     _preview(qtbot, dialog)
-    print("\nname clash:", dialog.status.text())
-    assert "already has that name" in dialog.status.text()
+    assert "already has that name" in dialog.summary.note_label.text()
 
 
 def test_a_stale_execute_says_why(
@@ -76,20 +75,23 @@ def test_a_stale_execute_says_why(
     dialog._confirm = lambda _parent, _spec: True
     dialog.apply_button.click()
     qtbot.waitUntil(lambda: dialog.available, timeout=30_000)
-    print("\nstale:", dialog.status.text(), plex.lists)
     assert not plex.lists
-    assert "stale" in dialog.status.text()
+    assert "changed" in _first._said(dialog)
 
 
-def _held(monkeypatch: Any) -> tuple[threading.Event, threading.Event]:
-    """The server's selection waits for the test."""
+def _held(monkeypatch: Any, after: int = 0) -> tuple[threading.Event, threading.Event]:
+    """The selection waits for the test. 0.9.9: Apply previews the saved recipe again first, so
+    ``after=1`` holds the change itself."""
 
     entered, release = threading.Event(), threading.Event()
     read = plex_playlist_recipes.select_playlist_tracks
+    calls: list[int] = []
 
     def held(*args: Any, **kwargs: Any) -> Any:
-        entered.set()
-        assert release.wait(60)
+        calls.append(1)
+        if len(calls) > after:
+            entered.set()
+            assert release.wait(60)
         return read(*args, **kwargs)
 
     monkeypatch.setattr(plex_playlist_recipes, "select_playlist_tracks", held)
@@ -105,26 +107,27 @@ def test_cancel_before_the_write_then_apply_once(
     proposed = [row["rating_key"] for row in dialog._preview["after"]]
     dialog._confirm = lambda _parent, _spec: True
     with monkeypatch.context() as patched:
-        entered, release = _held(patched)
+        entered, release = _held(patched, after=1)
         dialog.apply_button.click()
         assert entered.wait(15)
-        qtbot.waitUntil(dialog.recipe_cancel_button.isEnabled, timeout=10_000)
-        dialog.recipe_cancel_button.click()
+        qtbot.waitUntil(dialog.run_line.cancel_button.isEnabled, timeout=10_000)
+        dialog.run_line.cancel_button.click()
         qtbot.wait(1_500)
         release.set()
         qtbot.waitUntil(lambda: dialog.available, timeout=20_000)
     print(
         "\ncancelled:",
-        dialog.status.text(),
+        _first._said(dialog),
         made,
         "apply offered:",
         dialog.apply_button.isEnabled(),
     )
     assert not made and not plex.lists
-    assert "cancelled" in dialog.status.text()
+    assert "cancelled" in _first._said(dialog)
+    _first._settled(qtbot, dialog, 30_000)
     dialog.apply_button.click()
     qtbot.waitUntil(lambda: dialog.available and bool(plex.lists), timeout=20_000)
-    print("applied:", dialog.status.text(), made)
+    print("applied:", _first._said(dialog), made)
     assert [item.rating_key for item in plex.list_playlist_items("7")] == proposed
     assert [name for name, _ in made].count("create_static_audio_playlist") == 1
 
@@ -147,7 +150,7 @@ def test_cancel_that_arrives_after_the_write_began_reports_the_write(
     dialog.apply_button.click()
     assert entered.wait(15)
     # The click lands although the write just began (the window still believed it could).
-    dialog._recipe_can_cancel.set()
+    dialog._can_cancel.set()
     get = DesktopServer.get
 
     def stale_controls(server: Any, run_id: str, **kwargs: Any) -> Any:
@@ -157,14 +160,14 @@ def test_cancel_that_arrives_after_the_write_began_reports_the_write(
         return run
 
     monkeypatch.setattr(DesktopServer, "get", stale_controls)
-    dialog._cancel_recipe()
+    dialog._cancel_step()
     qtbot.wait(2_500)
-    during = dialog.status.text()
+    during = dialog.run_line.progress_label.text()
     release.set()
     qtbot.waitUntil(lambda: dialog.available, timeout=20_000)
-    print("\nlate cancel during:", during, "| after:", dialog.status.text(), plex.lists.keys())
-    assert dialog.status.text() == "Plex verified the playlist order."
-    assert dialog.undo_button.isEnabled()
+    print("\nlate cancel during:", during, "| after:", _first._said(dialog), plex.lists.keys())
+    assert _first._said(dialog).startswith("Plex verified “Synthetic evening”")
+    assert dialog.bar.undo_button.isEnabled()
 
 
 def test_a_request_the_server_never_got_is_not_repeated_by_itself(
@@ -183,12 +186,12 @@ def test_a_request_the_server_never_got_is_not_repeated_by_itself(
         lost.setattr(DesktopServer, "submit", never_sent)
         dialog.apply_button.click()
         qtbot.waitUntil(lambda: dialog.available, timeout=20_000)
-    print("\nnever sent:", dialog.status.text(), made, "apply:", dialog.apply_button.isEnabled())
-    assert not made and not dialog.apply_button.isEnabled()
+    print("\nnever sent:", _first._said(dialog), made, "apply:", dialog.apply_button.isEnabled())
+    assert not made and not plex.lists
     _preview(qtbot, dialog)
     dialog.apply_button.click()
     qtbot.waitUntil(lambda: dialog.available and bool(plex.lists), timeout=20_000)
-    print("second try:", dialog.status.text(), made)
+    print("second try:", _first._said(dialog), made)
     assert [name for name, _ in made].count("create_static_audio_playlist") == 1
 
 
@@ -199,7 +202,7 @@ def test_a_new_server_during_the_job(
 
     plex, dialog = _ready(qtbot, verified_menu_window, monkeypatch, playlist_models)
     _preview(qtbot, dialog)
-    entered, release = _held(monkeypatch)
+    entered, release = _held(monkeypatch, after=1)
     dialog._confirm = lambda _parent, _spec: True
     dialog.apply_button.click()
     assert entered.wait(15)
@@ -210,7 +213,7 @@ def test_a_new_server_during_the_job(
         qtbot.waitUntil(lambda: dialog.available, timeout=20_000)
     print(
         f"\nwriter changed after {time.monotonic() - started:.1f} s:",
-        dialog.status.text(),
+        _first._said(dialog),
         "| apply offered:",
         dialog.apply_button.isEnabled(),
     )
@@ -228,9 +231,9 @@ def test_closing_the_window_while_the_server_works(
     plex, dialog = _ready(qtbot, window, monkeypatch, playlist_models)
     if phase == "execute":
         _preview(qtbot, dialog)
-    entered, release = _held(monkeypatch)
+    entered, release = _held(monkeypatch, after=int(phase == "execute"))
     dialog._confirm = lambda _parent, _spec: True
-    (dialog.preview_button if phase == "preview" else dialog.apply_button).click()
+    (dialog.summary.check_button if phase == "preview" else dialog.apply_button).click()
     assert entered.wait(15)
     started = time.monotonic()
     closed = window.close()

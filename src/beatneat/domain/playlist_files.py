@@ -95,6 +95,44 @@ def playlist_entry_matches_change(
     return after is not None and _path_key(after) == _path_key(target)
 
 
+class PlaylistChanges(Mapping[Path, Path | None]):
+    """0.9.9: changed files (each with its new path; None: removed), with what comparing a
+    playlist's entries with them needs. Prepared once, however many playlists are read."""
+
+    def __init__(self, changes: Mapping[Path, Path | None]) -> None:
+        self._changes = dict(changes)
+        self.replacements = {_path_key(path): target for path, target in self._changes.items()}
+        self.sources = {_path_key(path): path for path in self._changes}
+        self.names = {path.name.casefold() for path in self._changes}
+        self.drive_names = {
+            path.name.casefold() for path in self._changes if path.drive.endswith(":")
+        }
+        self._key_names = {key.rpartition(os.sep)[2] for key in self.replacements}
+
+    @classmethod
+    def of(cls, changes: Mapping[Path, Path | None]) -> PlaylistChanges:
+        return changes if isinstance(changes, cls) else cls(changes)
+
+    def __getitem__(self, path: Path) -> Path | None:
+        return self._changes[path]
+
+    def __iter__(self) -> Iterator[Path]:
+        return iter(self._changes)
+
+    def __len__(self) -> int:
+        return len(self._changes)
+
+    def may_name_one(self, line: str) -> bool:
+        """Whether an entry in this computer's path form can name a changed file, by its file
+        name alone. True for every entry that needs a closer look: a ``file:`` address, a
+        network path, and one that ends in a folder or in a name with a colon."""
+
+        if line.startswith(("\\\\", "//")) or line[:5].casefold() == "file:":
+            return True
+        name = line[max(line.rfind("/"), line.rfind("\\")) + 1 :]
+        return name in {"", ".", ".."} or ":" in name or os.path.normcase(name) in self._key_names
+
+
 def _entry_path(playlist: Path, line: str, form: EntryForm | None) -> Path | None:
     return _local_path(playlist.parent, line) if form is None else form.local_path(line)
 
@@ -106,13 +144,15 @@ def rewrite_playlist(
     *,
     report_unsupported: bool = False,
     form: EntryForm | None = None,
+    encoding: str | None = None,
 ) -> PlaylistRewrite | None:
     """Return exact replacement bytes, reporting unsupported entries during preview.
 
-    0.8.64: with ``form``, entries are read and spelled in that form (Kodi's path form)."""
+    0.8.64: with ``form``, entries are read and spelled in that form (Kodi's path form).
+    0.9.9: ``encoding``: the one this playlist was read in before (:func:`unmarked_encoding`)."""
     if not changes or playlist.suffix.casefold() not in PLAYLIST_SUFFIXES:
         return None
-    decoded = _decode(playlist, data)
+    decoded = _decode(playlist, data, encoding)
     if decoded is None:
         if report_unsupported:
             reason = (
@@ -135,19 +175,14 @@ def rewrite_playlist(
     if hls and not report_unsupported:
         return None
 
-    replacements = {_path_key(path): target for path, target in changes.items()}
-    sources = {_path_key(path): path for path in changes}
-    if form is not None:
+    prepared = PlaylistChanges.of(changes)
+    replacements, sources = prepared.replacements, prepared.sources
+    drive_filenames: set[str] = set()
+    if report_unsupported and form is not None:
         # Any changed file's name: an entry in another form can name a file on any drive.
-        drive_filenames = (
-            {path.name.casefold() for path in changes} if report_unsupported else set()
-        )
-    else:
-        drive_filenames = (
-            {path.name.casefold() for path in changes if path.drive.endswith(":")}
-            if report_unsupported and os.name == "nt"
-            else set()
-        )
+        drive_filenames = prepared.names
+    elif report_unsupported and os.name == "nt":
+        drive_filenames = prepared.drive_names
     rewritten = [line + ending for line, ending in records]
     entries: list[PlaylistEntryChange] = []
     track_directives: list[int] = []
@@ -155,6 +190,9 @@ def rewrite_playlist(
         if not line or line.startswith("#"):
             if line.upper().startswith(_TRACK_DIRECTIVES):
                 track_directives.append(index)
+            continue
+        if form is None and not prepared.may_name_one(line):
+            track_directives.clear()
             continue
         path = _entry_path(playlist, line, form)
         key = None if path is None else _path_key(path)
@@ -210,13 +248,18 @@ def rewrite_playlist(
 
 
 def replace_playlist_lines(
-    playlist: Path, data: bytes, lines: Mapping[int, tuple[Collection[str], str]]
+    playlist: Path,
+    data: bytes,
+    lines: Mapping[int, tuple[Collection[str], str]],
+    *,
+    encoding: str | None = None,
 ) -> bytes:
     """0.9.8: ``data`` with numbered lines replaced (one-based, as :class:`PlaylistEntryChange`
     counts them). Each line's text must be one of the texts given for it, and it becomes the
-    new text. The line endings, the encoding, a byte-order mark and every other byte stay."""
+    new text. The line endings, the encoding, a byte-order mark and every other byte stay.
+    0.9.9: ``encoding``: the one the playlist was read in before (:func:`unmarked_encoding`)."""
 
-    bom, encoding, records = _records(playlist, data)
+    bom, encoding, records = _records(playlist, data, encoding)
     rewritten = [line + ending for line, ending in records]
     for number, (allowed, text) in lines.items():
         if not 1 <= number <= len(records) or records[number - 1][0] not in allowed:
@@ -245,11 +288,13 @@ def split_playlist_lines(
         yield b"".join(parts)
 
 
-def _records(playlist: Path, data: bytes) -> tuple[bytes, str, list[tuple[str, str]]]:
+def _records(
+    playlist: Path, data: bytes, encoding: str | None = None
+) -> tuple[bytes, str, list[tuple[str, str]]]:
     """The playlist's byte-order mark, encoding and lines, read as :func:`rewrite_playlist`
     reads them."""
 
-    decoded = _decode(playlist, data)
+    decoded = _decode(playlist, data, encoding)
     if decoded is None or "\x00" in decoded[2]:
         raise PlaylistFormatError("The playlist needs a supported text encoding.")
     bom, encoding, text = decoded
@@ -482,9 +527,27 @@ def playlist_change_keys(
     return keys, names
 
 
-def _decode(playlist: Path, data: bytes) -> tuple[bytes, str, str] | None:
+def unmarked_encoding(playlist: Path, data: bytes) -> str | None:
+    """0.9.9: the encoding a playlist is read in when neither its name nor a byte-order mark
+    says it (an M3U file): then it depends on the letters the file holds now, and a change of
+    some lines can change it. A run that changes the playlist in several steps keeps the first
+    one. None: the file always says it, or it can't be read."""
+
+    if playlist.suffix.casefold() != ".m3u" or data.startswith(
+        (BOM_UTF8, BOM_UTF16_LE, BOM_UTF16_BE)
+    ):
+        return None
+    decoded = _decode(playlist, data)
+    return None if decoded is None else decoded[1]
+
+
+def _decode(
+    playlist: Path, data: bytes, encoding: str | None = None
+) -> tuple[bytes, str, str] | None:
     choices: tuple[tuple[bytes, str], ...]
-    if data.startswith(BOM_UTF8):
+    if encoding is not None:
+        choices = ((b"", encoding),)
+    elif data.startswith(BOM_UTF8):
         choices = ((BOM_UTF8, "utf-8"),)
     elif playlist.suffix.casefold() == ".m3u8":
         choices = ((b"", "utf-8"),)
@@ -496,9 +559,9 @@ def _decode(playlist: Path, data: bytes) -> tuple[bytes, str, str] | None:
         choices = ((b"", locale.getencoding() if os.name == "nt" else "ascii"),)
     else:
         choices = ((b"", "utf-8"), (b"", locale.getencoding() if os.name == "nt" else "cp1252"))
-    for bom, encoding in choices:
+    for bom, choice in choices:
         try:
-            return bom, encoding, data[len(bom) :].decode(encoding)
+            return bom, choice, data[len(bom) :].decode(choice)
         except UnicodeDecodeError:
             continue
     return None

@@ -177,7 +177,7 @@ ROWS: Final[tuple[_Row, ...]] = (
         "accuracy_report_schedule",
         "Accuracy report",
         "accuracyReportScheduleComboBox",
-        "Whether the automation server measures the confident proposals every month",
+        "Whether the background server measures the confident proposals every month",
         (
             ("Monthly · Recommended", "monthly"),
             ("Off", "off"),

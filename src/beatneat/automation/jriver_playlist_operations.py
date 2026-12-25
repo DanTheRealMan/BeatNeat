@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any, Final
 from uuid import uuid4
 
+from beatneat.application.audio_origins import AudioOrigins
 from beatneat.application.batch_planning import plan_digest
 from beatneat.application.jriver_follow_up import (
     CONFIRMATION_MINUTES,
@@ -57,11 +58,15 @@ from beatneat.application.jriver_playlists import (
     keys_digest,
     plan_changes,
 )
-from beatneat.application.media_server_follow_up_recovery import RESUMABLE, UNDOABLE_HEADS
+from beatneat.application.media_server_follow_up_recovery import (
+    RESUMABLE,
+    UNDOABLE_HEADS,
+    line_backups,
+    line_states,
+)
 from beatneat.application.media_server_settings import NetworkPathMapping, map_network_path
 from beatneat.db.plex_repair_journal import JournalEntry, validate_hex_id
 from beatneat.db.repositories import normalize_path
-from beatneat.domain.duplicate_copies import format_class, lossless_suffix
 from beatneat.domain.duplicate_playlist_target import (
     PLAYLIST_TARGET_LABELS,
     RetainedCopy,
@@ -75,6 +80,8 @@ UNDO_OPERATION: Final = "media_servers.jriver.playlists.repair.undo"
 JOURNAL_OPERATION: Final = "media_servers.jriver.playlists.journal"
 KIND: Final = "playlist_repair"
 MAX_LISTED: Final = 5_000
+_CONTINUES: Final = frozenset({"PREVIEWED", *RESUMABLE})
+_UNDOING: Final = frozenset({"UNDONE", "UNDO_STARTED", "ENTRY_UNDONE", "ENTRY_UNDO_SKIPPED"})
 # A repair journals its playlists in follow-ups of at most this many, so each exact preview
 # stays inside one journal event.
 PLAYLISTS_PER_FOLLOW_UP: Final = 10
@@ -87,6 +94,7 @@ ACTION_MESSAGES: Final[Mapping[str, str]] = {
     "folder); nothing changes.",
     "no_retained_copy": "No copy the removal kept is a current Library file any more; nothing "
     "changes.",
+    "too_many_changes": "The playlist needs more changes than one repair takes; nothing changes.",
 }
 UNDO_NOTE: Final = (
     "Undo rebuilds each repaired playlist exactly from the order journaled just before the "
@@ -160,11 +168,13 @@ class JRiverPlaylistRepair:
         group_retained: Callable[[Mapping[str, Any]], Mapping[tuple[str, str], list[Any]]],
         policy: Callable[[], str],
         file_exists: Callable[[str], bool] = os.path.exists,
+        origins: AudioOrigins | None = None,
     ) -> None:
         self.follow_up = follow_up
         self._removals = removals
         self._current_files = current_files
         self._group_retained = group_retained
+        self._origins = origins or AudioOrigins(None)
         self._policy = policy
         self._file_exists = file_exists
 
@@ -197,7 +207,8 @@ class JRiverPlaylistRepair:
             if event.event_type == "COMPLETED"
         ]
         counts = completed[-1].details if completed else {}
-        return not int(counts.get("refused") or 0) and not int(counts.get("failed") or 0)
+        # 0.9.9: a repair that was cancelled didn't look after every place either.
+        return not (counts.get("cancelled") or counts.get("refused") or counts.get("failed"))
 
     def _plan(
         self,
@@ -222,18 +233,26 @@ class JRiverPlaylistRepair:
             if playlist.static and (wanted is None or playlist.playlist_id in wanted)
         ]
         smartlists = [playlist for playlist in listed if playlist.kind == "Smartlist"]
+        # 0.9.9: a playlist that BeatNeat itself left short is for the change that did it, also when
+        # JRiver had another address then.
+        short = self.follow_up.unfinished_playlists(client, static, library)
+        unfinished = [playlist.name for playlist in static if playlist.playlist_id in short]
         removals = self._removals()
         # By default only the removals since the last finished repair are checked (each removal
         # carries its journal position); all_removals looks at every past removal again.
         through = max((int(removal.sequence) for removal in removals.values()), default=0)
         since = None if all_removals else self.last_repaired_through(view.scope)
         by_folder: dict[tuple[str, str], dict[str, Any]] = {}
+        not_mapped = 0
         for removal in removals.values():
             if since is not None and int(removal.sequence) <= since:
                 continue
             mapping = _mapping_for(removal.path, view.connection.mappings)
             server = None if mapping is None else map_network_path(removal.path, (mapping,))
-            if mapping is None or server is None or self._file_exists(removal.path):
+            if mapping is None or server is None:
+                not_mapped += 1  # 0.9.9: JRiver's name for it is not known, so no place is found
+                continue
+            if self._file_exists(removal.path):
                 continue
             separator = separator_for(mapping)
             folder = server.rsplit(separator, 1)[0]
@@ -246,7 +265,8 @@ class JRiverPlaylistRepair:
             if _cancelled(is_cancelled):
                 return {"cancelled": True}
             try:
-                keys[playlist.playlist_id] = client.playlist_keys(playlist.playlist_id)
+                if playlist.playlist_id not in short:
+                    keys[playlist.playlist_id] = client.playlist_keys(playlist.playlist_id)
             except JRiverError:
                 unreadable.append(playlist.name)
             done += 1
@@ -299,6 +319,9 @@ class JRiverPlaylistRepair:
                 continue
             if len(changes) > MAX_CHANGES_PER_PLAYLIST:
                 too_many.append(by_playlist[playlist_id].name)
+                for item in items:
+                    if item.action in {"replace", "remove_stale"}:
+                        item.action = "too_many_changes"  # 0.9.9: no repair takes them
                 continue
             lines.append(
                 {
@@ -338,19 +361,21 @@ class JRiverPlaylistRepair:
             "smartlists": smartlists,
             "unreadable": unreadable,
             "too_many": too_many,
+            "unfinished": unfinished,
             "confirmation_id": plan_digest(authority)[:32] if lines else None,
             "since": since,
             "through": through,
             # T1018s: whether every place the plan found gets fixed by its lines (none reported:
-            # no kept copy, a kept copy not in JRiver, an unreadable playlist, too many changes).
-            "complete": not unreadable
-            and not too_many
+            # no kept copy, a kept copy not in JRiver, an unreadable or unfinished playlist, too
+            # many changes).
+            "complete": not (unreadable or too_many or unfinished)
             and all(item.action in {"replace", "remove_stale"} for item in stale),
             "counts": {
                 "playlists": len(static),
                 "smartlists": len(smartlists),
                 "entries": sum(len(found) for found in keys.values()),
                 "removals_not_restored": len(removals),
+                "removals_not_mapped": not_mapped,
                 "stale_entries": len(stale),
                 **{action: int(by_action.get(action, 0)) for action in ACTION_MESSAGES},
                 "playlists_to_repair": len(lines),
@@ -396,7 +421,7 @@ class JRiverPlaylistRepair:
                 policy,
                 successor=successor,
                 retained=retained,
-                removed_class=format_class(lossless_suffix(Path(removal.path).suffix)),
+                removed_class=self._origins.format_class(removal.path),
             )
             target_key: int | None = None
             if choice.path is not None:
@@ -471,6 +496,7 @@ class JRiverPlaylistRepair:
             "smartlist_note": SMARTLIST_NOTE if plan["smartlists"] else None,
             "unreadable_playlists": plan["unreadable"],
             "too_many_changes": plan["too_many"],
+            "unfinished_playlists": plan["unfinished"],
             "version": support.document(),
             "edits_verified": verified,
             "actions": dict(ACTION_MESSAGES),
@@ -508,20 +534,25 @@ class JRiverPlaylistRepair:
 
         validate_hex_id(confirmation_id, "confirmation_id")
         follow_up = self.follow_up
-        with follow_up.locked():
+        with follow_up.locked(), follow_up.saving_state():
             view = follow_up.view()
+            former = follow_up.former_repairs()
             existing = [
                 entry
                 for entry in follow_up.journal.confirmed_entries(confirmation_id)
-                if entry.scope == view.scope and entry.started.get("kind") == KIND
+                if entry.started.get("kind") == KIND
+                and (entry.scope == view.scope or entry.started.get("repair_id") in former)
             ]
             if existing:
                 repair_id = str(existing[0].started.get("repair_id") or "")
-                if not any(entry.state in {"PREVIEWED", *RESUMABLE} for entry in existing):
+                if not any(entry.state in _CONTINUES for entry in existing):
+                    undone = any(entry.state in _UNDOING for entry in existing)
                     return {
                         "status": "completed",
                         "operation_id": repair_id,
-                        "message": "This repair was already sent.",
+                        "message": "This repair was undone. Nothing was changed."
+                        if undone
+                        else "This repair was already sent.",
                         "undo": {"operation": UNDO_OPERATION, "operation_id": repair_id},
                     }
                 sent = follow_up.send(
@@ -595,7 +626,7 @@ class JRiverPlaylistRepair:
             sent = follow_up.send(
                 confirmation_id, is_cancelled=is_cancelled, progress=progress, continuing=True
             )
-        self._queue_old_entries(repair_id, sent)
+            self._queue_old_entries(repair_id, sent)
         return self._result(sent, repair_id, confirmation_id)
 
     def _queue_old_entries(self, repair_id: str, sent: Mapping[str, Any]) -> None:
@@ -604,7 +635,8 @@ class JRiverPlaylistRepair:
         can remove its old entry (only under JRiver: Old entries of removed copies = Remove;
         a Recycle Bin copy keeps its entry). Nothing is removed here."""
 
-        if sent.get("status") == "paused":
+        # 0.9.9: "waiting": nothing was sent, perhaps because it is another library now.
+        if sent.get("status") in {"paused", "waiting"}:
             return
         applied: set[int] = set()
         copies: dict[str, dict[str, Any]] = {}
@@ -634,8 +666,9 @@ class JRiverPlaylistRepair:
         if ready:
             self.follow_up.queue_removed_copies(ready)
 
-    @staticmethod
-    def _result(sent: Mapping[str, Any], repair_id: str, confirmation_id: str) -> dict[str, Any]:
+    def _result(
+        self, sent: Mapping[str, Any], repair_id: str, confirmation_id: str
+    ) -> dict[str, Any]:
         follow_ups = list(sent.get("follow_ups") or ())
         applied = sum(int(item.get("applied") or 0) for item in follow_ups)
         return {
@@ -650,7 +683,12 @@ class JRiverPlaylistRepair:
                 "failed": sum(int(item.get("failed") or 0) for item in follow_ups),
             },
             "undo": {
-                "available": applied > 0,
+                # 0.9.9: also when JRiver stopped inside a playlist: Undo fills it again.
+                "available": applied > 0
+                or any(
+                    line_backups(self.follow_up.journal.events(entry.entry_id))
+                    for entry in self._repair_entries(repair_id)
+                ),
                 "operation": UNDO_OPERATION,
                 "operation_id": repair_id,
                 "note": UNDO_NOTE,
@@ -659,31 +697,46 @@ class JRiverPlaylistRepair:
 
     # -- the undo ------------------------------------------------------------------------------
     def _repair_entries(self, repair_id: str) -> list[JournalEntry]:
-        view = self.follow_up.view()
+        # 0.9.9: also a repair of JRiver's former address (``former_repairs``).
+        scope = None if repair_id in self.follow_up.former_repairs() else self._scope()
         return [
             entry
-            for entry in self.follow_up.journal.entries_of_kind(KIND, scope=view.scope)
+            for entry in self.follow_up.journal.entries_of_kind(KIND, scope=scope)
             if entry.started.get("repair_id") == repair_id
         ]
 
+    def _scope(self) -> str:
+        return self.follow_up.view().scope
+
     def undo(self, operation_id: str) -> dict[str, Any]:
-        """Rebuild each repaired playlist from its journaled order (newest first)."""
+        """Rebuild each repaired playlist from its journaled order (newest first). 0.9.9: a
+        playlist that the repair cleared and didn't fill is rebuilt too, and while one is still
+        short the repair stays open (``stopped``, ``unfinished``). The playlists it never reached
+        are taken off the plan, so nothing repairs them later."""
 
         validate_hex_id(operation_id, "operation_id")
         entries = self._repair_entries(operation_id)
         if not entries:
             raise ValueError("No JRiver playlist repair has this operation_id.")
         results = []
-        for entry in sorted(entries, key=lambda value: value.started_at, reverse=True):
-            if entry.state not in UNDOABLE_HEADS:
-                continue
-            results.append(self.follow_up.undo(entry.entry_id))
+        with self.follow_up.saving_state():
+            for entry in sorted(entries, key=lambda value: value.sequence, reverse=True):
+                if entry.state not in UNDOABLE_HEADS:
+                    continue
+                results.append(self.follow_up.undo(entry.entry_id))
+            if results:
+                for entry in entries:
+                    if entry.state == "PREVIEWED":
+                        self.follow_up.journal.cancel_open(entry)
+        unfinished = [item for result in results for item in result.get("unfinished") or ()]
         undone = sum(int(item.get("undone_count") or 0) for item in results)
         left_alone = [item for result in results for item in result.get("left_alone") or ()]
         statuses = {str(result.get("status")) for result in results}
         return {
             "status": (
-                "nothing_to_undo"
+                "already_undone"
+                if not results and any(entry.state == "UNDONE" for entry in entries)
+                else "nothing_to_undo"
                 if not results
                 else "stopped"
                 if "stopped" in statuses
@@ -694,27 +747,39 @@ class JRiverPlaylistRepair:
             "operation_id": operation_id,
             "undone_count": undone,
             "left_alone": left_alone,
+            **({"unfinished": unfinished} if unfinished else {}),
             "follow_up_ids": [str(result.get("follow_up_id")) for result in results],
         }
 
     # -- the journal -----------------------------------------------------------------------------
     def journal(self, *, operation_id: str | None = None, limit: int = 50) -> dict[str, Any]:
-        """The repairs and their playlists (read-only)."""
+        """The repairs and their playlists (read-only). 0.9.9: a playlist's state is ``cut_off``
+        when JRiver stopped inside its rebuild, ``short`` when the repair or its Undo left it
+        without some of its songs, ``undo`` says that Undo puts it back, and a repair that can go on
+        has ``continue``. ``former_address``: it began when JRiver had another address, and left a
+        playlist short then or went on under this one."""
 
         if operation_id is not None:
             validate_hex_id(operation_id, "operation_id")
         if isinstance(limit, bool) or not 1 <= int(limit) <= 500:
             raise ValueError("limit is 1-500.")
-        view = self.follow_up.view()
+        scope, former = self._scope(), self.follow_up.former_repairs()
+        short = self.follow_up.short_lines()
         repairs: dict[str, dict[str, Any]] = {}
-        for entry in self.follow_up.journal.entries_of_kind(KIND, scope=view.scope, limit=1_000):
+        for entry in self.follow_up.journal.entries_of_kind(
+            KIND, scope=None if former else scope, limit=1_000
+        ):
             repair_id = str(entry.started.get("repair_id") or "")
-            if operation_id is not None and repair_id != operation_id:
+            if (operation_id is not None and repair_id != operation_id) or (
+                entry.scope != scope and repair_id not in former
+            ):
                 continue
             events = self.follow_up.journal.events(entry.entry_id)
             playlists = []
+            confirmation = None
             for event in events:
                 if event.event_type == "PREVIEWED":
+                    confirmation = event.details.get("confirmation_id")
                     playlists = [
                         {
                             "n": line.get("n"),
@@ -724,15 +789,16 @@ class JRiverPlaylistRepair:
                         }
                         for line in event.details.get("lines") or ()
                     ]
-            outcome = {
-                event.details.get("n"): event.event_type
-                for event in events
-                if event.event_type.startswith("ENTRY_")
-                and event.event_type != "ENTRY_BACKUP"
-                and isinstance(event.details.get("n"), int)
-            }
+            outcome, backups = line_states(events), line_backups(events)
             for item in playlists:
-                item["state"] = outcome.get(item["n"], "waiting")
+                state = outcome.get(item["n"], "waiting")
+                item["state"] = "cut_off" if state == "ENTRY_BACKUP" else state
+                item["short"] = item["n"] in short.get(entry.entry_id, ())
+                item["undo"] = (
+                    entry.state in UNDOABLE_HEADS
+                    and item["n"] in backups
+                    and state not in {"ENTRY_UNDONE", "ENTRY_UNDO_SKIPPED"}
+                )
             record = repairs.setdefault(
                 repair_id,
                 {
@@ -740,8 +806,15 @@ class JRiverPlaylistRepair:
                     "started_at": entry.started_at.isoformat(),
                     "follow_ups": [],
                     "playlists": [],
+                    "continue": None,
+                    "former_address": repair_id in former,
                 },
             )
+            if entry.state in RESUMABLE and confirmation is not None:
+                record["continue"] = {
+                    "operation": EXECUTE_OPERATION,
+                    "confirmation_id": confirmation,
+                }
             record["follow_ups"].append({"follow_up_id": entry.entry_id, "state": entry.state})
             record["playlists"].extend(playlists)
         listed = sorted(repairs.values(), key=lambda item: item["started_at"], reverse=True)

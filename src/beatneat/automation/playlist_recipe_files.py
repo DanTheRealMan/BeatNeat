@@ -19,9 +19,11 @@ from beatneat.application.playlist_recipe_files import (
     PlaylistFileTransactions,
     playlist_file_bytes,
 )
+from beatneat.application.playlist_recipe_query import order_stays
 from beatneat.application.plex_nfo_planning import read_sidecar_file
 from beatneat.application.plex_playlist_selection import select_playlist_tracks
 from beatneat.automation.writer_permit import WriterPermit
+from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.plex_playlist_recipe_repository import (
     PlaylistRecipeRepository,
     SavedPlaylistRecipe,
@@ -141,6 +143,11 @@ class FilePlaylistRecipes:
                 "missing_order_tags": selection.missing_order_tags,
                 "measured_order_facts": selection.measured_order_facts,
             }
+        sort = recipe.data.sort
+        if before and sort is not None and sort.field == "random":
+            ordering["new_random_order"] = not order_stays(
+                (normalize_path(row["path"]) for row in before), map(normalize_path, tracks)
+            )
         return (
             plan,
             data,
@@ -256,10 +263,18 @@ class FilePlaylistRecipes:
 
         return require_current_writer
 
-    def changes(self, limit: int) -> list[dict[str, Any]]:
-        changes = []
-        for event in self.files.store.recent_receipts(limit=limit, include_interrupted=True):
+    def changes(self, limit: int, recipe_id: str | None = None) -> list[dict[str, Any]]:
+        """The newest file changes, or (0.9.9) those of one recipe among the last 1,000."""
+
+        changes: list[dict[str, Any]] = []
+        for event in self.files.store.recent_receipts(
+            limit=limit if recipe_id is None else 1_000, include_interrupted=True
+        ):
             plan = PlaylistFilePlan.deserialize(event.plan_document)
+            if len(changes) >= limit:
+                break
+            if recipe_id not in {None, plan.recipe_id}:
+                continue
             changes.append(
                 {
                     "id": event.operation_id,

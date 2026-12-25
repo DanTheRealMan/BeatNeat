@@ -27,14 +27,14 @@ New versions, the SQLite engine and the responsiveness monitor. This page explai
 <details>
 <summary><b>Update checks</b> · <code>update_check_schedule</code> · default: Daily</summary>
 
-**What it decides.** Daily asks GitHub at start once the last completed check is over 24 hours old and every 24 hours after; Weekly uses seven days, and Only when I check never asks on its own. The desktop application and the automation API server (`beatneat automation api`) each run the scheduled checks while they run; the check is the same as the explicit one (Check for Verified Updates, `beatneat update-check`, Check for updates) and reads Releases to check. A check runs in the background: in the desktop it never blocks the window, a running job or a maintenance action (while one runs a due check waits and is tried again in five minutes) and it never shows a dialog; a server that is draining for a restart checks nothing.
+**What it decides.** Daily asks GitHub at start once the last completed check is over 24 hours old and every 24 hours after; Weekly uses seven days, and Only when I check never asks on its own. The desktop application and the background server (`beatneat automation api`) each run the scheduled checks while they run; the check is the same as the explicit one (Check for Verified Updates, `beatneat update-check`, Check for updates) and reads Releases to check. A check runs in the background: in the desktop it never blocks the window, a running job or a maintenance action (while one runs a due check waits and is tried again in five minutes) and it never shows a dialog; a server that is draining for a restart checks nothing.
 
 The last check, its result and the failures are kept per release channel in `update-check-state.json` in the application's data folder, shared by every BeatNeat process of this user, so a check one process completed is not repeated by another or after a restart. Update status (and `beatneat update-check --status`) reads that state without contacting GitHub. Every interface reads the same saved value; the settings update saves it.
 
 **Choices and their effect**
 
 - **Only when I check** (`on_request`): No scheduled check: GitHub is contacted only when you press Check for Verified Updates, run `beatneat update-check` or call Check for updates. The last result is still shown at start.
-- **At each start** (`startup`): One check shortly after each start of the desktop (about ten seconds after the window opens) or of the API server, unless a check already completed since that start; a failed one is retried with the backoff below until one completes. Nothing more while it runs.
+- **At each start** (`startup`): One check shortly after each start of the desktop (about ten seconds after the window opens) or of the background server, unless a check already completed since that start; a failed one is retried with the backoff below until one completes. Nothing more while it runs.
 - **Daily** (`daily`): At start when the last completed check is older than 24 hours (or there was none), then every 24 hours while the desktop or the server runs. A check any process completed counts, an explicit one included.
 - **Weekly** (`weekly`): The same with seven days: at start when the last completed check is older than a week, then every seven days while running.
 
@@ -54,7 +54,7 @@ A newer release shows a notice in the activity strip and enables Open Release Pa
 
 **When to change it.** Choose Only when I check if this computer must not contact GitHub on its own (an offline or tightly controlled machine); At each start or Weekly if you restart often or want fewer checks; keep Daily to hear of releases promptly.
 
-**What never changes.** BeatNeat announces new versions without downloading or installing them. SQLite updates can allow a source installation to update SQLite automatically. A BeatNeat installer is offered only for an immutable, final, digest-bound, attested release with the exact asset name, and opening it stays your choice (Open Release Page); a pre-release is announced only. No file, tag, decision or database row of your library changes, no library data is sent, and the API server's scheduler never takes the database writer lease.
+**What never changes.** BeatNeat announces new versions without downloading or installing them. SQLite updates can allow a source installation to update SQLite automatically. A BeatNeat installer is offered only for an immutable, final, digest-bound, attested release with the exact asset name, and opening it stays your choice (Open Release Page); a pre-release is announced only. No file, tag, decision or database row of your library changes, no library data is sent, and the background server's scheduler never takes the database writer lease.
 
 *Settings → Updates and diagnostics → Updates → Update checks · exported and imported with settings profiles.*
 
@@ -95,7 +95,7 @@ The GitHub token is optional for a public repository; when GitHub does not show 
 
 **What it decides.** Where BeatNeat finds the optional GitHub token its update checks send: a keyring reference such as `keyring:beatneat/github`, never the token itself; the token is kept in the Windows Credential Manager. An anonymous check sees the releases of a public repository at GitHub's anonymous rate limit. A token raises that limit, and it is needed when GitHub does not show the repository without one (a private repository): GitHub then answers an anonymous check 'not found' (HTTP 404) and no release is visible, while a token with read access shows the releases to the check.
 
-Every update check uses it the same way, resolving the reference when the check runs: the desktop's scheduled checks and Check for Verified Updates, the automation API server's scheduled checks, Check for updates and `beatneat update-check`. The token to create, on GitHub under Settings \> Developer settings \> Personal access tokens \> Fine-grained tokens: Repository access: Only select repositories with DanTheRealMan/beatneat alone (for an account with access to the repository) and Repository permissions: Contents: Read-only (releases need it) and Metadata: Read-only (added with it), no other permission; or, while the repository is public, Public repositories (read-only); in either case an expiry you choose. The desktop, CLI, HTTP API and MCP read the same saved reference; the settings update saves it.
+Every update check uses it the same way, resolving the reference when the check runs: the desktop's scheduled checks and Check for Verified Updates, the background server's scheduled checks, Check for updates and `beatneat update-check`. The token to create, on GitHub under Settings \> Developer settings \> Personal access tokens \> Fine-grained tokens: Repository access: Only select repositories with DanTheRealMan/beatneat alone (for an account with access to the repository) and Repository permissions: Contents: Read-only (releases need it) and Metadata: Read-only (added with it), no other permission; or, while the repository is public, Public repositories (read-only); in either case an expiry you choose. The desktop, CLI, HTTP API and MCP read the same saved reference; the settings update saves it.
 
 Choose Test beside the stored token to check it. Like Check for updates, it runs whenever Safe Mode is off.
 
@@ -165,7 +165,7 @@ A program running under this Windows account can read the Credential Manager ent
 
 **Works with other settings.** SQLite updates keep the bundled library current. The environment variable BEATNEAT\_SQLITE\_LIBRARY overrides this setting for one process (tests, CI).
 
-**When to change it.** Choose Python's own SQLite only when the bundled library misbehaves on this computer; restart BeatNeat and the API server afterwards.
+**When to change it.** Choose Python's own SQLite only when the bundled library misbehaves on this computer; restart BeatNeat and the background server afterwards.
 
 **What never changes.** One library per process, chosen before the first connection, so two copies of SQLite never share the database file inside one process; SQLite's file and WAL formats are the same for both, proven both ways by the tests.
 
@@ -187,7 +187,7 @@ A program running under this Windows account can read the Credential Manager ent
 
 **Default.** Check and update automatically: a source or uv installation installs a verified newer bundled SQLite for the next start.
 
-**Example.** When pysqlite3 0.6.2 (a newer SQLite) appears, the next daily check stages it while no write runs, the notice says SQLite update ready, and the next start of the desktop or the API server runs it; an installer build only announces it.
+**Example.** When pysqlite3 0.6.2 (a newer SQLite) appears, the next daily check stages it while no write runs, the notice says SQLite update ready, and the next start of the desktop or the background server runs it; an installer build only announces it.
 
 **Works with other settings.** Paced by Update checks (Only when I check runs it only from Check SQLite Now, Check for SQLite updates or `beatneat update-check --sqlite`). The library itself is SQLite library.
 

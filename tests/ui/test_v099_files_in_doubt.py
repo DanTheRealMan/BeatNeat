@@ -1,0 +1,268 @@
+"""0.9.9: a write that could not put a file back never calls that file unchanged.
+
+One table over every tool that writes: the same end of a write (one file that failed and needs
+recovery, nothing written), and what the tool then says. Each says that the file may have changed,
+or keeps the writer's own words, and none says "unchanged" or "Nothing was written". A tool that
+is new in the catalog has to join the table. Synthetic names only.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from beatneat.application.artwork_mutation import ArtworkMutationError
+from beatneat.application.bulk_metadata_mutation import BulkMetadataMutationError
+from beatneat.automation.cover_only_runs import CoverOnlyRuns, _CoverBatch
+from beatneat.automation.isolated_writes import stop_document
+from beatneat.ui import (
+    audio_leveling_page,
+    format_conversion_page,
+    genre_repair_text,
+    lossless_repair_flow,
+    mixed_covers_flow,
+    tempo_key_page,
+)
+from beatneat.ui.artist_names_tool import ArtistNamesTool
+from beatneat.ui.backup_compare_tool import BackupCompareTool
+from beatneat.ui.content_mismatch_tool import ContentMismatchTool
+from beatneat.ui.earlier_writes_tools import CommentFramesTool, CreditsTool
+from beatneat.ui.release_ids_tool import ReleaseIdsTool
+from beatneat.ui.tool_adapters_audio_repairs import AudioRepairTool, _RepairPreview
+from beatneat.ui.tool_catalog import TOOL_GROUPS
+from beatneat.ui.tool_model import ApplyOutcome, PreviewOutcome
+from beatneat.ui.write_results import failed_unchanged, files_in_doubt, write_problems
+
+_SONG = "M:/Music/Harbor Lights/01 Cinder.mp3"
+_FINE = "M:/Music/Harbor Lights/02 Ember.mp3"
+_WHY = "The disk is full."
+_DOUBT = "1 file may have changed and could not be put back. Look in Activity."
+# What no page may say of a file in doubt.
+_FALSE = re.compile(
+    r"unchanged|nothing was written|no track was changed|no file was changed|not changed"
+    r"|kept (its|their) cover|as it was|left out|refused",
+    re.IGNORECASE,
+)
+
+_BROKEN = {
+    "path": _SONG,
+    "reason": "write_failed",
+    "message": _WHY,
+    "round": 0,
+    "recovery_required": True,
+}
+_RESULT: dict[str, Any] = {
+    "operation_id": "op",
+    "status": "failed",
+    "file_count": 0,
+    "files": [],
+    "failed_files": [_BROKEN],
+    "failed_count": 1,
+    "isolated_failures": [{**_BROKEN, "files_restored": 0}],
+    "not_written": [],
+    "recovery_required": True,
+    "undo": {"available": False},
+}
+
+
+class _Answers:
+    """A service that gives every operation the same answer."""
+
+    def __init__(self, result: Mapping[str, Any]) -> None:
+        self._result = result
+
+    def __getattr__(self, _name: str) -> Callable[..., Any]:
+        return lambda *_args, **_kwargs: self._result
+
+
+def _all_of(outcome: ApplyOutcome) -> str:
+    said = (outcome.message, *outcome.problems, *outcome.lines, *outcome.left_out.values())
+    return "\n".join(said)
+
+
+def _repaired_by(tool: Any, **context: Any) -> str:
+    bound = {"confirmation_id": "c", "paths": [_SONG], "keys": [_SONG], **context}
+    preview = PreviewOutcome(None, 1, "", context=bound)
+    return _all_of(tool.apply(_Answers(_RESULT), preview, lambda *_: None))
+
+
+def _artist_names() -> str:
+    return _repaired_by(ArtistNamesTool(), request={}, artists={"mb-1": (frozenset({_SONG}), 1)})
+
+
+def _genres() -> str:
+    outcomes = {"written": 0, "failed": 1}
+    stopped = {"stop_reason": "write_failed", "remaining": 0, "written": 0, "outcomes": outcomes}
+    return genre_repair_text.result_text({**_RESULT, **stopped, "status": "stopped"})
+
+
+def _covers() -> str:
+    """Folder artwork and Write a cover show the sentences of the run as they are."""
+
+    class Service:
+        def _execute_confirmed_artwork_plan(self, _plan: Any, **_options: Any) -> dict[str, Any]:
+            return {
+                "receipts": [],
+                "backup_retained": True,
+                "failed_paths": [_SONG],
+                "recovery_paths": [_SONG],
+            }
+
+        def _inventory_paths_for(self, paths: list[Path]) -> list[Path]:
+            return paths
+
+        def _automatic_plex_after_apply(self, *_args: Any, **_options: Any) -> None:
+            return None
+
+    batch = _CoverBatch.__new__(_CoverBatch)
+    batch.receipts, batch.problems, batch.posters = [], [], []
+    batch.synchronize_plex = False
+    runs = CoverOnlyRuns.__new__(CoverOnlyRuns)
+    runs._service = Service()  # type: ignore[assignment]
+    runs._write_album(batch, SimpleNamespace(source=Path(_SONG)))  # type: ignore[arg-type]
+    return "\n".join(batch.problems)
+
+
+def _measured() -> str:
+    item = {"path": _SONG, "status": "blocked", "message": _WHY, "recovery_required": True}
+    return " ".join(tempo_key_page.batch_result_row(item))
+
+
+def _settled(kind: str) -> str:
+    """A repair that stopped half-way; one that failed was seen to be as it was."""
+
+    result = {"repaired_count": 0, "failed_count": 0, "kept_in_recovery_count": 1}
+    said = lossless_repair_flow.outcome_text(kind, result)
+    return said + " ".join(lossless_repair_flow.completion(kind, {**result, "repaired_count": 1}))
+
+
+def _last_frames() -> str:
+    open_one = {"path": _SONG, "outcome": "failed", "message": _WHY, "undo_available": True}
+    answer = {"items": [open_one], "repaired_count": 0, "failed_count": 1}
+    preview = PreviewOutcome(None, 1, "", _RepairPreview((Path(_SONG),), "c", ()))
+    tool = AudioRepairTool(
+        "final_frames",
+        "Repair final frames",
+        (Path(_SONG),),
+        1,
+        service_factory=lambda: _Answers(answer),  # type: ignore[arg-type,return-value]
+        blocker=lambda: None,
+    )
+    return _all_of(tool.apply(_Answers(answer), preview, lambda *_: None))
+
+
+def _restored() -> str:
+    failed = {"path": _SONG, "message": _WHY}
+    preview = PreviewOutcome(None, 1, "", context={"confirmation_id": "c"})
+    answer = {"restored": [], "restored_count": 0, "failed": [failed]}
+    done = BackupCompareTool().apply(_Answers(answer), preview, lambda *_: None)
+    return "\n".join(done.problems)
+
+
+# What a tool says after that write. The first group has the shared sentence.
+_SHARED: dict[str, Callable[[], str]] = {
+    "artist_names": _artist_names,
+    "release_ids": lambda: _repaired_by(ReleaseIdsTool()),
+    "credits": lambda: _repaired_by(CreditsTool()),
+    "comment_frames": lambda: _repaired_by(CommentFramesTool()),
+    "content_mismatch": lambda: _repaired_by(ContentMismatchTool()),
+    "genres": _genres,
+    "final_frames": _last_frames,
+    "lossless": lambda: format_conversion_page.report_text(
+        "Conversion finished", [{"state": "RECOVERY_REQUIRED"}], 0, 0
+    ),
+    "audio_leveling": lambda: audio_leveling_page.report_text(
+        "Leveling finished", [{"state": "RECOVERY_REQUIRED"}], 0, 0
+    ),
+}
+_COVER = "01 Cinder.mp3 may have changed and could not be put back. Look in Activity."
+_OWN: dict[str, tuple[Callable[[], str], str]] = {
+    "folder_art": (_covers, _COVER),
+    "cover_only": (_covers, _COVER),
+    "tempo_key": (_measured, "Recovery needed"),
+    "mood": (_measured, "Recovery needed"),
+    "duration_header": (lambda: _settled("duration_header"), "the reason is in Activity"),
+    "flac_rebuild": (lambda: _settled("flac_rebuild"), "the reason is in Activity"),
+    "mp4_container": (lambda: _settled("mp4_container"), "the reason is in Activity"),
+    "backup_compare": (_restored, _WHY),
+}
+# These say nothing of their own: the error of the writer is all they show.
+# Media servers writes cover files for Kodi.
+_THE_WRITERS_WORDS = {"plex_sidecars", "media_servers"}
+# Its result reads the journal (tests/ui/test_audio_trim_page.py), and look-alikes only moves
+# files, each with its own answer.
+_ELSEWHERE = {"audio_trim", "look_alikes"}
+# They write no file of the music: Plex, Kodi, JRiver, another server, or BeatNeat's own records.
+_NO_MUSIC_FILE = {
+    "plex_sync",
+    "plex_artists",
+    "album_duplicates",
+    "plex_playlists",
+    "plex_playlist_repeats",
+    "rolled_back_approvals",
+}
+
+
+def test_every_tool_that_writes_is_in_the_table() -> None:
+    writes = {tool.key for group in TOOL_GROUPS for tool in group.tools if tool.writes}
+    assert writes == {*_SHARED, *_OWN, *_THE_WRITERS_WORDS, *_ELSEWHERE, *_NO_MUSIC_FILE}
+
+
+@pytest.mark.parametrize("tool", list(_SHARED))
+def test_a_file_that_could_not_be_put_back_is_said(tool: str) -> None:
+    said = _SHARED[tool]()
+    assert _DOUBT in said
+    assert _FALSE.search(said.replace("0 left out", "")) is None, said
+
+
+@pytest.mark.parametrize("tool", list(_OWN))
+def test_a_tool_with_its_own_words_makes_no_claim_either(tool: str) -> None:
+    says, expected = _OWN[tool]
+    said = says()
+    assert expected in said
+    assert _FALSE.search(said) is None, said
+
+
+def test_a_file_that_failed_and_is_as_it_was_is_still_said_to_be() -> None:
+    fine = {"path": _FINE, "message": "It is in use.", "recovery_required": False}
+    both = {**_RESULT, "failed_files": [*_RESULT["failed_files"], fine], "failed_count": 2}
+    assert (files_in_doubt(both), failed_unchanged(both)) == (1, 1)
+    assert write_problems(both)[:2] == (_DOUBT, "1 file failed and was left unchanged.")
+    lines = "\n".join(
+        ArtistNamesTool()
+        .apply(
+            _Answers(both),
+            PreviewOutcome(None, 2, "", context={"confirmation_id": "c"}),
+            lambda *_: None,
+        )
+        .lines
+    )
+    assert f"failed, left unchanged: {_FINE}" in lines
+    assert f"failed, may have changed: {_SONG}" in lines
+
+
+def test_the_main_cover_of_an_album_does_not_say_that_the_file_kept_its_cover() -> None:
+    lines = mixed_covers_flow.not_written_lines(
+        {"failed_paths": [_SONG, _FINE], "recovery_paths": [_SONG], "albums": []}
+    )
+    assert lines == [_DOUBT, "1 file could not be written and kept its cover."]
+
+
+# The services ---------------------------------------------------------------------------------
+
+
+def test_a_batch_that_broke_off_carries_its_own_flag() -> None:
+    broken = BulkMetadataMutationError("Stopped.", compensated=False)
+    assert stop_document(broken, recovery_required=False)["recovery_required"] is True
+    whole = BulkMetadataMutationError("Stopped.", compensated=True)
+    assert stop_document(whole, recovery_required=False)["recovery_required"] is False
+
+
+def test_a_cover_that_could_not_be_put_back_says_so() -> None:
+    assert ArtworkMutationError("Stopped.").recovery_required is False
+    assert ArtworkMutationError("Stopped.", recovery_required=True).recovery_required is True

@@ -550,7 +550,8 @@ def test_duplicate_reasons_only_substitute_known_measurements_and_albums() -> No
     from beatneat.ui.duplicate_explanations import audio_text, loss_reason
     from beatneat.ui.duplicates_presenter import ranking_reason
 
-    audio = "a 16.0 kHz cutoff (transcoded from lossy, about 128 kbps), 2 decoder error(s)"
+    audio = "a 16.0 kHz cutoff (upconverted, about 128 kbps of audio), 2 decoder error(s)"
+    early = "ends at about 7.9 kHz (an old recording or a converted MP3), 2 decoder error(s)"
     unit = {
         "unit_id": "a",
         "album": "A",
@@ -575,6 +576,7 @@ def test_duplicate_reasons_only_substitute_known_measurements_and_albums() -> No
     with using_catalog(load_catalog("de")):
         assert "16,0 kHz" in audio_text(audio) and "128" in audio_text(audio)
         assert "decoder" not in audio_text(audio)
+        assert "7,9 kHz" in audio_text(early) and "decoder" not in audio_text(early)
         assert audio_text("unfamiliar {n}, metadata") == "unfamiliar {n}, metadata"
         assert loss_reason({"quality_reason": "custom {n}"}) == "custom {n}"
         result = ranking_reason(entry)

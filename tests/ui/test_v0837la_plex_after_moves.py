@@ -99,7 +99,7 @@ def test_a_review_apply_that_moves_the_file_passes_the_watermark_and_scans_its_o
         assert call["pending_discovery"] == (target,)
         assert call["automatic_followup"] is True
     assert recorded.former == [([seeded.source_path], [target.parent])]
-    assert "1 former folder scan(s)" in window.status_label.text()
+    assert "1 former folder scan" in window.status_label.text()
     window.close()
 
 

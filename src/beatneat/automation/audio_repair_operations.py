@@ -493,6 +493,7 @@ class AudioRepairOperations(MediaRepairs):
         from beatneat.audio.flac_rebuild import (
             FlacRebuildError,
             carried_blocks,
+            frames_pass,
             inspect_flac_source,
         )
 
@@ -504,11 +505,14 @@ class AudioRepairOperations(MediaRepairs):
         try:
             item.update(self._identity(path))
             facts = inspect_flac_source(path, ffmpeg=ffmpeg)
+            whole = facts.needs_rebuild or frames_pass(path, facts, ffmpeg=ffmpeg)
         except FlacRebuildError as error:
             return {**item, "status": "refused", "reason": error.code, "error": str(error)}
         except (DecodeUnavailableError, OSError, ValueError) as error:
             return {**item, "status": "refused", "reason": "unreadable", "error": words(error)}
         item["facts"] = facts.document()
+        if not whole:
+            return {**item, "status": "refused", "reason": "damaged_audio_frames"}
         if not facts.needs_rebuild:
             return {**item, "status": "not_needed", "reason": "frames_verify"}
         if facts.decode.sample_frames == 0:
@@ -684,8 +688,17 @@ class AudioRepairOperations(MediaRepairs):
 
     # -- D3: audio from a backup copy --------------------------------------------------------------
 
-    def backup_preview(self, paths: Sequence[Path]) -> dict[str, Any]:
-        """Each file's copies in the mirror folders, compared; the best copy is bound."""
+    def backup_preview(
+        self,
+        paths: Sequence[Path],
+        *,
+        is_cancelled: Callable[[], bool] | None = None,
+        progress: Progress | None = None,
+    ) -> dict[str, Any]:
+        """Each file's copies in the mirror folders, compared; the best copy is bound.
+
+        0.9.9: every file and its copies are decoded whole, so it counts the files and stops
+        between two of them; a stopped comparison has nothing to confirm."""
 
         from beatneat.application.genre_repair import mirror_roots_of
 
@@ -693,9 +706,23 @@ class AudioRepairOperations(MediaRepairs):
         backup, ffmpeg = self._backup(), self._ffmpeg()
         settings = self._service._settings()
         roots = mirror_roots_of(settings)
-        items = [self._backup_item(path, roots, ffmpeg) for path in files]
-        for item in items:
+        items: list[dict[str, Any]] = []
+        for number, path in enumerate(files):
+            if progress is not None:
+                progress(number, len(files), path.name)
+            if is_cancelled is not None and is_cancelled():
+                return {
+                    "kind": "backup_replacement",
+                    "ffmpeg": bool(ffmpeg),
+                    "items": items,
+                    "confirmation_id": None,
+                    "cancelled": True,
+                }
+            item = self._backup_item(path, roots, ffmpeg)
             self._prerequisites(item, backup, ffmpeg)
+            items.append(item)
+        if progress is not None:
+            progress(len(files), len(files), "done")
         bound = {"genre_restore_mirror_roots": [root.text for root in roots]}
         result = self._previewed("backup_replacement", items, bound, backup, ffmpeg)
         if not roots:
@@ -878,7 +905,14 @@ class AudioRepairOperations(MediaRepairs):
         is_cancelled: Callable[[], bool] | None = None,
         progress: Callable[[int, int, str], None] | None = None,
     ) -> dict[str, Any]:
-        current = self.backup_preview(paths)
+        """The copies are compared again before the first write: that, too, counts the files and
+        stops between two of them (0.9.9). Cancelled there, no file was started."""
+
+        current = self.backup_preview(paths, is_cancelled=is_cancelled, progress=progress)
+        if current.get("cancelled"):
+            files = self._paths(paths, "audio.replace_from_backup")
+            nothing = self._outcome(None, [self._not_started(path) for path in files], [])
+            return {"kind": "backup_replacement", **nothing, "cancelled": True}
         return self._execute(current, confirmation_id, self._stage_backup, is_cancelled, progress)
 
     def _stage_backup(self, path: Path, staged: Path, item: Mapping[str, Any]) -> dict[str, Any]:
@@ -1172,11 +1206,16 @@ class AudioRepairOperations(MediaRepairs):
     # -- undo and journal --------------------------------------------------------------------------
 
     def undo(
-        self, *, repair_ids: Sequence[str] | None = None, run_id: str | None = None
+        self,
+        *,
+        repair_ids: Sequence[str] | None = None,
+        run_id: str | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
+        progress: Progress | None = None,
     ) -> dict[str, Any]:
         """Put repaired files back to their original bytes."""
 
-        return self._undo(repair_ids, run_id)
+        return self._undo(repair_ids, run_id, is_cancelled=is_cancelled, progress=progress)
 
     # -- Full Auto: the duration header repaired just before a write -----------------------------
 

@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 from tests.unit.automation.test_v0770_cover_only_writes import _DEEZER_URL, _add_track, _png, seeded
 
 from beatneat.audio.media import read_media_embedded_front_cover
@@ -20,12 +20,11 @@ from beatneat.ui.theme import stylesheet_for_theme
 from beatneat.ui.tool_catalog import ADAPTERS
 from beatneat.ui.tool_run import ToolRunPage
 from beatneat.ui.write_confirmation import WriteConfirmationSpec
+from beatneat.ui.write_cover_cards import CoverCards
 from beatneat.ui.write_cover_page import (
     AuditedCover,
     ReviewedCover,
     WriteCoverTool,
-    _ChooseCover,
-    _CoverPanel,
     cover_review_row,
 )
 
@@ -47,7 +46,9 @@ def test_unreadable_cover_is_named_in_the_confirmation() -> None:
 
 
 @pytest.mark.parametrize("include_good", [False, True])
-def test_preview_keeps_reasons_for_an_album_with_no_writable_songs(include_good: bool) -> None:
+def test_preview_keeps_reasons_for_an_album_with_no_writable_songs(
+    include_good: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from unittest.mock import Mock
 
     service = Mock()
@@ -75,6 +76,7 @@ def test_preview_keeps_reasons_for_an_album_with_no_writable_songs(include_good:
             "payload_sha256": "reviewed",
         },
     ]
+    monkeypatch.setattr(tool, "_as_shown", lambda rows: (list(rows), {}))  # no file is read
     outcome = tool.preview(service, tool._review_rows(facts, shared=False))
     assert outcome.count == int(include_good)
     messages = outcome.spec.problems if include_good else outcome.lines
@@ -118,7 +120,8 @@ def test_a_larger_cover_is_unchecked_and_a_policy_lock_cannot_be_ticked() -> Non
     reviewed = ReviewedCover({}, (1200, 1200), "new", b"", "A selected cover")
     unticked = cover_review_row(track, reviewed, keep_larger=True, skip_identical=True)
     assert unticked.selectable and unticked.needs_choice
-    assert "2,000" in unticked.why and "1,200" in unticked.why
+    # Its own size stands beside the track; the reason names the new one.
+    assert "larger than the new 1,200" in unticked.why and "Tick it" in unticked.why
 
     protected = cover_review_row(
         track, reviewed, keep_larger=False, skip_identical=False, policy="never_change"
@@ -175,7 +178,8 @@ def test_the_200_track_review_keeps_each_unreviewed_album_unticked() -> None:
     } == waiting
 
 
-def test_why_is_wide_only_and_compact_results_keep_their_reasons(qtbot: Any) -> None:
+@pytest.mark.parametrize("width", [640, 1366, 1920])
+def test_the_track_list_gives_each_reason_at_every_width(qtbot: Any, width: int) -> None:
     tool = WriteCoverTool(UserSettings(), lambda: pytest.fail("The review already has its facts."))
     cover = ReviewedCover({}, (1200, 1200), "reviewed", b"", "New cover")
     current = AuditedCover(
@@ -187,33 +191,25 @@ def test_why_is_wide_only_and_compact_results_keep_their_reasons(qtbot: Any) -> 
         protected, cover, keep_larger=True, skip_identical=True, policy="never_change"
     )
     tool.assign("album", cover, shared=False)
-    page = ToolRunPage(lambda: pytest.fail("Resizing does not read media."))
+    # A service that can do nothing: a page only asks it whether the backups allow an Undo.
+    page = ToolRunPage(object)
     qtbot.addWidget(page)
-    page.resize(1366, 768)
+    page.resize(width, 768)
     page.open_tool(tool, last_audit=None)
     page.show()
     page.update_review_rows((larger, locked))
-    why_column = page.table.columnCount() - 1
-    assert page.table.isColumnHidden(why_column)
-    panel = page.findChild(_CoverPanel, "writeCoverPicturePanel")
-    assert panel is not None
-    for row in (larger, locked):
-        assert page.select_key(row.key)
-        result = page.table.item(page.table.currentRow(), why_column - 1)
-        assert result is not None
-        assert row.why in result.toolTip()
-        assert row.why in result.data(Qt.ItemDataRole.AccessibleTextRole)
-        assert panel.reason.isVisibleTo(panel)
-        assert panel.reason.text() == row.why
-
-    page.resize(1920, 768)
-    qtbot.waitUntil(lambda: not page.table.isColumnHidden(why_column))
-    assert page.table.horizontalHeaderItem(why_column).text() == "Why"
-    assert not panel.reason.isVisibleTo(panel)
-    page.resize(1366, 768)
-    qtbot.waitUntil(lambda: page.table.isColumnHidden(why_column))
+    panel = page.picture_panel
+    assert isinstance(panel, CoverCards)
+    card = panel.cards["album"]
+    card.show_tracks.click()
+    qtbot.waitUntil(card.tracks.isVisible)
+    for index, row in enumerate((larger, locked)):
+        item = card.tracks.item(index)
+        assert row.why in item.text() and row.why == item.toolTip()
+        assert row.why in item.data(Qt.ItemDataRole.AccessibleTextRole)
+    assert card.width() <= page.width()
     page.open_tool(ADAPTERS["credits"], last_audit=None)
-    assert not page.table.isColumnHidden(why_column)
+    assert page.table.isVisible() and page.picture_panel is None
 
 
 def test_one_reviewed_cover_per_album_writes_once_and_undoes(
@@ -278,28 +274,27 @@ def test_one_reviewed_cover_per_album_writes_once_and_undoes(
         qtbot.waitUntil(lambda: not page.busy)
         assert not page.checked_rows()
         assert {row.cells[0] for row in page.rows} == {"Former Album", "New Album"}
-        panel = page.findChild(_CoverPanel, "writeCoverPicturePanel")
-        assert panel is not None
-        assert panel.now.width() == 132
         page.setStyleSheet(stylesheet_for_theme("light"))
-        page.resize(1920, 1080)
-        qtbot.waitUntil(lambda: panel.now.width() == 220)
-        assert panel.new.accessibleName() == "New front cover"
-        panel.change.setFocus()
-        qtbot.keyClick(panel.change, Qt.Key.Key_Tab)
-        assert panel.full.hasFocus()
+        panel = page.picture_panel
+        assert isinstance(panel, CoverCards)
+        assert len(panel.cards) == 2
         for track, image in zip((old_track, new_track), images, strict=True):
-            assert page.select_key(normalize_path(track))
-            qtbot.keyClick(panel.change, Qt.Key.Key_Space)
-            picker = panel.findChild(_ChooseCover, "writeCoverSourceDialog")
-            assert picker is not None
+            row = next(row for row in page.rows if row.key == normalize_path(track))
+            card = panel.cards[row.payload.group]
+            QApplication.processEvents()  # Qt shows a new card in its next pass
+            if card.sources is None or card.sources.isHidden():
+                card.choose.setFocus()
+                qtbot.keyClick(card.choose, Qt.Key.Key_Space)
+            sources = card.sources
+            assert sources is not None
             if track == old_track:
-                picker.picker.set_file(str(image))
+                sources.show_source("file")
+                sources.picker.set_file(str(image))
+                qtbot.keyClick(sources.use, Qt.Key.Key_Space)
             else:
-                picker.picker.set_source("store")
-                gallery = picker.picker.saved_list
+                sources.show_source("store")
+                gallery = sources.picker.saved_list
                 qtbot.waitUntil(lambda gallery=gallery: gallery.count() > 0)
-                assert not hasattr(picker.picker, "store_sha_edit")
                 index = next(
                     index
                     for index in range(gallery.count())
@@ -307,23 +302,13 @@ def test_one_reviewed_cover_per_album_writes_once_and_undoes(
                 )
                 assert not gallery.item(index).icon().isNull()
                 gallery.setCurrentRow(index)
-            picker.use.click()
-            qtbot.waitUntil(
-                lambda picker=picker: (
-                    panel.findChild(_ChooseCover, "writeCoverSourceDialog") is None
-                    or not picker._runner.busy
-                )
-            )
-            still_open = panel.findChild(_ChooseCover, "writeCoverSourceDialog")
-            assert still_open is None or not still_open.isVisible(), still_open.status.text()
-            # Wait for WA_DeleteOnClose to remove this picker before finding the next one.
-            qtbot.waitUntil(lambda: panel.findChild(_ChooseCover, "writeCoverSourceDialog") is None)
+                gallery.setFocus()
+                qtbot.keyClick(gallery, Qt.Key.Key_Return)
+            qtbot.waitUntil(lambda sources=sources: not sources._runner.busy)
+            assert card.new.covers, sources.status.text()
         assert len(page.checked_rows()) == 2
-        page.preview()
-        qtbot.waitUntil(lambda: not page.busy)
-        assert page.apply_button.isEnabled(), page.message_label.text()
         assert all(path.read_bytes() == data for path, data in before.items())
-        page.apply()
+        page.apply_button.click()
         qtbot.waitUntil(entered.is_set)
         assert page.cancel_button.isVisible() and page.cancel_button.text() == "Cancel…"
         assert page.pause_button.isVisible()
@@ -351,17 +336,19 @@ def test_one_reviewed_cover_per_album_writes_once_and_undoes(
         service.close()
 
 
-def test_prepared_cover_audit_only_starts_automatic_preview_when_checks_exist(
+def test_a_prepared_cover_is_ticked_and_apply_plans_it(
     qtbot: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """0.9.9: the redesigned page plans when the person presses Apply, never by itself."""
+
     from beatneat.ui.tool_run import AuditOutcome
 
     tool = WriteCoverTool(UserSettings(), lambda: pytest.fail("No media I/O"))
-    monkeypatch.setattr(WriteCoverTool, "preview_after_audit", property(lambda _tool: True))
     page = ToolRunPage(lambda: pytest.fail("No media I/O"))
     qtbot.addWidget(page)
     page.open_tool(tool, last_audit=None)
     page._refresh = True
+    page._checking = (page._scope_now(), page.query())  # as the check of this scope began
 
     track = AuditedCover(Path("Example.mp3"), "Example", "Example", "album")
     row = cover_review_row(track, None, keep_larger=True, skip_identical=True)
@@ -376,4 +363,5 @@ def test_prepared_cover_audit_only_starts_automatic_preview_when_checks_exist(
     reviewed = ReviewedCover({}, (1200, 1200), "new", b"", "Prepared cover")
     ready = cover_review_row(track, reviewed, keep_larger=True, skip_identical=True)
     page._on_done("audit", AuditOutcome((ready,), "Audit complete", "Read covers", 1))
-    assert calls == [[ready.key]]
+    assert [row.key for row in page.checked_rows()] == [ready.key]
+    assert not calls and page.apply_button.isEnabled()

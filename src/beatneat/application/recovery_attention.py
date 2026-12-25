@@ -26,8 +26,9 @@ from beatneat.application.artwork_recovery import (
 )
 from beatneat.application.batch_settlement import (
     BatchSettlement,
-    batch_settlement,
+    judge_stopped_batch,
     settle_stopped_batch,
+    waiting_playlists,
 )
 from beatneat.application.batch_undo_runs import counts_as_running, running_mark
 from beatneat.application.file_recovery import (
@@ -53,6 +54,7 @@ from beatneat.application.superseded_apply import (
     find_superseding_write,
     supersede_never_promoted_apply,
 )
+from beatneat.application.unwritten_playlists import UnwrittenPlaylists
 from beatneat.db.artwork_transaction_repository import (
     ArtworkTransactionEvent,
     ArtworkTransactionEventStore,
@@ -555,11 +557,15 @@ class RecoveryAttentionService:
             # closes it when it ends. Nothing is wrong with it meanwhile. In the process that
             # writes, only its own run counts (a reused process number blocks nothing).
             return None
-        can_reconcile = batch_settlement(bulk_event, self._file_store) is not None
+        settlement, waiting = judge_stopped_batch(bulk_event, self._file_store)
+        if waiting is not None:
+            # 0.9.9: its files are settled, but a playlist still names songs it moved. Only the
+            # songs' way back or right lines close it, so it is not offered as settled.
+            return replace(_from_bulk(bulk_event, self._file_store), detail=waiting.detail())
         return _from_bulk(
             bulk_event,
             self._file_store,
-            can_reconcile_required=can_reconcile,
+            can_reconcile_required=settlement is not None,
             undo_interrupted=running_mark(bulk_event.payload) is not None,
         )
 
@@ -647,6 +653,25 @@ class RecoveryAttentionService:
                         category="file",
                         outcome="reconciled",
                         detail="The operation no longer requires recovery attention.",
+                    )
+                )
+                continue
+            waiting = self._waiting_playlists(operation_id) if operation_id in batches else None
+            if waiting is not None:
+                # 0.9.9: right lines close it. Nothing is put back from here: that writes files.
+                closed = self._resolve_settled_partial_batch(operation_id)
+                results.append(
+                    RecoveryReconciliationItem(
+                        operation_id=operation_id,
+                        category="batch",
+                        outcome="blocked" if closed is None else "reconciled",
+                        detail=(
+                            waiting.undo_refusal() or waiting.detail()
+                            if closed is None
+                            else f"The stopped batch was closed: {closed.sentence()}. No playlist "
+                            "names a song at its old place any more; no media file was written."
+                        ),
+                        resolution=None if closed is None else "settled_partial",
                     )
                 )
                 continue
@@ -883,6 +908,12 @@ class RecoveryAttentionService:
 
     def _resolve_settled_partial_batch(self, operation_id: str) -> BatchSettlement | None:
         return settle_stopped_batch(self._bulk_store, self._file_store, operation_id)
+
+    def _waiting_playlists(self, operation_id: str) -> UnwrittenPlaylists | None:
+        """0.9.9: the playlists a stopped batch never updated for songs it moved, or None."""
+
+        events = self._bulk_store.load_transaction(operation_id)
+        return waiting_playlists(events[-1], self._file_store) if events else None
 
     def _batch_undo_runs(self, operation_id: str) -> bool:
         """Whether ``operation_id`` is a batch whose batch Undo may be running (0.8.65 review)."""

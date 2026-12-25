@@ -6,24 +6,20 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QShortcut
-from PySide6.QtWidgets import QDialog, QListWidget, QPushButton
-from tests.ui.test_musicbrainz_recheck_dialog import _LIBRARY, FakeService, _Call, _job
 from tests.ui.test_v0775_writer_takeover_window import _flush
 from tests.ui.test_v08xp2_genres_dialog import _PLAN
 from tests.ui.test_v08xp2_genres_dialog import _Service as _GenreService
 from tests.ui.test_v097_write_access_question import HELPER, _read_only
+from tests.ui.test_v099l_musicbrainz_check import _LIBRARY, FakeService, _Call, _job, _page
 from tests.unit.application.test_v0743_folder_art import write_track
 
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.messages import load_catalog, using_catalog
 from beatneat.ui.genres_page import GenresPage
 from beatneat.ui.main_window import MainWindow
-from beatneat.ui.musicbrainz_recheck_dialog import MusicBrainzRecheckDialog
 from beatneat.ui.tool_adapters_folder_art import FolderArtworkTool, _CoverPlan, _match
-from beatneat.ui.tool_run import STEP_CHOOSE
+from beatneat.ui.tool_steps import PAGE_SCOPE
 from beatneat.ui.write_access_question import SameClick
 
 
@@ -70,22 +66,21 @@ def test_mood_review_words_follow_the_language() -> None:
 def test_the_musicbrainz_check_says_its_first_step_and_where_it_runs(qtbot: Any) -> None:
     service = FakeService()
     job = _job(service)
-    dialog = MusicBrainzRecheckDialog(job, _Call(_LIBRARY), _Call({"items": []}))  # type: ignore[arg-type]
-    qtbot.addWidget(dialog)
-    dialog.show()
-    qtbot.waitUntil(lambda: dialog.start_button.isEnabled(), timeout=5_000)
-    assert dialog.steps.current == STEP_CHOOSE
-    assert dialog.steps.labels[0].text() == "Ready to check"
-    dialog.start_button.click()
-    qtbot.waitUntil(lambda: dialog.pause_button.isEnabled(), timeout=5_000)
-    assert dialog.status.text().endswith("It runs in this window.")
-    dialog.pause_button.click()
-    qtbot.waitUntil(lambda: dialog.continue_button.isEnabled(), timeout=5_000)
-    # Start is off while paused, and says how to start over.
-    assert not dialog.start_button.isEnabled()
-    assert "cancel it first" in dialog.start_button.toolTip()
+    page = _page(qtbot, job, _Call(_LIBRARY), _Call({"items": []}))
+    page.show()
+    qtbot.waitUntil(lambda: page.start_button.isEnabled(), timeout=5_000)
+    assert page.steps.current == PAGE_SCOPE
+    # 0.9.9: its first step has a choice, how old a match must be.
+    assert page.steps.fact(PAGE_SCOPE) == "Matches older than 90 days"
+    page.start_button.click()
+    qtbot.waitUntil(lambda: page.pause_button.isEnabled(), timeout=5_000)
+    assert page.run_line.note_label.text().startswith("It runs in this window.")
+    page.pause_button.click()
+    qtbot.waitUntil(lambda: page.continue_button.isEnabled(), timeout=5_000)
+    # 0.9.9: a paused check can start over at once (Start was off, and said to cancel first).
+    assert page.start_button.isEnabled() and page.start_button.text() == "Start over…"
     job.shutdown()
-    dialog.shutdown()
+    page.shutdown()
 
 
 def test_the_conversion_quality_starts_at_the_format_s_default(qtbot: Any) -> None:
@@ -112,55 +107,42 @@ def test_missing_albums_export_before_any_run_says_to_run_the_check() -> None:
     )
 
 
-def test_reopening_the_genre_pick_keeps_the_order_picked(
-    qtbot: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _genre_group(qtbot: Any, page: GenresPage, group: str) -> None:
+    page.open_group(group)
+    qtbot.waitUntil(lambda: bool(page.tracks.rows), timeout=10_000)
+
+
+def test_a_genre_pick_keeps_its_order_when_its_group_is_opened_again(qtbot: Any) -> None:
     page = GenresPage(lambda: _GenreService())  # type: ignore[arg-type, return-value]
     qtbot.addWidget(page)
     page.show_plan(_PLAN)
-    found = page.genre_options(0)
-    assert found is not None
-    record, offered = found
-    names = [name for name, _ticked in offered]
-    assert len(names) >= 2
-    picked = list(reversed(names))  # the second genre moved to the top
-    page.set_choice(record, picked)
-    reopened = page.genre_options(0)
-    assert reopened is not None
-    assert [name for name, _ in reopened[1]][: len(picked)] == picked
-    # OK on the reopened pick, untouched, keeps the main genre.
-    monkeypatch.setattr(QDialog, "exec", lambda _dialog: QDialog.DialogCode.Accepted)
-    assert page.choose_genres(0)
-    assert page._choices[record] == picked
+    _genre_group(qtbot, page, "list")
+    picked = list(reversed(page.pane.order.genres))  # the second genre is the main one now
+    page.set_choice("2", picked)
+    page.show_groups()
+    _genre_group(qtbot, page, "list")
+    assert page.pane.order.genres == picked
+    assert page.tracks.table.item(0, 2).text() == "Rock · Hard Rock (your choice)"
 
 
-def test_the_genre_pick_reorders_with_the_keyboard(
-    qtbot: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_genre_pick_reorders_with_the_keyboard(qtbot: Any) -> None:
     page = GenresPage(lambda: _GenreService())  # type: ignore[arg-type, return-value]
     qtbot.addWidget(page)
+    page.resize(1040, 800)
+    page.show()
     page.show_plan(_PLAN)
-    found = page.genre_options(0)
-    assert found is not None
-    record, offered = found
-    names = [name for name, _ticked in offered]
-    shortcuts: list[str] = []
-
-    def move_second_up(dialog: QDialog) -> QDialog.DialogCode:
-        listing = dialog.findChild(QListWidget, "genresChooseList")
-        up = dialog.findChild(QPushButton, "genresChooseUpButton")
-        assert listing is not None and up is not None
-        shortcuts.extend(shortcut.key().toString() for shortcut in dialog.findChildren(QShortcut))
-        for row in range(listing.count()):
-            listing.item(row).setCheckState(Qt.CheckState.Checked)
-        listing.setCurrentRow(1)
-        up.click()
-        return QDialog.DialogCode.Accepted
-
-    monkeypatch.setattr(QDialog, "exec", move_second_up)
-    assert page.choose_genres(0)
-    assert page._choices[record] == [names[1], names[0], *names[2:]]
-    assert {"Alt+Up", "Alt+Down"} <= set(shortcuts)
+    _genre_group(qtbot, page, "list")
+    order = page.pane.order
+    later = order.buttons[("Hard Rock", "later")]
+    assert later.focusPolicy() & Qt.FocusPolicy.TabFocus
+    later.setFocus()
+    qtbot.keyClick(later, Qt.Key.Key_Space)
+    assert order.genres == ["Rock", "Hard Rock"]
+    # The focus goes with the genre that moved, so the next key acts on it again.
+    back = order.buttons[("Hard Rock", "earlier")]
+    assert page.window().focusWidget() is back
+    qtbot.keyClick(back, Qt.Key.Key_Space)
+    assert order.genres == ["Hard Rock", "Rock"]
 
 
 def test_paging_a_kept_genre_plan_only_reads(qtbot: Any, tmp_path: Path) -> None:
@@ -171,8 +153,8 @@ def test_paging_a_kept_genre_plan_only_reads(qtbot: Any, tmp_path: Path) -> None
     page = window.tools_workspace._genres_page
     assert page is not None
     page.show_plan(_PLAN)
-    assert page.reason_filter.count() > 1
-    page.reason_filter.setCurrentIndex(1)
+    page.open_group("junk")
+    qtbot.waitUntil(lambda: not page._pages.busy, timeout=10_000)
     _flush(qtbot)
     assert questions.asked == []  # another page of a kept plan writes nothing
 
@@ -190,7 +172,7 @@ def test_a_genre_click_retried_after_the_switch_checks_the_plan_then(qtbot: Any)
     )
     qtbot.addWidget(page)
     page.show_plan(_PLAN)
-    assert not page.start_preview()
+    assert not page.start_repair()
     retry = asked[0]
     at_click = retry.targets()
     page.show_plan({**_PLAN, "plan_id": "b" * 32})

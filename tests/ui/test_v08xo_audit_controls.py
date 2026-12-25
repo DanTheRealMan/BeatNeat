@@ -13,19 +13,19 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.ui.test_v0755_credits_dialog import _item
 from tests.ui.test_v0762_plex_artists_dialog import FakePlexArtistsService
 
 from beatneat.automation.credits_operations import read_page
 from beatneat.ui.audit_controls import AuditInterrupted, AuditRun
 from beatneat.ui.job_choices import answer_with
-from beatneat.ui.tool_adapters_plex import PlexArtistsTool
+from beatneat.ui.plex_artists_tool import PlexArtistsTool
 from beatneat.ui.tool_catalog import CreditsTool
-from beatneat.ui.tool_run import ToolRunPage
+from beatneat.ui.tool_run import AuditOutcome, ToolRunPage
 
 _WAIT_MS = 15_000
 
@@ -64,8 +64,9 @@ class GatedCreditsService:
                 break
             read.extend(page[start : start + self.chunk])
             if progress is not None:
-                progress(len(read), len(page), "Credits compared.")
-        items = [_item(path, "lost") for path in read]
+                # 0.9.9: a check of the whole scope counts from its first file.
+                progress(offset + len(read), len(self.files), "Credits compared.")
+        items = [{"path": path, "status": "lost", "repairable": True} for path in read]
         following = offset + len(read)
         return {
             "items": items,
@@ -102,12 +103,24 @@ class GatedPlexArtistsService(FakePlexArtistsService):
         return super().audit_plex_artists(**arguments)
 
 
+class _KeepsItsPlace(PlexArtistsTool):
+    """0.9.9: the tool itself has Cancel only (a stopped read of Plex keeps nothing). This one
+    stands for a tool that says where a stopped check goes on."""
+
+    key = "keeps_its_place"
+    resumable = True
+
+    def audit(self, *args: Any, **kwargs: Any) -> AuditOutcome:
+        outcome = super().audit(*args, **kwargs)
+        return replace(outcome, next_offset=0) if outcome.cancelled else outcome
+
+
 def test_a_tool_that_cannot_stop_between_files_sets_the_page_aside(qtbot: Any) -> None:
     service = GatedPlexArtistsService()
     page = ToolRunPage(lambda: service, confirm=lambda *_args: True)
     qtbot.addWidget(page)
     page.show()
-    page.open_tool(PlexArtistsTool(), last_audit=None)
+    page.open_tool(_KeepsItsPlace(), last_audit=None)
     page.audit_button.click()
     assert service.waiting.wait(_WAIT_MS / 1000)
     assert page.pause_button.isVisible() and page.cancel_button.isVisible()
@@ -150,16 +163,16 @@ def test_the_credits_tool_pauses_and_continues(qtbot: Any) -> None:
 
     assert page.audit_run.state == "paused"
     assert len(page.rows) == 2
-    assert "Paused after reading 2 of 6" in page.note_label.text()
-    assert "the 2 results found so far stay listed" in page.note_label.text()
-    assert page.continue_button.isVisible() and page.audit_button.text() == "Audit again"
-    assert page.continue_button.objectName() == "toolRunContinueButton"
+    assert "Paused after 2 of 6" in page.note_label.text()
+    assert "the 2 results listed so far stay" in page.note_label.text()
+    assert page.continue_button.isVisible() and page.audit_button.text() == "Check again"
+    assert page.continue_button.objectName() == "toolPageContinueButton"
 
     page.continue_button.click()
     qtbot.waitUntil(lambda: not page.busy and len(page.rows) == 6, timeout=_WAIT_MS)
     assert service.offsets == [0, 2]
     assert page.audit_run.state == "finished"
-    assert page.audit_button.text() == "Audit again"
+    assert page.audit_button.text() == "Check again"
     assert not page.continue_button.isVisible()
     assert asked == []
 
@@ -174,7 +187,7 @@ def test_the_activity_strip_follows_a_non_artwork_tool_across_continue(qtbot: An
     try:
         qtbot.waitUntil(lambda: page.progress_bar.value() == 2, timeout=_WAIT_MS)
         bar.refresh()
-        assert "Credits" in bar.text() and "2 of 6 items done · 33%" in bar.text()
+        assert "Credits" in bar.text() and "2 of 6 files done · 33%" in bar.text()
         assert bar.pause()
         assert not bar.continue_button.isEnabled()
     finally:
@@ -182,7 +195,7 @@ def test_the_activity_strip_follows_a_non_artwork_tool_across_continue(qtbot: An
     qtbot.waitUntil(lambda: not page.busy, timeout=_WAIT_MS)
 
     bar.refresh()
-    assert "Paused · 2 of 6 items done · 33%" in bar.text()
+    assert "Paused · 2 of 6 files done · 33%" in bar.text()
     assert page.continue_button.parentWidget() is page.progress_box
     assert bar.continue_()
     assert page.progress_bar.value() == 2
@@ -214,8 +227,8 @@ def test_the_credits_tool_cancels_after_asking_and_forgets_its_place(qtbot: Any)
 
     assert page.audit_run.state == "idle" and not page.audit_run.can_continue
     assert len(page.rows) == 2
-    assert "Cancelled after reading 2 of 6" in page.note_label.text()
-    assert "Audit starts over from the first item" in page.note_label.text()
+    assert "Cancelled after 2 of 6" in page.note_label.text()
+    assert "Check starts over from the first item" in page.note_label.text()
     assert not page.continue_button.isVisible()
     page.audit_button.click()
     qtbot.waitUntil(lambda: not page.busy and len(page.rows) == 6, timeout=_WAIT_MS)
@@ -238,7 +251,7 @@ def test_a_fresh_audit_of_a_paused_audit_asks_continue_or_start_over(qtbot: Any)
 
     with answer_with(start=None) as questions:
         page.audit_button.click()
-    assert questions[-1].continue_label == "Continue from 2 of 6 items"
+    assert questions[-1].continue_label == "Continue from 2 of 6 files"
     assert not page.busy and page.audit_run.state == "paused"
     with answer_with(start="continue"):
         page.audit_button.click()

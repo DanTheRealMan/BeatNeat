@@ -121,6 +121,7 @@ class _ToolService:
                 "mismatched": 0,
                 "mka_names": 4,
                 "mka_left_out": {"not_audio_only": 2, "tracks_unreadable": 1},
+                "to_rename": 1,
             },
             "items": [
                 item("01 Low Tide.webm", next_step=step),
@@ -147,19 +148,20 @@ class _ToolService:
 
 
 def test_the_tool_lists_the_mka_proposals_with_their_reason() -> None:
-    from beatneat.application.mka_names import NEW_ITEM_NOTE, REASON
+    from beatneat.application.mka_names import NEW_ITEM_NOTE
     from beatneat.ui.tool_catalog import ADAPTERS
 
     tool = ADAPTERS["content_mismatch"]
     service = _ToolService()
     audit = tool.audit(service, lambda *_a: None, lambda: False)
     assert [row.selectable for row in audit.rows] == [True, False, False, False]
-    assert audit.rows[0].why == REASON
-    assert audit.rows[0].cells == ("01 Low Tide.webm", "WebM audio only", "01 Low Tide.mka")
-    assert "taken" in audit.rows[1].why
-    assert "would take the name 03 Twins.mka too" in audit.rows[2].why
-    assert "2 .webm or .mkv files with video or subtitles kept" in audit.read_note
-    assert "1 .webm or .mkv file whose tracks cannot be read kept" in audit.read_note
+    assert audit.found == 1 and audit.counts == {"rename": 1, "keep": 3, "unreadable": 1}
+    assert "add the same file named .mka" in tool.why(audit.rows[0]).text
+    assert audit.rows[0].cells == ("01 Low Tide.webm", "WebM, only audio", ".webm → .mka")
+    assert "taken" in tool.why(audit.rows[1]).text
+    assert "would take the name 03 Twins.mka too" in tool.why(audit.rows[2]).text
+    assert "2 .webm or .mkv files with video or subtitles keep" in audit.read_note
+    assert "1 .webm or .mkv file whose tracks can't be read keeps" in audit.read_note
     preview = tool.preview(service, [audit.rows[0]])
     assert preview.spec is not None
     assert "gets the .mka name in the same folder" in preview.spec.summary

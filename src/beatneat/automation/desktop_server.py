@@ -54,7 +54,7 @@ from beatneat.security import is_sensitive_key
 API_SERVER_KIND: Final = "automation API server"
 DESKTOP_WRITER_HEADER: Final = "X-BeatNeat-Desktop-Writer"
 PREVIOUS_WRITER_HEADER: Final = "X-MP3-Cleaner-Desktop-Writer"
-SERVER_MODE_LABEL: Final = "Running on the automation server"
+SERVER_MODE_LABEL: Final = "Running on the background server"
 LONG_PREVIEW_TIMEOUT_SECONDS: Final = 15 * 60.0
 _RUN_RECONNECT_SECONDS: Final = 60.0
 _RUN_RETRY_INTERVAL_SECONDS: Final = 1.0
@@ -62,16 +62,16 @@ _RUN_DISCONNECTED: Final = (
     "Connection lost. The playlist request may still be running. Checking the server again…"
 )
 _RUN_UNCONFIRMED: Final = (
-    "The playlist request may still be running on the automation server. "
+    "The playlist request may still be running on the background server. "
     "Check Activity before trying it again."
 )
 _REVIEW_RUN_DISCONNECTED: Final = "Connection lost. Checking the exact Review request again…"
 _REVIEW_SERVER_UPDATE: Final = (
-    "Update the automation server to use this Review action. "
+    "Update the background server to use this Review action. "
     "You can keep reviewing and apply later from the window that holds writing."
 )
 _REVIEW_RUN_UNCONFIRMED: Final = (
-    "The automation server could not be reached to confirm this Review request. "
+    "The background server could not be reached to confirm this Review request. "
     "Check Activity before trying it again."
 )
 _RESPONSE_LIMIT: Final = 32 * 1024 * 1024
@@ -351,7 +351,7 @@ def read_publication(settings: UserSettings, *, for_call: bool = False) -> Publi
             raise ValueError
     except (OSError, ValueError):
         raise DesktopServerUnavailable(
-            "The local automation server's published connection is unavailable. "
+            "The local background server's published connection is unavailable. "
             "Check that the server is running and publishes full API access."
         ) from None
     return PublishedServer(int(document["pid"]), endpoint, access)
@@ -390,12 +390,12 @@ class DesktopServer(RunsClient):
     ) -> DesktopServer:
         if not local_api_holder(holder) or live_holder_record(database) != holder:
             raise DesktopServerUnavailable(
-                "The local automation server no longer holds the database writer lease."
+                "The local background server no longer holds the database writer lease."
             )
         published = read_publication(settings, for_call=for_call)
         if published.pid != holder.process_id:
             raise DesktopServerUnavailable(
-                "The local automation server's published connection is unavailable. "
+                "The local background server's published connection is unavailable. "
                 "Check that the server is running and publishes full API access."
             )
         client = cls(database, holder, published.endpoint, published.access)
@@ -407,7 +407,7 @@ class DesktopServer(RunsClient):
             or process.get("pid") != holder.process_id
         ):
             raise DesktopServerUnavailable(
-                "The answering automation server did not verify the database writer lease."
+                "The answering background server did not verify the database writer lease."
             )
         client.write_refusal = version_refusal(status.get("application_version"))
         writer = status.get("writer")
@@ -420,7 +420,7 @@ class DesktopServer(RunsClient):
                 DesktopVersionMismatch(client.write_refusal)
                 if client.write_refusal
                 else DesktopServerUnavailable(
-                    "The local automation server cannot accept writes right now."
+                    "The local background server cannot accept writes right now."
                 )
             )
             refusal.recovery = client.recovery
@@ -627,7 +627,7 @@ class DesktopServer(RunsClient):
             raise RunContinuedElsewhere(CONTINUED_ELSEWHERE)
         run_id = run.get("run_id")
         if not isinstance(run_id, str) or not run_id:
-            raise DesktopServerUnavailable("The automation server did not return a run ID.")
+            raise DesktopServerUnavailable("The background server did not return a run ID.")
         if on_run is not None:
             on_run(run_id)
 
@@ -749,7 +749,7 @@ class DesktopServer(RunsClient):
             # 0.8.60: the server's operation refused it before any work, as this window's own
             # call would have: the refusal itself, not "the run ended with status failed". A
             # failed run with a refusal-shaped error after work began stays failed (T0971).
-            raise ValueError(message or "The automation server refused it; nothing changed.")
+            raise ValueError(message or "The background server refused it; nothing changed.")
         if identified_review and status == "failed" and isinstance(error, dict):
             # A transaction or writer refusal may have no Activity entry. Show its saved
             # reason, keeping unexpected internal errors out of the window.
@@ -761,14 +761,14 @@ class DesktopServer(RunsClient):
         refused = isinstance(error, dict) and error.get("error") == "refused"
         why = f" {message}" if refused and message else ""
         raise DesktopServerUnavailable(
-            f"The automation server run ended with status {reason}.{why} "
+            f"The background server run ended with status {reason}.{why} "
             "See Activity for its result."
         )
 
     def _run_list(self, operation: str) -> tuple[Mapping[str, Any], ...]:
         rows = self.list(operation=operation, limit=500).get("runs")
         if not isinstance(rows, list):
-            raise DesktopServerUnavailable("The automation server did not return its jobs.")
+            raise DesktopServerUnavailable("The background server did not return its jobs.")
         return tuple(row for row in rows if isinstance(row, Mapping))
 
     def _submit_and_recover(
@@ -876,7 +876,7 @@ def check_handover(status: Mapping[str, Any], pid: int) -> None:
     """Verify the answering process before release and again before asking it to write."""
     process = status.get("process")
     if not isinstance(process, dict) or process.get("pid") != pid:
-        raise DesktopServerUnavailable("The waiting automation server changed. Try again.")
+        raise DesktopServerUnavailable("The waiting background server changed. Try again.")
     if reason := version_refusal(status.get("application_version")):
         raise DesktopVersionMismatch(reason)
 
@@ -1068,12 +1068,12 @@ def _local_exchange(
         if response.status == 409:
             raise DesktopServerUnavailable(
                 _plain_refusal(response, access)
-                or "The automation server refused this action. Refresh the current preview."
+                or "The background server refused this action. Refresh the current preview."
             )
         if response.status != 200:
             raise DesktopServerRefused(
                 _plain_refusal(response, access)
-                or f"The automation server refused this action (HTTP {response.status}).",
+                or f"The background server refused this action (HTTP {response.status}).",
                 status=response.status,
             )
         raw = response.read(_RESPONSE_LIMIT + 1)
@@ -1086,7 +1086,7 @@ def _local_exchange(
     except (OSError, ValueError, http.client.HTTPException):
         # Errors can include endpoint-provided text. Keep authenticated diagnostics local.
         raise DesktopServerDisconnected(
-            "The automation server did not return a usable response. "
+            "The background server did not return a usable response. "
             "Check Activity before trying again."
         ) from None
     finally:

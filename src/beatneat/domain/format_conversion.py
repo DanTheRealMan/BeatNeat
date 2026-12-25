@@ -188,7 +188,7 @@ def plan_conversion_audio(
         mp3_preset=mp3_preset,
         warning=warning,
         playback_note=(
-            "Opus always plays at 48 kHz. The audio is not upsampled."
+            "Opus always works at 48 kHz. That adds no detail to the sound."
             if target is ConversionTarget.OPUS
             else None
         ),
@@ -256,7 +256,11 @@ def _encoder_sample_rate(
         supported = _OPUS_RATES
     if supported is None or maximum in supported:
         return maximum
-    if cap is not None or options.target is ConversionTarget.OPUS:
+    if options.target is ConversionTarget.OPUS:
+        # 0.9.9: the next higher rate, for 44.1 kHz too. The next lower one, 24 kHz, cut off
+        # everything above 12 kHz.
+        return next((rate for rate in supported if rate >= maximum), supported[-1])
+    if cap is not None:
         rate = max((rate for rate in supported if rate <= maximum), default=0)
         if rate:
             return rate

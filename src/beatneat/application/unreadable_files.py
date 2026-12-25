@@ -14,7 +14,11 @@ with its other facts:
   (recoverable) and Replace from backup. Corroborated decoder failures from measurements also
   count when the current file has no successful fingerprint.
 
-Read-only: two small counting queries.
+0.9.9: with them, how many files say nothing of their audio yet, because "No unreadable files found"
+is only true when every file was read: ``unread`` (the last scan could not read or reach the file,
+or its fingerprint failed without a kind) and ``never`` (no fingerprint was tried).
+
+Read-only: small counting queries.
 """
 
 from __future__ import annotations
@@ -24,17 +28,21 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 
 from beatneat.application.fingerprint_service import FINGERPRINT_ENGINE_VERSION
 from beatneat.db.engine import SessionFactory
+from beatneat.db.left_out_files import left_out_files, left_out_scope
 from beatneat.db.models import InventoryRecordModel
-from beatneat.db.tempo_key_batch_repository import unreadable_measurement_count
+from beatneat.db.tempo_key_batch_repository import unreadable_measurement_ids
 from beatneat.domain.unreadable_audio import UNREADABLE_KINDS
 
 # The outdated failures Retry fingerprints at most in one job (the rest on the next Retry).
 MAX_RETRY_PATHS: Final = 5_000
 _UNAVAILABLE: Final = ("unavailable", "missing", "error")
+# No fingerprint was tried, so nobody has read the audio.
+_NOT_TRIED: Final = ("not_started", "queued", "running")
+_IN_CHUNK: Final = 500
 
 
 def _plural(count: int, one: str, many: str) -> str:
@@ -51,6 +59,9 @@ class HealthFingerprints:
     by_kind: dict[str, int] = field(default_factory=dict)
     retry_offered: bool = True
     measurement_unreadable: int = 0
+    # The Library's files whose audio nobody could read yet, and those nobody has tried to.
+    unread: int = 0
+    never: int = 0
 
     @property
     def outdated_line(self) -> str | None:
@@ -107,8 +118,25 @@ def health_fingerprint_failures(
         | (table.fingerprint_engine_version < FINGERPRINT_ENGINE_VERSION),
         table.status.not_in(_UNAVAILABLE),
     )
+    state, kind = table.fingerprint_state, func.coalesce(table.fingerprint_failure_kind, "")
+    failed = state == "failed"
+    kinds = sorted(UNREADABLE_KINDS)
     with session_factory() as session:
-        outdated = int(session.scalar(select(func.count(table.id)).where(*outdated_filter)) or 0)
+        in_library = left_out_scope(session)
+        unread = and_((state == "blocked") | (failed & kind.not_in(kinds)), *in_library)
+        never = and_(state.in_(_NOT_TRIED), *in_library)
+        # One pass: nothing indexes the state, and a library is mostly "ready".
+        outdated, unread_count, never_count, *by_kind = map(
+            int,
+            session.execute(
+                select(
+                    func.count().filter(*outdated_filter),
+                    func.count().filter(unread),
+                    func.count().filter(never),
+                    *(func.count().filter(failed, kind == name) for name in kinds),
+                ).where(state != "ready", table.status.not_in(_UNAVAILABLE))
+            ).one(),
+        )
         paths: tuple[str, ...] = ()
         if outdated and retry:
             paths = tuple(
@@ -120,26 +148,29 @@ def health_fingerprint_failures(
                     .limit(MAX_RETRY_PATHS)
                 )
             )
-        kinds = {
-            str(kind): int(count)
-            for kind, count in session.execute(
-                select(table.fingerprint_failure_kind, func.count(table.id))
-                .where(
-                    table.fingerprint_state == "failed",
-                    table.fingerprint_failure_kind.in_(UNREADABLE_KINDS),
-                    table.status.not_in(_UNAVAILABLE),
+        found = {name: count for name, count in zip(kinds, by_kind, strict=True) if count}
+        measured = unreadable_measurement_ids(session)
+        unread_count += left_out_files(session).unread
+        # A file that a measurement found unreadable is told as such, not as unread too.
+        for start in range(0, len(measured), _IN_CHUNK):
+            told = table.id.in_(measured[start : start + _IN_CHUNK])
+            for_scan = left_out_files(session, where=(told,)).unread
+            again, new = session.execute(
+                select(func.count().filter(unread), func.count().filter(never)).where(
+                    told, table.status.not_in(_UNAVAILABLE)
                 )
-                .group_by(table.fingerprint_failure_kind)
-            )
-        }
-        measurements = unreadable_measurement_count(session)
+            ).one()
+            unread_count -= for_scan + int(again)
+            never_count -= int(new)
     return HealthFingerprints(
         outdated=outdated,
         outdated_paths=paths,
-        unreadable=sum(kinds.values()),
-        by_kind=kinds,
+        unreadable=sum(found.values()),
+        by_kind=found,
         retry_offered=retry,
-        measurement_unreadable=measurements,
+        measurement_unreadable=len(measured),
+        unread=unread_count,
+        never=never_count,
     )
 
 

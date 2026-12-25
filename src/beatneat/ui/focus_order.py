@@ -12,12 +12,27 @@ and a later widget at the same address is then found as the wrong object (see
 compound widget (one whose focus proxy is inside it) together with every widget of its run, so
 the tree is made a compound for the move (its first focusable widget is its focus proxy) and is
 put back afterwards.
+
+0.9.9: ``order_focus`` puts a page whose parts come and go (``ui/tool_shell.py``) into the order in
+which it is read, from its layouts. ``one_tab_stop`` and ``stop_while_it_scrolls`` keep Tab short.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
+
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QAbstractItemView,
+    QAbstractScrollArea,
+    QLayout,
+    QScrollArea,
+    QSplitter,
+    QWidget,
+)
+
+from beatneat.ui.layout_items import layout_entries
 
 
 def _takes_focus(widget: QWidget) -> bool:
@@ -73,4 +88,86 @@ class _Compound:
             self._widget.setFocusPolicy(self._policy)
 
 
-__all__ = ["first_focus_widget", "place_in_tab_order"]
+def focus_run(root: QWidget) -> Iterator[QWidget]:
+    """The widgets of ``root`` that can take the focus, in the order in which they stand there,
+    whenever each was made. A widget with its focus proxy inside it (tabs) stands for all that it
+    holds: Qt moves them together."""
+
+    if root.focusPolicy() != Qt.FocusPolicy.NoFocus:
+        proxy = root.focusProxy()
+        if proxy is None:
+            yield root
+        elif root.isAncestorOf(proxy):
+            yield root
+            return
+    for part in _parts(root):
+        yield from focus_run(part)
+
+
+def _parts(root: QWidget) -> list[QWidget]:
+    if isinstance(root, QSplitter):
+        panes = (root.widget(index) for index in range(root.count()))
+        return [pane for pane in panes if pane is not None]
+    if isinstance(root, QScrollArea):
+        held = root.widget()
+        return [] if held is None else [held]
+    # What lies over an empty list ("Check") is in a layout of its viewport.
+    holder = root.viewport() if isinstance(root, QAbstractScrollArea) else root
+    layout = holder.layout()
+    return [] if layout is None else _held(layout)
+
+
+def _held(layout: QLayout) -> list[QWidget]:
+    found: list[QWidget] = []
+    for _index, entry in layout_entries(layout):
+        found.extend([entry] if isinstance(entry, QWidget) else _held(entry))
+    return found
+
+
+def order_focus(root: QWidget) -> None:
+    """Tab goes through ``root`` as it is read: from top to bottom, a pane after its list. It
+    leaves every list on the way (a table of Qt's keeps Tab for its cells, so nobody got past it);
+    the arrow keys go through a list."""
+
+    last: QWidget | None = None
+    for widget in focus_run(root):
+        if last is not None:
+            QWidget.setTabOrder(last, widget)
+        if isinstance(widget, QAbstractItemView):
+            widget.setTabKeyNavigation(False)
+        last = widget
+
+
+def one_tab_stop(buttons: Iterable[QAbstractButton]) -> None:
+    """Of buttons of which one can be chosen, Tab reaches the chosen one (none is: the first);
+    the arrow keys go to the others. Qt does this only after one of them had the focus."""
+
+    group = list(buttons)
+    stop = next((button for button in group if button.isChecked()), group[0] if group else None)
+    for button in group:
+        policy = Qt.FocusPolicy.StrongFocus if button is stop else Qt.FocusPolicy.ClickFocus
+        button.setFocusPolicy(policy)
+
+
+def stop_while_it_scrolls(area: QScrollArea) -> None:
+    """Tab stops at ``area`` only while there is something to scroll (with the arrow keys). Give
+    it an accessible name: a stop without one says nothing to a screen reader."""
+
+    bar = area.verticalScrollBar()
+
+    def follow(least: int, most: int) -> None:
+        scrolls = most > least
+        area.setFocusPolicy(Qt.FocusPolicy.StrongFocus if scrolls else Qt.FocusPolicy.ClickFocus)
+
+    bar.rangeChanged.connect(follow)
+    follow(bar.minimum(), bar.maximum())
+
+
+__all__ = [
+    "first_focus_widget",
+    "focus_run",
+    "one_tab_stop",
+    "order_focus",
+    "place_in_tab_order",
+    "stop_while_it_scrolls",
+]

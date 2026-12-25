@@ -19,7 +19,7 @@ import pytest
 from sqlalchemy import Engine, event, text
 
 from beatneat.db.engine import create_database
-from beatneat.db.writer_lease import WriterLease
+from beatneat.db.writer_lease import PROGRAM_NAMES, WriterLease
 
 _READ = "SELECT holder, kind, process_id, heartbeat_at FROM writer_leases WHERE id = 1"
 
@@ -104,7 +104,9 @@ def test_two_simultaneous_acquisitions_give_one_writer_and_no_error(
     assert winner.held and not loser.held
     assert loser.other_holder_record is not None
     assert loser.other_holder_record.holder == winner.holder
-    assert loser.other_holder is not None and winner.kind in loser.other_holder
+    # The words a person reads: the API server is the "background server" there.
+    shown = PROGRAM_NAMES.get(winner.kind, winner.kind)
+    assert loser.other_holder is not None and shown in loser.other_holder
     assert _holder(first_engine) == winner.holder
     # The winner keeps renewing; the other one stays read-only until the lease is released.
     assert winner.renew() and not loser.renew()

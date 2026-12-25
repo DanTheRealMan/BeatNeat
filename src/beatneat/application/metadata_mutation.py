@@ -10,7 +10,7 @@ import os
 import shutil
 import stat as stat_module
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -99,7 +99,11 @@ if TYPE_CHECKING:
     from beatneat.application.companion_files import ConfirmedCompanionMoves, ImageConflict
     from beatneat.application.folder_rest_plan import FolderRest, StayingFiles
     from beatneat.application.media_server_settings import NavidromeConnection
-    from beatneat.application.playlist_file_updates import PlaylistProblem
+    from beatneat.application.playlist_file_updates import PlaylistEdit, PlaylistProblem
+    from beatneat.domain.playlist_files import PlaylistEntryChange
+
+# 0.9.9: the lines a run's other transactions have in a playlist (``shared_playlist_lines``).
+type SharedLines = Callable[[str, PlaylistEdit], Collection[PlaylistEntryChange]]
 
 
 class MetadataMutationError(RuntimeError):
@@ -112,11 +116,14 @@ class MetadataMutationError(RuntimeError):
     (``application/apply_failure_text``: ``source_changed``, ``approval_changed``...) and, when
     the refusal knows more than its kind, its own clause ("its approval writes no genre, but
     this Apply would write "BadMusic""). Activity, Recent jobs and the Apply banner show them.
+
+    ``playlist`` (0.9.9): the local playlist that could not be changed, when that was the cause.
     """
 
     detail: dict[str, object] | None = None
     kind: str | None = None
     reason: str | None = None
+    playlist: Path | None = None
 
     def __init__(self, *args: object, kind: str | None = None, reason: str | None = None) -> None:
         super().__init__(*args)
@@ -820,6 +827,7 @@ class MetadataMutationExecutor:
         companions_moved: list[CompletedMove] = []
         playlist_swaps: tuple[PlaylistSwap, ...] = ()
         playlists_started = False
+        changing_playlist: Path | None = None
         payload: dict[str, object] = {}
         # 0.7.60: the step that is running, for the failure detail the journal records.
         checks = contextlib.ExitStack()
@@ -865,6 +873,7 @@ class MetadataMutationExecutor:
                 source_descriptor=source_descriptor,
                 backup=backup,
                 expected_source=before,
+                playlist_edits=manifest.playlist_edits,
             )
             if manifest.companions:
                 step = at("create_verified_companion_backups")
@@ -1046,7 +1055,9 @@ class MetadataMutationExecutor:
                         require_departed_owners()
                         playlists_started = True
                         for swap in playlist_swaps:
+                            changing_playlist = swap.edit.path
                             publish_playlist_swap(swap, operation_id)
+                        changing_playlist = None
                         step = at("remove_source")
                     approved_stat = os.fstat(source_descriptor)
                     os.close(source_descriptor)
@@ -1233,7 +1244,11 @@ class MetadataMutationExecutor:
                 and (held := _letter_access_error(source, failure))
             ):
                 raise held from exc
-            error = _apply_error(exc, failure)
+            error = (
+                _apply_error(exc, failure)
+                if changing_playlist is None
+                else _playlist_error(exc, failure, changing_playlist)
+            )
             if error is exc:
                 raise
             raise error from exc
@@ -1294,7 +1309,9 @@ class MetadataMutationExecutor:
                 "does not match the file after Apply."
             )
         _require_undo_backup(receipt)
-        self._require_restore_paths(receipt, {})
+        self._require_restore_paths(
+            receipt, {}, shared_lines=self._event_store.shared_playlist_lines
+        )
         if receipt.manifest.managed_values.lyrics is not None:
             CompanionCreationService(self._event_store.session_factory).require_parent_undo_layout(
                 receipt.operation_id
@@ -1368,14 +1385,20 @@ class MetadataMutationExecutor:
         return durable_receipt
 
     @staticmethod
-    def require_undo_layout(receipt: MetadataMutationReceipt) -> None:
-        """Check the current files, destinations and backups without recording intent."""
-        MetadataMutationExecutor.check_undo_preview(receipt, {})
+    def require_undo_layout(
+        receipt: MetadataMutationReceipt, *, shared_lines: SharedLines | None = None
+    ) -> None:
+        """Check the current files, destinations and backups without recording intent.
+        ``shared_lines`` (0.9.9): the journal's lines of a run's other transactions in a playlist
+        this one shares with them (``FileTransactionEventStore.shared_playlist_lines``)."""
+        MetadataMutationExecutor.check_undo_preview(receipt, {}, shared_lines=shared_lines)
 
     @staticmethod
     def check_undo_preview(
         receipt: MetadataMutationReceipt,
         restored: Mapping[Path, tuple[int, str] | None],
+        *,
+        shared_lines: SharedLines | None = None,
     ) -> None:
         """Compare a row's older songs to the bytes its newer offered Undos will restore.
 
@@ -1398,12 +1421,16 @@ class MetadataMutationExecutor:
         backup = platform_paths.managed_path(receipt.backup_path)
         if not backup.is_file() or not _same_content(_identity(backup), receipt.before):
             raise MetadataMutationError("The backup of this song has changed.")
-        MetadataMutationExecutor._require_restore_paths(receipt, restored)
+        MetadataMutationExecutor._require_restore_paths(
+            receipt, restored, shared_lines=shared_lines
+        )
 
     @staticmethod
     def _require_restore_paths(
         receipt: MetadataMutationReceipt,
         restored: Mapping[Path, tuple[int, str] | None],
+        *,
+        shared_lines: SharedLines | None = None,
     ) -> None:
         from beatneat.application.apply_companions import (
             require_companion_layout,
@@ -1414,6 +1441,7 @@ class MetadataMutationExecutor:
             playlist_backup,
             require_playlist_backup,
             require_written_playlist,
+            undo_shared_playlist,
         )
 
         source, target = receipt.source_path, receipt.target_path
@@ -1433,11 +1461,21 @@ class MetadataMutationExecutor:
         backups = platform_paths.managed_path(receipt.backup_path).parent
         try:
             for edit in receipt.manifest.playlist_edits:
-                if edit.path not in restored:
+                backup = playlist_backup(backups, edit)
+                if edit.path in restored:
+                    if restored[edit.path] != (edit.updated_size, edit.updated_sha256):
+                        raise CompanionFileError("An updated playlist has changed.")
+                elif edit.shared:
+                    # 0.9.9: or only its own lines can be put back.
+                    others = (
+                        tuple
+                        if shared_lines is None
+                        else partial(shared_lines, receipt.operation_id, edit)
+                    )
+                    undo_shared_playlist(edit, backup, others)
+                else:
                     require_written_playlist(edit)
-                elif restored[edit.path] != (edit.updated_size, edit.updated_sha256):
-                    raise CompanionFileError("An updated playlist has changed.")
-                require_playlist_backup(edit, playlist_backup(backups, edit))
+                require_playlist_backup(edit, backup)
         except CompanionFileError as exc:
             raise MetadataMutationError(str(exc)) from exc
 
@@ -1474,7 +1512,9 @@ class MetadataMutationExecutor:
         # _durable_undo_receipt has just checked both the song and its backup.
         # Check the rest of the layout now and spend the next song read on the
         # handle used for replacement, after the safety copy and journal writes.
-        self._require_restore_paths(receipt, {})
+        self._require_restore_paths(
+            receipt, {}, shared_lines=self._event_store.shared_playlist_lines
+        )
         source = receipt.source_path
         target = receipt.target_path
         moved = source != target
@@ -1555,7 +1595,12 @@ class MetadataMutationExecutor:
             if receipt.manifest.playlist_edits:
                 step = "prepare_playlist_updates"
                 playlist_swaps = prepare_review_playlist_swaps(
-                    receipt.manifest, operation_id, undo=True
+                    receipt.manifest,
+                    operation_id,
+                    undo=True,
+                    shared_lines=partial(
+                        self._event_store.shared_playlist_lines, receipt.operation_id
+                    ),
                 )
             step = "record_prepared"
             payload = _payload(
@@ -2034,6 +2079,18 @@ def _letter_access_error(song: Path, failure: dict[str, object]) -> MetadataMuta
         return None
     error = MetadataMutationError(f"{song.name} {issue}.", reason=f"the song {issue}")
     error.detail = failure
+    return error
+
+
+def _playlist_error(
+    exc: BaseException, failure: dict[str, object], playlist: Path
+) -> MetadataMutationError:
+    """0.9.9: the error of an Apply that could not change ``playlist``: it names that playlist."""
+
+    why = os_error_text(exc) if isinstance(exc, OSError) else str(exc)
+    error = MetadataMutationError(f'The playlist "{playlist.name}" could not be updated: {why}')
+    error.detail = failure
+    error.playlist = playlist
     return error
 
 
@@ -2948,13 +3005,15 @@ def _create_or_reuse_verified_backup(
     source_descriptor: exact_files.Opened,
     backup: Path,
     expected_source: SourceIdentity,
+    playlist_edits: tuple[PlaylistEdit, ...] = (),
 ) -> None:
     """Create a backup or reuse only an exact immutable retry artifact.
 
     A failed, fully compensated attempt intentionally retains its verified backup. Because the
     immutable manifest resolves to the same deterministic slot on retry, refusing the directory
     unconditionally makes the proposal permanently unapplyable. Reuse is safe only when the slot
-    contains exactly the expected backup and no other entry.
+    contains exactly the expected backup and no other entry (0.9.9: but the same plan's exact
+    playlist backups).
     """
 
     try:
@@ -2966,6 +3025,12 @@ def _create_or_reuse_verified_backup(
                 "The existing backup slot is not a regular directory; Apply was refused."
             ) from None
         entries = tuple(backup.parent.iterdir())
+        if playlist_edits:
+            from beatneat.application.playlist_file_transactions import kept_playlist_backups
+
+            entries = tuple(
+                entry for entry in entries if not kept_playlist_backups(entry, playlist_edits)
+            )
         if not entries:
             _copy_from_open_handle(source, source_descriptor, backup)
         elif entries != (backup,) or not backup.is_file():

@@ -8,6 +8,7 @@ from typing import Any
 
 from beatneat.application.backup_policy import tag_backup_note
 from beatneat.config import UserSettings
+from beatneat.domain.song_artists import ID3V24_NAME, ID3V24_NOTE
 
 
 def full_auto_tag_notes(
@@ -41,6 +42,12 @@ def full_auto_tag_notes(
             "can be replaced or removed. The original file is kept in either case. "
             "Other existing artist lists stay as they are."
         )
+        if settings.song_artists_id3v24:
+            bound["song_artists_id3v24"] = True
+            notes["tag_version_note"] = (
+                "When Full Auto adds this list to an MP3 with an ID3v2.3 tag, it changes the tag "
+                f"to {ID3V24_NAME} and keeps the original file for Undo. {ID3V24_NOTE}"
+            )
     if notes:
         bound["backup_strategy"] = settings.backup_strategy
         held = {row["path"] for row in write_refusals}
@@ -56,5 +63,10 @@ def full_auto_tag_notes(
                 "With your backup setting, additions alone cannot be undone. "
                 "If Full Auto replaces or removes a list of artists, it keeps the original "
                 "file for Undo."
+                + (
+                    f" It also keeps it when the tag changes to {ID3V24_NAME}."
+                    if "tag_version_note" in notes
+                    else ""
+                )
             )
     return notes

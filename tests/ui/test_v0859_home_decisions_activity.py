@@ -162,9 +162,9 @@ def test_apply_says_why_it_cannot_write_now(qtbot: Any) -> None:
     home.set_apply_state("Media writes are disabled in Safe Mode.")
     assert not panel.apply_button.isEnabled()
     assert panel.apply_button.toolTip() == "Media writes are disabled in Safe Mode."
-    home.set_apply_state("", "Read-only: the automation server is writing.")
+    home.set_apply_state("", "Read-only: the background server is writing.")
     assert panel.apply_button.isEnabled()
-    assert "automation server" in panel.apply_button.toolTip()
+    assert "background server" in panel.apply_button.toolTip()
 
 
 def test_the_other_queues_sit_under_the_path_and_drop_out_at_zero(qtbot: Any) -> None:

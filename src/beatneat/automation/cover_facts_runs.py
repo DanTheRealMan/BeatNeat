@@ -67,6 +67,7 @@ from beatneat.application.cover_fact_reader import (
 )
 from beatneat.application.cover_facts import (
     FACTS_TABLE,
+    UNREADABLE_STATUSES,
     AlbumCoverSummary,
     cover_facts_coverage,
     current_join_condition,
@@ -98,7 +99,6 @@ WRITE_WAIT_POLL_SECONDS: Final = 1.0
 DEFAULT_SMALL_COVER_PIXELS: Final = 300
 MAX_SUMMARY_LIMIT: Final = 500
 SUMMARY_FILTERS: Final = ("all", "attention", "mixed", "small")
-_UNREADABLE: Final = ("tag_unreadable", "picture_unreadable")
 ACTIVITY_NAME: Final = "Reading cover facts"
 
 type Progress = Callable[[int, int, str], None]
@@ -195,7 +195,9 @@ def select_targets(
                 continue
             seen.add(key)
         in_scope += 1
-        wanted = reread or status is None or (include_unreadable and str(status) in _UNREADABLE)
+        wanted = (
+            reread or status is None or (include_unreadable and str(status) in UNREADABLE_STATUSES)
+        )
         if status is not None:
             current += 1
         if wanted:
@@ -436,7 +438,7 @@ def read_targets(
                 break
         stop_event.set()
     elapsed = time.monotonic() - started
-    read_count = sum(outcomes[status] for status in ("picture", "no_picture", *_UNREADABLE))
+    read_count = sum(outcomes[status] for status in ("picture", "no_picture", *UNREADABLE_STATUSES))
     left = (
         outcomes["unavailable"] + outcomes["changed_during_read"] + outcomes["changed_since_scan"]
     )
@@ -485,6 +487,13 @@ def coverage_document(factory: sessionmaker[Session]) -> dict[str, Any]:
         "tracks_never_read": coverage.tracks_in_scope
         - coverage.tracks_with_facts
         - coverage.tracks_stale,
+        # 0.9.9: of the tracks with facts, those whose tag or picture could not be read, and the
+        # files no read opens: the last scan could not read them or could not reach their folder.
+        # ``gone``: the files that are no longer in their folder.
+        "tracks_unreadable": coverage.tracks_unreadable,
+        "scan_errors": coverage.scan_errors,
+        "not_found": coverage.not_found,
+        "gone": coverage.gone,
         "last_read_at": None
         if coverage.last_read_at is None
         else coverage.last_read_at.isoformat(),

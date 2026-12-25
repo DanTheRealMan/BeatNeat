@@ -55,6 +55,7 @@ from beatneat.application.audio_quality import (
     quality_settings,
 )
 from beatneat.application.gui_yield import pause_for_gui
+from beatneat.application.home_overview import plural
 from beatneat.application.parallel_work import WORKER_LOST, ordered_map
 from beatneat.audio.formats import SUPPORTED_MEDIA_SUFFIXES
 from beatneat.audio.quality_analysis import (
@@ -597,7 +598,7 @@ class AudioQualityRuns:
             if progress is not None:
                 progress(done, len(files), message)
 
-        report(f"Analysing {len(files):,} file(s) without a current audio-quality profile.")
+        report(f"Analysing {plural(len(files), 'file')} without a current audio-quality profile.")
         with self._analyser(
             workers=min(settings.workers if decoding else 1, len(files)),
             ffmpeg=ffmpeg,
@@ -641,7 +642,7 @@ class AudioQualityRuns:
                     stored_total += store.put_many(entries)
                 finally:
                     self._service.activity.end(activity_id)
-                report(f"Analysed {done:,} of {len(files):,} file(s).")
+                report(f"Analysed {done:,} of {plural(len(files), 'file')}.")
                 if cancelled():
                     stop_reason = "cancelled"
                     break

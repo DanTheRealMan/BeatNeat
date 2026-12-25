@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from itertools import batched
 from typing import Final, Literal
@@ -19,7 +19,7 @@ from beatneat.domain.classical_credits import CreditPlan
 from beatneat.domain.conductor import ConductorPlan
 from beatneat.domain.identification import carries_exact_values
 from beatneat.domain.release_identity import canonical_uuid
-from beatneat.domain.song_artists import SongArtistPlan
+from beatneat.domain.song_artists import ID3V23_STATUSES, SongArtistPlan
 from beatneat.domain.tag_editor import TagPatch
 
 _FORMATS: Final = frozenset({".mp3", ".mp2", ".flac", ".ogg", ".opus", ".m4a", ".mp4"})
@@ -88,6 +88,7 @@ def options(settings: UserSettings) -> dict[str, bool]:
         "sorts": sorts,
         "retained": settings.backup_strategy == "full_file",
         **({"artists": True} if artists else {}),
+        **({"id3v24": True} if artists and settings.song_artists_id3v24 else {}),
         **({"conductor": True} if conductor else {}),
         **({"orchestra": True} if orchestra else {}),
         **({"soloists": True} if soloists else {}),
@@ -413,13 +414,18 @@ def plan(
         artists = (
             SongArtistPlan("kept_artist")
             if settings.field_policy_artist == "never_change"
-            else finished_song_artists(session, record, decision)
+            # Undo has to bring the older tag back, so a switch also needs full backups.
+            else finished_song_artists(
+                session, record, decision, id3v24=bool(choice.get("id3v24") and choice["retained"])
+            )
         )
+        if artists.status == "id3v23" and choice.get("id3v24") and not choice["retained"]:
+            artists = replace(artists, status="id3v23_backup")
         if artists.values:
             fields["song_artists"] = artists.values
         notes["song_artists"] = artists.reason
         research |= artists.status == "needs_research"
-        unsupported |= artists.status in {"unsupported", "id3v23"}
+        unsupported |= artists.status in ID3V23_STATUSES or artists.status == "unsupported"
 
     if fields:
         return Fill(

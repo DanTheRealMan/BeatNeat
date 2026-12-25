@@ -94,7 +94,7 @@ def stopped_text(reason: str | None) -> str:
     if reason == STOPPED_DEPLOY:
         return "Counting stopped: BeatNeat is being updated"
     if reason in {STOPPED_DRAIN, STOPPED_SHUTDOWN}:
-        return "Counting stopped: the automation server is stopping"
+        return "Counting stopped: the background server is stopping"
     return "Counting stopped"
 
 

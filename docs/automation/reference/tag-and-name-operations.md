@@ -42,7 +42,7 @@ The 62 operations of this area, generated from the code like the rest of the [op
 | [`library.artist_names.authority.list`](#op-library-artist_names-authority-list) | read-only |  | — | List every recorded canonical artist spelling that normal metadata writes converge to: the overrides and the spellings confirmed unifications wrote. |
 | [`library.artist_names.unify.preview`](#op-library-artist_names-unify-preview) | preview | yes | — | Plan the artist-name unification of 1-256 files and bind it into a confirmation identifier. |
 | [`library.artist_names.unify.execute`](#op-library-artist_names-unify-execute) | writes media and database | yes | `preview_id` | Write a confirmed artist-name unification, record the canonical spellings and bring Plex in line. |
-| [`library.artist_names.unify.undo`](#op-library-artist_names-unify-undo) | writes media and database | yes | `operation_id` | Restore every file of one unification from its verified backups, forget the spellings it recorded and synchronize Plex again. |
+| [`library.artist_names.unify.undo`](#op-library-artist_names-unify-undo) | writes media and database | yes | `operation_id` | Restore every file of one unification from its verified backups, put back the playlist lines it changed, forget the spellings it recorded and synchronize Plex again. |
 | [`library.artist_names.journal`](#op-library-artist_names-journal) | read-only |  | — | Read the artist-name journal, newest first: unifications, their Undo, Plex artist merges and override changes. |
 | [`library.release_ids.audit`](#op-library-release_ids-audit) | read-only |  | — | List the files BeatNeat wrote (committed metadata writes, not undone) whose MusicBrainz identifiers disagree with the album it wrote. |
 | [`library.genres.classify`](#op-library-genres-classify) | read-only |  | — | Classify genre values with the genre rules of the saved settings (the one classifier the repair, the write paths, Review and Analytics share): each value's `category` (`junk`, `missing`, `spelling`, `merge`, `list`, `descriptor`, `content_label`, `holiday`, `keep`, or `refused` when a rule would change the value's letters or digits), its `target` (the one value it becomes when the rules alone decide; null when evidence decides: a junk or missing genre is restored, a descriptor (a decade too) needs its style, a list under `single` its most applicable part), `values` (every genre it names after the rules) and `needs_several`. |
@@ -106,9 +106,9 @@ Returns existing custom text as `custom_fields` using the stored names.
 - **Arguments:** `tracks`, *`navidrome_write_now`*. `tracks` with `inventory_id`, exact `path` and
   ordered declarative `actions` (set, replace, case, template, split, join). Returns exact changes,
   an impact count and a short-lived confirmation if the batch is ready. Use Set with `custom:Name`
-  for a custom field on the writable list. With `fill_missing_song_artists` on, an MP3 or MP2 with
-  an ID3v2.4 tag keeps that version even for an unrelated edit. Preview again after changing the
-  setting.
+  for a custom field on the writable list. An MP3 or MP2 with an ID3v2.4 tag that lists separate
+  artists keeps that version on every edit. With `fill_missing_song_artists` on, a tag without a
+  list does too. Preview again after changing that setting.
 - **Safety:** changes no files. When song tags put play counts or favourites at risk in Emby, the
   preview includes `media_server_warning` and `media_server_risks`.
 - **Settings:** `tag_editor_enabled`, `tag_editor_batch_size`, `tag_editor_custom_fields`.
@@ -241,10 +241,13 @@ Preview songs from saved research and the last applied approval on the same albu
   the song in credit order. See `song_artists` on each page for the names, IDs and reason. Fill
   never edits the IDs. For MP3 and MP2, Fill writes `TXXX:ARTISTS` in ID3v2.4. It leaves ID3v2.3
   lists and the tag version unchanged. Solo credits need no list. Only collaborations can be left
-  out because of the tag version. `orchestra_counts` and `soloist_counts` count the orchestra and
-  soloists like `conductor_counts`; each song's `orchestra` and `soloists` give the values or
-  reason. Soloists are written as Name (instrument or voice): TMCL in ID3v2.4, PERFORMER in Vorbis
-  comments and MP4. ID3v2.3 files get no soloists (`soloist_counts.id3v23`).
+  out because of the tag version. With `song_artists_id3v24` on and full backups, Fill changes an
+  ID3v2.3 tag to ID3v2.4 when it adds the list. These songs have their own `tag_version` change, and
+  `tag_version_count` and `tag_version_note` name how many there are and which players may not read
+  them. `orchestra_counts` and `soloist_counts` count the orchestra and soloists like
+  `conductor_counts`; each song's `orchestra` and `soloists` give the values or reason. Soloists are
+  written as Name (instrument or voice): TMCL in ID3v2.4, PERFORMER in Vorbis comments and MP4.
+  ID3v2.3 files get no soloists (`soloist_counts.id3v23`).
 - **Effect:** writes database.
 - **Interfaces:** MCP `library_tags_release_preview` · HTTP `POST /v1/library/tags/release/preview`
   · terminal `automation call library.tags.release.preview`.
@@ -756,8 +759,11 @@ The spelling must be a spelling of the same identity, never a look-alike stand-i
 <summary><code>library.artist_names.unify.preview</code>: Plan the artist-name unification of 1-256 files and bind it into a confirmation identifier.</summary>
 
 Only the artist and album-artist tags change; the saved filename template is applied as normal
-writes apply it. Each MP3 or MP2 tag write is rehearsed in memory, and a file its format writer
-would refuse is refused, never bound (write readiness, checked read-only: `damaged_source`,
+writes apply it. The lines of local playlists (M3U, M3U8) that name a song it moves change with it
+(setting `playlist_files_follow_changes`): `playlist_changes` lists each playlist with its lines
+before and after, from the last playlist check; no library folder is searched. `playlist_warning`
+names what can't follow. Each MP3 or MP2 tag write is rehearsed in memory, and a file its format
+writer would refuse is refused, never bound (write readiness, checked read-only: `damaged_source`,
 `not_writable_codec_mismatch`, `not_writable_structure`, `not_writable_path` for a path the write
 would create too long for the file system, `not_writable_staging` with `predicted`, `field` and
 `cause`).
@@ -765,8 +771,10 @@ would create too long for the file system, `not_writable_staging` with `predicte
 - **Arguments:** *`classes`*, *`identity_ids`*, *`merge_album_splits`*, *`merge_plex_artists`*,
   *`paths`*, *`synchronize_plex`*. `paths`, or `identity_ids` and `classes` (the files of named
   identities); `synchronize_plex`, `merge_plex_artists`, `merge_album_splits`.
-- **Result:** the files, renames, canonical decisions, planned Plex artist merges,
-  `plex_sync_fields` (confirmed) and the `confirmation_id`.
+- **Result:** the files, renames, canonical decisions, `plex_artist_merges_planned` (each merge's
+  artist to keep, the artists that join it and how many songs each holds: exactly these are
+  confirmed), `plex_artist_merges_left_out` with the reasons, `plex_sync_fields` (confirmed) and the
+  `confirmation_id`.
 - **Safety:** preview; changes nothing; uses the network for Plex. For mapped songs,
   `media_server_warning` and `media_server_risks` report counts by affected server for playlist
   entries and for play counts and favourites.
@@ -782,21 +790,25 @@ would create too long for the file system, `not_writable_staging` with `predicte
 <summary><code>library.artist_names.unify.execute</code>: Write a confirmed artist-name unification, record the canonical spellings and bring Plex in line.</summary>
 
 The preview is planned again (any change refuses); the files are written through the metadata
-transaction (journal, verified backup, verification, Undo); the canonical spellings are recorded;
-Plex is synchronized and the emptied duplicate Plex artist items are merged into the canonical item
-(journaled and verified; distinct agent matches never). The artist merges and the split check read
-the artist's albums from the library catalog, compilations included; a duplicate whose tracks point
-at an album the catalog does not list under it is refused (`reason` `albums_not_in_catalog`, with
-its `albums`; the journal's albums are the catalog's, `listed: true`). A file whose write fails is
-isolated: the batch is restored and written again without it (at most 3 times); a file whose write
-would create a too-long path is left out before its round, not rolled back; failures of the same
-class are excluded together.
+transaction (journal, verified backup, verification, Undo) with the lines of the local playlists
+that name a moved song (`playlists_updated`); the canonical spellings are recorded; Plex is
+synchronized and the emptied duplicate Plex artist items are merged into the canonical item
+(journaled and verified; distinct agent matches never). Only the merges the preview named run: each
+one's artists are read from Plex again right before it, and an artist that is new, changed or holds
+songs that came since is left out with the reason (`not_confirmed`, `kept_artist_changed`,
+`changed_since_preview`; `outcome` `changed` when none joined). The artist merges and the split
+check read the artist's albums from the library catalog, compilations included; a duplicate whose
+tracks point at an album the catalog does not list under it is refused (`reason`
+`albums_not_in_catalog`, with its `albums`; the journal's albums are the catalog's, `listed: true`).
 
-Afterwards the albums of the written files are checked (`plex_album_splits`): album containers of
-one folder and title under one Plex artist are reported, and merged only when provably this
-unification's own. A post-write Plex sync that still fails after the read retries reports
-`unavailable` or `failed` with the batch's files and `retry` (`plex.sync.preview`, then
-`plex.sync.execute`, with exactly that sync's `paths`, `fields`, `scan_roots` and `scan_required`).
+A file whose write fails is isolated: the batch is restored and written again without it (at most 3
+times); a file whose write would create a too-long path is left out before its round, not rolled
+back; failures of the same class are excluded together. Afterwards the albums of the written files
+are checked (`plex_album_splits`): album containers of one folder and title under one Plex artist
+are reported, and merged only when provably this unification's own. A post-write Plex sync that
+still fails after the read retries reports `unavailable` or `failed` with the batch's files and
+`retry` (`plex.sync.preview`, then `plex.sync.execute`, with exactly that sync's `paths`, `fields`,
+`scan_roots` and `scan_required`).
 
 - **Arguments:** `confirmation_id`, *`classes`*, *`identity_ids`*, *`merge_album_splits`*,
   *`merge_plex_artists`*, *`paths`*, *`synchronize_plex`*. `confirmation_id` and the preview's
@@ -809,10 +821,11 @@ unification's own. A post-write Plex sync that still fails after the read retrie
   with the sync's `allowed_fields`, `stage_seconds`, scan-wait counts, `lookup_telemetry` and
   `elapsed_seconds`.
 - **Safety:** writes media and database; uses the network; never fails the whole batch for one file
-  (`decision_refused`, `changed_since_preview`, `source_unreadable` per file);
-  `library.artist_names.unify.undo` restores the files. Runs: with stop hooks (an operation run,
-  Pause or Cancel) it writes in chunks of 64 files, each its own transaction with its own receipt,
-  and stops between chunks; its Undo reverses every chunk of the run, newest first.
+  (`decision_refused`, `changed_since_preview`, `source_unreadable`, `playlist_changed` or
+  `playlist_not_updated` per file); `library.artist_names.unify.undo` restores the files. Runs: with
+  stop hooks (an operation run, Pause or Cancel) it writes in chunks of 64 files (fewer when their
+  playlist lines need the room), each its own transaction with its own receipt, and stops between
+  chunks; its Undo reverses every chunk of the run, newest first.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
   `preview_id`.
 - **Interfaces:** MCP `library_artist_names_unify_execute` · HTTP `POST
@@ -823,10 +836,13 @@ unification's own. A post-write Plex sync that still fails after the read retrie
 
 <a id="op-library-artist_names-unify-undo"></a>
 <details>
-<summary><code>library.artist_names.unify.undo</code>: Restore every file of one unification from its verified backups, forget the spellings it recorded and synchronize Plex again.</summary>
+<summary><code>library.artist_names.unify.undo</code>: Restore every file of one unification from its verified backups, put back the playlist lines it changed, forget the spellings it recorded and synchronize Plex again.</summary>
 
 - **Arguments:** `operation_id`, *`synchronize_plex`*. `operation_id`, `synchronize_plex`.
-- **Result:** the restored files and the sync.
+- **Result:** the restored files and the sync. A run in several transactions goes back newest first,
+  up to the first one that refuses: status `partial` with `refusal` (why), `files_not_undone` and
+  `chunks_not_undone`; the recorded spellings stay, and the next Undo of the same operation goes on
+  there.
 - **Safety:** writes media and database; uses the network.
 - **Limits:** Plex artist merges are not undone.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
@@ -855,14 +871,17 @@ unification's own. A post-write Plex sync that still fails after the read retrie
 
 **Statuses:** `set_release` (the write chose a MusicBrainz release, the file names another or none),
 `remove_stale` (the write moved the file to another album without one, and the file still names its
-former release), `unverified` (nothing tells which album that release is).
+former release), `unverified` (nothing tells which album that release is), `changed_since_scan`
+(another program changed the album or the album artist in the file after the last scan; never
+repaired).
 
 - **Arguments:** *`folder`*, *`limit`*, *`offset`*, *`paths`*, *`report`*, *`statuses`*. `paths`,
   `folder`, `statuses`, `limit`, `offset`, `report` (stream every written file to a JSON Lines
   report under the app's data folder).
 - **Result:** each file with its current, planned and written identifiers, the write's release
   context and the evidence, and `conflict_groups` (one release id carried by written files of
-  different albums).
+  different albums); `left_out` counts the written files the last scan could not reach or could not
+  read, and apart those that are no longer there (`gone`).
 - **Safety:** read-only.
 - **Effect:** read-only.
 - **Interfaces:** MCP `library_release_ids_audit` · HTTP `POST /v1/library/release-ids/audit` ·
@@ -1027,7 +1046,8 @@ A batch the recovery folder cannot hold stops the run (`stop_reason` `recovery_c
 - **Arguments:** `confirmation_id`, *`batch_size`*, *`synchronize_plex`*. `confirmation_id`,
   `batch_size`, `synchronize_plex`.
 - **Result:** `written`, `outcomes`, `refused`, `refused_count`, `refused_previously`,
-  `failed_files`, `renamed_to_fit` with `renamed_to_fit_count`, `activity_operation_id`, `batches`
+  `failed_files`, `recovery_required` (a file could not be put back; its entry in `failed_files` has
+  the same field), `renamed_to_fit` with `renamed_to_fit_count`, `activity_operation_id`, `batches`
   (each with its `undo_operation_id`), `remaining`, `resume`.
 - **Safety:** writes media and database; uses the network (Plex); `library.genres.repair.undo`
   reverses a batch (a renamed file goes back to its former path).
@@ -1140,7 +1160,10 @@ can write it and read it back exactly (`joined_frame_not_representable` otherwis
   folder).
 - **Result:** the files with their losses, `comparison.id3v1_comment_lost` and
   `not_repaired_reasons` (why each loss that is not repaired stays); the summary's `genres_restored`
-  and `id3v1_comments_restored`; `audit_version` (`credits-audit-v2`).
+  and `id3v1_comments_restored`; `audit_version` (`credits-audit-v2`); `left_out` counts the written
+  files the last scan could not reach or could not read, and apart those that are no longer there
+  (`gone`). A changed file is `changed_since_scan` until a scan has seen it, then
+  `changed_since_write`.
 - **Safety:** read-only.
 - **Settings:** `credits_restore_genres`, `credits_restore_id3v1_comment`.
 - **Effect:** read-only.
@@ -1333,13 +1356,14 @@ Older writes saved the trailer's comment as that frame.
 
 **Statuses:** `copied` (the evidence of the file before the tool's writes, its journaled tags,
 retained backup or a byte-identical copy, has no such frame, and the frame holds exactly the
-trailer's comment), `already_present`, `unproven` (with the reason), `changed_since_write`,
-`unreadable`.
+trailer's comment), `already_present`, `unproven` (with the reason), `changed_since_scan` (another
+program changed the file and no scan has seen it), `changed_since_write`, `unreadable`.
 
 - **Arguments:** *`limit`*, *`offset`*, *`paths`*, *`report`*, *`statuses`*. `paths`, `statuses`,
   `limit`, `offset`, `report` (stream every written file to a JSON Lines report under the app's data
   folder).
-- **Result:** the files with their status and evidence.
+- **Result:** the files with their status and evidence; `left_out` counts the written files the last
+  scan could not reach or could not read, and apart those that are no longer there (`gone`).
 - **Safety:** read-only.
 - **Effect:** read-only.
 - **Interfaces:** MCP `library_comment_frames_audit` · HTTP `POST /v1/library/comment-frames/audit`

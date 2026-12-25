@@ -344,6 +344,8 @@ class GuidanceController(QObject):
                 return CONTROL_TOPICS[name]
             if name in TOOL_PAGE_TOPICS:
                 return TOOL_PAGE_TOPICS[name]
+            if name == "toolPage" and (topic := getattr(node, "help_topic", "")):
+                return str(topic)  # 0.9.9: a redesigned tool page names its own help
             if name in WORKSPACE_TOPICS and node.parentWidget() is self._stack:
                 return WORKSPACE_TOPICS[name]
             node = node.parentWidget()

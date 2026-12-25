@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import os
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -32,6 +33,8 @@ from uuid import uuid4
 
 from beatneat.application.folder_art import (
     MAX_FILES_PER_OPERATION,
+    UNREAD_FINDINGS,
+    FolderArtAudit,
     FolderArtAuditService,
     FolderArtError,
     FolderArtFolder,
@@ -40,10 +43,12 @@ from beatneat.application.folder_art import (
     NoLibraryRootError,
     QuarantineMember,
     QuarantineOperation,
+    folder_finding,
 )
+from beatneat.application.home_overview import plural
 from beatneat.application.intake_inbox import is_manual_lane, saved_intake_folders
 from beatneat.application.interrupted_restores import finish_waiting_restore_of
-from beatneat.application.library_boundaries import available_mutation_roots
+from beatneat.application.library_boundaries import available_mutation_roots, away_library_roots
 from beatneat.application.plex_integration import PlexClient, PlexIntegrationError
 from beatneat.application.recovery_reservation import (
     BatchReservation,
@@ -51,7 +56,7 @@ from beatneat.application.recovery_reservation import (
 )
 from beatneat.application.restored_file import restore_notice
 from beatneat.audio.id3_writer import EmbeddedArtwork
-from beatneat.audio.media import read_media_embedded_front_cover
+from beatneat.audio.media import is_library_media_path, read_media_embedded_front_cover
 from beatneat.automation.serialization import document
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import RootRepository, normalize_path
@@ -78,6 +83,7 @@ _QUARANTINE_ACTION: Final = "library.folder_art.quarantine.preview"
 _SLEEVE_CHECK_TRACK_LIMIT: Final = 64
 SLEEVE_ORIGIN: Final = "full_auto_compilation_sleeve"
 _REPAIR_ACTION: Final = "plex.folder_art.repair.preview"
+_ROOT_AWAY: Final = "This library folder can't be reached."
 
 AuditClassification = Literal["all", "mixed_album", "single_album", "eligible"]
 
@@ -108,6 +114,31 @@ def _service_helpers() -> Any:
 
 def _absolute(path: Path) -> Path:
     return Path(path).expanduser().absolute()
+
+
+def _folder_of(path: Path) -> Path:
+    """The folder a path names: itself, or the one of a file. A folder that is gone stays itself
+    (0.9.9: the folder above it answered for it)."""
+
+    if path.is_dir():
+        return path
+    return path.parent if path.is_file() or is_library_media_path(path.name) else path
+
+
+def _left_open(audit: FolderArtAudit, errors: int) -> dict[str, int]:
+    """What the audit gives no answer for (0.9.9), by the rule of the Folder artwork page.
+    ``covers_not_compared``: right as far as the tags say; the page also compares the covers."""
+
+    findings = Counter(
+        folder_finding(folder.document(include_albums=False)) for folder in audit.folders
+    )
+    return {
+        "unread": errors
+        + audit.folders_not_scanned
+        + sum(findings[finding] for finding in UNREAD_FINDINGS),
+        "unsolved": findings["not_repairable"],
+        "covers_not_compared": findings["compare"],
+    }
 
 
 def _distinct_folders(values: Sequence[Path], *, maximum: int, label: str) -> list[Path]:
@@ -149,11 +180,24 @@ class FolderArtOperations:
             recycle=type(self).recycle,
         )
 
-    def _library_roots(self) -> list[Path]:
+    def _library_roots(self) -> tuple[list[Path], list[Path]]:
+        """The library folders to walk, and the saved ones that can't be reached: since the last
+        scan, or already then (0.9.9)."""
+
         settings = self._service._settings()
         with self._service.session_factory() as session:
-            roots = RootRepository(session).list_roots()
-        return list(available_mutation_roots(roots, settings))
+            saved = RootRepository(session).list_roots()
+        roots = available_mutation_roots(saved, settings)
+        there = [root for root in roots if root.is_dir()]
+        gone = [root for root in roots if root not in there]
+        if there:
+            return there, [*gone, *away_library_roots(saved, roots)]
+        raise NoLibraryRootError(
+            f"Folder-art audit root is not an available folder: {gone[0]}"
+            if gone
+            else "No available library root is saved; add a scan root or pass roots.",
+            away=(*gone, *away_library_roots(saved, roots)),
+        )
 
     def _cache_scope(self) -> str:
         return os.path.normcase(str(self._service.paths.database_path))
@@ -320,27 +364,27 @@ class FolderArtOperations:
         roots: Sequence[Path] | None = None,
         excluded_roots: Sequence[Path] = (),
         classification: str = "all",
-        limit: int = 500,
+        limit: int | None = 500,
         offset: int = 0,
         progress: Callable[[int, int | None, str], None] | None = None,
     ) -> dict[str, Any]:
-        """Read-only audit of exact folders, recursive roots, or the whole library."""
+        """Read-only audit of exact folders, recursive roots, or the whole library. ``limit``
+        None (0.9.9, only inside the program): every folder and every error in one answer."""
 
         if classification not in {"all", "mixed_album", "single_album", "eligible"}:
             raise ValueError("classification must be all, mixed_album, single_album or eligible.")
-        if not 1 <= limit <= 5_000 or offset < 0:
+        if (limit is not None and not 1 <= limit <= 5_000) or offset < 0:
             raise ValueError("Folder-art audit pagination is outside the supported bounds.")
         if paths and roots:
             raise ValueError("Pass either paths or roots, not both.")
         excluded = [_absolute(root) for root in excluded_roots]
         intake_folders = self._service._settings().intake_folders
         auditor = self._auditor(intake_folders=intake_folders)
+        away: list[Path] = []
         if paths:
             if len(paths) > MAX_AUDIT_PATHS:
                 raise ValueError(f"A folder-art audit accepts at most {MAX_AUDIT_PATHS} paths.")
-            folders = [
-                path if path.is_dir() else path.parent for path in (_absolute(p) for p in paths)
-            ]
+            folders = [_folder_of(_absolute(path)) for path in paths]
             audit = auditor.audit_folders(folders, excluded_roots=excluded, progress=progress)
             mode = "paths"
             scope = [str(folder) for folder in dict.fromkeys(folders)]
@@ -350,16 +394,14 @@ class FolderArtOperations:
                     raise ValueError(f"A folder-art audit accepts at most {MAX_AUDIT_ROOTS} roots.")
                 walk_roots = [_absolute(root) for root in roots]
                 mode = "roots"
-            else:
-                walk_roots = self._library_roots()
-                mode = "library"
-                if not walk_roots:
-                    raise NoLibraryRootError(
-                        "No available library root is saved; add a scan root or pass roots."
+                missing = [str(root) for root in walk_roots if not root.is_dir()]
+                if missing:
+                    raise ValueError(
+                        f"Folder-art audit root is not an available folder: {missing[0]}"
                     )
-            missing = [str(root) for root in walk_roots if not root.is_dir()]
-            if missing:
-                raise ValueError(f"Folder-art audit root is not an available folder: {missing[0]}")
+            else:
+                walk_roots, away = self._library_roots()
+                mode = "library"
             audit = auditor.audit_roots(walk_roots, excluded_roots=excluded, progress=progress)
             scope = [str(root) for root in walk_roots]
         selected = [
@@ -375,7 +417,18 @@ class FolderArtOperations:
         for folder in eligible:
             for art in folder.art_files:
                 by_kind[art.kind] = by_kind.get(art.kind, 0) + 1
-        page = selected[offset : offset + limit]
+        page = selected[offset:] if limit is None else selected[offset : offset + limit]
+        # 0.9.9: a library folder that is away was not checked either.
+        errors = [
+            *(
+                {"folder": str(root), "message": _ROOT_AWAY, "reason": "unreachable"}
+                for root in away
+            ),
+            *(
+                {"folder": str(folder), "message": message, "reason": "unreadable"}
+                for folder, message in audit.errors
+            ),
+        ]
         return {
             "mode": mode,
             "scope": scope,
@@ -414,12 +467,11 @@ class FolderArtOperations:
                 ),
             },
             "folders_without_art": [str(folder) for folder in audit.folders_without_art[:1_000]],
-            "errors": [
-                {"folder": str(folder), "message": message}
-                for folder, message in audit.errors[:100]
-            ],
-            "error_count": len(audit.errors),
+            "errors": errors if limit is None else errors[:100],
+            "error_count": len(errors),
             "truncated": audit.truncated,
+            "folders_not_scanned": audit.folders_not_scanned,
+            "left_open": _left_open(audit, len(errors)),
             "elapsed_seconds": audit.elapsed_seconds,
             "read_only": True,
             "next_action": _QUARANTINE_ACTION if eligible else None,
@@ -432,6 +484,7 @@ class FolderArtOperations:
         folders: Sequence[Path],
         *,
         excluded_roots: Sequence[Path] = (),
+        progress: Callable[[int, int, str], None] | None = None,
         _room: BatchReservation | None = None,
     ) -> dict[str, Any]:
         selected = _distinct_folders(
@@ -439,8 +492,13 @@ class FolderArtOperations:
         )
         excluded = [_absolute(root) for root in excluded_roots]
         settings = self._service._settings()
+
+        def told(done: int, total: int | None, text: str) -> None:
+            if progress is not None:
+                progress(done, total or len(selected), text)
+
         audit = self._auditor(intake_folders=settings.intake_folders).audit_folders(
-            selected, excluded_roots=excluded
+            selected, excluded_roots=excluded, progress=told
         )
         eligible = [folder for folder in audit.folders if folder.eligible_for_quarantine]
         skipped: list[dict[str, object]] = [
@@ -655,7 +713,9 @@ class FolderArtOperations:
             },
         }
 
-    def restore(self, operation_id: str) -> dict[str, Any]:
+    def restore(
+        self, operation_id: str, *, progress: Callable[[int, int, str], None] | None = None
+    ) -> dict[str, Any]:
         if len(operation_id) != 32 or any(char not in "0123456789abcdef" for char in operation_id):
             raise ValueError("A folder-art operation ID is 32 lowercase hexadecimal characters.")
         journal = FolderArtJournal(self._service.session_factory)
@@ -672,7 +732,9 @@ class FolderArtOperations:
         restored_total = 0
         blocked_total = 0
         recycle_bin: list[str] = []
-        for operation in operations:
+        for position, operation in enumerate(operations):
+            if progress is not None:
+                progress(position, len(operations), operation.folder.name)
             remaining = operation.remaining()
             managed = [
                 receipt for receipt in remaining if receipt.get("destination") == "managed_recovery"
@@ -776,7 +838,11 @@ class FolderArtOperations:
             and (identity[1], identity[2]) == (row.size_bytes, row.modified_time_ns)
         ]
 
-    def _plex_repair_plan(self, folders: Sequence[Path]) -> dict[str, Any]:
+    def _plex_repair_plan(
+        self,
+        folders: Sequence[Path],
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> dict[str, Any]:
         selected = _distinct_folders(
             folders, maximum=MAX_REPAIR_FOLDERS, label="A folder-art Plex repair"
         )
@@ -786,7 +852,9 @@ class FolderArtOperations:
         track_folder: dict[str, str] = {}
         track_rows: dict[str, Any] = {}
         skipped: list[dict[str, str]] = []
-        for folder in selected:
+        for position, folder in enumerate(selected):
+            if progress is not None:
+                progress(position, len(selected), folder.name)
             key = os.path.normcase(str(folder))
             listing = auditor.list_folder(folder)
             if listing.error is not None:
@@ -1009,8 +1077,13 @@ class FolderArtOperations:
             and poster_state in {"missing", "other_image", "folder_art"},
         }
 
-    def preview_plex_repair(self, folders: Sequence[Path]) -> dict[str, Any]:
-        plan = self._plex_repair_plan(folders)
+    def preview_plex_repair(
+        self,
+        folders: Sequence[Path],
+        *,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> dict[str, Any]:
+        plan = self._plex_repair_plan(folders, progress)
         for album in plan["albums"]:
             album.pop("folder_image_fingerprints", None)
             album.pop("cover_fingerprint", None)
@@ -1031,14 +1104,15 @@ class FolderArtOperations:
         actionable = [album for album in plan["albums"] if album["action"] != "none"]
         operation_id = uuid4().hex
         activity = WorkflowActivityEventStore(self._service.session_factory)
-        scope = f"{len(plan['folders'])} folder-art folder(s)"
+        scope = plural(len(plan["folders"]), "folder-art folder")
         activity.append(
             operation_kind="plex_sync",
             event_type="STARTED",
             source_path=scope,
             message=(
-                f"Folder-art poster repair started: {plan['upload_count']} embedded cover "
-                f"upload(s), {plan['refresh_count']} album refresh(es)."
+                "Folder-art poster repair started: "
+                f"{plural(plan['upload_count'], 'embedded cover upload')}, "
+                f"{plural(plan['refresh_count'], 'album refresh', 'album refreshes')}."
             ),
             operation_id=operation_id,
         )
@@ -1140,10 +1214,10 @@ class FolderArtOperations:
             event_type="COMPLETED",
             source_path=scope,
             message=(
-                f"Folder-art poster repair: {counts.get('uploaded_verified', 0)} cover(s) "
+                f"Folder-art poster repair: {plural(counts.get('uploaded_verified', 0), 'cover')} "
                 f"uploaded and verified, {counts.get('refreshed_no_poster', 0)} refreshed "
                 f"without a poster, {counts.get('still_folder_art', 0)} still show the folder "
-                f"image, {len(needs_cover)} album(s) need a cover, "
+                f"image, {plural(len(needs_cover), 'album')} without a cover, "
                 f"{counts.get('failed', 0)} failed."
             ),
             operation_id=operation_id,
@@ -1535,9 +1609,11 @@ class FolderArtOperations:
             "action": _QUARANTINE_ACTION if counts else None,
             "message": (
                 (
-                    f"{track_count} {label} track(s) sit in {len(counts)} mixed-album "
-                    f"folder(s) whose folder artwork Plex shows as the poster of every album "
-                    f"in the folder; preview Library > Folder Artwork to quarantine it."
+                    f"{plural(track_count, f'{label} track')} "
+                    f"{'sits' if track_count == 1 else 'sit'} in "
+                    f"{plural(len(counts), 'mixed-album folder')} whose folder artwork Plex shows "
+                    "as the poster of every album in the folder; "
+                    "preview Library > Folder Artwork to quarantine it."
                 )
                 if counts
                 else None

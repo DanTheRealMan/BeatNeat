@@ -159,6 +159,15 @@ _WRITE_SELECTORS = (
     'QFrame#homeRunningJob[lane="now"][writes="true"]',
     # 0.8.59: Library quality's Shorten names previews a rename of files (the pencil, amber).
     'QFrame#homeHealthPanel QPushButton[kind="quiet"][writes="true"]',
+    # 0.9.9: on the redesigned tool pages amber marks every change outside BeatNeat's own
+    # records (music files, Plex, another server): the chip that says so, the Apply step and
+    # the running line of a write.
+    'QLabel#toolPageTouch[touch="files"]',
+    'QFrame#toolPageStep[writes="true"]',
+    'QFrame#toolPageStep[step="now"][writes="true"]',
+    'QLabel#toolPageStepMark[step="now"][writes="true"]',
+    'QFrame#toolPageRunLine[writes="true"]',
+    'QProgressBar#toolPageProgress[writes="true"]',
 )
 
 
@@ -330,6 +339,33 @@ def test_pipeline_checkbox_tones_override_alternating_and_selected_rows(theme: s
         assert unselected in stylesheet
         assert selected in stylesheet
         assert stylesheet.index(unselected) > stylesheet.index(alternate_rule)
+
+
+def _contrast(one: str, other: str) -> float:
+    """The contrast of two colors as WCAG counts it (1 to 21)."""
+
+    def light(color: str) -> float:
+        parts = [int(color[at : at + 2], 16) / 255 for at in (1, 3, 5)]
+        red, green, blue = (
+            part / 12.92 if part <= 0.04045 else ((part + 0.055) / 1.055) ** 2.4 for part in parts
+        )
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+    low, high = sorted((light(one), light(other)))
+    return (high + 0.05) / (low + 0.05)
+
+
+@pytest.mark.parametrize("theme", ["midnight", "light"])
+def test_an_unticked_box_stands_out_in_every_row_of_a_list(theme: str) -> None:
+    """The system's own box was almost invisible in a row that isn't chosen."""
+
+    rule = re.search(r"QAbstractItemView::indicator \{([^}]*)\}", stylesheet_for_theme(theme))
+    assert rule is not None
+    border = re.search(r"border: 1px solid (#[0-9A-Fa-f]{6});", rule[1])
+    assert border is not None
+    tokens = THEME_TOKENS[theme]
+    for row in ("sunk", "surface", "raised", "raised2", "accent_bg"):
+        assert _contrast(border[1], tokens[row]) >= 3, row
 
 
 def test_midnight_scrollbars_have_a_high_contrast_hoverable_thumb() -> None:

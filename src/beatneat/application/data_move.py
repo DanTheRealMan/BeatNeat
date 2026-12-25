@@ -97,7 +97,7 @@ def _busy(holder: LeaseHolder | None) -> TemporaryMoveError:
         return TemporaryMoveError(_BUSY)
     if holder.kind == API_SERVER_KIND:
         return TemporaryMoveError(
-            "The automation server has the library open. Choose “Try again at the next start” "
+            "The background server has the library open. Choose “Try again at the next start” "
             "to open the desktop now. Then stop the server before you reopen BeatNeat.\n\n"
             f"{SERVER_STOP_STEPS}"
         )

@@ -177,9 +177,9 @@ DETAILS: dict[str, SettingDetails] = {
     ),
     "genre_hierarchy": SettingDetails(
         decides=(
-            "With More specific genres first, Audit genre order in Tools > Genres lists where a "
-            "narrower genre such as Shoegaze could precede a broader one like Rock, without "
-            "changing any file."
+            "With More specific genres first, Tools > Genres can check the order of several "
+            "genres. It lists where a narrower genre such as Shoegaze could precede a broader "
+            "one like Rock, without changing any file."
         ),
         options=(
             choice("off", "Keep the current order · Recommended", "Keep the order in each tag."),
@@ -190,7 +190,10 @@ DETAILS: dict[str, SettingDetails] = {
             ),
         ),
         default="Keep the current order of the genres stored in each track's tags.",
-        interactions="Open Tools > Genres and choose Audit genre order after enabling it.",
+        interactions=(
+            "After enabling it, open Tools > Genres and choose The order of several genres "
+            "under Fix."
+        ),
         when_to_change="Choose More specific genres first to inspect alternative orders.",
         example=(
             "A track tagged Rock and Shoegaze can list Shoegaze first while keeping both genres."

@@ -224,7 +224,7 @@ class FullAutoController(JobController):
             left, done=saved.done, total=saved.total, on_server=True
         )
         self._window.status_label.setText(
-            f"Full Auto paused on the automation server · {saved.done:,} of {saved.total:,} "
+            f"Full Auto paused on the background server · {saved.done:,} of {saved.total:,} "
             "tracks done · Continue asks you to confirm the tracks left"
         )
 
@@ -234,7 +234,7 @@ class FullAutoController(JobController):
         writer = self._window.writer_lease_controller.connect_tool_server()
         if writer is None:
             raise DesktopServerUnavailable(
-                "The automation server no longer holds the database writer."
+                "The background server no longer holds the database writer."
             )
         return writer
 
@@ -386,6 +386,8 @@ class FullAutoController(JobController):
             summary += " " + words.FULL_AUTO_SORT_NAMES()
         if settings.fill_missing_song_artists:
             summary += " " + words.FULL_AUTO_SONG_ARTISTS()
+            if settings.song_artists_id3v24:
+                summary += f" {words.FULL_AUTO_TAG_VERSION()} {words.TAG_VERSION_NOTE()}"
         if optional_tags and settings.backup_strategy == "full_file":
             summary += " " + words.APPLY_RETAINED_SERVER()
         return WriteConfirmationSpec(
@@ -512,7 +514,7 @@ class FullAutoController(JobController):
         )
         if overlap:
             self._window.status_label.setText(
-                f"Full Auto Process overlaps Process to approval on {len(overlap):,} track(s)"
+                f"Full Auto Process overlaps Process to approval on {plural(len(overlap), 'track')}"
             )
             self._window.status_label.setToolTip(
                 "Choose a disjoint selection; automatic writes cannot race a read/research batch "
@@ -595,7 +597,9 @@ class FullAutoController(JobController):
         delivery.succeeded.connect(self._on_full_auto_finished)
         delivery.failed.connect(self._on_full_auto_failed)
         delivery.released.connect(self._on_full_auto_thread_finished)
-        self._window.status_label.setText(f"Full Auto Process · preparing {len(paths):,} track(s)")
+        self._window.status_label.setText(
+            f"Full Auto Process · preparing {plural(len(paths), 'track')}"
+        )
         self._window.status_label.setToolTip(
             "Processing and verified writes run in the background. Review and Activity update "
             "when the batch completes."
@@ -1019,6 +1023,7 @@ class FullAutoController(JobController):
         cue_holds = preview.get("cue_sheet_holds", []) if isinstance(preview, dict) else []
         folder_rests = preview.get("folder_rests", []) if isinstance(preview, dict) else []
         artist_note = preview.get("song_artists_note") if isinstance(preview, dict) else None
+        version_note = preview.get("tag_version_note") if isinstance(preview, dict) else None
         artist_notice = (
             " " + words.FULL_AUTO_SONG_ARTISTS()
             if artist_note == words.FULL_AUTO_SONG_ARTISTS.text
@@ -1026,6 +1031,13 @@ class FullAutoController(JobController):
             if artist_note
             else ""
         )
+        if version_note:
+            known = f"{words.FULL_AUTO_TAG_VERSION.text} {words.TAG_VERSION_NOTE.text}"
+            artist_notice += (
+                f" {words.FULL_AUTO_TAG_VERSION()} {words.TAG_VERSION_NOTE()}"
+                if version_note == known
+                else f" {version_note}"
+            )
         companion_groups = cast(list[dict[str, Any]], companions)
         rows = tuple(
             ChangeRow(Path(track).name, action, source, target)
@@ -1156,7 +1168,7 @@ class FullAutoController(JobController):
             self.job.state = "stopped"
             self._window.library_page.full_auto_decision_panel.set_paused(waiting_on_server=True)
             self._window.status_label.setText(
-                f"Full Auto paused on the automation server · {len(remaining):,} left"
+                f"Full Auto paused on the background server · {len(remaining):,} left"
             )
             return
         if cancelled and self._full_auto_server is not None:
@@ -1237,7 +1249,7 @@ class FullAutoController(JobController):
         if failed:
             self._window._show_operation_warning(
                 "Full Auto Process completed with attention items",
-                f"{applied:,} of {count:,} track(s) were applied; {failed:,} could not be "
+                f"{applied:,} of {plural(count, 'track')} were applied; {failed:,} could not be "
                 "completed safely. Review the remaining proposals before retrying.",
             )
 

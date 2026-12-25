@@ -16,7 +16,10 @@ from sqlalchemy import select, update
 from beatneat.application.uat_seed import seed_synthetic_uat
 from beatneat.automation import playlist_tag_catch_up
 from beatneat.automation.playlist_tag_catch_up import SCHEDULE_NAME, decide, tick
-from beatneat.automation.plex_playlist_tag_reads import unread_playlist_tag_count
+from beatneat.automation.plex_playlist_tag_reads import (
+    read_playlist_tags,
+    unread_playlist_tag_count,
+)
 from beatneat.automation.runs import SCHEDULED_BY
 from beatneat.automation.service import AutomationService
 from beatneat.db.models import InventoryRecordModel
@@ -331,6 +334,32 @@ def test_a_missing_song_of_a_folder_that_answers_is_tried_once_until_it_changes(
     later = datetime.now(UTC) + timedelta(seconds=TRY_AGAIN_AFTER + 60)
     assert tried.fresh(later.timestamp()) == {}
     assert tick(service, now=later)["status"] == "start"
+
+
+def test_the_read_names_the_files_the_last_scan_left_out(library) -> None:
+    """0.9.9: it never opens them, so "every tag was read" is not true with one of them. One that
+    is gone is only named."""
+
+    from beatneat.db.inventory_scope import MISSING_FROM_SCAN_REASON, UNREACHABLE_AT_SCAN_REASON
+    from beatneat.ui.plex_playlists_dialog import _every_tag_read
+
+    service = library
+    service.derived_writes_gate = lambda: True
+    model = InventoryRecordModel
+    for (status, message), key in {
+        ("error", None): "scan_errors",
+        ("unavailable", UNREACHABLE_AT_SCAN_REASON): "not_found",
+        ("unavailable", MISSING_FROM_SCAN_REASON): "gone",
+    }.items():
+        with service.session_factory.begin() as session:
+            first = session.scalars(select(model.id).order_by(model.id)).first()
+            session.execute(
+                update(model).where(model.id == first).values(status=status, error_message=message)
+            )
+        result = read_playlist_tags(service)
+        assert (result["unavailable"], result[key]) == (0, 1)
+        assert {"scan_errors", "not_found", "gone"} & set(result) == {key}
+        assert _every_tag_read(result) is (key == "gone")
 
 
 def test_the_users_read_tries_every_waiting_song_again(library) -> None:

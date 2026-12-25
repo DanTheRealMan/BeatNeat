@@ -1,3 +1,7 @@
+import os
+import stat
+import subprocess
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 from shutil import copyfile
@@ -87,6 +91,35 @@ def test_shared_sidecar_flow_is_opt_in_and_undo_is_available_after_disabling(
         entries = service.invoke("history.activity", {"query": "Plex music sidecar"})["entries"]
         assert len(entries) == 1 and entries[0]["outcome"] == "undone"
         assert entries[0]["undo_operation"] is None
+
+
+def test_the_audit_shows_what_the_existing_sidecar_holds(tmp_path: Path) -> None:
+    seed = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-nfo-existing")
+    root = tmp_path / "Example Library"
+    track = root / "Example Artist" / "Example Album" / "01 Example.mp3"
+    track.parent.mkdir(parents=True)
+    copyfile(seed.source_path, track)
+    target = track.parent / "album.nfo"
+    with closing(AutomationService.open(seed.app_paths)) as service:
+        ScanService(service.session_factory, inspector=inspect_media).scan(
+            OperationScope(roots=(ScanRoot(root, recursive=True),))
+        )
+        service.update_settings({"plex_music_nfo_enabled": True})
+        arguments = {"path": str(track), "kind": "album"}
+        audit = service.invoke("plex.nfo.audit", arguments)
+        assert (audit["action"], audit["existing_xml"]) == ("create", None)
+        text = "<album><title>Älterer Titel</title></album>"
+        for data, shown in (
+            (text.encode("utf-8"), text),
+            (text.encode("utf-8-sig"), text),
+            # Not UTF-8 text: the page says that it can't be read; the bytes stay replaceable.
+            (text.encode("utf-16"), None),
+        ):
+            target.write_bytes(data)
+            audit = service.invoke("plex.nfo.audit", arguments)
+            assert (audit["action"], audit["existing_xml"]) == ("replace", shown)
+            assert target.read_bytes() == data
+        assert service.invoke("history.list", {"limit": 10})["plex_nfo_transactions"] == []
 
 
 def test_plex_check_compares_only_the_committed_sidecars_exact_mapped_item(
@@ -273,3 +306,63 @@ def test_confirmed_sidecar_receipt_passes_between_http_cli_and_mcp(
         asyncio.run(undo())
     assert target.read_bytes() == b"keep these exact bytes"
     assert track.read_bytes() == original
+
+
+def _refuse_writes(folder: Path) -> Callable[[], None]:
+    """Lock this test's own temporary folder; returns what unlocks it again."""
+
+    if os.name != "nt":
+        mode = folder.stat().st_mode
+        folder.chmod(0o555)
+        return lambda: folder.chmod(mode)
+    user = os.environ["USERNAME"]
+    command = ["icacls", str(folder)]
+    subprocess.run([*command, "/deny", f"{user}:(WD,AD)"], check=True, capture_output=True)
+    return lambda: subprocess.run(
+        [*command, "/remove:d", user], check=True, capture_output=True
+    ).check_returncode()
+
+
+@pytest.mark.parametrize("locked", ["file", "folder"])
+def test_a_place_that_cannot_be_written_is_named_instead_of_another_preview(
+    tmp_path: Path, locked: str
+) -> None:
+    """0.9.9 review: "Preview this NFO again" came for ever, and every preview was the same."""
+
+    if os.name != "nt" and (locked == "file" or os.geteuid() == 0):
+        pytest.skip("Only Windows refuses to replace a read-only file, and root writes anywhere.")
+    seed = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-nfo-locked")
+    track = tmp_path / "Example Library" / "Example Artist" / "Example Album" / "01 Example.mp3"
+    track.parent.mkdir(parents=True)
+    copyfile(seed.source_path, track)
+    target = track.parent / "album.nfo"
+    old = b"<album><title>Old</title></album>"
+    unlock: Callable[[], object]
+    if locked == "file":
+        target.write_bytes(old)
+        target.chmod(stat.S_IREAD)
+        unlock = lambda: target.chmod(stat.S_IWRITE)  # noqa: E731
+    with closing(AutomationService.open(seed.app_paths)) as service:
+        ScanService(service.session_factory, inspector=inspect_media).scan(
+            OperationScope(roots=(ScanRoot(tmp_path / "Example Library", recursive=True),))
+        )
+        service.update_settings({"plex_music_nfo_enabled": True})
+        if locked == "folder":
+            unlock = _refuse_writes(track.parent)
+        try:
+            preview = service.invoke(
+                "plex.nfo.preview",
+                {"path": str(track), "kind": "album", "replace_existing": locked == "file"},
+            )
+            with pytest.raises((ValueError, RuntimeError)) as refused:
+                service.invoke("plex.nfo.execute", {"confirmation_id": preview["confirmation_id"]})
+        finally:
+            unlock()
+        message = str(refused.value)
+        assert message.startswith("album.nfo was not changed.") and str(track.parent) in message
+        assert "read-only" in message and "again" not in message
+        assert target.exists() == (locked == "file")
+        assert locked == "folder" or target.read_bytes() == old
+        assert [path.name for path in track.parent.iterdir() if path.suffix == ".nfo"] == (
+            ["album.nfo"] if locked == "file" else []
+        )

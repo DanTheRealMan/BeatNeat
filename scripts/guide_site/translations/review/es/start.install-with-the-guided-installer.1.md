@@ -77,7 +77,7 @@ Las preguntas en modo de texto simple ofrecen las mismas opciones.
    | Opción | Qué instala | Recomendado |
    |---|---|---|
    | Aplicación de escritorio | La ventana de BeatNeat (Qt) | Sí |
-   | Línea de comandos y, por separado, Usar BeatNeat con aplicaciones de IA, scripts o «Revisión» en el navegador. | La primera opción te da acceso a los comandos `beatneat`. La segunda activa el servidor de automatización en segundo plano. | Sí para la línea de comandos. No para el servidor de automatización |
+   | Línea de comandos y, por separado, Usar BeatNeat con aplicaciones de IA, scripts o «Revisión» en el navegador. | La primera opción te da acceso a los comandos `beatneat`. La segunda activa el servidor en segundo plano. | Sí para la línea de comandos. No para el servidor en segundo plano |
    | Añadir `beatneat` a PATH | Una entrada en la variable PATH de tu usuario en Windows o un pequeño lanzador en `~/.local/bin` | Sí |
    | Accesos directos del menú Inicio | **BeatNeat** y **BeatNeat setup (Instalación de BeatNeat)** en una carpeta del menú Inicio. En Linux, una entrada en el menú de aplicaciones | Sí |
    | Acceso directo en el escritorio | Un icono de BeatNeat | Sí |

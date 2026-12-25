@@ -46,6 +46,7 @@ from beatneat.ui.action_icons import set_action_icon, state_glyph_pixmap
 from beatneat.ui.home_decisions import duration_text
 from beatneat.ui.operation_run_job import OperationRunJob, ServerFactory
 from beatneat.ui.service_task import TaskRunner
+from beatneat.ui.table_fit import explain_cut_titles
 from beatneat.ui.tool_catalog import tool_steps
 from beatneat.ui.tool_run import STEP_CHOOSE, STEP_RESULTS, STEP_RUN, StepIndicator
 
@@ -379,6 +380,7 @@ class ChangedFilesPage(QWidget):
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setMinimumSectionSize(28)
         header = self.table.horizontalHeader()
+        explain_cut_titles(header)
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
