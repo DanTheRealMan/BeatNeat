@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 from beatneat.application.library_checkup import covering_tools
 from beatneat.application.tool_states import ToolState
 from beatneat.db.ui_state_repository import ToolAuditRecord
-from beatneat.messages import display_date, display_locale, display_time
+from beatneat.messages import display_date, display_time, text_locale
 from beatneat.ui import review_messages as m
 from beatneat.ui.design_system import STATE_BY_KEY, StateBadge
 from beatneat.ui.toast import announce
@@ -300,9 +300,9 @@ def row_touches(entry: ToolEntry, *, plex: bool = True) -> tuple[Touch, ...]:
 
 
 def list_words(names: Sequence[str]) -> str:
-    """Names in a sentence, in the reader's language: "A, B and C"."""
+    """Names in a sentence, in the sentence's language: "A, B and C"."""
 
-    return display_locale().createSeparatedList(list(names))
+    return text_locale().createSeparatedList(list(names))
 
 
 def make_badge(badge: RowBadge) -> QLabel:

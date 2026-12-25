@@ -116,6 +116,13 @@ def _message_locale(language: str) -> QLocale:
     return QLocale("en" if language == "pseudo" else language)
 
 
+def text_locale() -> QLocale:
+    """The language of the texts, for words that become part of a sentence: an English sentence
+    stays English on a computer that is set to another language, or to none."""
+
+    return _message_locale(_active.get().language)
+
+
 def display_locale() -> QLocale:
     """The trial language, or the user's system formats for ordinary desktop clocks."""
 

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtCore import QEvent, QLocale, QObject, Qt
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
 
 from beatneat.application.library_checkup import CheckupRunOverview
@@ -21,7 +21,7 @@ from beatneat.ui.action_availability import ReadOnlyReason
 from beatneat.ui.fonts import register_bundled_fonts
 from beatneat.ui.theme import stylesheet_for_theme
 from beatneat.ui.tool_catalog import TOOL_GROUPS, TOOLS_BY_KEY
-from beatneat.ui.tools_list import DUPLICATES, group_badge, row_facts, row_touches
+from beatneat.ui.tools_list import DUPLICATES, group_badge, list_words, row_facts, row_touches
 from beatneat.ui.tools_list_page import APPROVALS, RunningTool
 from beatneat.ui.tools_search import find_tools
 from beatneat.ui.tools_workspace import NO_HISTORY_STATE, ToolsCallbacks, ToolsWorkspace
@@ -200,6 +200,15 @@ def test_a_group_has_one_badge() -> None:
     assert words(one | broken) == ("blocked", "2 need attention")
     # A run is no check: it does not say that nothing is wrong.
     assert words({"lossless": row_facts("lossless", ran, NOW)}) is None
+
+
+@pytest.mark.parametrize("computer", ["C", "de_DE", "ja_JP"])
+def test_names_in_a_sentence_follow_its_language_not_the_computers(
+    monkeypatch: pytest.MonkeyPatch, computer: str
+) -> None:
+    monkeypatch.setattr(QLocale, "system", staticmethod(lambda: QLocale(computer)))
+    assert QLocale.system().name() == computer
+    assert list_words(["Genres", "Release IDs"]) == "Genres and Release IDs"
 
 
 def test_the_filters_show_their_tools_and_count_them(hub: _Hub) -> None:
