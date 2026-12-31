@@ -96,7 +96,7 @@ Back to the [documentation index](README.md).
 | Opt-in Gemini research in Review | A one-time browser view for the selected proposal shows the grounded answer, sources and Google Search Suggestions. Only numeric usage is kept. |
 | Experimental or limited | The Windows installer (unsigned), the speech-recognition add-on, representative and generated covers (reviewed pins only by default), the self-hosted MusicBrainz mirror, the Plex log fallback for database-backup health (inferred patterns), the playback bridge, Linux and macOS (tests run on Linux CI; the application is validated only on Windows) |
 | Opt-in plugins | [Reviewed plugins](plugins.md) run in a sandbox and can offer proposals in Review. They cannot write media. |
-| Not available | Power-tagging scripts, telemetry, cloud accounts, unattended watch-folder writes |
+| Not available | Power-tagging scripts, telemetry, cloud accounts, unattended watch-folder writes (Inbox folders are planned for 0.9.13) |
 
 **Library · Prepare** counts scanned, fingerprinted and identified tracks and those
 ready for Review. **Review · Decide & Apply** shows how many decisions you have made.
@@ -581,16 +581,26 @@ tests and documentation.
 - [Step one](#step-one-file-check-and-tags) is complete, and so is most of
   [step two](#step-two-artists-classical-music-and-names).
 - **Next, in this order**
-  - [Step two](#step-two-artists-classical-music-and-names): check how players show
-    classical credits.
-  - **Sound workshop:** one page to convert songs and work on their sound. Planned after 0.9.10.
-  - **Playlists:** one page to put your playlists in order. Planned after 0.9.10.
-  - [Step three](#step-three-jellyfin-emby-navidrome-and-moved-folders): Jellyfin, Emby and Navidrome,
-    and music folders that have moved.
-  - [Step four](#step-four-albums-in-one-file-discogs-ratings-and-plays): albums in one file, Discogs
-    links, star ratings and plays.
-  - [Step five](#step-five-audiobooks-podcasts-and-similar-songs): audiobooks and podcasts, and
-    playlists of songs that sound alike.
+  - **0.9.11, in its last tests:** a Playlists page that removes repeats, shuffles and keeps songs by one
+    artist apart, a Sound workshop to convert songs and work on their sound, a Tools page in six
+    groups, choices for what happens when something goes wrong, and Undo for Sync to Plex.
+  - **0.9.12:** copies of a playlist for JRiver, copies that renew themselves at night, clearer reasons
+    when an Undo or a restore can't go on, a start that works even when one setting can't be read, and
+    chapter marks from more files, which also move with the music when silence is cut.
+  - **0.9.13:** [albums in one file](#step-four-albums-in-one-file-discogs-ratings-and-plays) split by
+    their cue sheet, [music folders that have moved](#step-three-jellyfin-emby-navidrome-and-moved-folders),
+    and why a player shows one album twice. Also Inbox folders for new music: BeatNeat processes each
+    new song as far as it safely can, adds it to a playlist and moves it to its place. What it can't
+    decide waits in Review. Each step is a setting, and it starts off. You can also add any songs you
+    choose to a playlist.
+  - [Audiobooks and podcasts](#step-five-audiobooks-podcasts-and-similar-songs): a shelf in the
+    Library first, then a chapter editor.
+  - A simpler Tools page with fewer tools: tools that belong together become one. It is being
+    designed.
+  - [Step three](#step-three-jellyfin-emby-navidrome-and-moved-folders): Jellyfin, Emby and Navidrome.
+  - [Step four](#step-four-albums-in-one-file-discogs-ratings-and-plays): Discogs links, star ratings
+    and plays.
+  - [Step five](#step-five-audiobooks-podcasts-and-similar-songs): playlists of songs that sound alike.
 - **Approved, with no place in the order yet:** [smaller additions](#also-approved), and
   [German, French and Spanish](#german-french-and-spanish).
 
@@ -640,8 +650,11 @@ details for albums that no database knows. The following work remains.
 
 #### Step five: audiobooks, podcasts and similar songs
 
-- **Audiobooks and podcasts:** recognise them, put chapters and episodes in order, and find their
-  covers, or make one when nothing is found. The design comes first.
+- **Audiobooks and podcasts, first part:** a shelf in the Library with books and podcasts, their
+  chapters and episodes in order. BeatNeat places what is certain and asks about the rest; a setting
+  changes this. Details and covers come from sources that you turn on. When no cover is found,
+  BeatNeat suggests one it made and marks it as made.
+- **Second part:** mark the chapters of one long file by hand, and join or split files when you ask.
 - **Playlists of songs that sound alike,** worked out on your own computer. A test on part of a
   library comes first.
 
@@ -679,7 +692,7 @@ Three older ideas stay on the list:
 
 BeatNeat won't do these unless they are designed anew:
 
-- unattended watch-folder auto-apply;
+- writing from a watched folder without a permission that a person gave for that folder;
 - automatic duplicate deletion (removal stays confirmed and recoverable);
 - arbitrary Python/eval-based templates or action scripts;
 - provider or plugin bypass of Review and transaction authority;

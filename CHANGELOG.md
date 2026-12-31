@@ -88,8 +88,6 @@ to silence alerts too. Messages stay visible and music keeps playing.
 - **Review** puts warnings beside the score and proposed changes. You can choose a cover even
   if the tags already match. Undoing a decision brings the song back to the list.
   After you undo an applied change, **Undone** appears beside the score.
-- **Playlists** lets you rearrange long lists and save a PLS or XSPF order as M3U8. Check missing
-  songs before you copy a list.
 
 ### Any size of library
 

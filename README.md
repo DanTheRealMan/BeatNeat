@@ -234,7 +234,7 @@ messy library from start to finish, safely, with or without an AI agent.
 | Linux | ◐ | ✓ | ✓ | ✗ | ✓ | ◐ |
 
 <sub>✓ built in, in a free or a paid edition · ◐ partial, or an add-on · ✗ not available · ? not found
-in its documentation. Every mark comes from the tool's own documentation, last refreshed on 24 December
+in its documentation. Every mark comes from the tool's own documentation, last refreshed on 31 December
 2026. The [full comparison](docs/competitor-parity.md) covers about 50 tools, feature by feature.</sub>
 
 ## Screenshots
