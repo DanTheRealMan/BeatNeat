@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes as w
+from typing import Any
 
 from PySide6.QtCore import QByteArray, QTimer
 from PySide6.QtGui import QWindow
@@ -79,7 +80,8 @@ class _Balloon(QWindow):
 
     def send(self, title: str, message: str, *, temporary: bool) -> None:
         data = _data(int(self.winId()), title, message)
-        handle = self._tray.icon().pixmap(32, 32).toImage().toHICON()
+        image: Any = self._tray.icon().pixmap(32, 32).toImage()  # toHICON: only in Windows stubs
+        handle = image.toHICON()
         data.hIcon = handle
         try:
             # Explorer can restart between notices. Register again if the old icon is gone.
